@@ -11,6 +11,8 @@ parliq-core.workspace = true
 # The registry and its HTTPS downloader (`model fetch`); the agent never enables `download`.
 parliq-store = { workspace = true, features = ["download"] }
 parliq-platform.workspace = true
+# `e2e retention` ages takes in the stopped dev agent's DB and reads the verdict back.
+rusqlite.workspace = true
 read-fonts.workspace = true
 anyhow.workspace = true
 serde.workspace = true

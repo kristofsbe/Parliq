@@ -393,8 +393,135 @@ pub(crate) fn held_take(
     Ok(take)
 }
 
+fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The dev profile's private data directory (History, the spool).
+fn data_dir(profile: Profile) -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library/Application Support")
+        .join(profile.store_dir_name())
+}
+
+/// The bundled dev agent's log (main.rs `init_logging`).
+fn agent_log() -> String {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    std::fs::read_to_string(home.join("Library/Logs/Parliq Dev/agent.log")).unwrap_or_default()
+}
+
+fn wait_agent_exit(bound: Duration) {
+    let t0 = Instant::now();
+    while t0.elapsed() < bound {
+        let alive = Command::new("pgrep")
+            .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !alive {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    quit_agent();
+}
+
+/// The run's three takes, oldest first; the first two move back 31 days, the second is
+/// pinned. Runs with the agent stopped.
+fn retention_seed(db: &Path, since_ms: i64) -> Result<[String; 3]> {
+    const AGE_MS: i64 = 31 * 86_400_000;
+    let c = rusqlite::Connection::open(db)?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    let ids: Vec<String> = c
+        .prepare("SELECT id FROM takes WHERE accepted_at_ms >= ?1 ORDER BY accepted_at_ms")?
+        .query_map([since_ms], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let [aged, pinned, fresh]: [String; 3] = ids
+        .try_into()
+        .map_err(|ids: Vec<String>| anyhow::anyhow!("expected 3 takes, found {ids:?}"))?;
+    for id in [&aged, &pinned] {
+        c.execute(
+            "UPDATE takes SET accepted_at_ms = accepted_at_ms - ?2 WHERE id = ?1",
+            rusqlite::params![id, AGE_MS],
+        )?;
+    }
+    c.execute(
+        "UPDATE takes SET pinned_at_ms = ?2 WHERE id = ?1",
+        rusqlite::params![pinned, unix_ms()],
+    )?;
+    Ok([aged, pinned, fresh])
+}
+
+/// What the store and the spool say about one take after the retention pass.
+#[derive(Clone, Debug, Default)]
+struct TakeFacts {
+    id: String,
+    dir: bool,
+    audio: String,
+    pinned: bool,
+    versions: i64,
+    text: String,
+    purge: Vec<String>,
+}
+
+/// Polls until `aged`'s purge key is unlinked (or `bound`), then reads every run take.
+fn retention_wait(data: &Path, aged: &str, bound: Duration) -> Result<Vec<TakeFacts>> {
+    let db = data.join("parliq.db");
+    let t0 = Instant::now();
+    let c = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    let unlinked = |c: &rusqlite::Connection| -> bool {
+        c.query_row(
+            "SELECT count(*) FROM purge_queue WHERE entity_id = ?1 AND unlinked_at_ms IS NOT NULL",
+            [aged],
+            |r| r.get::<_, i64>(0),
+        )
+        .is_ok_and(|n| n > 0)
+    };
+    while !unlinked(&c) && t0.elapsed() < bound {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let mut out = Vec::new();
+    let mut stmt = c.prepare(
+        "SELECT t.id, t.audio_state, t.pinned_at_ms IS NOT NULL,
+                (SELECT count(*) FROM transcript_versions v WHERE v.take_id = t.id),
+                COALESCE((SELECT v.clean_text FROM transcript_versions v WHERE v.take_id = t.id
+                          ORDER BY v.ordinal DESC LIMIT 1), '')
+         FROM takes t ORDER BY t.accepted_at_ms DESC LIMIT 50",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(TakeFacts {
+            id: r.get(0)?,
+            audio: r.get(1)?,
+            pinned: r.get(2)?,
+            versions: r.get(3)?,
+            text: r.get(4)?,
+            ..TakeFacts::default()
+        })
+    })?;
+    for row in rows {
+        let mut f = row?;
+        f.dir = data.join("takes").join(&f.id).exists();
+        let mut q = c.prepare(
+            "SELECT kind || ':' || CASE WHEN unlinked_at_ms IS NULL THEN 'pending'
+                                        ELSE 'unlinked' END
+             FROM purge_queue WHERE entity_id = ?1 ORDER BY kind",
+        )?;
+        f.purge = q
+            .query_map([&f.id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        out.push(f);
+    }
+    Ok(out)
+}
+
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
+pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -865,6 +992,65 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 check_cold_take(&mut checks, &s, from, &t);
                 takes.push(t);
             }
+            "retention" => {
+                // M4 retention (02b rules 3–5): the startup pass after recovery unlinks aged
+                // audio and keeps its text; a pinned take and a fresh one keep their audio.
+                // Age is simulated: with the agent stopped, two takes' `accepted_at_ms` move
+                // back 31 days in the dev profile's DB and one of them is pinned.
+                let since = unix_ms();
+                for _ in 0..3 {
+                    takes.push(held_take(&mut s, &hello, true, 0)?);
+                }
+                // Seals and History writes land after delivery; then the drained Quit.
+                std::thread::sleep(Duration::from_secs(2));
+                s.edge("quit")?;
+                wait_agent_exit(Duration::from_secs(5));
+                let data = data_dir(profile);
+                let [aged, pinned, fresh] = retention_seed(&data.join("parliq.db"), since)?;
+                let log_from = agent_log().len();
+                launch(&app)?;
+                s = Session::connect(&dir.join("events-after-restart.jsonl"))?;
+                let f = retention_wait(&data, &aged, Duration::from_secs(60))?;
+                let facts = |id: &str| f.iter().find(|t| t.id == id).cloned().unwrap_or_default();
+                let (a, p, n) = (facts(&aged), facts(&pinned), facts(&fresh));
+                checks.push(check(
+                    "aged_audio_unlinked",
+                    !a.dir && a.audio == "gone" && a.purge == ["audio:unlinked"],
+                    format!("{a:?}"),
+                ));
+                checks.push(check(
+                    "aged_text_kept",
+                    a.versions >= 1 && words(&a.text) == ["hello", "world"],
+                    format!("{a:?}"),
+                ));
+                checks.push(check(
+                    "pinned_audio_kept",
+                    p.dir && p.audio == "sealed" && p.pinned && p.purge.is_empty(),
+                    format!("{p:?}"),
+                ));
+                checks.push(check(
+                    "fresh_audio_kept",
+                    n.dir && n.audio == "sealed" && n.purge.is_empty(),
+                    format!("{n:?}"),
+                ));
+                let log = agent_log();
+                let passes: Vec<&str> = log[log_from.min(log.len())..]
+                    .lines()
+                    .filter(|l| l.contains("retention pass"))
+                    .collect();
+                checks.push(check(
+                    "startup_pass_logged",
+                    passes.iter().any(|l| l.contains("audio_expired=1")),
+                    passes.join(" | "),
+                ));
+                std::fs::write(
+                    dir.join("retention.json"),
+                    serde_json::to_string_pretty(&json!({
+                        "aged": format!("{a:?}"), "pinned": format!("{p:?}"),
+                        "fresh": format!("{n:?}"), "log": passes,
+                    }))?,
+                )?;
+            }
             other => bail!("unknown scenario {other:?} ({SCENARIOS})"),
         }
         std::thread::sleep(Duration::from_millis(800));
@@ -886,7 +1072,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         && last.contains(&"listening")
         && last.ends_with(&["done", "hidden"]);
     // recover-after-kill never finishes its take in one agent; it checks its own states.
-    if result.is_ok() && !["recover-after-kill", "quit-drain"].contains(&scenario) {
+    if result.is_ok() && !["recover-after-kill", "quit-drain", "retention"].contains(&scenario) {
         checks.push(check("hud_order", ordered, last.join(" → ")));
         // ADR-054: every finished take writes one timing line after delivery, marked not
         // physical (harness edges) and without the take's text.
