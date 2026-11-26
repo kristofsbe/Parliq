@@ -12,15 +12,24 @@ use std::time::Duration;
 
 const NS_PER_MS: u64 = 1_000_000;
 
+/// Applies the settings the coordinator doesn't own (talk key, engine dwell) at the same
+/// moment it applies its own.
+pub type SettingsHook = Box<dyn Fn(&SettingsV1) + Send>;
+
 #[derive(Default)]
 pub struct LiveSettings {
     /// `None` until History opens (an agent without a store runs on the defaults).
     revision: Option<SettingsRevision>,
     current: Arc<SettingsV1>,
     pending: Option<(SettingsRevision, Arc<SettingsV1>)>,
+    hook: Option<SettingsHook>,
 }
 
 impl LiveSettings {
+    pub fn set_hook(&mut self, hook: SettingsHook) {
+        self.hook = Some(hook);
+    }
+
     pub fn revision(&self) -> Option<SettingsRevision> {
         self.revision
     }
@@ -44,6 +53,9 @@ impl LiveSettings {
         let (rev, s) = self.pending.take()?;
         self.revision = Some(rev);
         self.current = s.clone();
+        if let Some(hook) = &self.hook {
+            hook(&s);
+        }
         Some((rev, s))
     }
 

@@ -5,10 +5,11 @@
 //! timing); `{"edge":"quit"}` runs the menu's Quit drain. It streams the coordinator's HUD phases and finished takes back to every
 //! connected client as JSON lines. `{"pressure":"warn"|"critical"|"normal"}` injects a
 //! memory-pressure event (08 acceptance 4) the way the dispatch source would; engine
-//! residency changes stream back as `{"engine":"parked",…}`.
+//! residency changes stream back as `{"engine":"parked",…}`, the input unit as
+//! `{"mic":true|false}`, and each applied settings revision as `{"settings":N}`.
 
 use crate::coordinator::{Event, Mailbox, Observer, Outcome, TakeReport};
-use parliq_core::{GestureId, PressureLevel, ResidencyState};
+use parliq_core::{GestureId, PressureLevel, ResidencyState, SettingsRevision};
 use parliq_platform::{Edge, EdgeMailbox, EdgeSource, HudPhase, KeyEdge};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -73,6 +74,18 @@ impl Observer for HarnessObserver {
             &json!({ "engine": state.name(), "t_ns": t_ns }),
         );
     }
+    fn mic(&mut self, live: bool) {
+        broadcast(
+            &self.clients,
+            &json!({ "mic": live, "t_ns": (self.clock)() }),
+        );
+    }
+    fn settings(&mut self, revision: SettingsRevision) {
+        broadcast(
+            &self.clients,
+            &json!({ "settings": revision.get(), "t_ns": (self.clock)() }),
+        );
+    }
     fn pressure(&mut self, level: PressureLevel) {
         broadcast(
             &self.clients,
@@ -127,6 +140,7 @@ impl Observer for HarnessObserver {
                     "engine_at_press": r.engine_at_press.map(ResidencyState::name),
                     "key_up_ns": r.key_up_ns,
                     "transcript_at_ns": r.transcript_at_ns,
+                    "settings_revision": r.settings_revision,
                     "error": r.error,
                 }
             }),

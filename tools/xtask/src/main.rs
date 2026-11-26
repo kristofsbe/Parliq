@@ -8,6 +8,7 @@ mod bundle;
 mod deliver;
 mod doctor;
 mod e2e;
+mod ipc;
 mod lint;
 mod model;
 mod perf;
@@ -45,7 +46,7 @@ usage: cargo xtask <command>
                                  S8 capture measurements from the installed dev agent (macOS)
   e2e <scenario> [--rune-hud]    mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
                                  (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field,
-                                 cancel, warming-model); --rune-hud draws the HUD with the Rune overlay
+                                 cancel, warming-model, settings-live); --rune-hud draws the HUD with the Rune overlay
   perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
@@ -54,6 +55,8 @@ usage: cargo xtask <command>
   perf physical [--file <path>] [--normal] [--record]
                                  10 §1.2 p50/p95 from the agent's physical-take log (default: the dev
                                  profile's timings.jsonl); budget_eligible only for physical M1 Pro takes
+  ipc <status|get [key]|set <key> <value>|watch [topics]> [--normal] [--socket <path>]
+                                 dev client for the running agent's IPC socket (02b; macOS)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
   mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
@@ -157,6 +160,7 @@ fn run() -> Result<()> {
         ),
         "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),
         "model" => model::model(rest),
+        "ipc" => ipc::ipc(rest),
         "mini" => sh::mini(rest),
         "mini-sh" => sh::mini_sh(rest),
         "-h" | "--help" | "help" => {

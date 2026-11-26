@@ -428,6 +428,12 @@ impl Coordinator {
         self.timings = Some(log);
     }
 
+    /// Called with each revision as it is applied, for settings owned outside the
+    /// coordinator (talk key, engine dwell).
+    pub fn set_settings_hook(&mut self, hook: crate::live_settings::SettingsHook) {
+        self.live.set_hook(hook);
+    }
+
     /// The settings revision current at startup; applied before the loop runs.
     pub fn set_settings(&mut self, revision: SettingsRevision, settings: Arc<SettingsV1>) {
         self.live.offer(revision, settings);
@@ -455,7 +461,6 @@ impl Coordinator {
         self.mailbox.clone()
     }
 
-    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // the e2e harness observes
     pub fn set_observer(&mut self, observer: Box<dyn Observer>) {
         self.observer = Some(observer);
     }

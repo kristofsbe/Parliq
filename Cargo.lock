@@ -4947,6 +4947,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "parliq-core",
+ "parliq-ipc",
  "parliq-platform",
  "parliq-store",
  "read-fonts",

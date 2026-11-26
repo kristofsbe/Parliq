@@ -10,6 +10,7 @@ pub mod audio;
 pub mod deliver;
 pub mod hotkey;
 pub mod hud;
+pub mod ipc;
 pub mod probes;
 pub mod procstats;
 pub mod residency;

@@ -18,36 +18,91 @@ use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
     CGEventTapPlacement, CGEventTapProxy, CGEventType, CGPreflightListenEventAccess,
 };
+use parliq_core::settings::KeyName;
 use parliq_platform::{Edge, EdgeMailbox, EdgeSource, HotkeyError, HotkeySource, KeyEdge};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// `kCGEventSourceUserData` on every event Parliq posts (shared with delivery).
 pub use parliq_platform::SYNTHETIC_EVENT_TAG as PARLIQ_EVENT_TAG;
 
-const KEY_RIGHT_OPTION: i64 = 61;
 const KEY_ESCAPE: i64 = 53;
 /// The physical V key (same position on ANSI QWERTY and Belgian AZERTY).
 const KEY_V: i64 = 9;
-/// `NX_DEVICERALTKEYMASK`: the sided bit for Right Option in the event flags.
-const DEVICE_RIGHT_ALT: u64 = 0x0000_0040;
-/// Modifiers that make a talk-key press non-bare (command, control, shift, left option,
-/// fn); `NX_DEVICELALTKEYMASK` is 0x20.
-const OTHER_MODIFIERS: u64 = CGEventFlags::MaskCommand.0
-    | CGEventFlags::MaskControl.0
-    | CGEventFlags::MaskShift.0
-    | CGEventFlags::MaskSecondaryFn.0
-    | 0x0000_0020;
+/// The talk key (02b `input.talk_key`): its virtual keycode, its sided `NX_DEVICE*KEYMASK`
+/// bit in the event flags, and the modifiers that make its press non-bare (every other
+/// modifier plus its own left-hand twin). Atomics, so a settings change never locks the
+/// callback.
+struct TalkSpec {
+    code: AtomicI64,
+    device: AtomicU64,
+    others: AtomicU64,
+    /// Set by a rebind: the callback forgets a press of the old key that is still down.
+    rebound: AtomicBool,
+}
+
+impl TalkSpec {
+    fn of(key: KeyName) -> (i64, u64, u64) {
+        let (cmd, ctl, shift, alt, fnk) = (
+            CGEventFlags::MaskCommand.0,
+            CGEventFlags::MaskControl.0,
+            CGEventFlags::MaskShift.0,
+            CGEventFlags::MaskAlternate.0,
+            CGEventFlags::MaskSecondaryFn.0,
+        );
+        match key {
+            // NX_DEVICERALTKEYMASK 0x40; left option is 0x20.
+            KeyName::RightOption => (61, 0x40, cmd | ctl | shift | fnk | 0x20),
+            // NX_DEVICERCMDKEYMASK 0x10; left command is 0x08.
+            KeyName::RightCommand => (54, 0x10, ctl | shift | alt | fnk | 0x08),
+            // NX_DEVICERCTLKEYMASK 0x2000; left control is 0x01.
+            KeyName::RightCtrl => (62, 0x2000, cmd | shift | alt | fnk | 0x01),
+            // NX_DEVICERSHIFTKEYMASK 0x04; left shift is 0x02.
+            KeyName::RightShift => (60, 0x04, cmd | ctl | alt | fnk | 0x02),
+        }
+    }
+
+    fn new(key: KeyName) -> Self {
+        let (code, device, others) = Self::of(key);
+        Self {
+            code: AtomicI64::new(code),
+            device: AtomicU64::new(device),
+            others: AtomicU64::new(others),
+            rebound: AtomicBool::new(false),
+        }
+    }
+
+    fn set(&self, key: KeyName) {
+        let (code, device, others) = Self::of(key);
+        self.code.store(code, Ordering::Relaxed);
+        self.device.store(device, Ordering::Relaxed);
+        self.others.store(others, Ordering::Relaxed);
+        self.rebound.store(true, Ordering::Release);
+    }
+}
+
+/// `Send + Sync` handle that rebinds the talk key live (02b `input.talk_key`), usable
+/// before and after the tap starts. A press of the old key still down is forgotten: its
+/// release no longer matches and produces no edge.
+#[derive(Clone)]
+pub struct TalkKeyHandle(Arc<TalkSpec>);
+
+impl TalkKeyHandle {
+    pub fn set(&self, key: KeyName) {
+        self.0.set(key);
+    }
+}
 const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
 const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 
 /// State shared with the callback. Only atomics: the callback never locks.
 struct Shared {
     mailbox: Box<dyn EdgeMailbox>,
+    talk: Arc<TalkSpec>,
     /// The talk key is physically down.
     talk_down: AtomicBool,
     /// The current press is bare (no other modifier held at its down).
@@ -79,16 +134,31 @@ impl Shared {
 }
 
 /// The macOS talk-key source.
-#[derive(Default)]
 pub struct TapHotkey {
+    talk: Arc<TalkSpec>,
     shared: Option<Arc<Shared>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
+impl Default for TapHotkey {
+    fn default() -> Self {
+        Self {
+            talk: Arc::new(TalkSpec::new(KeyName::RightOption)),
+            shared: None,
+            stop: Arc::default(),
+            thread: None,
+        }
+    }
+}
+
 impl TapHotkey {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn talk_key(&self) -> TalkKeyHandle {
+        TalkKeyHandle(self.talk.clone())
     }
 
     /// Edges dropped because the mailbox was full.
@@ -129,14 +199,17 @@ unsafe extern "C-unwind" fn callback(
     let key = CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode);
     let flags = CGEvent::flags(Some(ev)).0;
     let t = CGEvent::timestamp(Some(ev));
+    if s.talk.rebound.swap(false, Ordering::Acquire) {
+        s.talk_down.store(false, Ordering::Relaxed);
+    }
     let talk = s.talk_down.load(Ordering::Relaxed);
     let bare = s.bare.load(Ordering::Relaxed);
     if ty == CGEventType::FlagsChanged {
-        if key == KEY_RIGHT_OPTION {
-            let down = flags & DEVICE_RIGHT_ALT != 0;
+        if key == s.talk.code.load(Ordering::Relaxed) {
+            let down = flags & s.talk.device.load(Ordering::Relaxed) != 0;
             if down && !talk {
                 s.talk_down.store(true, Ordering::Relaxed);
-                let is_bare = flags & OTHER_MODIFIERS == 0;
+                let is_bare = flags & s.talk.others.load(Ordering::Relaxed) == 0;
                 s.bare.store(is_bare, Ordering::Relaxed);
                 if is_bare {
                     s.offer(Edge::TalkDown, t);
@@ -204,6 +277,7 @@ impl HotkeySource for TapHotkey {
         }
         let shared = Arc::new(Shared {
             mailbox,
+            talk: self.talk.clone(),
             talk_down: AtomicBool::new(false),
             bare: AtomicBool::new(false),
             gesture_active: AtomicBool::new(false),
