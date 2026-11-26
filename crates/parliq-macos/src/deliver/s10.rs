@@ -54,6 +54,13 @@ const LAND_DEADLINE: Duration = Duration::from_secs(4);
 /// The browser fixture commits one second after the last input event.
 const COMMIT_DEADLINE: Duration = Duration::from_secs(5);
 
+/// Run start, so every record carries `t_s` to line it up with the recording.
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+fn t_s() -> f64 {
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
 // ---------------------------------------------------------------- payloads
 
 fn payloads() -> Vec<(&'static str, String)> {
@@ -395,7 +402,10 @@ fn open_target(
             post_key(pid, 45, true); // ⌘N (US key code for n): a new note
             pump(mtm, Duration::from_millis(1500));
             if d.read_focused_value(pid).is_none() {
-                return Err("⌘N did not focus a readable note body".into());
+                return Err(format!(
+                    "⌘N did not focus a readable note body (window {:?})",
+                    d.read_window_title(pid)
+                ));
             }
             Ok(session(pid, Readback::Ax))
         }
@@ -457,8 +467,15 @@ fn open_target(
             let page = ctx.fixtures.join(field.page());
             open(&["-a", app.path, &page.to_string_lossy()]);
             let pid = front(mtm, 15)?;
+            // A cold Safari can show the page before it takes key focus: reopen once.
             if !wait_title_focus(mtm, d, pid, field) {
-                return Err("the fixture page did not report a focused field".into());
+                open(&["-a", app.path, &page.to_string_lossy()]);
+                if !wait_title_focus(mtm, d, pid, field) {
+                    return Err(format!(
+                        "the fixture page did not report a focused field (title {:?})",
+                        d.read_window_title(pid)
+                    ));
+                }
             }
             Ok(session(pid, Readback::Title(field)))
         }
@@ -749,6 +766,16 @@ fn attempt(
         "target": s.kind.name(), "bundle": s.bundle, "route": route_name(route),
         "payload": payload_id,
     });
+    // A modifier left held in the HID state (a fault this spike exists to find)
+    // would draft every later take: record it, clear it, carry on.
+    let held_before = super::post::modifiers_held();
+    if held_before {
+        release_modifiers();
+        pump(mtm, Duration::from_millis(100));
+    }
+    let mut base = base;
+    base["t_s"] = json!(t_s());
+    base["modifiers_held_before"] = json!(held_before);
     let skip = |why: String| {
         let mut v = base.clone();
         v["skipped"] = json!(why);
@@ -796,6 +823,7 @@ fn attempt(
     v["press_to_receipt_ms"] = json!(receipt_at.as_secs_f64() * 1e3);
     v["press_to_first_observed_ms"] = json!(first_seen.map(|d| d.as_secs_f64() * 1e3));
     v["clipboard_sentinel_ok"] = json!(clip);
+    v["modifiers_held_after"] = json!(super::post::modifiers_held());
     v
 }
 
@@ -809,7 +837,7 @@ fn run_target(
     attempts: &mut Vec<Value>,
 ) -> Value {
     let name = kind.name();
-    println!("s10: {name}");
+    println!("s10: {name} at {:.1} s", t_s());
     let s = match open_target(mtm, d, ctx, kind) {
         Ok(s) => s,
         Err(e) => {
@@ -939,6 +967,18 @@ fn layouts(
 }
 
 // ---------------------------------------------------------------- held modifier
+
+/// Command and Shift up at the HID tap, clearing a synthetic modifier left held.
+fn release_modifiers() {
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
+    for key in [55u16, 56] {
+        if let Some(ev) = CGEvent::new_keyboard_event(source.as_deref(), key, false) {
+            CGEvent::set_type(Some(&ev), CGEventType::FlagsChanged);
+            CGEvent::set_flags(Some(&ev), CGEventFlags(0));
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+        }
+    }
+}
 
 fn post_shift(down: bool) {
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
@@ -1213,6 +1253,7 @@ pub fn run(out: &Path, fixtures: &Path, build_id: &str) -> i32 {
             return 1;
         }
     };
+    let _ = t_s();
     let tmp = std::env::temp_dir().join(format!("parliq-s10-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp);
     let all_bundles: Vec<&'static str> = TARGETS.iter().map(|k| k.app().bundle).collect();
