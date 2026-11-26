@@ -84,11 +84,12 @@ pub(crate) fn validate(cx: &Ctx, content: &Content) -> Vec<bool> {
     let doc = cx.doc;
     let cmds = stages::detect_commands(doc, cx.single_line);
     let dups = stages_dup_pairs(doc);
-    let lists = if cx.en && cx.lists != Lists::Off && cx.cfg.stages.lists {
-        s5l_list::derive(cx, &content_without_lists(content))
-    } else {
-        Vec::new()
-    };
+    let lists =
+        if cx.en && cx.style != Style::Verbatim && cx.lists != Lists::Off && cx.cfg.stages.lists {
+            s5l_list::derive(cx, &content_without_lists(content))
+        } else {
+            Vec::new()
+        };
     content
         .patches
         .iter()

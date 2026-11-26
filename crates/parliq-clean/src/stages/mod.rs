@@ -139,7 +139,8 @@ pub(crate) fn run_content(cx: &Ctx) -> Content {
         s5_dict::run(cx, &mut c);
     }
     inject(cx, &mut c, Stage::S5List);
-    if cx.en && st.lists && cx.lists != crate::Lists::Off {
+    // Never in Verbatim, whatever `cleanup.lists` says (07 §6.7, C138).
+    if cx.en && !verbatim && st.lists && cx.lists != crate::Lists::Off {
         s5l_list::run(cx, &mut c);
     }
     inject(cx, &mut c, Stage::S6Snap);
