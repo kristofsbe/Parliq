@@ -9,6 +9,13 @@
 //! cause and `start_uncovered_us`; only a contiguous run from at or before the
 //! press is `full`. Coverage is recorded, never inferred: without a trusted
 //! clock anchor the answer is [`Coverage::Pending`], not a guess.
+//!
+//! **Signal gate (Bluetooth input, ADR-051).** An HFP link delivers digital zeros for tens
+//! of milliseconds after its first callback. With [`PreRoll::set_require_signal`] on, a
+//! leading run of exact-zero samples isn't trustworthy: the epoch's first sample is the
+//! first non-zero one, so `Ready` (and the `listening` cue) waits for real audio and
+//! `start_uncovered_us` counts the zero run. [`PreRoll::end_signal_wait`] bounds the wait:
+//! the next block is trusted whatever it holds, and the take stays `partial`.
 
 use parliq_core::{CaptureStart, CoverageCause, StartCoverage};
 use parliq_platform::RawBlockMeta;
@@ -66,6 +73,12 @@ pub struct PreRoll {
     /// Cause recorded if the epoch's first sample comes after the press.
     uncovered_cause: CoverageCause,
     gaps: u64,
+    /// Bluetooth input: exact-zero samples before the first non-zero one aren't trusted.
+    require_signal: bool,
+    /// Host time of the first block of a zero run still being held back, this epoch.
+    zero_run_since: Option<u64>,
+    /// The bounded signal wait ran out: the next block is trusted as it is.
+    signal_wait_over: bool,
 }
 
 impl PreRoll {
@@ -81,7 +94,26 @@ impl PreRoll {
             expected_device_sample: None,
             uncovered_cause: CoverageCause::Cold,
             gaps: 0,
+            require_signal: false,
+            zero_run_since: None,
+            signal_wait_over: false,
         }
+    }
+
+    /// Bluetooth input (03 · Ready cue): hold the epoch's first trustworthy sample until a
+    /// non-zero one arrives. Applies from the next epoch on.
+    pub fn set_require_signal(&mut self, on: bool) {
+        self.require_signal = on;
+    }
+
+    /// Host time of the first held-back zero block while the epoch still waits for signal.
+    pub fn awaiting_signal_since(&self) -> Option<u64> {
+        self.zero_run_since.filter(|_| self.epoch_first.is_none())
+    }
+
+    /// The signal wait timed out: trust the next block whatever it holds.
+    pub fn end_signal_wait(&mut self) {
+        self.signal_wait_over = true;
     }
 
     /// Samples covering `ms` at `rate_hz`.
@@ -99,6 +131,8 @@ impl PreRoll {
         self.anchor = None;
         self.expected_device_sample = None;
         self.uncovered_cause = cause;
+        self.zero_run_since = None;
+        self.signal_wait_over = false;
     }
 
     /// Appends channel `channel` of an interleaved block.
@@ -137,8 +171,25 @@ impl PreRoll {
             };
             self.anchor = Some(a);
             if self.epoch_first.is_none() {
-                self.epoch_first = Some(a);
-                self.contiguous_from = self.contiguous_from.max(a.index);
+                // The signal gate: the first trustworthy sample is the first non-zero one.
+                let lead = if self.require_signal && !self.signal_wait_over {
+                    (0..frames)
+                        .position(|f| samples[f * channels + channel] != 0.0)
+                        .unwrap_or(frames)
+                } else {
+                    0
+                };
+                if lead == frames {
+                    self.zero_run_since.get_or_insert(meta.host_ns);
+                    self.contiguous_from = self.next_index + frames as u64;
+                } else {
+                    let first = Anchor {
+                        index: a.index + lead as u64,
+                        host_ns: self.host_ns_of(a, a.index + lead as u64) as u64,
+                    };
+                    self.epoch_first = Some(first);
+                    self.contiguous_from = self.contiguous_from.max(first.index);
+                }
             }
         } else if self.anchor.is_none() {
             // Untrusted samples before the first anchor never count as coverage.
@@ -443,5 +494,103 @@ mod tests {
             d.start_index, 43_657,
             "0.26 ns earlier is the previous sample"
         );
+    }
+
+    // Protects 03 · Ready cue on Bluetooth input (ADR-051, S8 session A2: AirPods/HFP send
+    // ~40 ms of digital zeros after the first callback). Table: (gate on, wait ended after
+    // block, zero samples before the signal) → when `Ready` appears and what it reports.
+    #[test]
+    fn leading_zero_run_is_uncovered_on_bluetooth() {
+        struct Case {
+            name: &'static str,
+            gate: bool,
+            /// `end_signal_wait` is called after this many blocks.
+            end_wait_after: Option<u64>,
+            /// Exact-zero samples at the head of the epoch.
+            zeros: u64,
+            /// First block after which `coverage` is `Ready`.
+            ready_after: u64,
+            start_index: u64,
+            uncovered_us: i64,
+        }
+        let press = T0 - 6_000_000; // first callback 6 ms after the press (A2, prepared unit)
+        let cases = [
+            Case {
+                name: "wired input: zeros are trusted (BlackHole silence, a quiet room)",
+                gate: false,
+                end_wait_after: None,
+                zeros: 1_920,
+                ready_after: 0,
+                start_index: 0,
+                uncovered_us: 6_000,
+            },
+            Case {
+                name: "HFP: 40 ms of zeros, signal mid-block",
+                gate: true,
+                end_wait_after: None,
+                zeros: 1_920 + 120,
+                ready_after: 4,
+                start_index: 2_040,
+                uncovered_us: 6_000 + 42_500,
+            },
+            Case {
+                name: "HFP: signal from the first sample",
+                gate: true,
+                end_wait_after: None,
+                zeros: 0,
+                ready_after: 0,
+                start_index: 0,
+                uncovered_us: 6_000,
+            },
+            Case {
+                name: "HFP: zeros outlast the bounded wait; the next block is trusted",
+                gate: true,
+                end_wait_after: Some(20),
+                zeros: u64::MAX,
+                ready_after: 20,
+                start_index: 20 * u64::from(BLOCK),
+                uncovered_us: 6_000 + 200_000,
+            },
+        ];
+        for c in cases {
+            let mut p = PreRoll::new(RATE, PreRoll::samples_for_ms(RATE, 450));
+            p.set_require_signal(c.gate);
+            p.start_epoch(CoverageCause::Cold);
+            let mut ready_at = None;
+            for i in 0..40u64 {
+                let s: Vec<f32> = (0..u64::from(BLOCK))
+                    .map(|k| {
+                        if i * u64::from(BLOCK) + k < c.zeros {
+                            0.0
+                        } else {
+                            0.01
+                        }
+                    })
+                    .collect();
+                p.write_block(&block(i), &s, 0);
+                if let Coverage::Ready(d) = p.coverage(press, LOOKBACK) {
+                    ready_at = Some((i, d));
+                    break;
+                }
+                assert!(p.awaiting_signal_since().is_some() == c.gate, "{}", c.name);
+                if c.end_wait_after == Some(i + 1) {
+                    p.end_signal_wait();
+                }
+            }
+            let (at, d) = ready_at.unwrap_or_else(|| panic!("{}: never ready", c.name));
+            assert_eq!(at, c.ready_after, "{}", c.name);
+            assert_eq!(d.start, CaptureStart::Cold, "{}", c.name);
+            assert_eq!(
+                d.coverage,
+                StartCoverage::Partial {
+                    cause: CoverageCause::Cold
+                },
+                "{}",
+                c.name
+            );
+            assert_eq!(d.start_index, c.start_index, "{}", c.name);
+            assert_eq!(d.start_uncovered_us, c.uncovered_us, "{}", c.name);
+            assert_eq!(p.awaiting_signal_since(), None, "{}", c.name);
+        }
     }
 }

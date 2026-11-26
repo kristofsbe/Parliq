@@ -24,17 +24,22 @@ use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_core_foundation::{CFRetained, CFString, CFURL, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{
+    CFArray, CFDictionary, CFRetained, CFString, CFType, CFURL, CGFloat, CGPoint, CGRect, CGSize,
+};
 use objc2_core_graphics::{CGColor, CGPath};
-use objc2_core_text::{CTFontManagerRegisterFontsForURL, CTFontManagerScope};
+use objc2_core_text::{
+    CTFont, CTFontDescriptor, CTFontManagerRegisterFontsForURL, CTFontManagerScope,
+    kCTFontCascadeListAttribute, kCTFontNameAttribute,
+};
 use objc2_foundation::{NSArray, NSNumber, NSString};
 use objc2_quartz_core::{
     CALayer, CAShapeLayer, CATextLayer, CATransaction, kCAAlignmentCenter, kCAAlignmentRight,
 };
 use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
 use parliq_platform::hud::{
-    Heights, MIN_HEIGHTS, MeterTicker, ONSET_WARNING, coverage_mark, phase_timer, status_text,
-    timer_text,
+    Heights, MIN_HEIGHTS, MeterTicker, ONSET_GLYPH, ONSET_TEXT, ONSET_WARNING, coverage_mark,
+    phase_timer, status_text, timer_text,
 };
 use parliq_platform::signpost::{self, Name};
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
@@ -516,12 +521,13 @@ impl HudView {
         self.bubble.setBorderColor(Some(border));
         // Ember means "the mic is live": nothing shows it before real samples arrive.
         let warning = listening && self.onset;
-        self.dot.setHidden(arming || warning);
+        // The dot means "the mic is live": only on the `listening` bubble (13 §3.1.3).
+        self.dot.setHidden(!listening || warning);
         self.diamond.setHidden(!warning);
         self.warn.setHidden(!warning);
         if warning {
-            self.set_text(&self.diamond, "◆");
-            self.set_text(&self.warn, "start may be cut");
+            self.set_text(&self.diamond, ONSET_GLYPH);
+            self.set_text(&self.warn, ONSET_TEXT);
         }
         for bar in &self.bars {
             bar.setHidden(!listening);
@@ -569,9 +575,28 @@ fn text_layer(scale: CGFloat, frame: CGRect) -> Retained<CATextLayer> {
     let t = CATextLayer::new();
     t.setFrame(frame);
     t.setContentsScale(scale);
-    let font = CFString::from_str(fonts::MONO);
-    // SAFETY: CATextLayer accepts a CFString font name.
+    let font = hud_font(11.0);
+    // SAFETY: CATextLayer accepts a CTFont.
     unsafe { t.setFont(Some(&font)) };
     t.setFontSize(11.0);
     t
+}
+
+/// Departure Mono with the bundled Parliq Glyphs as its cascade list, so the glyphs it lacks
+/// (`✓ ◆ ⌁ ✂ ⌃`, 13 §5.6) come from the declared fallback, never from whatever the system
+/// cascade picks.
+fn hud_font(size: CGFloat) -> CFRetained<CTFont> {
+    let mono = CFString::from_str(fonts::MONO_PS);
+    let glyphs = CFString::from_str(fonts::GLYPHS_PS);
+    // SAFETY: valid PostScript names and sizes; the dictionary holds CFString keys with a
+    // CFString and a CFArray of CTFontDescriptor values, as CTFontDescriptor expects.
+    unsafe {
+        let fallback = CTFontDescriptor::with_name_and_size(&glyphs, size);
+        let cascade = CFArray::from_objects(&[&*fallback]);
+        let keys: [&CFString; 2] = [kCTFontNameAttribute, kCTFontCascadeListAttribute];
+        let values: [&CFType; 2] = [&mono, &cascade];
+        let attrs = CFDictionary::from_slices(&keys, &values);
+        let desc = CTFontDescriptor::with_attributes(attrs.as_opaque());
+        CTFont::with_font_descriptor(&desc, size, std::ptr::null())
+    }
 }

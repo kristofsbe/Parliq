@@ -148,7 +148,7 @@ The steno-tap drop was removed by the user in R2. The section number stays reser
 ### 2.5 Cancel
 
 1. Esc during a take, swallowed only while a take is active.
-2. `cancelled · ⌃⌥Z recover` for 2 s. If sounds are enabled, a soft click plays after capture has closed.
+2. `cancelled · ⌃⌥Z recover` for 2 s. Until recovery exists (M6b: the editor and the Recover action), the line reads `cancelled` alone, so the HUD never offers a dead shortcut (ADR-053). If sounds are enabled, a soft click plays after capture has closed.
 3. The take is kept 24 h as *cancelled*. `⌃⌥Z` (for 60 s) or menu › "Recover cancelled take" transcribes it into the editor.
 
 ### 2.6 Kept as said (held-back edits)
@@ -348,7 +348,7 @@ too short after listening (600 ms)        cancelled (2 s)
 | `arming` | key-down with a cold mic, before the first valid sample | Empty bubble: ink fill, 1 px dashed paper@55% border (3 pt dash, 3 pt gap), no shadow; no Piq, no ready dot, no bars; status empty, or `mic starting…` in ash after 400 ms (**initial**); no timer | first valid sample → `listening`; release before 300 ms → fade out 120 ms; mic failure → `error` |
 | `listening` | samples flowing and covered by the ring (immediately when warm) | Filled ink bubble, ember border for 300 ms on entry, then the normal border; Piq `listening` (3 RMS buckets); filled `●` ready dot in ember; live bars in paper; timer `m:ss` (1 Hz); toggles; `+ append` chip when appending. On onset evidence, an ember `◆` replaces the dot and the status reads `start may be cut` for 2 s. A release before the 300 ms hold threshold shows `too short · discarded` (600 ms) with no take. | release, stop tap, Esc |
 | `latched` | toggle mode | As `listening`, plus `🔒` after Piq | stop tap, Esc |
-| `processing` | finishing > 120 ms | Piq `thinking`; bars replaced by a 4-frame dither shimmer at 8 fps; "finishing" or "warming model" | outcome |
+| `processing` | finishing > 120 ms | Piq `thinking`; bars replaced by a 4-frame dither shimmer at 8 fps; "finishing", or "warming model" when the engine was still loading its model as processing began (`HudPhase::Warming`) | outcome |
 | `done` | `Inserted` (`ExactText` or `CaretAndSelection` evidence) | `✓ pasted · N w` | 900 ms, then fade |
 | `sent` | `Unconfirmed` | `→ sent · N w` for `DispatchOnly`; `→ sent · couldn't verify · ⌃⌥V` for `ObservedMismatch` or a crash-uncertain attempt. Calm: no ember, no error inversion. Never opens the editor. | 900 ms (1.5 s for "couldn't verify"), then fade |
 | `done_held` | ≥ 1 held-back edit, after `done` or `sent` | keeps the outcome glyph (`✓` or `→`), adds ember `◆ N kept as said` and `⌃⌥H` hint; Piq `held` | 4 s, or click opens the popover |
@@ -356,7 +356,7 @@ too short after listening (600 ms)        cancelled (2 s)
 | `draft` | `Draft`/`Failed` (nothing was posted) | `⌁ kept as draft · ⌘↩ insert`, or `<reason> · kept as draft` | 3 s |
 | `nothing` | silence gate / `heard_nothing` | `heard nothing` | 900 ms |
 | `error` | mic, permission, model | `! <short reason> · fix`; Piq `error` | 4 s; click jumps to the fix |
-| `cancelled` | Esc | `cancelled · ⌃⌥Z recover` | 2 s |
+| `cancelled` | Esc on an accepted take | `cancelled · ⌃⌥Z recover`; `cancelled` until M6b builds recovery (ADR-053) | 2 s |
 | `start` marker | `onset_clip_suspected` (ember) and/or `start_coverage = partial` (ash) on the take | ember `◆ start may be cut` as the outcome's `◆` item; ash `✂?` glyph at the right edge whenever coverage is partial | 4 s, with the outcome |
 | `too_short` | release before the hold threshold after `listening` was shown | `too short · discarded` | 600 ms, then fade |
 
@@ -995,7 +995,7 @@ There's no icon font. Glyphs come from the two fonts. The set:
 | `▁▂▃▄▅▆▇█` | levels |
 | `░▒▓█` | bars / dither |
 
-Glyphs missing from Departure Mono fall back to SF Mono. Each must be checked at build: `xtask assets --check-glyphs`.
+Glyphs missing from Departure Mono (`✓ ◆ ⌁ ⚑ ▣ ⌫ ↶ ▶ ⌃ ↩ ✎ ✂`) fall back to **Parliq Glyphs**, a bundled OFL subset of Adwaita Mono and Noto Sans Symbols 2 redrawn on Departure Mono's advance and line metrics (`assets/fonts/`, built by `tools/convert/parliq_glyphs.py`, ADR-052). The HUD names it as Departure Mono's Core Text cascade list on macOS and as the second family of `Departure Mono, Parliq Glyphs` in Rune. SF Mono isn't used: it can't be checked from desk-1, isn't ours to bundle, and lacks some of these. `cargo xtask assets --check-glyphs` fails on any glyph a HUD string can draw (every phase, outcome and marker) or that this table lists, when neither font maps it; `🔒` is system-rendered and exempt.
 
 ### 5.7 Dithering and ASCII texture
 
@@ -1245,3 +1245,11 @@ The final HTML docs use the same design language. They must be self-contained: n
 ## M0 changes
 
 - `arming` is an empty ink bubble with a dashed paper@55% border and no shadow, replacing the unfilled ash outline, which was hard to see on a bright wallpaper (S-UI2 on mini-m4). It stays free of ember: ember still appears only once real samples flow. The `arming` Piq frames are no longer shown; drop them when the atlas is built (§3.1.2, ADR-038).
+
+## M1 changes
+
+- Cancel shows `cancelled` (2 s) without `⌃⌥Z recover` until M6b builds recovery (ADR-053).
+- `processing` reads "warming model" when the model was still loading (`HudPhase::Warming`).
+- Glyph fallback is the bundled Parliq Glyphs, not SF Mono, checked by `xtask assets --check-glyphs` (ADR-052).
+- The ember ready dot shows only on the `listening` bubble; outcome lines no longer keep it.
+- The Rune HUD (Windows/Linux) shows the in-take onset warning (`◆` + `start may be cut`, 2 s) through the shared `parliq_platform::hud::OnsetWarning`, as the macOS HUD does.

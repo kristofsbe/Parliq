@@ -97,6 +97,9 @@ impl Prepared {
 /// Facts the probe and logs can use beside the receipt.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct AttemptFacts {
+    /// Mach host ns at the attempt's start: `AttemptTimes` are µs from here, so the agent's
+    /// physical-take log can place `posted`/`observed` on the key-event clock.
+    pub started_ns: Option<u64>,
     pub target_bundle: Option<String>,
     pub target_pid: Option<i32>,
     pub focus_role: Option<String>,
@@ -468,9 +471,11 @@ fn run_attempt(
     text: &str,
 ) -> (DeliveryReceipt, AttemptFacts) {
     let t0 = Instant::now();
+    let started_ns = crate::audio::ffi::now_ns();
     let id = DeliveryAttemptId::new();
     let mut a = Attempt::new(id, p.gesture, !text.is_empty());
     let mut facts = AttemptFacts {
+        started_ns: Some(started_ns),
         target_bundle: p.target.as_ref().and_then(|t| t.bundle_id.clone()),
         target_pid: p.target.as_ref().map(|t| t.pid),
         ..AttemptFacts::default()

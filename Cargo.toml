@@ -49,6 +49,8 @@ unicode-segmentation = "1.12"
 # dev-only (pure Rust)
 proptest = "1.6"
 toml = "1"
+# xtask only: reads font cmaps for `assets --check-glyphs` (already in the tree via Rune's text stack).
+read-fonts = { version = "0.41", default-features = false, features = ["std"] }
 
 # UI: Rune at Hex's tested pin. Bump together with every [patch.crates-io] entry below.
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false, features = ["accessibility"] }

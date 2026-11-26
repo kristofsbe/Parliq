@@ -3,6 +3,7 @@
 //! Commands that need the macOS SDK run on mini-m4 (or the MBP). From desk-1,
 //! `cargo xtask mini <command…>` syncs the tree and runs the command there.
 
+mod assets;
 mod bundle;
 mod deliver;
 mod doctor;
@@ -10,6 +11,7 @@ mod e2e;
 mod lint;
 mod model;
 mod perf;
+mod physical;
 mod s10;
 mod s8;
 mod s9;
@@ -29,6 +31,7 @@ usage: cargo xtask <command>
   verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
   lint                           fmt, clippy, dependency-boundary checks
   check-portable                 cargo check of portable crates for Windows and Linux
+  assets --check-glyphs          every HUD string and 13 §5.6 glyph is in Departure Mono or Parliq Glyphs
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
   deliver [--bundle] [--normal]  delivery probe (paste, 100 cycles, secure field, TextEdit)
@@ -40,13 +43,17 @@ usage: cargo xtask <command>
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
-  e2e <scenario>                 mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
-                                 (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)
+  e2e <scenario> [--rune-hud]    mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
+                                 (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field,
+                                 cancel, warming-model); --rune-hud draws the HUD with the Rune overlay
   perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
   model <status|fetch|verify|import> [<id>|<dir>] [--dev] [--adapter <id>] [--root <dir>]
                                  model registry (04 §6): pinned HTTPS fetch, verify, import
+  perf physical [--file <path>] [--normal] [--record]
+                                 10 §1.2 p50/p95 from the agent's physical-take log (default: the dev
+                                 profile's timings.jsonl); budget_eligible only for physical M1 Pro takes
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
   mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
@@ -95,6 +102,7 @@ fn run() -> Result<()> {
         },
         "lint" => lint::lint(),
         "check-portable" => lint::check_portable(),
+        "assets" => assets::assets(rest),
         "s9" => s9::s9(
             flag("--request"),
             rest.iter()
@@ -132,11 +140,21 @@ fn run() -> Result<()> {
         ),
         "s8" => s8::s8(rest),
         "e2e" => match positional() {
-            Some(sc) => e2e::e2e(&sc.to_string_lossy(), Profile::Dev),
-            None => bail!(
-                "e2e: missing <scenario> (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
-            ),
+            Some(sc) => e2e::e2e(&sc.to_string_lossy(), Profile::Dev, flag("--rune-hud")),
+            None => bail!("e2e: missing <scenario> ({})", e2e::SCENARIOS),
         },
+        "perf" if positional().is_some_and(|p| p.as_os_str() == "physical") => physical::physical(
+            rest.iter()
+                .position(|a| a == "--file")
+                .and_then(|i| rest.get(i + 1))
+                .map(std::path::Path::new),
+            if flag("--normal") {
+                Profile::Normal
+            } else {
+                Profile::Dev
+            },
+            flag("--record"),
+        ),
         "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),
         "model" => model::model(rest),
         "mini" => sh::mini(rest),

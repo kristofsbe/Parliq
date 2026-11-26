@@ -17,7 +17,9 @@ use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
 use parliq_platform::hud::outcome_hold;
 use parliq_platform::signpost::{self, Name};
-use parliq_platform::{Edge, EdgeMailbox, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel};
+use parliq_platform::{
+    Edge, EdgeMailbox, EdgeSource, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel,
+};
 use parliq_store::{
     AudioEnd, ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle,
     StoreReader, TakeEnd, TargetApp, TranscriptPurpose,
@@ -155,6 +157,25 @@ pub struct TakeReport {
     /// Why delivery kept a draft or failed (06 reason), when it did.
     pub reason: Option<String>,
     pub error: Option<String>,
+    /// Where the press and release edges came from: only physical edges count for budgets.
+    pub press_source: Option<EdgeSource>,
+    pub release_source: Option<EdgeSource>,
+    /// Press → the renderer's first presented `listening` frame, µs (02b `ready_cue_us`).
+    pub ready_cue_us: Option<i64>,
+    /// When the release fence reached the coordinator, host ns.
+    pub fence_at_ns: Option<u64>,
+    pub delivery: Option<DeliveryTiming>,
+}
+
+/// The delivery facts the physical-take log keeps (no text, no app content).
+#[derive(Clone, Debug, Default)]
+pub struct DeliveryTiming {
+    pub route: Option<String>,
+    pub evidence: Option<String>,
+    pub target_bundle: Option<String>,
+    /// Host ns of the paste post and of the observation that settled the evidence.
+    pub posted_ns: Option<u64>,
+    pub observed_ns: Option<u64>,
 }
 
 /// The sending side, handed to the hotkey source, the capture owner and the control socket.
@@ -295,6 +316,12 @@ pub struct Coordinator {
     delivering: HashMap<GestureId, Take>,
     /// The bubble's current gesture and when to hide it.
     hide_at: Option<(GestureId, u64)>,
+    /// True while the engine is still loading its model: `processing` reads "warming model".
+    model_loading: Box<dyn Fn() -> bool + Send>,
+    /// Finished takes' timings, written after delivery (ADR-054).
+    timings: Option<crate::timings::TimingLog>,
+    /// The source of the edge being reduced (a press or release takes it).
+    edge_source: Option<EdgeSource>,
     clock: fn() -> u64,
     /// Gestures between key-up and their settled outcome, with the key-up time. While any
     /// is open, History writes and spool seals wait in `deferred`.
@@ -337,6 +364,9 @@ impl Coordinator {
             takes: HashMap::new(),
             delivering: HashMap::new(),
             hide_at: None,
+            model_loading: Box::new(|| false),
+            timings: None,
+            edge_source: None,
             clock,
             window: HashMap::new(),
             deferred: RefCell::new(Vec::new()),
@@ -359,6 +389,17 @@ impl Coordinator {
     /// The engine handle, shared with startup recovery (same lead-in, same thread).
     pub fn engine(&self) -> EngineHandle {
         self.engine.clone()
+    }
+
+    /// How the coordinator learns that the engine is still loading (13 edge states:
+    /// "warming model"). The model registry's residency state replaces this probe in M2.
+    pub fn set_model_loading(&mut self, probe: Box<dyn Fn() -> bool + Send>) {
+        self.model_loading = probe;
+    }
+
+    /// Records every finished take's timings to the physical-take log (10 §1.2).
+    pub fn set_timings(&mut self, log: crate::timings::TimingLog) {
+        self.timings = Some(log);
     }
 
     pub fn mailbox(&self) -> Mailbox {
@@ -627,7 +668,12 @@ impl Coordinator {
             if let Some(t) = self.takes.get_mut(&g) {
                 t.processing_at = None;
             }
-            self.set_phase(g, HudPhase::Processing);
+            let phase = if (self.model_loading)() {
+                HudPhase::Warming
+            } else {
+                HudPhase::Processing
+            };
+            self.set_phase(g, phase);
         }
         if let Some((g, at)) = self.hide_at
             && now >= at
@@ -642,6 +688,7 @@ impl Coordinator {
             // Quitting: no new gesture or Paste Last.
             Event::Edge(_) if self.quitting.is_some() => {}
             Event::Edge(edge) => {
+                self.edge_source = Some(edge.source);
                 let input = match edge.edge {
                     Edge::TalkDown => KeyInput::TalkDown(edge.host_ns),
                     Edge::TalkUp => KeyInput::TalkUp(edge.host_ns),
@@ -689,6 +736,7 @@ impl Coordinator {
                     return;
                 };
                 t.report.fence = Some(fence);
+                t.report.fence_at_ns = Some((self.clock)());
                 let end = if t.draft_only {
                     TakeEnd::Partial {
                         reason: "interrupted".into(),
@@ -848,6 +896,7 @@ impl Coordinator {
                         stored: false,
                         report: TakeReport {
                             press_ns,
+                            press_source: self.edge_source,
                             ..TakeReport::default()
                         },
                         accepted: false,
@@ -902,9 +951,12 @@ impl Coordinator {
                 };
                 self.forget(gesture);
                 self.sink.forget(gesture);
-                // 13: once `listening` was visible, a short press is discarded visibly.
+                // 13: once `listening` was visible, a short press is discarded visibly; Esc
+                // on an accepted take says `cancelled` for 2 s (13 §2.5).
                 if shown && matches!(action, HoldAction::Abandon { .. }) {
                     self.show_outcome(gesture, HudOutcome::TooShort, 0, false, false);
+                } else if matches!(action, HoldAction::Cancel { .. }) {
+                    self.show_outcome(gesture, HudOutcome::Cancelled, 0, false, false);
                 } else {
                     self.hide_at = None;
                     self.set_phase(gesture, HudPhase::Hidden);
@@ -922,6 +974,7 @@ impl Coordinator {
             t.released = true;
             t.draft_only |= draft_only;
             t.report.key_up_ns = Some(key_up_ns);
+            t.report.release_source = self.edge_source;
             t.processing_at = Some(now + PROCESSING_AFTER_NS);
         }
         self.send(CaptureCmd::Release { gesture, key_up_ns });
@@ -951,12 +1004,14 @@ impl Coordinator {
             .unwrap_or(0);
         self.forget(gesture);
         // The renderer's presented `listening` frame is the ready cue (02, S-UI2).
+        if let Some(at) = self.hud.listening_presented(gesture.0) {
+            let presented_ns = (self.clock)().saturating_sub(at.elapsed().as_nanos() as u64);
+            t.report.ready_cue_us = Some((presented_ns as i64 - t.report.press_ns as i64) / 1000);
+        }
         if t.stored
             && let Some(start) = t.report.start
-            && let Some(at) = self.hud.listening_presented(gesture.0)
+            && let Some(cue_us) = t.report.ready_cue_us
         {
-            let presented_ns = (self.clock)().saturating_sub(at.elapsed().as_nanos() as u64);
-            let cue_us = (presented_ns as i64 - t.report.press_ns as i64) / 1000;
             self.post(StoreCmd::OnsetReported {
                 take: t.id,
                 onset: onset(&start, Some(cue_us)),
@@ -1040,6 +1095,7 @@ impl Coordinator {
             .and_then(|r| r.reason)
             .and_then(|x| serde_json::to_value(x).ok())
             .and_then(|v| v.as_str().map(str::to_owned));
+        t.report.delivery = Some(delivery_timing(d.receipt.as_ref(), &d.facts));
         if t.stored {
             let draft = d.outcome == Outcome::Draft || d.receipt.as_ref().is_some_and(|r| r.draft);
             if let Some(r) = &d.receipt {
@@ -1130,6 +1186,9 @@ impl Coordinator {
         if let Some(o) = self.observer.as_mut() {
             o.take(gesture, &t.report);
         }
+        if let Some(log) = &self.timings {
+            log.record(&t.report);
+        }
         // Only the newest gesture owns the bubble.
         if self.reducer.active().is_none() || self.reducer.active() == Some(gesture) {
             let words = t.report.text.split_whitespace().count() as u32;
@@ -1200,6 +1259,27 @@ impl Coordinator {
         };
         self.set_phase(gesture, phase);
         self.hide_at = Some((gesture, now + outcome_hold(phase).as_nanos() as u64));
+    }
+}
+
+/// Route, evidence, target and post/observe host times from a receipt and the platform's
+/// facts (`started_ns` + the attempt's µs milestones).
+fn delivery_timing(
+    r: Option<&parliq_deliver::DeliveryReceipt>,
+    facts: &serde_json::Value,
+) -> DeliveryTiming {
+    let name = |v: Option<serde_json::Value>| v.and_then(|v| v.as_str().map(str::to_owned));
+    let started = facts["started_ns"].as_u64();
+    let at = |us: Option<u64>| Some(started? + us? * 1000);
+    DeliveryTiming {
+        route: name(
+            r.and_then(|r| r.route)
+                .and_then(|x| serde_json::to_value(x).ok()),
+        ),
+        evidence: name(r.and_then(|r| serde_json::to_value(r.evidence).ok())),
+        target_bundle: facts["target_bundle"].as_str().map(str::to_owned),
+        posted_ns: at(r.and_then(|r| r.times.posted_us)),
+        observed_ns: at(r.and_then(|r| r.times.observed_us)),
     }
 }
 

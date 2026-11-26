@@ -217,11 +217,39 @@ pub(crate) fn quit_agent() {
 }
 
 pub(crate) fn launch(app: &Path) -> Result<()> {
+    launch_with(app, &[])
+}
+
+/// Launches the agent through LaunchServices with its control socket and `extra` arguments.
+pub(crate) fn launch_with(app: &Path, extra: &[&str]) -> Result<()> {
     let _ = std::fs::remove_file(SOCK);
-    run(&mut cmd(
-        "open",
-        &["-n", &app.to_string_lossy(), "--args", "--harness", SOCK],
-    ))
+    let app = app.to_string_lossy();
+    let mut args = vec!["-n", app.as_ref(), "--args", "--harness", SOCK];
+    args.extend_from_slice(extra);
+    run(&mut cmd("open", &args))
+}
+
+/// The dev agent's physical-take log (it records harness takes too, marked not physical).
+fn timing_lines() -> Vec<Value> {
+    std::fs::read_to_string(crate::physical::default_log(Profile::Dev))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// Held long enough to be accepted (past the 300 ms intent threshold), then Esc.
+fn cancelled_take(s: &mut Session, wav: &Path) -> Result<Value> {
+    s.edge("down")?;
+    s.hud("listening")?;
+    let player = play(wav)?;
+    std::thread::sleep(Duration::from_millis(900));
+    s.edge("esc")?;
+    s.edge("up")?;
+    let done = s.hud("done")?;
+    s.hud("hidden")?;
+    let _ = player.wait_with_output();
+    Ok(done)
 }
 
 /// A fresh, empty TextEdit document in front: the paste target frozen at the press.
@@ -292,7 +320,12 @@ pub(crate) fn held_take(
     Ok(take)
 }
 
-pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
+/// Scenarios, for usage and errors.
+pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain";
+
+/// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
+/// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
+pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     ensure!(
         cfg!(target_os = "macos"),
         "run on mini-m4: `cargo xtask mini e2e {scenario}`"
@@ -305,7 +338,8 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let hello = root.join("fixtures/e2e/hello.wav");
     route_input_to_blackhole()?;
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}"));
+    let suffix = if rune_hud { "-rune" } else { "" };
+    let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}{suffix}"));
     std::fs::create_dir_all(&dir)?;
 
     bundle(&BundleOpts {
@@ -320,10 +354,22 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let mp4 = dir.join("run.mp4");
     let rec = record(&mp4)?;
     std::thread::sleep(Duration::from_millis(1500));
-    launch(&app)?;
+    let timing_before = timing_lines().len();
+    let mut extra = Vec::new();
+    if rune_hud {
+        extra.push("--rune-hud");
+    }
+    // `warming-model`: the engine's load is held back 6 s, so the take lands while it runs.
+    let warming = scenario == "warming-model";
+    if warming {
+        extra.extend(["--harness-load-delay-ms", "6000"]);
+    }
+    launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     // Let the engine load (queued commands would also work; this keeps timings clean).
-    std::thread::sleep(Duration::from_secs(3));
+    if !warming {
+        std::thread::sleep(Duration::from_secs(3));
+    }
 
     let mut checks = Vec::new();
     let mut takes = Vec::new();
@@ -609,9 +655,66 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 takes.push(t);
                 crate::perf::quit_target();
             }
-            other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, recover-after-kill, quit-drain)"
-            ),
+            "cancel" => {
+                // 13 §2.5: Esc on an accepted take shows `cancelled` (2 s) and pastes nothing.
+                let done = cancelled_take(&mut s, &hello)?;
+                checks.push(check(
+                    "status_cancelled",
+                    done["status"] == "cancelled",
+                    done["status"].to_string(),
+                ));
+                let shown_at = done["t_ns"].as_u64().unwrap_or(0);
+                let hidden_at = s
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|e| e["hud"] == "hidden")
+                    .and_then(|e| e["t_ns"].as_u64())
+                    .unwrap_or(0);
+                let held_ms = hidden_at.saturating_sub(shown_at) as f64 / 1e6;
+                checks.push(check(
+                    "cancel_line_held_2s",
+                    (1_900.0..=2_400.0).contains(&held_ms),
+                    format!("{held_ms:.0} ms"),
+                ));
+                // Nothing was delivered: no take report reached the control socket.
+                std::thread::sleep(Duration::from_millis(500));
+                let took = s.events.iter().any(|e| e.get("take").is_some());
+                checks.push(check(
+                    "no_take_delivered",
+                    !took,
+                    format!("take event: {took}"),
+                ));
+            }
+            "warming-model" => {
+                // 13 edge states: a take while the model loads shows `processing` with
+                // "warming model", and is transcribed once the load finishes.
+                let t = held_take(&mut s, &hello, true, 0)?;
+                let warm_status: Vec<&str> = s
+                    .events
+                    .iter()
+                    .filter(|e| e["hud"] == "processing")
+                    .filter_map(|e| e["status"].as_str())
+                    .collect();
+                checks.push(check(
+                    "warming_model_shown",
+                    warm_status.contains(&"warming model"),
+                    format!("{warm_status:?}"),
+                ));
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                let w = words(t["text"].as_str().unwrap_or_default());
+                checks.push(check(
+                    "text",
+                    w == ["hello", "world"],
+                    format!("{:?}", t["text"]),
+                ));
+                takes.push(t);
+            }
+            other => bail!("unknown scenario {other:?} ({SCENARIOS})"),
         }
         std::thread::sleep(Duration::from_millis(800));
         let board = clipboard();
@@ -634,6 +737,24 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     // recover-after-kill never finishes its take in one agent; it checks its own states.
     if result.is_ok() && !["recover-after-kill", "quit-drain"].contains(&scenario) {
         checks.push(check("hud_order", ordered, last.join(" → ")));
+        // ADR-054: every finished take writes one timing line after delivery, marked not
+        // physical (harness edges) and without the take's text.
+        let lines = timing_lines();
+        let new = lines.get(timing_before..).unwrap_or_default();
+        let finished = takes.iter().filter(|t| t["key_up_ns"].is_u64()).count();
+        let texts: Vec<&str> = takes.iter().filter_map(|t| t["text"].as_str()).collect();
+        let clean = new.iter().all(|l| {
+            let raw = l.to_string();
+            l["edges"] == "not_physical" && texts.iter().all(|t| t.is_empty() || !raw.contains(t))
+        });
+        checks.push(check(
+            "timing_lines",
+            new.len() == finished && clean,
+            format!(
+                "{} new lines for {finished} takes, not physical and text-free: {clean}",
+                new.len()
+            ),
+        ));
     }
     stop_recording(rec);
     close_textedit();

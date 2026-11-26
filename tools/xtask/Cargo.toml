@@ -10,6 +10,8 @@ publish.workspace = true
 parliq-core.workspace = true
 # The registry and its HTTPS downloader (`model fetch`); the agent never enables `download`.
 parliq-store = { workspace = true, features = ["download"] }
+parliq-platform.workspace = true
+read-fonts.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
