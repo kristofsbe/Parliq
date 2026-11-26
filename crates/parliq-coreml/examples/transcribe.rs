@@ -1,5 +1,8 @@
-//! Transcribes 16 kHz mono WAVs with the M1 engine: `transcribe [--models DIR] a.wav ...`.
+//! Transcribes 16 kHz mono WAVs with the M1 engine:
+//! `transcribe [--models DIR] [--decoder coreml|accelerate|cpu] a.wav ...`.
 //! `--models` defaults to `$PARLIQ_MODELS/nemotron-en` or `~/parliq-models/nemotron-en`.
+//! Prints the process footprint after load + prewarm and after the last file (S2b compares
+//! decoders in fresh processes this way).
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -8,7 +11,8 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use parliq_coreml::nemotron::NemotronEngine;
+    use parliq_coreml::footprint;
+    use parliq_coreml::nemotron::{DecoderKind, NemotronEngine};
     use parliq_engine::{BiasContext, CancelToken, InferencePriority, SpeechEngine};
     use std::path::PathBuf;
     use std::time::Instant;
@@ -19,12 +23,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("parliq-models")))
         .ok_or("set HOME or PARLIQ_MODELS")?
         .join("nemotron-en");
-    if args.peek().map(String::as_str) == Some("--models") {
-        args.next();
-        models = PathBuf::from(args.next().ok_or("--models needs a path")?);
+    let mut kind = DecoderKind::CoreMlStep;
+    loop {
+        match args.peek().map(String::as_str) {
+            Some("--models") => {
+                args.next();
+                models = PathBuf::from(args.next().ok_or("--models needs a path")?);
+            }
+            Some("--decoder") => {
+                args.next();
+                kind = match args.next().as_deref() {
+                    Some("coreml") => DecoderKind::CoreMlStep,
+                    Some("accelerate") => DecoderKind::Accelerate,
+                    Some("cpu") => DecoderKind::Cpu,
+                    _ => return Err("--decoder takes coreml, accelerate or cpu".into()),
+                };
+            }
+            _ => break,
+        }
     }
-    let engine = NemotronEngine::load(&models, 160)?;
+    let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+    let engine = NemotronEngine::load_with(&models, 160, kind)?;
     engine.prewarm()?;
+    let f = footprint::current()?;
+    println!(
+        "decoder {kind:?}: phys_footprint {:.1} MiB, neural {:.1} MiB after load + prewarm",
+        mib(f.phys_footprint),
+        mib(f.neural_footprint)
+    );
     for wav in args {
         let audio = parliq_audio::wav::read_mono_16k(std::path::Path::new(&wav))?;
         let t0 = Instant::now();
@@ -42,5 +68,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             t.stats
         );
     }
+    let f = footprint::current()?;
+    println!(
+        "decoder {kind:?}: phys_footprint {:.1} MiB (peak {:.1}), neural {:.1} MiB at exit",
+        mib(f.phys_footprint),
+        mib(f.lifetime_max_phys_footprint),
+        mib(f.neural_footprint)
+    );
     Ok(())
 }
