@@ -11,7 +11,9 @@ fn main() {
         .args(["clang", "--print-resource-dir"])
         .output();
     let Ok(out) = out else {
-        println!("cargo:warning=xcrun not found; ORT may fail to link (__isPlatformVersionAtLeast)");
+        println!(
+            "cargo:warning=xcrun not found; ORT may fail to link (__isPlatformVersionAtLeast)"
+        );
         return;
     };
     let dir = String::from_utf8_lossy(&out.stdout).trim().to_owned();
