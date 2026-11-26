@@ -1,0 +1,360 @@
+{
+  "schema_version": 1,
+  "run_id": "1795736809-ort-e2e-mini-m4",
+  "created_at_ms": 1795736809875,
+  "spec": "ort-e2e",
+  "replay_mode": "offline",
+  "timing_mode": "interactive",
+  "passes": 5,
+  "host": {
+    "label": "mini-m4",
+    "os": "Darwin 27.2.0",
+    "arch": "aarch64",
+    "cpu": "Apple M4",
+    "logical_cpus": 10,
+    "git_rev": "ddcdef5"
+  },
+  "candidates": [
+    {
+      "model_id": "nemotron-en-ort-1120ms-int8",
+      "model_sha256": "b428200e06ba18f66f8e8cfaa6d102bd62f2cb8560398ec9706d0e31b1516168",
+      "adapter_id": "ort-nemotron-en-sherpa",
+      "backend": "ort",
+      "runtime": "ONNX Runtime 1.31.0 (402979a), CPU EP",
+      "worker_pid": 81191,
+      "effective_qos": "user_interactive",
+      "status": "completed",
+      "error": null,
+      "error_tail": null,
+      "scorecard": {
+        "take_count": 15,
+        "total_audio_sec": 121.501875,
+        "wer_raw": 0.014705882352941176,
+        "sim_keyup_to_text_p50_ms": 62.302,
+        "sim_keyup_to_text_p95_ms": 150.076,
+        "sim_keyup_to_text_max_ms": 150.076,
+        "rtf_median": 0.06692876105660378,
+        "rtfx_median": 14.941259694830869,
+        "cold_load_ms": 1026.047,
+        "phys_footprint_peak_mib": 977.1578750610352
+      },
+      "items": [
+        {
+          "id": "hello",
+          "pass": 0,
+          "audio_sec": 0.960375,
+          "text": "Hello world",
+          "reference": "Hello world.",
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 104.112,
+          "compute_ms": 104.636,
+          "rtf": 0.10895409813874787,
+          "frontend_ms": 0.366,
+          "encode_ms": 102.015,
+          "decode_ms": 1.882,
+          "footprint_mib": 975.6110000610352,
+          "peak_footprint_mib": 975.6110000610352
+        },
+        {
+          "id": "librispeech-0",
+          "pass": 0,
+          "audio_sec": 6.625,
+          "text": "early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels",
+          "reference": "AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS",
+          "wer": {
+            "ref_words": 18,
+            "substitutions": 0,
+            "deletions": 1,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 61.552,
+          "compute_ms": 432.152,
+          "rtf": 0.06523052211320755,
+          "frontend_ms": 1.566,
+          "encode_ms": 416.408,
+          "decode_ms": 13.828,
+          "footprint_mib": 976.0328750610352,
+          "peak_footprint_mib": 976.0328750610352
+        },
+        {
+          "id": "librispeech-1",
+          "pass": 0,
+          "audio_sec": 16.715,
+          "text": "God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven",
+          "reference": "GOD AS A DIRECT CONSEQUENCE OF THE SIN WHICH MAN THUS PUNISHED HAD GIVEN HER A LOVELY CHILD WHOSE PLACE WAS ON THAT SAME DISHONOURED BOSOM TO CONNECT HER PARENT FOR EVER WITH THE RACE AND DESCENT OF MORTALS AND TO BE FINALLY A BLESSED SOUL IN HEAVEN",
+          "wer": {
+            "ref_words": 48,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 62.611,
+          "compute_ms": 1010.672,
+          "rtf": 0.0604649865390368,
+          "frontend_ms": 3.899,
+          "encode_ms": 974.317,
+          "decode_ms": 31.957,
+          "footprint_mib": 976.2672500610352,
+          "peak_footprint_mib": 976.2672500610352
+        },
+        {
+          "id": "hello",
+          "pass": 1,
+          "audio_sec": 0.960375,
+          "text": "Hello world",
+          "reference": "Hello world.",
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 123.361,
+          "compute_ms": 123.971,
+          "rtf": 0.12908603514252243,
+          "frontend_ms": 0.442,
+          "encode_ms": 120.69,
+          "decode_ms": 2.413,
+          "footprint_mib": 976.2828750610352,
+          "peak_footprint_mib": 976.2828750610352
+        },
+        {
+          "id": "librispeech-0",
+          "pass": 1,
+          "audio_sec": 6.625,
+          "text": "early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels",
+          "reference": "AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS",
+          "wer": {
+            "ref_words": 18,
+            "substitutions": 0,
+            "deletions": 1,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 60.283,
+          "compute_ms": 436.223,
+          "rtf": 0.06584502520754716,
+          "frontend_ms": 1.664,
+          "encode_ms": 420.314,
+          "decode_ms": 13.861,
+          "footprint_mib": 976.2828750610352,
+          "peak_footprint_mib": 976.2828750610352
+        },
+        {
+          "id": "librispeech-1",
+          "pass": 1,
+          "audio_sec": 16.715,
+          "text": "God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven",
+          "reference": "GOD AS A DIRECT CONSEQUENCE OF THE SIN WHICH MAN THUS PUNISHED HAD GIVEN HER A LOVELY CHILD WHOSE PLACE WAS ON THAT SAME DISHONOURED BOSOM TO CONNECT HER PARENT FOR EVER WITH THE RACE AND DESCENT OF MORTALS AND TO BE FINALLY A BLESSED SOUL IN HEAVEN",
+          "wer": {
+            "ref_words": 48,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 60.798,
+          "compute_ms": 997.973,
+          "rtf": 0.05970527466347592,
+          "frontend_ms": 3.819,
+          "encode_ms": 961.816,
+          "decode_ms": 31.858,
+          "footprint_mib": 977.0172500610352,
+          "peak_footprint_mib": 977.0172500610352
+        },
+        {
+          "id": "hello",
+          "pass": 2,
+          "audio_sec": 0.960375,
+          "text": "Hello world",
+          "reference": "Hello world.",
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 124.095,
+          "compute_ms": 124.653,
+          "rtf": 0.12979617336977745,
+          "frontend_ms": 0.42,
+          "encode_ms": 121.305,
+          "decode_ms": 2.546,
+          "footprint_mib": 977.0172500610352,
+          "peak_footprint_mib": 977.0172500610352
+        },
+        {
+          "id": "librispeech-0",
+          "pass": 2,
+          "audio_sec": 6.625,
+          "text": "early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels",
+          "reference": "AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS",
+          "wer": {
+            "ref_words": 18,
+            "substitutions": 0,
+            "deletions": 1,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 62.302,
+          "compute_ms": 443.403,
+          "rtf": 0.06692876105660378,
+          "frontend_ms": 1.675,
+          "encode_ms": 428.098,
+          "decode_ms": 13.147,
+          "footprint_mib": 977.0172500610352,
+          "peak_footprint_mib": 977.0172500610352
+        },
+        {
+          "id": "librispeech-1",
+          "pass": 2,
+          "audio_sec": 16.715,
+          "text": "God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven",
+          "reference": "GOD AS A DIRECT CONSEQUENCE OF THE SIN WHICH MAN THUS PUNISHED HAD GIVEN HER A LOVELY CHILD WHOSE PLACE WAS ON THAT SAME DISHONOURED BOSOM TO CONNECT HER PARENT FOR EVER WITH THE RACE AND DESCENT OF MORTALS AND TO BE FINALLY A BLESSED SOUL IN HEAVEN",
+          "wer": {
+            "ref_words": 48,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 60.789,
+          "compute_ms": 1004.629,
+          "rtf": 0.060103440083757106,
+          "frontend_ms": 3.859,
+          "encode_ms": 968.701,
+          "decode_ms": 31.581,
+          "footprint_mib": 977.0641250610352,
+          "peak_footprint_mib": 977.0641250610352
+        },
+        {
+          "id": "hello",
+          "pass": 3,
+          "audio_sec": 0.960375,
+          "text": "Hello world",
+          "reference": "Hello world.",
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 122.654,
+          "compute_ms": 123.267,
+          "rtf": 0.12835298711440843,
+          "frontend_ms": 0.443,
+          "encode_ms": 120.011,
+          "decode_ms": 2.384,
+          "footprint_mib": 977.0641250610352,
+          "peak_footprint_mib": 977.0641250610352
+        },
+        {
+          "id": "librispeech-0",
+          "pass": 3,
+          "audio_sec": 6.625,
+          "text": "early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels",
+          "reference": "AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS",
+          "wer": {
+            "ref_words": 18,
+            "substitutions": 0,
+            "deletions": 1,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 50.058,
+          "compute_ms": 420.466,
+          "rtf": 0.06346661041509434,
+          "frontend_ms": 1.626,
+          "encode_ms": 403.627,
+          "decode_ms": 14.828,
+          "footprint_mib": 977.0641250610352,
+          "peak_footprint_mib": 977.0641250610352
+        },
+        {
+          "id": "librispeech-1",
+          "pass": 3,
+          "audio_sec": 16.715,
+          "text": "God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven",
+          "reference": "GOD AS A DIRECT CONSEQUENCE OF THE SIN WHICH MAN THUS PUNISHED HAD GIVEN HER A LOVELY CHILD WHOSE PLACE WAS ON THAT SAME DISHONOURED BOSOM TO CONNECT HER PARENT FOR EVER WITH THE RACE AND DESCENT OF MORTALS AND TO BE FINALLY A BLESSED SOUL IN HEAVEN",
+          "wer": {
+            "ref_words": 48,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 52.955,
+          "compute_ms": 815.276,
+          "rtf": 0.04877515213879749,
+          "frontend_ms": 3.178,
+          "encode_ms": 787.798,
+          "decode_ms": 23.907,
+          "footprint_mib": 977.0641250610352,
+          "peak_footprint_mib": 977.0641250610352
+        },
+        {
+          "id": "hello",
+          "pass": 4,
+          "audio_sec": 0.960375,
+          "text": "Hello world",
+          "reference": "Hello world.",
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 150.076,
+          "compute_ms": 150.568,
+          "rtf": 0.15678059924508655,
+          "frontend_ms": 0.367,
+          "encode_ms": 147.851,
+          "decode_ms": 2.008,
+          "footprint_mib": 977.0641250610352,
+          "peak_footprint_mib": 977.0641250610352
+        },
+        {
+          "id": "librispeech-0",
+          "pass": 4,
+          "audio_sec": 6.625,
+          "text": "early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels",
+          "reference": "AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS",
+          "wer": {
+            "ref_words": 18,
+            "substitutions": 0,
+            "deletions": 1,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 103.953,
+          "compute_ms": 703.636,
+          "rtf": 0.10620933962264152,
+          "frontend_ms": 1.415,
+          "encode_ms": 690.79,
+          "decode_ms": 10.984,
+          "footprint_mib": 977.1578750610352,
+          "peak_footprint_mib": 977.1578750610352
+        },
+        {
+          "id": "librispeech-1",
+          "pass": 4,
+          "audio_sec": 16.715,
+          "text": "God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven",
+          "reference": "GOD AS A DIRECT CONSEQUENCE OF THE SIN WHICH MAN THUS PUNISHED HAD GIVEN HER A LOVELY CHILD WHOSE PLACE WAS ON THAT SAME DISHONOURED BOSOM TO CONNECT HER PARENT FOR EVER WITH THE RACE AND DESCENT OF MORTALS AND TO BE FINALLY A BLESSED SOUL IN HEAVEN",
+          "wer": {
+            "ref_words": 48,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "sim_keyup_to_text_ms": 59.434,
+          "compute_ms": 1121.039,
+          "rtf": 0.06706786556984744,
+          "frontend_ms": 3.251,
+          "encode_ms": 1091.2,
+          "decode_ms": 26.102,
+          "footprint_mib": 977.1578750610352,
+          "peak_footprint_mib": 977.1578750610352
+        }
+      ]
+    }
+  ]
+}
