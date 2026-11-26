@@ -32,6 +32,7 @@ usage: cargo xtask <command>
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
+  mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
 
 fn main() {
@@ -100,6 +101,7 @@ fn run() -> Result<()> {
         ),
         "s8" => s8::s8(rest),
         "mini" => sh::mini(rest),
+        "mini-sh" => sh::mini_sh(rest),
         "-h" | "--help" | "help" => {
             print!("{USAGE}");
             Ok(())

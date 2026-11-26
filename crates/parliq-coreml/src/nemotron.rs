@@ -1,0 +1,568 @@
+//! Nemotron Speech Streaming EN (`encoder-v2`, 1120 ms) on Core ML (04 §3.2, S1).
+//!
+//! The cache-aware encoder runs one 1120 ms chunk at a time as audio arrives, so a session
+//! encodes during the take and `finalize` only flushes the last partial chunk. The predictor
+//! and joint are the split Core ML pair behind `parliq_decode::DecoderRunner` until the
+//! Accelerate runner replaces them (S2b).
+//!
+//! M1 front end: the bundled preprocessor computes mel per chunk with no cross-chunk STFT
+//! overlap (as qualified in S1); the stateful vDSP mel replaces it in M2 (S4).
+
+use crate::{ComputeUnits, CoreMlError, CoreMlModel, DType, Tensor};
+use parliq_core::{InferenceStats, ReleaseFence, SampleIndex, Transcript};
+use parliq_decode::{
+    DecodeError, DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec, DecoderState, FrameMap,
+    LstmState, Tokenizer, decode_transducer_chunk,
+};
+use parliq_engine::{
+    BiasContext, CancelToken, EngineCapabilities, EngineError, EngineSession, InferencePriority,
+    PunctuationSupport, SpeechEngine, StreamCadence, StreamUpdate, StreamingMode,
+    VocabularySupport,
+};
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Instant;
+
+const HOP: usize = 160;
+/// Mel frames per encoder frame (FastConformer 8x subsampling).
+const SUBSAMPLING: usize = 8;
+pub const ADAPTER_ID: &str = "coreml-nemotron-en-v2";
+
+fn load_err(e: impl std::fmt::Display) -> EngineError {
+    EngineError::Load(e.to_string())
+}
+
+fn infer_err(e: CoreMlError) -> EngineError {
+    EngineError::Inference(e.to_string())
+}
+
+fn runner_err(e: CoreMlError) -> DecodeError {
+    DecodeError::Runner(e.to_string())
+}
+
+fn scalar_i32(v: i32) -> Result<Tensor, CoreMlError> {
+    let t = Tensor::zeros(&[1], DType::I32)?;
+    t.write_i32(&[v])?;
+    Ok(t)
+}
+
+/// Shapes read from the bundle's `metadata.json`.
+#[derive(Clone, Debug)]
+struct Shapes {
+    chunk_mel: usize,
+    pre_cache: usize,
+    total_mel: usize,
+    bins: usize,
+    cache_channel: Vec<usize>,
+    cache_time: Vec<usize>,
+}
+
+impl Shapes {
+    fn chunk_samples(&self) -> usize {
+        self.chunk_mel * HOP
+    }
+}
+
+struct Models {
+    pre: CoreMlModel,
+    enc: CoreMlModel,
+    dec: CoreMlModel,
+    joint: CoreMlModel,
+}
+
+pub struct NemotronEngine {
+    models: Rc<Models>,
+    tokenizer: Rc<Tokenizer>,
+    spec: DecoderSpec,
+    shapes: Shapes,
+    caps: EngineCapabilities,
+    /// Load time of the four models, reported in the first transcript's stats.
+    load_us: RefCell<Option<u64>>,
+}
+
+impl NemotronEngine {
+    /// Loads from a model root laid out like the S1 fetch: `encoder-v2/1120ms/` and
+    /// `nemotron_coreml_1120ms/` under `dir`.
+    pub fn load(dir: &Path, lead_in_ms: u32) -> Result<Self, EngineError> {
+        let t0 = Instant::now();
+        let shared = dir.join("nemotron_coreml_1120ms");
+        let meta_text = std::fs::read_to_string(shared.join("metadata.json")).map_err(load_err)?;
+        let meta: serde_json::Value = serde_json::from_str(&meta_text).map_err(load_err)?;
+        let num = |k: &str| -> Result<usize, EngineError> {
+            meta.get(k)
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|v| usize::try_from(v).ok())
+                .ok_or_else(|| EngineError::Load(format!("metadata.json lacks `{k}`")))
+        };
+        let dims = |k: &str| -> Result<Vec<usize>, EngineError> {
+            meta.get(k)
+                .and_then(serde_json::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_u64())
+                        .map(|v| v as usize)
+                        .collect()
+                })
+                .ok_or_else(|| EngineError::Load(format!("metadata.json lacks `{k}`")))
+        };
+        let shapes = Shapes {
+            chunk_mel: num("chunk_mel_frames")?,
+            pre_cache: num("pre_encode_cache")?,
+            total_mel: num("total_mel_frames")?,
+            bins: num("mel_features")?,
+            cache_channel: dims("cache_channel_shape")?,
+            cache_time: dims("cache_time_shape")?,
+        };
+        if !shapes.chunk_mel.is_multiple_of(SUBSAMPLING)
+            || shapes.total_mel != shapes.chunk_mel + shapes.pre_cache
+        {
+            return Err(EngineError::Load(format!(
+                "unexpected chunk geometry {shapes:?}"
+            )));
+        }
+        let vocab_size = num("vocab_size")?;
+        let blank = num("blank_idx")?;
+        if blank != vocab_size {
+            return Err(EngineError::Load("blank is not the last token".into()));
+        }
+        let spec = DecoderSpec {
+            blank_id: u32::try_from(blank).map_err(load_err)?,
+            vocab_size,
+            enc_dim: num("encoder_dim")?,
+            pred_dim: num("decoder_hidden")?,
+            lstm_layers: num("decoder_layers")?,
+            duration_bins: Vec::new(),
+        };
+        let vocab_text =
+            std::fs::read_to_string(shared.join("tokenizer.json")).map_err(load_err)?;
+        let tokenizer = Tokenizer::from_vocab_json(&vocab_text)?;
+        if tokenizer.len() != vocab_size {
+            return Err(EngineError::Load(format!(
+                "tokenizer has {} pieces, metadata says {vocab_size}",
+                tokenizer.len()
+            )));
+        }
+        let ane = ComputeUnits::CpuAndNeuralEngine;
+        let models = Models {
+            pre: CoreMlModel::load(&shared.join("preprocessor.mlmodelc"), ane).map_err(load_err)?,
+            enc: CoreMlModel::load(&dir.join("encoder-v2/1120ms/encoder_int8_v2.mlmodelc"), ane)
+                .map_err(load_err)?,
+            dec: CoreMlModel::load(&shared.join("decoder.mlmodelc"), ane).map_err(load_err)?,
+            joint: CoreMlModel::load(&shared.join("joint.mlmodelc"), ane).map_err(load_err)?,
+        };
+        let caps = EngineCapabilities {
+            model_id: "nvidia/nemotron-speech-streaming-en-0.6b@encoder-v2-1120ms".into(),
+            // The pinned file hashes live in bench/spikes/s1-files.sha256 until the registry
+            // manifest (04 §6) carries them.
+            model_sha256: String::new(),
+            adapter_id: ADAPTER_ID,
+            backend: "coreml-ane",
+            streaming: StreamingMode::CacheAware,
+            languages: vec!["en".into()],
+            auto_language_detect: false,
+            vocabulary: VocabularySupport::None,
+            emits_token_confidence: false,
+            emits_alternates: false,
+            emits_word_timestamps: true,
+            supports_cadence_switch: false,
+            concurrent_sessions: 1,
+            punctuation: PunctuationSupport::Full,
+            lead_in_ms,
+        };
+        Ok(Self {
+            models: Rc::new(models),
+            tokenizer: Rc::new(tokenizer),
+            spec,
+            shapes,
+            caps,
+            load_us: RefCell::new(Some(t0.elapsed().as_micros() as u64)),
+        })
+    }
+
+    fn session(&self) -> Result<NemotronSession, EngineError> {
+        let s = &self.shapes;
+        let mut runner =
+            StepRunner::new(self.models.clone(), self.spec.clone()).map_err(infer_err)?;
+        let dec_state = DecoderState::start(&mut runner)?;
+        Ok(NemotronSession {
+            models: self.models.clone(),
+            tokenizer: self.tokenizer.clone(),
+            shapes: s.clone(),
+            scratch: DecoderScratch::new(&self.spec),
+            runner,
+            dec_state,
+            mel_in: Tensor::zeros(&[1, s.bins, s.total_mel], DType::F32).map_err(infer_err)?,
+            mel_len: scalar_i32(i32::try_from(s.total_mel).map_err(load_err)?)
+                .map_err(infer_err)?,
+            cache_channel: Tensor::zeros(&s.cache_channel, DType::F32).map_err(infer_err)?,
+            cache_time: Tensor::zeros(&s.cache_time, DType::F32).map_err(infer_err)?,
+            cache_len: scalar_i32(0).map_err(infer_err)?,
+            mel_cache: vec![0.0; s.bins * s.pre_cache],
+            window: vec![0.0; s.bins * s.total_mel],
+            enc_t: Vec::new(),
+            enc_raw: Vec::new(),
+            pending: Vec::with_capacity(s.chunk_samples() * 2),
+            lead_in: self.caps.lead_in_samples(),
+            pushed: 0,
+            enc_frames: 0,
+            pieces: Vec::new(),
+            stats: InferenceStats {
+                load_us: self.load_us.borrow_mut().take(),
+                ..InferenceStats::default()
+            },
+            first_word: None,
+        })
+    }
+}
+
+impl SpeechEngine for NemotronEngine {
+    fn capabilities(&self) -> &EngineCapabilities {
+        &self.caps
+    }
+
+    /// One silent chunk through every model, so the first take doesn't pay the ANE warm-up.
+    fn prewarm(&self) -> Result<(), EngineError> {
+        let mut s = self.session()?;
+        s.push_lead_in()?;
+        let silence = vec![0.0; self.shapes.chunk_samples()];
+        s.push(parliq_core::AudioFrame {
+            start: SampleIndex(0),
+            samples: &silence,
+        })?;
+        Ok(())
+    }
+
+    fn transcribe_batch(
+        &self,
+        samples_16k: &[f32],
+        _bias: &BiasContext,
+        _priority: InferencePriority,
+        cancel: &CancelToken,
+    ) -> Result<Transcript, EngineError> {
+        let mut s = self.session()?;
+        s.push_lead_in()?;
+        for (i, block) in samples_16k.chunks(self.shapes.chunk_samples()).enumerate() {
+            if cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            s.push(parliq_core::AudioFrame {
+                start: SampleIndex((i * self.shapes.chunk_samples()) as u64),
+                samples: block,
+            })?;
+        }
+        let end = SampleIndex(samples_16k.len() as u64);
+        Box::new(s).finalize(ReleaseFence {
+            key_up_sample: end,
+            fence_sample: end,
+            key_up_host_ns: 0,
+            extended_for_speech: false,
+        })
+    }
+
+    fn begin_session(
+        self: Rc<Self>,
+        _bias: BiasContext,
+        _priority: InferencePriority,
+    ) -> Result<Box<dyn EngineSession>, EngineError> {
+        Ok(Box::new(self.session()?))
+    }
+}
+
+pub struct NemotronSession {
+    models: Rc<Models>,
+    tokenizer: Rc<Tokenizer>,
+    shapes: Shapes,
+    scratch: DecoderScratch,
+    runner: StepRunner,
+    dec_state: DecoderState,
+    mel_in: Tensor,
+    mel_len: Tensor,
+    cache_channel: Tensor,
+    cache_time: Tensor,
+    cache_len: Tensor,
+    /// The last `pre_cache` mel frames of the previous chunk, `[bins, pre_cache]`.
+    mel_cache: Vec<f32>,
+    window: Vec<f32>,
+    /// Encoder output transposed to `[frames, enc_dim]`.
+    enc_t: Vec<f32>,
+    enc_raw: Vec<f32>,
+    /// Samples (lead-in + take) not yet encoded.
+    pending: Vec<f32>,
+    lead_in: usize,
+    /// Take samples received (excludes lead-in).
+    pushed: u64,
+    enc_frames: u32,
+    pieces: Vec<DecodedPiece>,
+    stats: InferenceStats,
+    first_word: Option<SampleIndex>,
+}
+
+impl NemotronSession {
+    fn encode_ready_chunks(&mut self) -> Result<(), EngineError> {
+        let n = self.shapes.chunk_samples();
+        while self.pending.len() >= n {
+            self.encode_chunk(n)?;
+            self.pending.drain(..n);
+        }
+        Ok(())
+    }
+
+    /// Encodes `pending[..used]` as one chunk (zero-padded to the chunk length) and decodes it.
+    fn encode_chunk(&mut self, used: usize) -> Result<(), EngineError> {
+        let s = self.shapes.clone();
+        let n = s.chunk_samples();
+        let t0 = Instant::now();
+        let audio = Tensor::zeros(&[1, n], DType::F32).map_err(infer_err)?;
+        let mut buf = vec![0.0f32; n];
+        buf[..used].copy_from_slice(&self.pending[..used]);
+        audio.write_f32(&buf).map_err(infer_err)?;
+        let len = scalar_i32(i32::try_from(used).map_err(load_err)?).map_err(infer_err)?;
+        let out = self
+            .models
+            .pre
+            .predict(&[("audio", &audio), ("audio_length", &len)])
+            .map_err(infer_err)?;
+        let mel_t = out.get("mel").map_err(infer_err)?;
+        let frames = mel_t.shape().last().copied().unwrap_or(0);
+        let mel = mel_t.to_f32_vec().map_err(infer_err)?;
+        let take = frames.min(s.chunk_mel);
+        // [pre_cache cached frames | this chunk's frames], zero-padded to total_mel.
+        self.window.fill(0.0);
+        for b in 0..s.bins {
+            let row = &mut self.window[b * s.total_mel..(b + 1) * s.total_mel];
+            row[..s.pre_cache]
+                .copy_from_slice(&self.mel_cache[b * s.pre_cache..(b + 1) * s.pre_cache]);
+            row[s.pre_cache..s.pre_cache + take]
+                .copy_from_slice(&mel[b * frames..b * frames + take]);
+        }
+        // The next chunk's cache: the last `pre_cache` frames this chunk actually used.
+        if take >= s.pre_cache {
+            for b in 0..s.bins {
+                let src = &mel[b * frames + take - s.pre_cache..b * frames + take];
+                self.mel_cache[b * s.pre_cache..(b + 1) * s.pre_cache].copy_from_slice(src);
+            }
+        }
+        self.mel_in.write_f32(&self.window).map_err(infer_err)?;
+        let t1 = Instant::now();
+        add(&mut self.stats.frontend_us, t1 - t0);
+        let mut out = self
+            .models
+            .enc
+            .predict(&[
+                ("mel", &self.mel_in),
+                ("mel_length", &self.mel_len),
+                ("cache_channel", &self.cache_channel),
+                ("cache_time", &self.cache_time),
+                ("cache_len", &self.cache_len),
+            ])
+            .map_err(infer_err)?;
+        let e = out.get("encoded").map_err(infer_err)?;
+        let t_len = e.shape().last().copied().unwrap_or(0);
+        e.read_f32(&mut self.enc_raw).map_err(infer_err)?;
+        self.cache_channel = out.take("cache_channel_out").map_err(infer_err)?;
+        self.cache_time = out.take("cache_time_out").map_err(infer_err)?;
+        self.cache_len = out.take("cache_len_out").map_err(infer_err)?;
+        let t2 = Instant::now();
+        add(&mut self.stats.encode_us, t2 - t1);
+        let dim = self.runner.spec.enc_dim;
+        if self.enc_raw.len() < dim * t_len {
+            return Err(EngineError::Inference("encoder output too small".into()));
+        }
+        self.enc_t.resize(dim * t_len, 0.0);
+        for t in 0..t_len {
+            for ch in 0..dim {
+                self.enc_t[t * dim + ch] = self.enc_raw[ch * t_len + t];
+            }
+        }
+        decode_transducer_chunk(
+            &mut self.runner,
+            &self.tokenizer,
+            &self.enc_t,
+            t_len,
+            self.enc_frames,
+            &mut self.dec_state,
+            &mut self.scratch,
+            &mut self.pieces,
+        )?;
+        self.enc_frames += u32::try_from(t_len).map_err(load_err)?;
+        self.stats.encoder_frames = Some(u64::from(self.enc_frames));
+        add(&mut self.stats.decode_us, t2.elapsed());
+        if self.first_word.is_none() {
+            self.first_word = self.first_word_from_pieces();
+        }
+        Ok(())
+    }
+
+    fn frame_map(&self, audio_end: SampleIndex) -> FrameMap {
+        FrameMap {
+            samples_per_frame: (SUBSAMPLING * HOP) as u64,
+            lead_in_samples: self.lead_in as u64,
+            audio_end,
+        }
+    }
+
+    fn first_word_from_pieces(&self) -> Option<SampleIndex> {
+        let w = self
+            .tokenizer
+            .words(&self.pieces, &self.frame_map(SampleIndex(u64::MAX)));
+        w.words
+            .first()
+            .and_then(|w| w.samples.as_ref())
+            .map(|r| r.start)
+    }
+}
+
+fn add(slot: &mut Option<u64>, d: std::time::Duration) {
+    *slot = Some(slot.unwrap_or(0) + d.as_micros() as u64);
+}
+
+impl EngineSession for NemotronSession {
+    fn push_lead_in(&mut self) -> Result<(), EngineError> {
+        self.pending.extend(std::iter::repeat_n(0.0, self.lead_in));
+        self.encode_ready_chunks()
+    }
+
+    fn push(
+        &mut self,
+        frames: parliq_core::AudioFrame<'_>,
+    ) -> Result<Option<StreamUpdate>, EngineError> {
+        if frames.start.0 != self.pushed {
+            return Err(EngineError::OutOfOrder {
+                expected: self.pushed,
+                got: frames.start.0,
+            });
+        }
+        self.pending.extend_from_slice(frames.samples);
+        self.pushed += frames.samples.len() as u64;
+        self.encode_ready_chunks()?;
+        Ok(None)
+    }
+
+    fn first_word_start(&self) -> Option<SampleIndex> {
+        self.first_word
+    }
+
+    fn set_cadence(&mut self, _cadence: StreamCadence) {}
+
+    fn finalize(mut self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {
+        // Drop not-yet-encoded audio past the fence; already-encoded audio stays.
+        let over = self.pushed.saturating_sub(fence.fence_sample.0) as usize;
+        let keep = self.pending.len().saturating_sub(over);
+        self.pending.truncate(keep);
+        if !self.pending.is_empty() {
+            let used = self.pending.len();
+            self.encode_chunk(used)?;
+            self.pending.clear();
+        }
+        let audio_end = SampleIndex(self.pushed.min(fence.fence_sample.0));
+        let words = self
+            .tokenizer
+            .words(&self.pieces, &self.frame_map(audio_end));
+        Ok(Transcript {
+            text: words.text,
+            words: words.words,
+            language: Some("en".into()),
+            audio_end,
+            fallback_reason: None,
+            stats: self.stats,
+        })
+    }
+
+    fn cancel(self: Box<Self>) {}
+}
+
+/// The split Core ML predictor (`decoder.mlmodelc`) and full-logit joint (`joint.mlmodelc`).
+struct StepRunner {
+    models: Rc<Models>,
+    spec: DecoderSpec,
+    token: Tensor,
+    one: Tensor,
+    h: Tensor,
+    c: Tensor,
+    enc: Tensor,
+    pred: Tensor,
+    buf: Vec<f32>,
+}
+
+impl StepRunner {
+    fn new(models: Rc<Models>, spec: DecoderSpec) -> Result<Self, CoreMlError> {
+        let state = [spec.lstm_layers, 1, spec.pred_dim];
+        Ok(Self {
+            token: Tensor::zeros(&[1, 1], DType::I32)?,
+            one: scalar_i32(1)?,
+            h: Tensor::zeros(&state, DType::F32)?,
+            c: Tensor::zeros(&state, DType::F32)?,
+            enc: Tensor::zeros(&[1, spec.enc_dim, 1], DType::F32)?,
+            pred: Tensor::zeros(&[1, spec.pred_dim, 1], DType::F32)?,
+            buf: Vec::new(),
+            models,
+            spec,
+        })
+    }
+
+    fn copy_out(&mut self, t: &Tensor, out: &mut [f32]) -> Result<(), DecodeError> {
+        t.read_f32(&mut self.buf).map_err(runner_err)?;
+        if self.buf.len() != out.len() {
+            return Err(DecodeError::Shape(format!(
+                "runner produced {} values, expected {}",
+                self.buf.len(),
+                out.len()
+            )));
+        }
+        out.copy_from_slice(&self.buf);
+        Ok(())
+    }
+}
+
+impl DecoderRunner for StepRunner {
+    fn spec(&self) -> &DecoderSpec {
+        &self.spec
+    }
+
+    fn step_predictor(
+        &mut self,
+        token_id: u32,
+        state: &mut LstmState,
+        pred_out: &mut [f32],
+    ) -> Result<(), DecodeError> {
+        let tok = i32::try_from(token_id).map_err(|e| DecodeError::Runner(e.to_string()))?;
+        self.token.write_i32(&[tok]).map_err(runner_err)?;
+        self.h.write_f32(&state.h).map_err(runner_err)?;
+        self.c.write_f32(&state.c).map_err(runner_err)?;
+        let out = self
+            .models
+            .dec
+            .predict(&[
+                ("token", &self.token),
+                ("token_length", &self.one),
+                ("h_in", &self.h),
+                ("c_in", &self.c),
+            ])
+            .map_err(runner_err)?;
+        let d = out.get("decoder_out").map_err(runner_err)?;
+        self.copy_out(d, pred_out)?;
+        let h = out.get("h_out").map_err(runner_err)?;
+        self.copy_out(h, &mut state.h)?;
+        let c = out.get("c_out").map_err(runner_err)?;
+        self.copy_out(c, &mut state.c)?;
+        Ok(())
+    }
+
+    fn step_joint(
+        &mut self,
+        enc_t: &[f32],
+        pred_out: &[f32],
+        logits_out: &mut [f32],
+    ) -> Result<(), DecodeError> {
+        self.enc.write_f32(enc_t).map_err(runner_err)?;
+        self.pred.write_f32(pred_out).map_err(runner_err)?;
+        let out = self
+            .models
+            .joint
+            .predict(&[("encoder", &self.enc), ("decoder", &self.pred)])
+            .map_err(runner_err)?;
+        let l = out.get("logits").map_err(runner_err)?;
+        self.copy_out(l, logits_out)
+    }
+}

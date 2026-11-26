@@ -17,6 +17,8 @@ pub mod footprint;
 #[cfg(target_os = "macos")]
 mod model;
 #[cfg(target_os = "macos")]
+pub mod nemotron;
+#[cfg(target_os = "macos")]
 mod plan;
 #[cfg(target_os = "macos")]
 mod tensor;

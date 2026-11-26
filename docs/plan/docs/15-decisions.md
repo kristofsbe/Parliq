@@ -323,6 +323,11 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **First measurement (mini-m4, same harness, 2026-11-26):** metering 0.49% CPU vs Rune's 2.93%, footprint 16.7 MiB vs 75 MiB, reveal p95 0.21 ms vs 0.93 ms (`cargo xtask sui2` and `sui2 --rune-hud`). The M1 Pro re-run decides the gate. `--rune-hud` keeps the Rune overlay available on macOS for comparison runs.
 - **Alternatives:** cut the meter to ~6 Hz to fit Rune under 3% (rejected: it looks broken); profile and patch Rune's per-present path upstream (worth filing, but it's not a fix on the pin); GPUI (above).
 
+### ADR-041 · Build M1 now; the remaining M0 human gates run alongside (Accepted, owner decision 2026-11-26)
+- **Decision:** the owner chose to start the product (M1) without waiting for the rest of the human-run M0 gates. The architecture they test is already fixed by accepted ADRs (034 TCC, 035/039 Core ML, 036 AUHAL, 040 HUD), and M1 builds on it as-is.
+- **Still open, to run when the MBP suits the owner:** the S-UI2 metering re-run with the Core Animation HUD (`bench/mbp-session.md` steps 0, 2, 4); S8 session A2 (AirPods HFP avoidance), session B (energy, `sudo`) and the live rapid-start presses (now session C, which needs M1's hotkey and capture anyway); S2a corpus recording (needs a recorder tool, built during M1). S2b decoder parity is M1 work and runs on mini-m4.
+- **Risk accepted:** if a deferred gate fails, the fix lands behind the trait it already sits behind (`HudSurface`, `MicDriver`, the engine adapter), so M1 code above those seams stays. 14's "spikes before code" rule is relaxed for these gates only; M1 exit still needs them, because its first-word and HUD criteria are the same measurements.
+
 ## Open for the user
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.

@@ -2372,7 +2372,9 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-ml",
  "objc2-foundation 0.3.2",
+ "parliq-audio",
  "parliq-core",
+ "parliq-decode",
  "parliq-engine",
  "serde",
  "serde_json",
@@ -2384,6 +2386,8 @@ name = "parliq-decode"
 version = "0.0.1"
 dependencies = [
  "parliq-core",
+ "serde_json",
+ "smallvec",
  "thiserror 2.0.21",
 ]
 
@@ -2401,7 +2405,9 @@ name = "parliq-engine"
 version = "0.0.1"
 dependencies = [
  "parliq-core",
+ "parliq-decode",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 parliq-core.workspace = true
 parliq-engine.workspace = true
+parliq-decode.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -32,8 +34,8 @@ objc2-core-ml = { workspace = true, features = [
 block2.workspace = true
 
 [dev-dependencies]
+parliq-audio.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

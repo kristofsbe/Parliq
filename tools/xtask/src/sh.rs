@@ -51,6 +51,18 @@ pub fn cmd(program: &str, args: &[&str]) -> Command {
 pub const MINI_HOST: &str = "mini-m4";
 pub const MINI_DIR: &str = "Code/p/Parliq";
 
+/// Syncs the working tree to mini-m4 and runs one shell command line in the repo there.
+pub fn mini_sh(args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        bail!(
+            "mini-sh: missing command, e.g. `cargo xtask mini-sh \"cargo test -p parliq-coreml\"`"
+        );
+    }
+    sync_to_mini()?;
+    let remote = format!("cd ~/{MINI_DIR} && {}", args.join(" "));
+    run(&mut cmd("ssh", &[MINI_HOST, &remote]))
+}
+
 /// Syncs the working tree to mini-m4 and runs `cargo xtask <args>` there.
 pub fn mini(args: &[String]) -> Result<()> {
     if args.is_empty() {

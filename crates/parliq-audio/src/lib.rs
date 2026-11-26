@@ -8,6 +8,7 @@
 pub mod clock;
 pub mod preroll;
 pub mod ring;
+pub mod wav;
 
 pub use clock::{DriftReport, fit_drift};
 pub use preroll::{Coverage, PreRoll, StartDecision};
