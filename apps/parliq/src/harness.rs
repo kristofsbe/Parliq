@@ -3,10 +3,12 @@
 //! A Unix socket that accepts JSON lines `{"edge":"down"}` / `{"edge":"up"}` /
 //! `{"edge":"esc"}` / `{"edge":"chord"}` / `{"edge":"paste_last"}` and injects them as `EdgeSource::Harness` edges (never physical key
 //! timing), and streams the coordinator's HUD phases and finished takes back to every
-//! connected client as JSON lines.
+//! connected client as JSON lines. `{"pressure":"warn"|"critical"|"normal"}` injects a
+//! memory-pressure event (08 acceptance 4) the way the dispatch source would; engine
+//! residency changes stream back as `{"engine":"parked",…}`.
 
-use crate::coordinator::{Mailbox, Observer, Outcome, TakeReport};
-use parliq_core::GestureId;
+use crate::coordinator::{Event, Mailbox, Observer, Outcome, TakeReport};
+use parliq_core::{GestureId, PressureLevel, ResidencyState};
 use parliq_platform::{Edge, EdgeMailbox, EdgeSource, HudPhase, KeyEdge};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -50,6 +52,18 @@ fn outcome_name(o: &Outcome) -> String {
 }
 
 impl Observer for HarnessObserver {
+    fn engine(&mut self, state: ResidencyState, t_ns: u64) {
+        broadcast(
+            &self.clients,
+            &json!({ "engine": state.name(), "t_ns": t_ns }),
+        );
+    }
+    fn pressure(&mut self, level: PressureLevel) {
+        broadcast(
+            &self.clients,
+            &json!({ "pressure": level.name(), "t_ns": (self.clock)() }),
+        );
+    }
     fn paste_last(&mut self, outcome: &Outcome, chars: usize) {
         broadcast(
             &self.clients,
@@ -98,6 +112,7 @@ impl Observer for HarnessObserver {
                                         "onset": r.onset.map(|e| serde_json::to_value(e).unwrap_or_default()),
                     "reason": r.reason,
                     "press_ns": r.press_ns,
+                    "engine_at_press": r.engine_at_press.map(ResidencyState::name),
                     "key_up_ns": r.key_up_ns,
                     "transcript_at_ns": r.transcript_at_ns,
                     "error": r.error,
@@ -132,6 +147,16 @@ pub fn serve(
                 std::thread::spawn(move || {
                     for line in BufReader::new(conn).lines().map_while(Result::ok) {
                         let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                        if let Some(p) = v.get("pressure").and_then(|p| p.as_str()) {
+                            let level = match p {
+                                "normal" => PressureLevel::Normal,
+                                "warn" => PressureLevel::Warn,
+                                "critical" => PressureLevel::Critical,
+                                _ => continue,
+                            };
+                            mailbox.post(Event::Pressure(level));
+                            continue;
+                        }
                         let edge = match v.get("edge").and_then(|e| e.as_str()) {
                             Some("down") => Edge::TalkDown,
                             Some("up") => Edge::TalkUp,

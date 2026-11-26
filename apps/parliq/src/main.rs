@@ -234,6 +234,7 @@ impl coordinator::OutputSink for MacSink {
 #[cfg(target_os = "macos")]
 struct Agent {
     _tap: std::sync::Arc<parliq_macos::hotkey::TapHotkey>,
+    _pressure: parliq_macos::residency::DispatchPressure,
     _spool: Option<parliq_audio::spool::SpoolWriter>,
     _store: Option<parliq_store::Store>,
     _lock: Option<std::fs::File>,
@@ -319,31 +320,43 @@ fn start_dictation(
     hud: std::sync::Arc<dyn sui2::MeasuredHud>,
 ) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
-    use parliq_engine::{EngineHandle, SpeechEngine};
+    use parliq_core::ResidencyState;
+    use parliq_engine::{EngineHandle, Loader, ResidentOptions, SpeechEngine};
     use parliq_macos::audio::ffi::now_ns;
-    use parliq_platform::{HotkeySource, HudSurface};
+    use parliq_platform::signpost::{self, Name};
+    use parliq_platform::{HotkeySource, HudSurface, PressureMonitor};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
     // 10 §2.4: latency signposts under the profile's agent subsystem.
     parliq_macos::signpost::OsSignposter::install(
         parliq_macos::agent::running_profile().signpost_subsystem(),
     );
+    // 04 §7.3 rule 1: an inherited background policy would clamp the engine to E-cores.
+    let policy = parliq_macos::residency::clear_background_policy();
+    tracing::info!(?policy, "process policy at startup");
     let models = models_dir();
     let (model, manifest) = model_ref(&models)?;
-    let engine = EngineHandle::spawn(
-        move || {
-            let e = parliq_coreml::nemotron::NemotronEngine::load(&models, 160)?;
-            e.prewarm()?;
-            tracing::info!("engine ready");
-            Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
+    // 04 §7.1: launch into Parked (0 weights); the first press loads while audio queues.
+    let loader: Loader = Box::new(move || {
+        let e = parliq_coreml::nemotron::NemotronEngine::load(&models, 160)?;
+        e.prewarm()?;
+        tracing::info!("engine ready");
+        Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
+    });
+    let engine = EngineHandle::spawn_resident(
+        loader,
+        ResidentOptions {
+            queue: 8192,
+            dwell: warm_dwell(args),
+            thread_init: Some(Box::new(parliq_macos::residency::engine_thread_qos)),
         },
-        8192,
     )?;
     let hud_surface: Arc<dyn HudSurface> = hud;
     let mut tap = parliq_macos::hotkey::TapHotkey::new();
     let (flags_tx, flags_rx) = std::sync::mpsc::channel::<coordinator::TapFlags>();
     let mut coord = coordinator::Coordinator::new(
-        engine,
+        engine.clone(),
         hud_surface,
         Box::new(move |f| {
             let _ = flags_tx.send(f);
@@ -359,8 +372,32 @@ fn start_dictation(
         let obs = harness::serve(std::path::Path::new(&sock), coord.mailbox(), now_ns)?;
         coord.set_observer(Box::new(obs));
     }
-    #[cfg(not(feature = "dev-harness"))]
-    let _ = args;
+    // Residency changes: the App Nap bracket (04 §7.3 rule 2), the `engine.load` signpost
+    // (10 §2.4; id = load count) and the coordinator's observers.
+    let mailbox = coord.mailbox();
+    let loads = AtomicU64::new(0);
+    let last = AtomicU8::new(ResidencyState::Parked as u8);
+    engine_observer(&engine, move |state| {
+        let t_ns = now_ns();
+        parliq_macos::residency::activity_follow(state);
+        let was = last.swap(state as u8, Ordering::AcqRel);
+        if state == ResidencyState::Loading {
+            signpost::begin_at(
+                Name::EngineLoad,
+                loads.fetch_add(1, Ordering::AcqRel) + 1,
+                t_ns,
+            );
+        } else if was == ResidencyState::Loading as u8 {
+            let ok = i64::from(state != ResidencyState::Parked);
+            signpost::end_at(Name::EngineLoad, loads.load(Ordering::Acquire), t_ns, ok);
+        }
+        mailbox.post(coordinator::Event::Engine { state, t_ns });
+    });
+    let mut pressure = parliq_macos::residency::DispatchPressure::default();
+    let mailbox = coord.mailbox();
+    pressure.start(Box::new(move |level| {
+        mailbox.post(coordinator::Event::Pressure(level));
+    }));
     let (store, lock) = match open_store() {
         Ok(Some((store, lock))) => {
             let reader = store
@@ -427,10 +464,36 @@ fn start_dictation(
         })?;
     Ok(Agent {
         _tap: tap,
+        _pressure: pressure,
         _spool: spool_writer,
         _store: store,
         _lock: lock,
     })
+}
+
+/// The warm dwell (04 §7.1): 3 min until settings land (02b `warm_dwell`). Dev bundles
+/// built with the harness accept `--warm-dwell-ms N` (0 = Keep hot) for residency proofs.
+#[cfg(target_os = "macos")]
+fn warm_dwell(args: &[String]) -> parliq_engine::Dwell {
+    #[cfg(feature = "dev-harness")]
+    if let Some(ms) = arg_value(args, "--warm-dwell-ms").and_then(|v| v.parse::<u64>().ok()) {
+        return match ms {
+            0 => parliq_engine::Dwell::KeepHot,
+            ms => parliq_engine::Dwell::After(std::time::Duration::from_millis(ms)),
+        };
+    }
+    let _ = args;
+    parliq_engine::Dwell::DEFAULT
+}
+
+#[cfg(target_os = "macos")]
+fn engine_observer(
+    engine: &parliq_engine::EngineHandle,
+    f: impl Fn(parliq_core::ResidencyState) + Send + Sync + 'static,
+) {
+    if !engine.observe_residency(Box::new(f)) {
+        tracing::warn!("engine residency observer already installed");
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -10,8 +10,8 @@
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
 use parliq_audio::spool::{SealKind, SpoolHandle, SpoolNotice, SpoolOutput};
 use parliq_core::{
-    AudioArtifactId, DraftId, DumpId, GestureId, OnsetEvidence, OnsetReport, ReleaseFence,
-    SampleIndex, TakeId, Transcript, TranscriptVersionId,
+    AudioArtifactId, DraftId, DumpId, GestureId, OnsetEvidence, OnsetReport, PressureLevel,
+    ReleaseFence, ResidencyState, SampleIndex, TakeId, Transcript, TranscriptVersionId,
 };
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
@@ -73,6 +73,13 @@ pub enum Event {
         outcome: Outcome,
         chars: usize,
     },
+    /// The engine's residency changed (04 §7.1), stamped on the engine thread.
+    Engine {
+        state: ResidencyState,
+        t_ns: u64,
+    },
+    /// System memory pressure (04 §7.2), from the platform monitor or the harness.
+    Pressure(PressureLevel),
     #[allow(dead_code)] // posted by the agent's quit path once Quit drains takes (06)
     Quit,
 }
@@ -117,6 +124,8 @@ pub trait Observer: Send {
     fn hud(&mut self, _gesture: GestureId, _phase: HudPhase) {}
     fn take(&mut self, _gesture: GestureId, _report: &TakeReport) {}
     fn paste_last(&mut self, _outcome: &Outcome, _chars: usize) {}
+    fn engine(&mut self, _state: ResidencyState, _t_ns: u64) {}
+    fn pressure(&mut self, _level: PressureLevel) {}
 }
 
 /// What one finished take looked like.
@@ -127,6 +136,8 @@ pub struct TakeReport {
     pub start: Option<StartReport>,
     pub fence: Option<ReleaseFence>,
     pub press_ns: u64,
+    /// Where the model was at the press (`Parked` = this take paid the reload).
+    pub engine_at_press: Option<ResidencyState>,
     pub key_up_ns: Option<u64>,
     pub transcript_at_ns: Option<u64>,
     pub audio_samples: u64,
@@ -498,6 +509,17 @@ impl Coordinator {
 
     fn handle(&mut self, e: Event) {
         match e {
+            Event::Engine { state, t_ns } => {
+                if let Some(o) = self.observer.as_mut() {
+                    o.engine(state, t_ns);
+                }
+            }
+            Event::Pressure(level) => {
+                self.engine.memory_pressure(level);
+                if let Some(o) = self.observer.as_mut() {
+                    o.pressure(level);
+                }
+            }
             Event::Edge(edge) => {
                 let input = match edge.edge {
                     Edge::TalkDown => KeyInput::TalkDown(edge.host_ns),
@@ -669,6 +691,7 @@ impl Coordinator {
                 if let Ok(mut r) = self.routes.lock() {
                     r.insert(gesture, id);
                 }
+                let engine_at_press = Some(self.engine.residency());
                 if let Err(e) =
                     self.engine
                         .begin(id, BiasContext::default(), InferencePriority::Dictation)
@@ -684,6 +707,7 @@ impl Coordinator {
                         stored: false,
                         report: TakeReport {
                             press_ns,
+                            engine_at_press,
                             ..TakeReport::default()
                         },
                         accepted: false,
@@ -720,7 +744,12 @@ impl Coordinator {
                 signpost::end(Name::TakeTotal, gesture.0);
                 let shown = match self.takes.remove(&gesture) {
                     Some(t) => {
-                        let _ = self.engine.cancel(t.id);
+                        // An unaccepted press never starts or extends the dwell (04 §7.1).
+                        let _ = if t.accepted {
+                            self.engine.cancel(t.id)
+                        } else {
+                            self.engine.abandon(t.id)
+                        };
                         if t.stored {
                             self.post(StoreCmd::TakeClosed {
                                 take: t.id,
@@ -947,6 +976,7 @@ impl Coordinator {
         tracing::info!(
             gesture = gesture.0,
             ?outcome,
+            engine_at_press = t.report.engine_at_press.map(ResidencyState::name),
             text = %t.report.text,
             "take finished"
         );
