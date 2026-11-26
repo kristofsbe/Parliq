@@ -247,6 +247,18 @@ fn textedit_text() -> String {
         .unwrap_or_default()
 }
 
+/// The front Terminal tab's visible text (prompt lines included).
+fn terminal_text() -> String {
+    Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"Terminal\" to get contents of selected tab of front window",
+        ])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
 fn close_textedit() {
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
 }
@@ -404,6 +416,40 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 let doc = textedit_text();
                 checks.push(check("document_text", doc == text, format!("{doc:?}")));
                 takes.push(t);
+
+                // Styles switch per bundle id at key-down (14 M3): the same words into
+                // Terminal (com.apple.Terminal → As I type) stay lowercase, no final period.
+                let _ = Command::new("pkill").args(["-x", "Terminal"]).status();
+                std::thread::sleep(Duration::from_millis(500));
+                run(&mut cmd("open", &["-a", "Terminal"]))?;
+                std::thread::sleep(Duration::from_millis(2500));
+                let t = held_take(&mut s, &fillers, true, 0)?;
+                checks.push(check(
+                    "terminal_sent",
+                    t["outcome"] == "inserted" || t["outcome"] == "unconfirmed",
+                    t["outcome"].to_string(),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "as_i_type_in_terminal",
+                    t["clean"]["style"] == "as_i_type"
+                        && text.starts_with("so ")
+                        && !text.ends_with('.')
+                        && words(text)
+                            == [
+                                "so", "i", "think", "we", "should", "ship", "it", "on", "friday",
+                            ],
+                    format!("{text:?} {}", t["clean"]),
+                ));
+                std::thread::sleep(Duration::from_millis(500));
+                let shown = terminal_text();
+                checks.push(check(
+                    "terminal_shows_text",
+                    !text.is_empty() && shown.contains(text),
+                    format!("{:?}", shown.trim_end().lines().last().unwrap_or_default()),
+                ));
+                takes.push(t);
+                let _ = Command::new("pkill").args(["-x", "Terminal"]).status();
             }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.
