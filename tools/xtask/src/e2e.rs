@@ -209,11 +209,16 @@ pub(crate) fn quit_agent() {
 }
 
 pub(crate) fn launch(app: &Path) -> Result<()> {
+    launch_with(app, &[])
+}
+
+/// Launches the dev agent with the harness socket plus `extra` arguments.
+pub(crate) fn launch_with(app: &Path, extra: &[&str]) -> Result<()> {
     let _ = std::fs::remove_file(SOCK);
-    run(&mut cmd(
-        "open",
-        &["-n", &app.to_string_lossy(), "--args", "--harness", SOCK],
-    ))
+    let app = app.to_string_lossy();
+    let mut args = vec!["-n", app.as_ref(), "--args", "--harness", SOCK];
+    args.extend_from_slice(extra);
+    run(&mut cmd("open", &args))
 }
 
 /// A fresh, empty TextEdit document in front: the paste target frozen at the press.
@@ -229,34 +234,6 @@ fn open_textedit(dir: &Path) -> Result<PathBuf> {
     ))?;
     std::thread::sleep(Duration::from_millis(1500));
     Ok(doc)
-}
-
-/// The front TextEdit document's text: what actually landed in the target.
-fn textedit_text() -> String {
-    Command::new("osascript")
-        .args([
-            "-e",
-            "tell application \"TextEdit\" to get text of document 1",
-        ])
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_owned()
-        })
-        .unwrap_or_default()
-}
-
-/// The front Terminal tab's visible text (prompt lines included).
-fn terminal_text() -> String {
-    Command::new("osascript")
-        .args([
-            "-e",
-            "tell application \"Terminal\" to get contents of selected tab of front window",
-        ])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
 }
 
 /// The newest `n` transcript versions in the dev profile's History: clean text, the
@@ -278,6 +255,30 @@ fn history_cleanup_rows(n: u32) -> Vec<Value> {
         .ok()
         .and_then(|o| serde_json::from_slice(&o.stdout).ok())
         .unwrap_or_default()
+}
+
+/// The fixture rule `friday → 5` is the take's one held edit (G1, 07 §6.6 detail), and
+/// the take's outcome line says so.
+fn held_checks(checks: &mut Vec<Check>, events: &[Value], t: &Value, line: &str) {
+    let held = &t["clean"]["held"];
+    checks.push(check(
+        "rule_held_by_g1",
+        held.as_array().is_some_and(|h| h.len() == 1)
+            && held[0]["rule"] == "dict.user_rule"
+            && held[0]["by"] == "guard:G1Numbers"
+            && held[0]["detail"] == "would add a number",
+        held.to_string(),
+    ));
+    let status: Vec<&str> = events
+        .iter()
+        .filter(|e| e["hud"] == "done" && e["gesture"] == t["gesture"])
+        .filter_map(|e| e["status"].as_str())
+        .collect();
+    checks.push(check(
+        "hud_kept_as_said",
+        status == [line],
+        format!("{status:?}"),
+    ));
 }
 
 fn close_textedit() {
@@ -362,7 +363,13 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let mp4 = dir.join("run.mp4");
     let rec = record(&mp4)?;
     std::thread::sleep(Duration::from_millis(1500));
-    launch(&app)?;
+    // cleanup-fillers: a fixture user rule that G1 must hold ("would add a number").
+    let extra: &[&str] = if scenario == "cleanup-fillers" {
+        &["--user-rule", "friday=5"]
+    } else {
+        &[]
+    };
+    launch_with(&app, extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     // Let the engine load (queued commands would also work; this keeps timings clean).
     std::thread::sleep(Duration::from_secs(3));
@@ -399,8 +406,11 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
             }
             "cleanup-fillers" => {
                 // 07/M3: "um so I think we should uh ship it on Friday" into TextEdit
-                // (Light): the fillers go, every other word stays in order, and the
-                // document holds exactly the cleaned text.
+                // (Light): the fillers go and every other word stays in order. The
+                // launch's fixture user rule `friday → 5` must be held by G1 and shown as
+                // `◆ 1 kept as said`. "inserted" is the agent's AX exact-text evidence;
+                // reading the document back by AppleScript needs an Automation grant the
+                // harness doesn't have, so the MP4 frames show the pasted text.
                 let t = held_take(&mut s, &fillers, true, 0)?;
                 checks.push(check(
                     "inserted",
@@ -433,9 +443,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                     c["style"] == "light" && c["verified"] == true,
                     c.to_string(),
                 ));
-                std::thread::sleep(Duration::from_millis(500));
-                let doc = textedit_text();
-                checks.push(check("document_text", doc == text, format!("{doc:?}")));
+                held_checks(&mut checks, &s.events, &t, "✓ 9 w   ◆ 1 kept as said   ⌃⌥H");
                 takes.push(t);
 
                 // Styles switch per bundle id at key-down (14 M3): the same words into
@@ -462,13 +470,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                             ],
                     format!("{text:?} {}", t["clean"]),
                 ));
-                std::thread::sleep(Duration::from_millis(500));
-                let shown = terminal_text();
-                checks.push(check(
-                    "terminal_shows_text",
-                    !text.is_empty() && shown.contains(text),
-                    format!("{:?}", shown.trim_end().lines().last().unwrap_or_default()),
-                ));
+                held_checks(&mut checks, &s.events, &t, "→ 9 w   ◆ 1 kept as said   ⌃⌥H");
                 // History holds both takes' CleanRecords and resolved styles (02b, 07 §6.10).
                 std::thread::sleep(Duration::from_millis(1000));
                 let rows = history_cleanup_rows(2);

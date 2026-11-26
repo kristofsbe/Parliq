@@ -5,7 +5,9 @@
 //! `clean` only ever returns a verified candidate; held-back patches stay in the record.
 //! Portable: no platform code.
 
-use parliq_clean::{CleanConfig, CleanInput, Lists, Rules, Scratch, Style, Target, clean};
+use parliq_clean::{
+    CleanConfig, CleanInput, Lists, Rules, Scratch, Style, Target, UserRuleSpec, clean,
+};
 use parliq_core::Transcript;
 use parliq_core::text::{CleanPath, CleanRecord, HeldBy};
 use parliq_platform::signpost::{Name, SignpostSpan};
@@ -143,9 +145,10 @@ pub struct Cleaner {
 }
 
 impl Cleaner {
-    /// No vocabulary or user rules until Settings › Vocabulary exists (M3 S2c, M4).
-    pub fn new(table: StyleTable) -> Option<Self> {
-        let rules = match Rules::compile(&[], &[]) {
+    /// No vocabulary until Settings › Vocabulary exists (M3 S2c, M4); user rules come
+    /// only from the dev harness (`--user-rule`) for now.
+    pub fn new(table: StyleTable, user_rules: &[UserRuleSpec]) -> Option<Self> {
+        let rules = match Rules::compile(&[], user_rules) {
             Ok((rules, _)) => rules,
             Err(errors) => {
                 tracing::error!(?errors, "cleanup rules failed to compile; cleanup is off");
@@ -158,6 +161,20 @@ impl Cleaner {
             scratch: Scratch::new(),
             table,
         })
+    }
+
+    /// Recompiles with these user rules, keeping the style table. On a compile error the
+    /// current rules stay.
+    pub fn set_user_rules(&mut self, user_rules: &[UserRuleSpec]) {
+        match Rules::compile(&[], user_rules) {
+            Ok((rules, warnings)) => {
+                if !warnings.is_empty() {
+                    tracing::warn!(?warnings, "user rules compiled with warnings");
+                }
+                self.rules = rules;
+            }
+            Err(errors) => tracing::error!(?errors, "user rules rejected"),
+        }
     }
 
     pub fn resolve(&self, bundle: Option<&str>) -> TakeCleanup {

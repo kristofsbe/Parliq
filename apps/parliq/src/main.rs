@@ -367,6 +367,21 @@ fn start_dictation(
     if let Some(sock) = arg_value(args, "--harness") {
         let obs = harness::serve(std::path::Path::new(&sock), coord.mailbox(), now_ns)?;
         coord.set_observer(Box::new(obs));
+        // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
+        let rules: Vec<parliq_clean::UserRuleSpec> = args
+            .windows(2)
+            .filter(|w| w[0] == "--user-rule")
+            .filter_map(|w| w[1].split_once('='))
+            .zip(1u32..)
+            .map(|((from, to), id)| parliq_clean::UserRuleSpec {
+                id: parliq_core::UserRuleId(id),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            })
+            .collect();
+        if !rules.is_empty() {
+            coord.set_user_rules(&rules);
+        }
     }
     #[cfg(not(feature = "dev-harness"))]
     let _ = args;

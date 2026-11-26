@@ -312,8 +312,17 @@ impl Coordinator {
             takes: HashMap::new(),
             delivering: HashMap::new(),
             hide_at: None,
-            cleaner: Cleaner::new(StyleTable::defaults()),
+            cleaner: Cleaner::new(StyleTable::defaults(), &[]),
             clock,
+        }
+    }
+
+    /// User replacement rules for cleanup (07 §6.2.3). Only the dev harness sets them
+    /// until Settings › Vocabulary exists.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub fn set_user_rules(&mut self, rules: &[parliq_clean::UserRuleSpec]) {
+        if let Some(c) = self.cleaner.as_mut() {
+            c.set_user_rules(rules);
         }
     }
 

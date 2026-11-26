@@ -10,7 +10,7 @@ pub fn spawn(hud: Arc<dyn HudSurface>) {
     std::thread::spawn(move || {
         sleep(Duration::from_millis(1500));
         let meter = hud.meter();
-        for generation in 1..=3u64 {
+        for generation in 1..=4u64 {
             hud.set_phase(HudPhase::Arming, generation);
             // The second cycle shows the slow-arming copy.
             sleep(Duration::from_millis(if generation == 2 {
@@ -39,13 +39,14 @@ pub fn spawn(hud: Arc<dyn HudSurface>) {
                 HudPhase::Outcome {
                     kind: parliq_platform::HudOutcome::Pasted,
                     words: 132,
-                    partial: generation == 2,
+                    partial: generation == 2 || generation == 4,
                     onset: generation == 3,
                     held: if generation == 4 { 2 } else { 0 },
                 },
                 generation,
             );
-            sleep(Duration::from_millis(900));
+            // The fourth cycle is the widest line: `◆ 2 kept as said   ⌃⌥H` plus `✂?`.
+            sleep(Duration::from_millis(if generation == 4 { 4_000 } else { 900 }));
             hud.set_phase(HudPhase::Hidden, generation);
             sleep(Duration::from_millis(800));
         }
