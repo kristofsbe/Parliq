@@ -2563,6 +2563,9 @@ version = "0.0.1"
 dependencies = [
  "parliq-core",
  "parliq-engine",
+ "parliq-ort",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2659,8 +2662,13 @@ dependencies = [
 name = "parliq-labs"
 version = "0.0.1"
 dependencies = [
+ "parliq-audio",
  "parliq-core",
+ "parliq-ipc",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2767,7 +2775,15 @@ name = "parliq-worker"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "parliq-backends",
  "parliq-core",
+ "parliq-engine",
+ "parliq-ipc",
+ "parliq-labs",
+ "parliq-macos",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
