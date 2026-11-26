@@ -27,6 +27,10 @@ pub struct OrtOptions {
     /// The predictor and joint always run on one thread: they are tiny, and a pool's
     /// wake-up costs more than they do.
     pub encoder_threads: Option<usize>,
+    /// Skip ORT's weight prepacking. On desk-1 (INT8 Nemotron, CPU EP) prepacking costs
+    /// ~440 MiB of resident memory (1.19 GiB vs 0.75 GiB peak) and buys ~20% encoder
+    /// speed; speed outranks footprint, so it stays on by default (ADR in 15).
+    pub no_prepacking: bool,
 }
 
 static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
@@ -45,9 +49,18 @@ pub fn environment() -> Result<&'static ort::environment::Environment, EngineErr
     .map_err(|e| EngineError::Load(format!("ONNX Runtime environment: {e}")))
 }
 
-/// The ONNX Runtime version this build links, for scorecards.
+/// The ONNX Runtime build this binary links and the execution provider, for scorecards.
 pub fn runtime_version() -> String {
-    ort::info().to_string()
+    // "ORT Build Info: git-branch=rel-1.31.0, git-commit-id=402979a, …"
+    let info = ort::info();
+    let field = |k: &str| {
+        info.split(", ")
+            .find_map(|f| f.split_once(k).map(|(_, v)| v.to_owned()))
+    };
+    match (field("git-branch=rel-"), field("git-commit-id=")) {
+        (Some(v), Some(c)) => format!("ONNX Runtime {v} ({c}), CPU EP"),
+        _ => format!("{info}, CPU EP"),
+    }
 }
 
 pub(crate) fn load_err(e: impl std::fmt::Display) -> EngineError {

@@ -84,13 +84,16 @@ fn meta(s: &Session, key: &str) -> Result<usize, EngineError> {
         .ok_or_else(|| load_err(format!("encoder metadata lacks `{key}`")))
 }
 
-fn session(path: &Path, threads: Option<usize>) -> Result<Session, EngineError> {
+fn session(path: &Path, threads: Option<usize>, prepack: bool) -> Result<Session, EngineError> {
     let mut b = Session::builder(environment()?)
         .map_err(load_err)?
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(load_err)?;
     if let Some(n) = threads {
         b = b.with_intra_threads(n).map_err(load_err)?;
+    }
+    if !prepack {
+        b = b.with_prepacking(false).map_err(load_err)?;
     }
     b.commit_from_file(path)
         .map_err(|e| load_err(format!("{}: {e}", path.display())))
@@ -116,9 +119,9 @@ impl OrtNemotronEngine {
             )));
         }
         let files = m.files(dir)?;
-        let enc = session(&files.encoder, opts.encoder_threads)?;
-        let dec = session(&files.decoder, Some(1))?;
-        let joint = session(&files.joint, Some(1))?;
+        let enc = session(&files.encoder, opts.encoder_threads, !opts.no_prepacking)?;
+        let dec = session(&files.decoder, Some(1), !opts.no_prepacking)?;
+        let joint = session(&files.joint, Some(1), !opts.no_prepacking)?;
 
         let window = meta(&enc, "window_size")?;
         let chunk_mel = meta(&enc, "chunk_shift")?;
