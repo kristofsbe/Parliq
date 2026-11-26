@@ -107,6 +107,15 @@ pub fn s10(bundle_first: bool, only: Option<&str>) -> Result<()> {
         doc["stalled_provider"]["pass"]
     );
     println!("  layouts restored: {}", doc["layouts"]["restored"]);
+    for r in doc["route_table"].as_array().into_iter().flatten() {
+        println!(
+            "  route {:<34} {}",
+            r["target"].as_str().unwrap_or("?"),
+            r["route"].as_str().unwrap_or("?")
+        );
+    }
+    println!("  pass: {}", doc["pass"]);
     println!("wrote {out_s}\n      {}", mp4.display());
+    ensure!(doc["pass"] == true, "S10 failed; see {out_s}");
     Ok(())
 }

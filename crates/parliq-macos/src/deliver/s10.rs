@@ -1241,6 +1241,36 @@ fn summarize(attempts: &[Value]) -> Value {
     json!(rows)
 }
 
+/// The route each target gets: `to_pid` where it landed every payload, else `hid`
+/// where that did, else `draft` (06: Hid only where ToPid fails and Hid qualifies).
+fn route_table(summary: &Value) -> Value {
+    let mut by: BTreeMap<String, BTreeMap<String, bool>> = BTreeMap::new();
+    for row in summary.as_array().into_iter().flatten() {
+        let all = row["attempts"].as_u64().is_some_and(|n| n > 0)
+            && row["landed_as_sent"] == row["attempts"]
+            && row["clipboard_sentinel_ok"] == row["attempts"]
+            && row["double_posts"] == 0;
+        by.entry(row["target"].as_str().unwrap_or("?").to_string())
+            .or_default()
+            .insert(row["route"].as_str().unwrap_or("?").to_string(), all);
+    }
+    json!(
+        by.into_iter()
+            .map(|(target, routes)| {
+                let ok = |r: &str| routes.get(r).copied().unwrap_or(false);
+                let route = if ok("to_pid") {
+                    "to_pid"
+                } else if ok("hid") {
+                    "hid"
+                } else {
+                    "draft"
+                };
+                json!({ "target": target, "route": route, "to_pid_ok": ok("to_pid"), "hid_ok": ok("hid") })
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
 // ---------------------------------------------------------------- entry
 
 /// Entry point for `--s10 <out> <fixtures>`; returns the process exit code.
@@ -1328,8 +1358,42 @@ pub fn run(out: &Path, fixtures: &Path, build_id: &str) -> i32 {
         .map(|(n, p)| json!({ "target": n, "installed": Path::new(p).exists() }))
         .collect();
     let summary = summarize(&attempts);
+    let route_table = route_table(&summary);
+    let landed_all = |rows: &[Value]| {
+        rows.iter().all(|a| {
+            a["readback"]["match"]
+                .as_str()
+                .is_some_and(|m| m == "exact" || m.starts_with("normalized"))
+        })
+    };
+    let layout_rows: Vec<Value> = layouts["layouts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|l| {
+            l["result"]["attempts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    let pass = !attempts.is_empty()
+        && route_table
+            .as_array()
+            .is_some_and(|t| t.iter().all(|r| r["route"] != "draft"))
+        && attempts.iter().all(|a| {
+            a["skipped"].is_null()
+                && a["clipboard_sentinel_ok"] == true
+                && a["posts"] == 1
+                && a["modifiers_held_after"] == false
+        })
+        && (only.is_some() || (layout_rows.len() == 6 && landed_all(&layout_rows)))
+        && (only.is_some() || layouts["restored"] == true)
+        && stall["pass"] == true;
     let doc = json!({
         "probe": "s10",
+        "pass": pass,
+        "route_table": route_table,
         "build_id": build_id,
         "bundle_id": objc2_foundation::NSBundle::mainBundle().bundleIdentifier().map(|s| s.to_string()),
         "unix_time": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
