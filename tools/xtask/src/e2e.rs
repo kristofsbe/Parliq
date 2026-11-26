@@ -469,8 +469,10 @@ struct TakeFacts {
     purge: Vec<String>,
 }
 
-/// Polls until `aged`'s purge key is unlinked (or `bound`), then reads every run take.
-fn retention_wait(data: &Path, aged: &str, bound: Duration) -> Result<Vec<TakeFacts>> {
+/// Polls until the first take's purge key is unlinked (or `bound`), then reads each of
+/// `ids` (by ID: aged takes sort far behind a busy dev History).
+fn retention_wait(data: &Path, ids: &[&str], bound: Duration) -> Result<Vec<TakeFacts>> {
+    let aged = ids.first().copied().unwrap_or_default();
     let db = data.join("parliq.db");
     let t0 = Instant::now();
     let c = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -492,18 +494,21 @@ fn retention_wait(data: &Path, aged: &str, bound: Duration) -> Result<Vec<TakeFa
                 (SELECT count(*) FROM transcript_versions v WHERE v.take_id = t.id),
                 COALESCE((SELECT v.clean_text FROM transcript_versions v WHERE v.take_id = t.id
                           ORDER BY v.ordinal DESC LIMIT 1), '')
-         FROM takes t ORDER BY t.accepted_at_ms DESC LIMIT 50",
+         FROM takes t WHERE t.id = ?1",
     )?;
-    let rows = stmt.query_map([], |r| {
-        Ok(TakeFacts {
-            id: r.get(0)?,
-            audio: r.get(1)?,
-            pinned: r.get(2)?,
-            versions: r.get(3)?,
-            text: r.get(4)?,
-            ..TakeFacts::default()
-        })
-    })?;
+    let mut rows = Vec::new();
+    for id in ids {
+        rows.push(stmt.query_row([id], |r| {
+            Ok(TakeFacts {
+                id: r.get(0)?,
+                audio: r.get(1)?,
+                pinned: r.get(2)?,
+                versions: r.get(3)?,
+                text: r.get(4)?,
+                ..TakeFacts::default()
+            })
+        }));
+    }
     for row in rows {
         let mut f = row?;
         f.dir = data.join("takes").join(&f.id).exists();
@@ -1010,7 +1015,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 let log_from = agent_log().len();
                 launch(&app)?;
                 s = Session::connect(&dir.join("events-after-restart.jsonl"))?;
-                let f = retention_wait(&data, &aged, Duration::from_secs(60))?;
+                let f = retention_wait(&data, &[&aged, &pinned, &fresh], Duration::from_secs(60))?;
                 let facts = |id: &str| f.iter().find(|t| t.id == id).cloned().unwrap_or_default();
                 let (a, p, n) = (facts(&aged), facts(&pinned), facts(&fresh));
                 checks.push(check(
