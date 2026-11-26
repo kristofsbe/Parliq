@@ -5,8 +5,10 @@
 //! Platform-free by rule: native drivers live behind
 //! [`parliq_platform::MicDriver`] and write into [`ring::RingProducer`].
 
+pub mod capture;
 pub mod clock;
 pub mod preroll;
+pub mod resample;
 pub mod ring;
 pub mod wav;
 

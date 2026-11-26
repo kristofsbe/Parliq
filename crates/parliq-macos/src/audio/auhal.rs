@@ -35,8 +35,8 @@ use objc2_core_audio_types::{
     kAudioFormatLinearPCM,
 };
 use parliq_platform::{
-    DriverFormat, FrozenCapture, MicDriver, RawBlockMeta, RawBlockSinkHandle, SourceEpoch,
-    SourceError,
+    DeviceGeometry, DriverFormat, FrozenCapture, MicDriver, RawBlockMeta, RawBlockSinkHandle,
+    SourceEpoch, SourceError,
 };
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
@@ -429,25 +429,76 @@ impl AuhalDriver {
         }
     }
 
-    /// Step 12: opens admission and starts the unit (the mic goes live).
-    pub fn start(&mut self) -> Result<(), SourceError> {
+    /// Step 12: opens admission and starts the unit (the mic goes live). Every start,
+    /// including a restart after [`stop`](Self::stop), is a new epoch.
+    pub fn start(&mut self) -> Result<SourceEpoch, SourceError> {
         let Some(p) = self.prepared.as_mut() else {
             return Err(SourceError::Driver {
                 code: 0,
                 context: "start before prepare",
             });
         };
-        // SAFETY: ctx is live until close.
-        unsafe { (*p.ctx).admit.store(true, Ordering::Release) };
+        if p.started {
+            return Ok(p.epoch);
+        }
+        // SAFETY: ctx is live until close, and callbacks are quiescent while stopped,
+        // so the owner may reset the callback's sample bookkeeping.
+        unsafe {
+            *(*p.ctx).expected_sample.get() = None;
+            *(*p.ctx).pending_discontinuity.get() = false;
+            (*p.ctx).admit.store(true, Ordering::Release);
+        }
         // SAFETY: initialized unit.
         let rc = unsafe { AudioOutputUnitStart(p.unit) };
         if rc != 0 {
             // SAFETY: as above.
             unsafe { (*p.ctx).admit.store(false, Ordering::Release) };
-            return check(rc, "AudioOutputUnitStart");
+            check(rc, "AudioOutputUnitStart")?;
         }
         p.started = true;
+        p.epoch = next_epoch();
+        Ok(p.epoch)
+    }
+
+    /// Stops the unit and keeps it initialized (the prepared state, ADR-036).
+    /// `AudioOutputUnitStop` returns after the IO proc stopped.
+    pub fn stop(&mut self) -> Result<(), SourceError> {
+        let Some(p) = self.prepared.as_mut() else {
+            return Ok(());
+        };
+        if !p.started {
+            return Ok(());
+        }
+        // SAFETY: ctx/unit live while prepared.
+        unsafe {
+            (*p.ctx).admit.store(false, Ordering::Release);
+            check(AudioOutputUnitStop(p.unit), "AudioOutputUnitStop")?;
+        }
+        p.started = false;
         Ok(())
+    }
+
+    /// Geometry of the device `capture` resolves to.
+    pub fn probe(&self, capture: &FrozenCapture) -> Result<DeviceGeometry, SourceError> {
+        let id = match &capture.device_uid {
+            Some(uid) => device_for_uid(uid)?,
+            None => default_input()
+                .ok_or_else(|| SourceError::DeviceUnavailable("no default input".into()))?,
+        };
+        let d = super::devices::describe(id);
+        if d.input_channels == 0 {
+            return Err(SourceError::DeviceUnavailable(format!(
+                "{} has no input",
+                d.name
+            )));
+        }
+        Ok(DeviceGeometry {
+            name: d.name,
+            rate_hz: d.nominal_rate_hz,
+            channels: d.input_channels,
+            slice_frames: d.buffer_frames,
+            bluetooth: d.bluetooth,
+        })
     }
 
     /// Counters of the running capture, or of the last closed one.
@@ -610,17 +661,24 @@ fn configure(
 }
 
 impl MicDriver for AuhalDriver {
-    fn open(
+    fn probe(&self, capture: &FrozenCapture) -> Result<DeviceGeometry, SourceError> {
+        AuhalDriver::probe(self, capture)
+    }
+
+    fn prepare(
         &mut self,
         capture: &FrozenCapture,
         sink: RawBlockSinkHandle,
     ) -> Result<(SourceEpoch, DriverFormat), SourceError> {
-        let r = self.prepare(capture, sink)?;
-        if let Err(e) = self.start() {
-            let _ = self.close();
-            return Err(e);
-        }
-        Ok(r)
+        AuhalDriver::prepare(self, capture, sink)
+    }
+
+    fn start(&mut self) -> Result<SourceEpoch, SourceError> {
+        AuhalDriver::start(self)
+    }
+
+    fn stop(&mut self) -> Result<(), SourceError> {
+        AuhalDriver::stop(self)
     }
 
     /// Closes admission, stops, uninitializes and disposes the unit, then

@@ -539,7 +539,7 @@ fn cold_trial(backend: Backend, d: &DeviceInfo, probe_route: bool) -> Trial {
             }
             t.prepared_running = Some(super::devices::is_running_somewhere(d.id));
             let press = now_ns();
-            let r = drv.start();
+            let r = drv.start().map(|_| ());
             (press, r, Driver::Auhal(drv))
         }
         #[cfg(feature = "cpal")]

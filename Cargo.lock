@@ -2326,6 +2326,7 @@ dependencies = [
  "parliq-core",
  "parliq-platform",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

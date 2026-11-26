@@ -8,12 +8,12 @@
 //! two drivers report the same quantity.
 
 use super::alloc_audit;
-use super::auhal::next_epoch;
+use super::auhal::{AuhalDriver, next_epoch};
 use super::ffi::now_ns;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parliq_platform::{
-    DriverFormat, FrozenCapture, MicDriver, RawBlockMeta, RawBlockSinkHandle, SourceEpoch,
-    SourceError,
+    DeviceGeometry, DriverFormat, FrozenCapture, MicDriver, RawBlockMeta, RawBlockSinkHandle,
+    SourceEpoch, SourceError,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +61,12 @@ impl CpalDriver {
 }
 
 impl MicDriver for CpalDriver {
-    fn open(
+    fn probe(&self, capture: &FrozenCapture) -> Result<DeviceGeometry, SourceError> {
+        AuhalDriver::new().probe(capture)
+    }
+
+    /// Builds the stream paused; `start` plays it.
+    fn prepare(
         &mut self,
         capture: &FrozenCapture,
         mut sink: RawBlockSinkHandle,
@@ -110,7 +115,6 @@ impl MicDriver for CpalDriver {
                 None,
             )
             .map_err(err("cpal build_input_stream"))?;
-        stream.play().map_err(err("cpal play"))?;
         self.stream = Some(stream);
         Ok((
             next_epoch(),
@@ -119,6 +123,22 @@ impl MicDriver for CpalDriver {
                 native_channels: u32::from(channels),
             },
         ))
+    }
+
+    fn start(&mut self) -> Result<SourceEpoch, SourceError> {
+        let s = self.stream.as_ref().ok_or(SourceError::Driver {
+            code: 0,
+            context: "start before prepare",
+        })?;
+        s.play().map_err(err("cpal play"))?;
+        Ok(next_epoch())
+    }
+
+    fn stop(&mut self) -> Result<(), SourceError> {
+        if let Some(s) = &self.stream {
+            s.pause().map_err(err("cpal pause"))?;
+        }
+        Ok(())
     }
 
     fn close(&mut self) -> Result<(), SourceError> {

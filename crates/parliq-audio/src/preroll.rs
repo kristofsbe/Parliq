@@ -166,6 +166,35 @@ impl PreRoll {
         self.next_index
     }
 
+    /// First index of the current contiguous run; samples before it across a gap are stale.
+    pub fn contiguous_from(&self) -> u64 {
+        self.contiguous_from
+    }
+
+    pub fn rate_hz(&self) -> u32 {
+        self.rate_hz
+    }
+
+    /// Appends samples `[from, to)` to `out`. Indices no longer retained, or below
+    /// `contiguous_from` (frames a gap skipped), come out as silence; returns how many did.
+    /// Callers read after every block, so an unread index below `contiguous_from` can only
+    /// be a skipped frame.
+    pub fn read(&self, from: u64, to: u64, out: &mut Vec<f32>) -> u64 {
+        let to = to.min(self.next_index);
+        let floor = self.retained_from().max(self.contiguous_from);
+        let cap = self.buf.len() as u64;
+        let mut silent = 0;
+        for i in from..to {
+            if i < floor {
+                out.push(0.0);
+                silent += 1;
+            } else {
+                out.push(self.buf[(i % cap) as usize]);
+            }
+        }
+        silent
+    }
+
     /// Gaps seen in this epoch.
     pub fn gaps(&self) -> u64 {
         self.gaps

@@ -1,6 +1,7 @@
 //! The M1 engine on the S1 fixture (needs the pinned models from `bench/spikes/s1-run.sh`;
 //! run on mini-m4 with `cargo test -p parliq-coreml -- --ignored`).
 #![cfg(target_os = "macos")]
+#![allow(clippy::expect_used, clippy::unwrap_used)] // test harness
 
 use parliq_core::{AudioFrame, ReleaseFence, SampleIndex};
 use parliq_coreml::nemotron::NemotronEngine;

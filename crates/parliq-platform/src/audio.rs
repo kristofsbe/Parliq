@@ -74,16 +74,53 @@ pub enum SourceError {
     Driver { code: i64, context: &'static str },
 }
 
+/// What the device a capture resolves to looks like, read before `prepare` so the
+/// sink can be sized and the warm-window policy applied (03).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeviceGeometry {
+    pub name: String,
+    pub rate_hz: f64,
+    pub channels: u32,
+    /// Typical frames per callback.
+    pub slice_frames: u32,
+    /// Bluetooth or Bluetooth LE transport: the warm window is treated as off.
+    pub bluetooth: bool,
+}
+
 /// Native capture driver: AUHAL on macOS, WASAPI/PipeWire in the ports.
+///
+/// Lifecycle (ADR-036 prepared unit): `prepare` configures the device without
+/// starting it, `start` makes the mic live and begins a new epoch, `stop`
+/// returns to prepared (callbacks quiescent), `close` releases everything.
 ///
 /// **Thread:** owned and driven by the audio ingress thread. Callbacks run on the
 /// OS audio thread and only touch the sink.
 pub trait MicDriver {
-    fn open(
+    fn probe(&self, capture: &FrozenCapture) -> Result<DeviceGeometry, SourceError>;
+    fn prepare(
         &mut self,
         capture: &FrozenCapture,
         sink: RawBlockSinkHandle,
     ) -> Result<(SourceEpoch, DriverFormat), SourceError>;
+    /// Starts the prepared device; every start is a new epoch.
+    fn start(&mut self) -> Result<SourceEpoch, SourceError>;
+    /// Returns after callbacks are quiescent; the device stays prepared.
+    fn stop(&mut self) -> Result<(), SourceError>;
     /// Returns after callbacks are quiescent.
     fn close(&mut self) -> Result<(), SourceError>;
+
+    fn open(
+        &mut self,
+        capture: &FrozenCapture,
+        sink: RawBlockSinkHandle,
+    ) -> Result<(SourceEpoch, DriverFormat), SourceError> {
+        let (_, format) = self.prepare(capture, sink)?;
+        match self.start() {
+            Ok(epoch) => Ok((epoch, format)),
+            Err(e) => {
+                let _ = self.close();
+                Err(e)
+            }
+        }
+    }
 }
