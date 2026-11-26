@@ -296,6 +296,7 @@ impl Coordinator {
         self.mailbox.clone()
     }
 
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // the e2e harness observes
     pub fn set_observer(&mut self, observer: Box<dyn Observer>) {
         self.observer = Some(observer);
     }

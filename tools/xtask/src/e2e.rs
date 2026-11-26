@@ -143,6 +143,11 @@ fn record(mp4: &Path) -> Result<Child> {
             "scale=1920:-2",
             "-pix_fmt",
             "yuv420p",
+            // Keep up with real time on a loaded mini, or `q` drops the frames still queued.
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
         ])
         .arg(mp4)
         .stdin(Stdio::piped())
@@ -151,6 +156,8 @@ fn record(mp4: &Path) -> Result<Child> {
 }
 
 fn stop_recording(mut rec: Child) {
+    // Let the tail of the run (outcome line, pasted text) reach the file.
+    std::thread::sleep(Duration::from_secs(3));
     if let Some(stdin) = rec.stdin.as_mut() {
         let _ = stdin.write_all(b"q");
     }
@@ -170,6 +177,41 @@ fn launch(app: &Path) -> Result<()> {
         "open",
         &["-n", &app.to_string_lossy(), "--args", "--harness", SOCK],
     ))
+}
+
+/// A fresh, empty TextEdit document in front: the paste target frozen at the press.
+fn open_textedit(dir: &Path) -> Result<PathBuf> {
+    let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
+    std::thread::sleep(Duration::from_millis(500));
+    let doc = dir.join("target.txt");
+    std::fs::write(&doc, "")?;
+    // -F: don't restore earlier windows, so the new document is the only one and in front.
+    run(&mut cmd(
+        "open",
+        &["-F", "-a", "TextEdit", &doc.to_string_lossy()],
+    ))?;
+    std::thread::sleep(Duration::from_millis(1500));
+    Ok(doc)
+}
+
+fn close_textedit() {
+    let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
+}
+
+fn clipboard() -> String {
+    Command::new("pbpaste")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+fn set_clipboard(text: &str) -> Result<()> {
+    let mut c = Command::new("pbcopy").stdin(Stdio::piped()).spawn()?;
+    if let Some(stdin) = c.stdin.as_mut() {
+        stdin.write_all(text.as_bytes())?;
+    }
+    c.wait()?;
+    Ok(())
 }
 
 fn ms(a: &Value, b: &Value) -> Option<f64> {
@@ -237,7 +279,23 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let result = (|| -> Result<()> {
         match scenario {
             "hello" => {
+                let sentinel = format!("parliq-e2e-sentinel-{ts}");
+                set_clipboard(&sentinel)?;
+                open_textedit(&dir)?;
                 let t = held_take(&mut s, &hello, true, 0)?;
+                // The restore lands after the lease; give it a moment before reading.
+                std::thread::sleep(Duration::from_millis(800));
+                let board = clipboard();
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                checks.push(check(
+                    "clipboard_unchanged",
+                    board == sentinel,
+                    format!("{board:?}"),
+                ));
                 let w = words(t["text"].as_str().unwrap_or_default());
                 checks.push(check(
                     "text",
@@ -321,6 +379,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
         checks.push(check("hud_order", ordered, last.join(" → ")));
     }
     stop_recording(rec);
+    close_textedit();
     quit_agent();
 
     let timings: Vec<Value> = takes
