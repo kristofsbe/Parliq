@@ -14,6 +14,8 @@ cpal = ["dep:cpal"]
 parliq-core.workspace = true
 parliq-platform.workspace = true
 parliq-audio.workspace = true
+parliq-deliver.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
@@ -21,10 +23,10 @@ serde_json.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 block2.workspace = true
-objc2-foundation = { workspace = true, features = ["std", "NSString", "NSThread", "NSRunLoop", "NSDate", "NSBundle", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSAttributedString", "NSRange"] }
-objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSWindow", "NSTextField", "NSTextView", "NSText", "NSPasteboard", "NSGraphics", "NSEvent", "NSPanel", "NSScreen", "NSColor", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-foundation = { workspace = true, features = ["std", "NSString", "NSThread", "NSRunLoop", "NSDate", "NSBundle", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSAttributedString", "NSRange", "NSData", "NSEnumerator"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSWindow", "NSTextField", "NSTextView", "NSText", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSSecureTextField", "NSGraphics", "NSEvent", "NSPanel", "NSScreen", "NSColor", "libc", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFRunLoop", "CFMachPort", "CFString", "CFBase", "CFDictionary", "CFNumber", "CFDate", "CFURL", "CFError", "CFCGTypes"] }
-objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGColor", "CGPath", "CGAffineTransform"] }
+objc2-core-graphics = { workspace = true, features = ["std", "libc", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGColor", "CGPath", "CGAffineTransform"] }
 objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "CAShapeLayer", "CATextLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-text = { workspace = true, features = ["std", "CTFontManager", "CTFontManagerErrors"] }
 dispatch2 = { workspace = true, features = ["std"] }

@@ -7,6 +7,7 @@
 
 pub mod agent;
 pub mod audio;
+pub mod deliver;
 pub mod hotkey;
 pub mod hud;
 pub mod probes;

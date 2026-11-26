@@ -4,6 +4,7 @@
 //! `cargo xtask mini <command…>` syncs the tree and runs the command there.
 
 mod bundle;
+mod deliver;
 mod doctor;
 mod e2e;
 mod lint;
@@ -27,6 +28,8 @@ usage: cargo xtask <command>
   check-portable                 cargo check of portable crates for Windows and Linux
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
+  deliver [--bundle] [--normal]  delivery probe (paste, 100 cycles, secure field, TextEdit)
+                                 from the installed dev agent (macOS)
   sui2 [--rune-hud]              S-UI2 machine measurements from the installed dev agent (macOS)
   s8 [--bundle] [--label <host>] [--trials N] [--warm-secs S] [--baseline-secs S]
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
@@ -93,6 +96,14 @@ fn run() -> Result<()> {
             } else {
                 Profile::Dev
             },
+        ),
+        "deliver" => deliver::deliver(
+            if flag("--normal") {
+                Profile::Normal
+            } else {
+                Profile::Dev
+            },
+            flag("--bundle"),
         ),
         "sui2" => s9::sui2(
             if flag("--normal") {
