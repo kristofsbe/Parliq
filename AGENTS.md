@@ -112,6 +112,7 @@ cargo xtask verify          # codesign/entitlements/bundle checks
 cargo xtask lint            # clippy, fmt, dependency-boundary checks
 cargo xtask check-portable  # cargo check of portable crates for Windows and Linux targets
 cargo xtask fixtures        # fetch/check audio fixtures
+cargo xtask model fetch     # model registry: pinned HTTPS fetch (status|fetch|verify|import, --dev)
 cargo xtask perf <scenario> # signposts + footprint/energy, writes results/
 cargo xtask e2e <scenario>  # mini-m4: real dev app, BlackHole audio, harness key edges, MP4 + JSON proof in results/e2e/
 cargo xtask bench <spec>    # Labs bench from the CLI

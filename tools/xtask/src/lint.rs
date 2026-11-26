@@ -67,6 +67,20 @@ const PORTABLE_GRAPH_ALLOW: &[(&str, &str)] = &[
     ("windows_x86_64_msvc", "getrandom (ulid IDs) on Windows"),
 ];
 
+/// HTTP clients (AGENTS.md privacy rule). Only parliq-store's optional `download`
+/// feature (04 §6.3) and xtask may depend on one; no portable crate and no agent
+/// graph may contain one until the in-app model download lands (ADR-0XX).
+const HTTP_CLIENTS: &[&str] = &[
+    "ureq",
+    "reqwest",
+    "hyper",
+    "curl",
+    "isahc",
+    "attohttpc",
+    "surf",
+];
+const HTTP_ALLOWED: &[&str] = &["parliq-store", "xtask"];
+
 /// Optional inference runtimes the macOS agent must never link.
 const AGENT_BANNED_MACOS: &[&str] = &[
     "ort",
@@ -84,6 +98,7 @@ pub fn lint() -> Result<()> {
     println!("== boundaries");
     let mut problems = Vec::new();
     check_sources_and_direct_deps(&root, &mut problems)?;
+    check_http_deps(&root, &mut problems)?;
     check_portable_graphs(&root, &mut problems)?;
     check_agent_graphs(&root, &mut problems)?;
     if !problems.is_empty() {
@@ -151,6 +166,27 @@ fn check_sources_and_direct_deps(root: &Path, problems: &mut Vec<String>) -> Res
     Ok(())
 }
 
+fn check_http_deps(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    let meta = metadata(root)?;
+    for pkg in meta["packages"].as_array().into_iter().flatten() {
+        let name = pkg["name"].as_str().unwrap_or_default();
+        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+            let dep_name = dep["name"].as_str().unwrap_or_default();
+            if dep["kind"].as_str() == Some("dev") || !HTTP_CLIENTS.contains(&dep_name) {
+                continue;
+            }
+            if !HTTP_ALLOWED.contains(&name) {
+                problems.push(format!("{name}: HTTP client `{dep_name}` (only parliq-store `download` may fetch models)"));
+            } else if name == "parliq-store" && dep["optional"].as_bool() != Some(true) {
+                problems.push(format!(
+                    "parliq-store: `{dep_name}` must stay behind the optional `download` feature"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn scan_dir(dir: &Path, krate: &str, problems: &mut Vec<String>) -> Result<()> {
     if !dir.exists() {
         return Ok(());
@@ -212,6 +248,12 @@ fn check_portable_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> 
     ] {
         for krate in PORTABLE {
             for dep in tree(root, krate, target)? {
+                if HTTP_CLIENTS.contains(&dep.as_str()) {
+                    problems.push(format!(
+                        "{krate} ({target}): HTTP client `{dep}` in a portable crate"
+                    ));
+                    continue;
+                }
                 if dep == *krate || !NATIVE_DEP_PREFIXES.iter().any(|p| dep.starts_with(p)) {
                     continue;
                 }
@@ -234,7 +276,7 @@ fn check_agent_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
     ];
     for (target, banned) in cases {
         for dep in tree(root, "parliq", target)? {
-            if banned.contains(&dep.as_str()) {
+            if banned.contains(&dep.as_str()) || HTTP_CLIENTS.contains(&dep.as_str()) {
                 problems.push(format!("agent ({target}) links `{dep}`"));
             }
         }

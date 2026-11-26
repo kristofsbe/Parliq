@@ -11,6 +11,7 @@
 mod cmd;
 mod codes;
 pub mod delivery;
+pub mod models;
 mod read;
 mod recover;
 mod schema;
