@@ -11,6 +11,8 @@ mod demo;
 mod harness;
 #[cfg(target_os = "macos")]
 mod sui2;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod timings;
 
 use std::path::PathBuf;
 
@@ -270,6 +272,25 @@ fn model_ref(
     Ok((model, manifest))
 }
 
+/// Which machine wrote a timing line: `xtask perf physical` counts budgets only from the
+/// M1 Pro (AGENTS.md · Machines). Runs on the timing log's thread, once.
+#[cfg(target_os = "macos")]
+fn host_stamp() -> serde_json::Value {
+    let get = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default()
+    };
+    serde_json::json!({
+        "chip": get("/usr/sbin/sysctl", &["-n", "machdep.cpu.brand_string"]),
+        "model": get("/usr/sbin/sysctl", &["-n", "hw.model"]),
+        "macos": get("/usr/bin/sw_vers", &["-productVersion"]),
+    })
+}
+
 /// The profile's private data directory (History, the take spool, the instance lock).
 #[cfg(target_os = "macos")]
 fn data_dir() -> PathBuf {
@@ -330,10 +351,24 @@ fn start_dictation(
     );
     let models = models_dir();
     let (model, manifest) = model_ref(&models)?;
+    // "warming model" (13 edge states): true until the load ends, either way.
+    let loading = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let still_loading = loading.clone();
+    // e2e `warming-model`: hold the load back so a press lands while it runs.
+    #[cfg(feature = "dev-harness")]
+    let load_delay = arg_value(args, "--harness-load-delay-ms")
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(std::time::Duration::from_millis);
     let engine = EngineHandle::spawn(
         move || {
-            let e = parliq_coreml::nemotron::NemotronEngine::load(&models, 160)?;
-            e.prewarm()?;
+            #[cfg(feature = "dev-harness")]
+            if let Some(d) = load_delay {
+                std::thread::sleep(d);
+            }
+            let loaded = parliq_coreml::nemotron::NemotronEngine::load(&models, 160)
+                .and_then(|e| e.prewarm().map(|()| e));
+            loading.store(false, std::sync::atomic::Ordering::Release);
+            let e = loaded?;
             tracing::info!("engine ready");
             Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
         },
@@ -354,6 +389,18 @@ fn start_dictation(
         }),
         now_ns,
     );
+    // Every finished take's timings, after delivery (10 §1.2, `xtask perf physical`).
+    match timings::TimingLog::open(
+        data_dir().join("timings.jsonl"),
+        BUILD_ID,
+        Box::new(host_stamp),
+    ) {
+        Ok(log) => coord.set_timings(log),
+        Err(e) => tracing::warn!(error = %e, "timing log unavailable"),
+    }
+    coord.set_model_loading(Box::new(move || {
+        still_loading.load(std::sync::atomic::Ordering::Acquire)
+    }));
     #[cfg(feature = "dev-harness")]
     if let Some(sock) = arg_value(args, "--harness") {
         let obs = harness::serve(std::path::Path::new(&sock), coord.mailbox(), now_ns)?;
