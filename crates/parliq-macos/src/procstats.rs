@@ -67,6 +67,8 @@ pub struct ProcStats {
     /// Process-billed energy, nJ (10 §2.1: not SoC energy).
     pub energy_nj: u64,
     pub phys_footprint: u64,
+    /// `ri_lifetime_max_phys_footprint`: the process's peak so far.
+    pub lifetime_max_phys_footprint: u64,
 }
 
 /// Samples this process. `None` if the kernel call fails.
@@ -97,5 +99,8 @@ pub fn self_stats() -> Option<ProcStats> {
         interrupt_wkups: info.interrupt_wkups,
         energy_nj: info.energy_nj,
         phys_footprint: info.phys_footprint,
+        // rest_a = ri_cpu_time_qos_default (7 QoS buckets), billed and serviced system
+        // time, logical writes, then ri_lifetime_max_phys_footprint.
+        lifetime_max_phys_footprint: info.rest_a[10],
     })
 }

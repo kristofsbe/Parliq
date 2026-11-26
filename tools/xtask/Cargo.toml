@@ -11,6 +11,9 @@ parliq-core.workspace = true
 # The registry and its HTTPS downloader (`model fetch`); the agent never enables `download`.
 parliq-store = { workspace = true, features = ["download"] }
 parliq-platform.workspace = true
+# `bench`: the worker client and scorecards (the worker itself is a separate binary).
+parliq-labs.workspace = true
+parliq-ipc.workspace = true
 read-fonts.workspace = true
 anyhow.workspace = true
 serde.workspace = true

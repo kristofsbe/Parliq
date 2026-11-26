@@ -4,6 +4,7 @@
 //! `cargo xtask mini <command…>` syncs the tree and runs the command there.
 
 mod assets;
+mod bench;
 mod bundle;
 mod deliver;
 mod doctor;
@@ -48,6 +49,9 @@ usage: cargo xtask <command>
   perf [m1|ready-cue|end-to-end-target|residency|long-take] [--gpu-load] [--physical] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
+  bench <spec> [--label <host>] [--timing-mode background|interactive] [--passes N] [--threads N]
+                                 Labs bench through parliq-worker (offline replay); spec from
+                                 bench/specs/<spec>.json; results/bench/<run>/scorecard.{json,md}
   model <status|fetch|verify|import> [<id>|<dir>] [--dev] [--adapter <id>] [--root <dir>]
                                  model registry (04 §6): pinned HTTPS fetch, verify, import
   perf physical [--file <path>] [--normal] [--record]
@@ -156,6 +160,7 @@ fn run() -> Result<()> {
         ),
         "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),
         "model" => model::model(rest),
+        "bench" => bench::bench(rest),
         "mini" => sh::mini(rest),
         "mini-sh" => sh::mini_sh(rest),
         "-h" | "--help" | "help" => {

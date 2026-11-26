@@ -6,9 +6,27 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The worker is the only macOS binary allowed to link optional runtimes (04 §5).
+default = ["backend-ort"]
+backend-ort = ["parliq-backends/backend-ort"]
+
 [dependencies]
 parliq-core.workspace = true
+parliq-engine.workspace = true
+parliq-ipc.workspace = true
+parliq-backends.workspace = true
 anyhow.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+parliq-macos.workspace = true
+
+[dev-dependencies]
+parliq-labs.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

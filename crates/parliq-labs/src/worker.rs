@@ -1,0 +1,409 @@
+//! `WorkerControl`: spawns and supervises one `parliq-worker` per candidate (09 §1) over
+//! its stdin/stdout pipes, with the 02b handshake, credit-controlled sample streaming,
+//! hashed result staging, cooperative pause and the hard stop.
+//!
+//! The pipes are std's: every descriptor std creates is close-on-exec, so the child
+//! inherits only its stdio. The hard stop terminates the exact owned child and reaps it;
+//! `SIGSTOP` suspension (02b's alternative) needs the platform crate and is not built.
+//! Dropping a `WorkerControl` kills and reaps a child that is still running.
+
+use parliq_core::{JobId, ReleaseFence, SampleIndex};
+use parliq_ipc::frame::{self, FrameError};
+use parliq_ipc::worker::{
+    CodecError, MAX_SAMPLES_FRAMES, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultAssembler,
+    VerifiedModelInput, WorkInput, WorkUnit, WorkerCmd, WorkerConfig, WorkerError, WorkerInit,
+    WorkerReady, WorkerResp, WorkerResult, WorkerRole, encode_pcm,
+};
+use std::collections::VecDeque;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Bytes of worker stderr kept for `bench_attempts.error_tail` (09 §1 rule 5).
+const STDERR_TAIL: usize = 4096;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, thiserror::Error)]
+pub enum LabsError {
+    #[error("spawning the worker: {0}")]
+    Spawn(std::io::Error),
+    #[error("worker handshake: {0}")]
+    Handshake(String),
+    #[error("worker protocol: {0}")]
+    Protocol(String),
+    #[error("worker failed ({code:?}): {detail}")]
+    Worker { code: WorkerError, detail: String },
+    #[error("timed out waiting for {0}")]
+    Timeout(&'static str),
+    #[error("worker exited: {0}")]
+    Closed(String),
+    #[error("result: {0}")]
+    Codec(#[from] CodecError),
+    #[error("writing to the worker: {0}")]
+    Frame(#[from] FrameError),
+    #[error("{0}")]
+    Input(String),
+}
+
+/// How a pause request ended (02b: cooperative within the grace, else a hard stop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PauseOutcome {
+    /// The worker acknowledged at a safe point, `after` the request.
+    Paused {
+        through: Option<SampleIndex>,
+        after: Duration,
+    },
+    /// No acknowledgement within the grace: the child was terminated and reaped `after`
+    /// the request.
+    HardStopped { after: Duration },
+}
+
+enum Event {
+    Resp(WorkerResp),
+    Closed(String),
+}
+
+pub struct WorkerControl {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<Event>,
+    /// Replies read while waiting for something else (e.g. a pause acknowledgement).
+    pending: VecDeque<WorkerResp>,
+    ready: WorkerReady,
+    stderr: Arc<Mutex<VecDeque<u8>>>,
+    status: Option<ExitStatus>,
+}
+
+fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
+    let _ = child.kill();
+    child.wait().ok()
+}
+
+impl WorkerControl {
+    /// Spawns `exe` as a bench worker and completes the handshake.
+    pub fn spawn(exe: &Path, env: &[(&str, &str)]) -> Result<Self, LabsError> {
+        let mut cmd = Command::new(exe);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().map_err(LabsError::Spawn)?;
+        let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            kill_and_reap(&mut child);
+            return Err(LabsError::Handshake("stdio pipes missing".into()));
+        };
+        let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
+        {
+            let tail = tail.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 1024];
+                while let Ok(n) = stderr.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut t = tail.lock().unwrap_or_else(|p| p.into_inner());
+                    t.extend(&buf[..n]);
+                    let over = t.len().saturating_sub(STDERR_TAIL);
+                    t.drain(..over);
+                }
+            });
+        }
+        let nonce = JobId::new().to_string();
+        if let Err(e) = frame::write(
+            &mut stdin,
+            &WorkerInit {
+                protocol_major: PROTOCOL_MAJOR,
+                protocol_minor: PROTOCOL_MINOR,
+                nonce: nonce.clone(),
+                role: WorkerRole::Bench,
+            },
+        ) {
+            kill_and_reap(&mut child);
+            return Err(e.into());
+        }
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            match frame::read::<_, WorkerReady>(&mut stdout) {
+                Ok(r) => {
+                    let _ = ready_tx.send(Ok(r));
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e.to_string()));
+                    return;
+                }
+            }
+            loop {
+                let ev = match frame::read::<_, WorkerResp>(&mut stdout) {
+                    Ok(r) => Event::Resp(r),
+                    Err(FrameError::Eof) => Event::Closed("stdout closed".into()),
+                    Err(e) => Event::Closed(format!("bad frame: {e}")),
+                };
+                let closed = matches!(ev, Event::Closed(_));
+                if tx.send(ev).is_err() || closed {
+                    return;
+                }
+            }
+        });
+        let mut me = Self {
+            child,
+            stdin: Some(stdin),
+            rx,
+            pending: VecDeque::new(),
+            ready: WorkerReady {
+                protocol_major: 0,
+                protocol_minor: 0,
+                nonce: String::new(),
+                capabilities: Vec::new(),
+                pid: 0,
+            },
+            stderr: tail,
+            status: None,
+        };
+        let ready = match ready_rx.recv_timeout(HANDSHAKE_TIMEOUT) {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                me.reap_now();
+                return Err(LabsError::Handshake(format!("{e}: {}", me.stderr_tail())));
+            }
+            Err(_) => return Err(LabsError::Handshake("no Ready within 10 s".into())),
+        };
+        if ready.nonce != nonce || ready.protocol_major != PROTOCOL_MAJOR {
+            return Err(LabsError::Handshake("nonce or protocol mismatch".into()));
+        }
+        me.ready = ready;
+        Ok(me)
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Adapter ids the worker build can load.
+    pub fn capabilities(&self) -> &[String] {
+        &self.ready.capabilities
+    }
+
+    /// The last ≤ 4 KiB of the worker's stderr.
+    pub fn stderr_tail(&self) -> String {
+        let t = self.stderr.lock().unwrap_or_else(|p| p.into_inner());
+        String::from_utf8_lossy(&t.iter().copied().collect::<Vec<_>>()).into_owned()
+    }
+
+    pub fn send(&mut self, cmd: &WorkerCmd) -> Result<(), LabsError> {
+        let w = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| LabsError::Closed("stdin already closed".into()))?;
+        frame::write(w, cmd).map_err(|e| LabsError::Closed(e.to_string()))
+    }
+
+    /// The next reply, waiting at most `timeout`.
+    pub fn recv(&mut self, timeout: Duration) -> Result<WorkerResp, LabsError> {
+        if let Some(r) = self.pending.pop_front() {
+            return Ok(r);
+        }
+        match self.rx.recv_timeout(timeout) {
+            Ok(Event::Resp(r)) => Ok(r),
+            Ok(Event::Closed(why)) => Err(LabsError::Closed(format!(
+                "{why}; stderr: {}",
+                self.stderr_tail()
+            ))),
+            Err(RecvTimeoutError::Timeout) => Err(LabsError::Timeout("a worker reply")),
+            Err(RecvTimeoutError::Disconnected) => Err(LabsError::Closed("reader gone".into())),
+        }
+    }
+
+    /// Loads the candidate; returns the worker-measured load (+ prewarm) time in µs and the
+    /// backend runtime it reports.
+    pub fn prepare(
+        &mut self,
+        job: JobId,
+        model: VerifiedModelInput,
+        config: WorkerConfig,
+        timeout: Duration,
+    ) -> Result<(u64, String), LabsError> {
+        self.send(&WorkerCmd::Prepare { job, model, config })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.recv(left)? {
+                WorkerResp::Prepared {
+                    load_us, runtime, ..
+                } => return Ok((load_us, runtime)),
+                WorkerResp::Failed { code, detail, .. } => {
+                    return Err(LabsError::Worker { code, detail });
+                }
+                other => tracing::debug!(?other, "ignored while preparing"),
+            }
+        }
+    }
+
+    /// One `Samples` command for `pcm`, starting at take sample `start`.
+    pub fn samples_cmd(unit: WorkUnit, start: u64, pcm: &[i16]) -> Result<WorkerCmd, LabsError> {
+        Ok(WorkerCmd::Samples {
+            unit,
+            start: SampleIndex(start),
+            frames: u32::try_from(pcm.len()).map_err(|e| LabsError::Input(e.to_string()))?,
+            pcm_s16le_base64: encode_pcm(pcm)?,
+        })
+    }
+
+    /// Streams one unit within the worker's credit, ends it at the clip end and returns
+    /// the verified result (acknowledged with `ResultCommitted`).
+    pub fn run_unit(
+        &mut self,
+        unit: WorkUnit,
+        input: WorkInput,
+        pcm: &[i16],
+        timeout: Duration,
+    ) -> Result<WorkerResult, LabsError> {
+        if pcm.len() as u64 != input.audio_samples {
+            return Err(LabsError::Input("PCM length differs from the input".into()));
+        }
+        self.send(&WorkerCmd::Start { unit, input })?;
+        let deadline = Instant::now() + timeout;
+        let (mut credit, mut sent, mut ended) = (0usize, 0usize, false);
+        let mut staging: Option<ResultAssembler> = None;
+        loop {
+            while credit > 0 && sent < pcm.len() {
+                let n = credit
+                    .min(MAX_SAMPLES_FRAMES as usize)
+                    .min(pcm.len() - sent);
+                let cmd = Self::samples_cmd(unit, sent as u64, &pcm[sent..sent + n])?;
+                self.send(&cmd)?;
+                sent += n;
+                credit -= n;
+            }
+            if sent == pcm.len() && !ended {
+                let end = SampleIndex(sent as u64);
+                self.send(&WorkerCmd::EndInput {
+                    unit,
+                    fence: ReleaseFence {
+                        key_up_sample: end,
+                        fence_sample: end,
+                        key_up_host_ns: 0,
+                        extended_for_speech: false,
+                    },
+                })?;
+                ended = true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.recv(left)? {
+                WorkerResp::Credit { frames, .. } => credit += frames as usize,
+                WorkerResp::Progress { .. } | WorkerResp::Paused { .. } => {}
+                WorkerResp::ResultBegin { length, digest, .. } => {
+                    staging = Some(ResultAssembler::begin(length, digest)?);
+                }
+                WorkerResp::ResultChunk { offset, utf8, .. } => staging
+                    .as_mut()
+                    .ok_or_else(|| LabsError::Protocol("chunk before ResultBegin".into()))?
+                    .chunk(offset, &utf8)?,
+                WorkerResp::ResultEnd { .. } => {
+                    let result = staging
+                        .take()
+                        .ok_or_else(|| LabsError::Protocol("ResultEnd before begin".into()))?
+                        .finish()?;
+                    self.send(&WorkerCmd::ResultCommitted { unit })?;
+                    return Ok(result);
+                }
+                WorkerResp::Failed { code, detail, .. } => {
+                    return Err(LabsError::Worker { code, detail });
+                }
+                other => {
+                    return Err(LabsError::Protocol(format!("unexpected {other:?}")));
+                }
+            }
+        }
+    }
+
+    /// Requests a pause and waits up to `grace` for the safe-point acknowledgement;
+    /// without one, hard-stops the worker (02b: 40 ms initial grace). Other replies that
+    /// arrive meanwhile stay queued for [`recv`](Self::recv).
+    pub fn pause(
+        &mut self,
+        job: JobId,
+        generation: u64,
+        grace: Duration,
+    ) -> Result<PauseOutcome, LabsError> {
+        let t0 = Instant::now();
+        self.send(&WorkerCmd::Pause { job, generation })?;
+        loop {
+            let left = grace.saturating_sub(t0.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            match self.rx.recv_timeout(left) {
+                Ok(Event::Resp(WorkerResp::Paused {
+                    generation: g,
+                    through,
+                    ..
+                })) if g == generation => {
+                    return Ok(PauseOutcome::Paused {
+                        through,
+                        after: t0.elapsed(),
+                    });
+                }
+                Ok(Event::Resp(other)) => self.pending.push_back(other),
+                Ok(Event::Closed(why)) => return Err(LabsError::Closed(why)),
+                Err(_) => break,
+            }
+        }
+        self.hard_stop();
+        Ok(PauseOutcome::HardStopped {
+            after: t0.elapsed(),
+        })
+    }
+
+    pub fn resume(&mut self, job: JobId, generation: u64) -> Result<(), LabsError> {
+        self.send(&WorkerCmd::Resume { job, generation })
+    }
+
+    /// Terminates the owned child at once and reaps it. The caller retries from the last
+    /// committed unit with a fresh worker.
+    pub fn hard_stop(&mut self) {
+        self.stdin = None;
+        self.reap_now();
+    }
+
+    fn reap_now(&mut self) {
+        if self.status.is_none() {
+            self.status = kill_and_reap(&mut self.child);
+        }
+    }
+
+    /// The child's exit status, once reaped.
+    pub fn exit_status(&self) -> Option<ExitStatus> {
+        self.status
+    }
+
+    /// Asks the worker to exit and reaps it, killing it after `grace`.
+    pub fn shutdown(mut self, grace: Duration) -> Option<ExitStatus> {
+        let _ = self.send(&WorkerCmd::Shutdown);
+        self.stdin = None;
+        let t0 = Instant::now();
+        while t0.elapsed() < grace {
+            if let Ok(Some(s)) = self.child.try_wait() {
+                self.status = Some(s);
+                return self.status;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.reap_now();
+        self.status
+    }
+}
+
+impl Drop for WorkerControl {
+    fn drop(&mut self) {
+        self.stdin = None;
+        self.reap_now();
+    }
+}

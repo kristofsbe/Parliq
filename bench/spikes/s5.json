@@ -623,7 +623,7 @@
     "2_parked_after_unload_le_45mib": {
       "value_mib": 61.7,
       "pass_preliminary": false,
-      "note": "~41 MiB live Core ML residue (ADR-0XX)"
+      "note": "~41 MiB live Core ML residue (ADR-055)"
     },
     "3_reload_le_250ms": {
       "p95_ms": 195.449,
@@ -637,5 +637,5 @@
       "pressure_dispatch_source": null
     }
   },
-  "decisions": "ADR-0XX (docs/plan/docs/15-decisions.md)"
+  "decisions": "ADR-055 (docs/plan/docs/15-decisions.md)"
 }

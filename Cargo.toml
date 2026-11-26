@@ -39,6 +39,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter", "ansi"] }
 ulid = { version = "3", features = ["serde"] }
 sha2 = "0.11"
+# Padded RFC 4648 base64 for binary PCM in IPC frames (02b).
+base64 = "0.22"
 # C (bundled SQLite with JSON1 and FTS5); parliq-store only, never a portable crate (02 crate table).
 rusqlite = { version = "0.43", features = ["bundled"] }
 # Model downloads only (04 §6.3): parliq-store's `download` feature, enabled by xtask.
@@ -71,6 +73,9 @@ objc2-quartz-core = { version = "0.3", default-features = false }
 objc2-core-text = { version = "0.3", default-features = false }
 dispatch2 = { version = "0.3", default-features = false }
 cpal = { version = "0.18", default-features = false }
+# ONNX Runtime (04 §5): parliq-ort only, behind the worker's `backend-ort` feature on macOS.
+# Prebuilt runtime fetched at build time by ort's pinned, hash-checked download.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls"] }
 block2 = "0.6"
 # build-time C compiler driver for the os_signpost shim (parliq-macos only)
 cc = "1.2"
