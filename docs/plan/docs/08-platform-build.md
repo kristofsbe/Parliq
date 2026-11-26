@@ -127,6 +127,7 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
 - `warming-model` (M1: the dev agent's engine load is held back 6 s with `--harness-load-delay-ms`, so the take's processing shows "warming model", then the text lands);
 - every run also checks that each finished take wrote one physical-take timing line marked `not_physical` and free of the take's text (10 §3.1c);
 - `cold-after-park` (M2: the agent runs with `--warm-dwell-ms 4000`; a take from launch `Parked`, the dwell parks the model, and a second take reloads it on the press and still pastes "hello world"; the take rows carry `engine_at_press`, and the event log carries the `{"engine": …}` residency changes);
+- `settings-live` (M4, 02b settings and IPC: after two takes, the second starting warm under the default 120 s window, `cargo xtask ipc`'s client sets `audio.warm_window = off` while the agent runs; the subscriber gets the `settings` invalidation and the status delta, the warm mic stops at once, and the next take starts cold under the new revision with no window after it; the default is restored. Every scenario starts by resetting settings to the defaults);
 - `pressure-park` (M2: Keep hot; an injected `{"pressure":"warn"}` parks a Warm model, `normal` loads nothing, and the next press reloads and pastes);
 - one per later user-visible feature.
 
