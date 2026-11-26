@@ -1,6 +1,8 @@
 //! Engine footprint over a take loop, the way the agent drives it (10 §1.1, 04 §7):
 //! `residency [--models DIR] [--takes N] [--gap-ms MS] [--idle-s S] [--decoder coreml|accelerate]
-//! [--cold-gap-s S] [--clip-ms MS] wav`. `--clip-ms` keeps only the WAV's first MS (a short
+//! [--cold-gap-s S] [--clip-ms MS] [--park-dwell-ms MS] wav`. `--park-dwell-ms` runs the engine
+//! resident (04 §7.1): after the idle it waits for the dwell to park the model, prints the
+//! footprint and its malloc categories, and times one take that reloads it (S5). `--clip-ms` keeps only the WAV's first MS (a short
 //! take is one chunk, encoded at finalize).
 //! Loads and prewarms Nemotron on an `EngineHandle` thread, then streams the WAV as N takes in
 //! 10 ms blocks (begin → push … → finalize), and prints `phys_footprint` and
@@ -35,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut cold_gap_s = 0u64;
     let mut clip_ms = 0usize;
     let mut kind = DecoderKind::CoreMlStep;
+    let mut park_dwell_ms = 0u64;
     loop {
         match args.peek().map(String::as_str) {
             Some("--models") => {
@@ -64,6 +67,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some("accelerate") => DecoderKind::Accelerate,
                     _ => return Err("--decoder takes coreml or accelerate".into()),
                 };
+            }
+            Some("--park-dwell-ms") => {
+                args.next();
+                park_dwell_ms = args.next().ok_or("--park-dwell-ms needs MS")?.parse()?;
             }
             Some("--idle-s") => {
                 args.next();
@@ -110,14 +117,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     };
     report("start")?;
-    let engine = EngineHandle::spawn(
-        move || {
-            let e = NemotronEngine::load_with(&models, 160, kind)?;
-            e.prewarm()?;
-            Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
-        },
-        8192,
-    )?;
+    let load = move || {
+        let e = NemotronEngine::load_with(&models, 160, kind)?;
+        e.prewarm()?;
+        Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
+    };
+    let engine = if park_dwell_ms > 0 {
+        EngineHandle::spawn_resident(
+            Box::new(load),
+            parliq_engine::ResidentOptions {
+                queue: 8192,
+                dwell: parliq_engine::Dwell::After(Duration::from_millis(park_dwell_ms)),
+                thread_init: None,
+            },
+        )?
+    } else {
+        EngineHandle::spawn(load, 8192)?
+    };
     let take = |label: &str| -> Result<String, Box<dyn std::error::Error>> {
         let id = TakeId::new();
         let t0 = Instant::now();
@@ -158,6 +174,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if s % 5 == 0 || s == idle_s {
             report(&format!("idle {s} s"))?;
         }
+    }
+    if park_dwell_ms > 0 {
+        while engine.residency() != parliq_core::ResidencyState::Parked {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        report("parked")?;
+        std::thread::sleep(Duration::from_secs(2));
+        report("parked + 2 s")?;
+        let pid = std::process::id().to_string();
+        if let Ok(out) = std::process::Command::new("footprint").arg(&pid).output() {
+            for l in String::from_utf8_lossy(&out.stdout).lines().take(12) {
+                println!("  {l}");
+            }
+        }
+        take("take after park (reload)")?;
     }
     if cold_gap_s > 0 {
         std::thread::sleep(Duration::from_secs(cold_gap_s.saturating_sub(idle_s)));

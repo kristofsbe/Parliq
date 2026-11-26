@@ -9,6 +9,7 @@ pub mod delivery;
 pub mod design;
 pub mod ids;
 pub mod profile;
+pub mod residency;
 pub mod text;
 pub mod transcript;
 
@@ -16,6 +17,7 @@ pub use audio::*;
 pub use delivery::{ClipboardDisposition, DeliveryEvidence, DeliveryOutcome, PasteRoute};
 pub use ids::*;
 pub use profile::Profile;
+pub use residency::{PressureLevel, ResidencyState};
 pub use text::{
     Authority, CleanPath, CleanRecord, Evidence, GuardId, GuardReport, HeldBack, HeldBy, Patch,
     PatchClass, PatchId, ProtectedKind, Reason, RuleId, SrcSpan, Stage, Suggestion, TermId,

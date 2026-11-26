@@ -1,11 +1,13 @@
-//! Speech engine contracts and the engine thread (04 §2).
+//! Speech engine contracts, the engine thread and residency (04 §2, §7).
 //!
 //! [`SpeechEngine`] (immutable weights) and [`EngineSession`] (per-take state) live on the
 //! engine thread only and carry no `Send` bound; every other thread talks to them through
 //! the `Send + Clone` [`EngineHandle`].
 
 mod handle;
+pub mod residency;
 mod traits;
 
-pub use handle::{EngineHandle, FinalizeReply};
+pub use handle::{EngineHandle, FinalizeReply, Loader, ResidencyObserver, ResidentOptions};
+pub use residency::{Dwell, Residency, ResidencyAction, ResidencyEvent};
 pub use traits::*;

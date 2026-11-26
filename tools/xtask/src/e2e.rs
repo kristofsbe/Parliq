@@ -109,6 +109,17 @@ impl Session {
         self.until(&format!("hud {phase}"), |v| v["hud"] == phase)
     }
 
+    /// Injects a memory-pressure level through the harness (as the dispatch source would).
+    pub(crate) fn pressure(&mut self, level: &str) -> Result<()> {
+        writeln!(self.stream, "{}", json!({ "pressure": level }))?;
+        writeln!(
+            self.log,
+            "{}",
+            json!({ "sent_pressure": level, "at_ms": self.t0.elapsed().as_millis() as u64 })
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn take(&mut self) -> Result<Value> {
         Ok(self.until("take report", |v| v.get("take").is_some())?["take"].clone())
     }
@@ -252,6 +263,68 @@ fn cancelled_take(s: &mut Session, wav: &Path) -> Result<Value> {
     Ok(done)
 }
 
+/// Short dwell for `cold-after-park` (the agent parks this long after a take).
+const SHORT_DWELL_MS: u64 = 4000;
+
+/// Engine residency changes (`{"engine":…}`) at or after index `from` of the event log.
+fn engine_states(s: &Session, from: usize) -> Vec<String> {
+    s.events[from..]
+        .iter()
+        .filter_map(|e| e["engine"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `sudo memory_pressure -S -l <level>` (asks for the password on the terminal): sets the
+/// system pressure level without allocating. Gives it 5 s, then stops it if it lingers.
+fn simulate_pressure(level: &str) -> Result<()> {
+    let mut child = Command::new("sudo")
+        .args(["memory_pressure", "-S", "-l", level])
+        .stdout(Stdio::null())
+        .spawn()
+        .context("sudo memory_pressure")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "memory_pressure -S -l {level}: {status}");
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    Ok(())
+}
+
+/// Checks one take that must have started from `Parked` and still pasted the fixture.
+fn check_cold_take(checks: &mut Vec<Check>, s: &Session, from: usize, t: &Value) {
+    checks.push(check(
+        "engine_parked_at_press",
+        t["engine_at_press"] == "parked",
+        t["engine_at_press"].to_string(),
+    ));
+    let states = engine_states(s, from);
+    checks.push(check(
+        "press_reloaded_model",
+        states.starts_with(&["loading".to_owned(), "active".to_owned()]),
+        states.join(" → "),
+    ));
+    checks.push(check(
+        "inserted",
+        t["outcome"] == "inserted",
+        t["outcome"].to_string(),
+    ));
+    let w = words(t["text"].as_str().unwrap_or_default());
+    checks.push(check(
+        "text",
+        w == ["hello", "world"],
+        format!("{:?}", t["text"]),
+    ));
+    checks.push(check(
+        "audio_ends_at_fence",
+        t["audio_samples"] == t["fence_sample"],
+        format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
+    ));
+}
+
 /// A fresh, empty TextEdit document in front: the paste target frozen at the press.
 fn open_textedit(dir: &Path) -> Result<PathBuf> {
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
@@ -321,7 +394,7 @@ pub(crate) fn held_take(
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain";
+pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -342,6 +415,10 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}{suffix}"));
     std::fs::create_dir_all(&dir)?;
 
+    if scenario == "pressure-dispatch" {
+        // Ask for the password once, up front; `sudo` keeps it for the rest of the run.
+        run(&mut cmd("sudo", &["-v"]))?;
+    }
     bundle(&BundleOpts {
         profile,
         install: true,
@@ -355,18 +432,25 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     let rec = record(&mp4)?;
     std::thread::sleep(Duration::from_millis(1500));
     let timing_before = timing_lines().len();
-    let mut extra = Vec::new();
+    let dwell = SHORT_DWELL_MS.to_string();
+    let mut extra: Vec<&str> = match scenario {
+        "cold-after-park" => vec!["--warm-dwell-ms", &dwell],
+        // Keep hot: only memory pressure may park.
+        "pressure-park" | "pressure-dispatch" => vec!["--warm-dwell-ms", "0"],
+        _ => Vec::new(),
+    };
     if rune_hud {
         extra.push("--rune-hud");
     }
-    // `warming-model`: the engine's load is held back 6 s, so the take lands while it runs.
+    // `warming-model`: every engine load is held back 6 s, so the take lands while it runs.
     let warming = scenario == "warming-model";
     if warming {
         extra.extend(["--harness-load-delay-ms", "6000"]);
     }
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
-    // Let the engine load (queued commands would also work; this keeps timings clean).
+    // The agent launches Parked (04 §7.1); the first press loads the model while its audio
+    // queues. The pause lets launch work settle before the first press.
     if !warming {
         std::thread::sleep(Duration::from_secs(3));
     }
@@ -714,6 +798,73 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 ));
                 takes.push(t);
             }
+            "cold-after-park" => {
+                // 04 §7.1 / S5: a take after the dwell parks the model reloads it on the press
+                // and still pastes the whole take.
+                let from = s.events.len();
+                let first = held_take(&mut s, &hello, true, 0)?;
+                check_cold_take(&mut checks, &s, from, &first);
+                takes.push(first);
+                let warm = engine_states(&s, from);
+                checks.push(check(
+                    "warm_after_take",
+                    warm.last().is_some_and(|w| w == "warm"),
+                    warm.join(" → "),
+                ));
+                let parked_wait = Instant::now();
+                s.until("engine parked after the dwell", |v| v["engine"] == "parked")?;
+                let waited = parked_wait.elapsed().as_millis() as u64;
+                checks.push(check(
+                    "parked_after_dwell",
+                    waited <= SHORT_DWELL_MS + 3000,
+                    format!("parked {waited} ms after the take report (dwell {SHORT_DWELL_MS} ms)"),
+                ));
+                std::thread::sleep(Duration::from_secs(1));
+                let from = s.events.len();
+                let t = held_take(&mut s, &hello, true, 0)?;
+                check_cold_take(&mut checks, &s, from, &t);
+                takes.push(t);
+            }
+            "pressure-park" => {
+                // 04 §7.2 / 08 acceptance 4: Warn parks a Warm model even with Keep hot; the
+                // next press reloads and pastes; Normal never loads on its own.
+                let first = held_take(&mut s, &hello, true, 0)?;
+                takes.push(first);
+                std::thread::sleep(Duration::from_millis(500));
+                s.pressure("warn")?;
+                s.until("engine parked on warn", |v| v["engine"] == "parked")?;
+                s.pressure("normal")?;
+                s.until("normal echoed", |v| v["pressure"] == "normal")?;
+                // `engine_parked_at_press` below also shows Normal loaded nothing.
+                std::thread::sleep(Duration::from_secs(1));
+                let from = s.events.len();
+                let t = held_take(&mut s, &hello, true, 0)?;
+                check_cold_take(&mut checks, &s, from, &t);
+                takes.push(t);
+            }
+            "pressure-dispatch" => {
+                // Human-run (needs sudo): the real `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` path.
+                // `memory_pressure -S` sets the system level; the agent's dispatch source must
+                // report it and park the Warm model.
+                let first = held_take(&mut s, &hello, true, 0)?;
+                takes.push(first);
+                std::thread::sleep(Duration::from_millis(500));
+                simulate_pressure("warn")?;
+                let p = s.until("dispatch source reports warn", |v| {
+                    v["pressure"] == "warn" || v["pressure"] == "critical"
+                })?;
+                checks.push(check("dispatch_reports_pressure", true, p.to_string()));
+                s.until("engine parked on warn", |v| v["engine"] == "parked")?;
+                simulate_pressure("normal")?;
+                s.until("dispatch source reports normal", |v| {
+                    v["pressure"] == "normal"
+                })?;
+                std::thread::sleep(Duration::from_secs(1));
+                let from = s.events.len();
+                let t = held_take(&mut s, &hello, true, 0)?;
+                check_cold_take(&mut checks, &s, from, &t);
+                takes.push(t);
+            }
             other => bail!("unknown scenario {other:?} ({SCENARIOS})"),
         }
         std::thread::sleep(Duration::from_millis(800));
@@ -766,6 +917,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             json!({
                 "key_up_to_text_ms": ms(&t["transcript_at_ns"], &t["key_up_ns"]),
                 "sample_ready_us": t["start"]["sample_ready_us"],
+                "engine_at_press": t["engine_at_press"],
             })
         })
         .collect();

@@ -1,0 +1,641 @@
+{
+  "spike": "S5",
+  "status": "preliminary (mini-m4); M1 Pro run pending (bench/mbp-session-m2-residency.md)",
+  "date": "2026-11-26",
+  "host": {
+    "budget_baseline_host": false,
+    "chip": "Apple M4",
+    "host": "mini-m4",
+    "input_device": "BlackHole 2ch",
+    "load_avg_start": [
+      12.08,
+      7.6,
+      5.1
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "Mac16,10",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "budget_eligible": false,
+  "label": "functional/preliminary: mini-m4 (Apple M4), harness edges, BlackHole input; never passes a 10 budget",
+  "perf_report": "bench/perf/mini-m4/2026-11-26-residency.json",
+  "perf_commit": "5c12acf-dirty",
+  "load_avg": {
+    "start": [
+      12.08,
+      7.6,
+      5.1
+    ],
+    "end": [
+      1.64,
+      4.08,
+      4.2
+    ]
+  },
+  "residency": {
+    "after_quit": {
+      "aned_rss_mib": 13.109,
+      "label": "after_quit",
+      "load_avg": [
+        1.64,
+        4.08,
+        4.2
+      ],
+      "vm_compressor_mib": 1694.047,
+      "vm_wired_mib": 1682.313
+    },
+    "checks": [
+      {
+        "detail": "\"parked\"",
+        "name": "first_take_from_parked",
+        "pass": true
+      },
+      {
+        "detail": "Warm \u2192 Parked after Some(45001.032708) ms (dwell 45000 ms)",
+        "name": "dwell_parks_on_time",
+        "pass": true
+      },
+      {
+        "detail": "0 of 6 reload takes did not start Parked",
+        "name": "cycles_start_parked",
+        "pass": true
+      },
+      {
+        "detail": "0 of 6 reloads finished after key-up (held ~1.9 s takes)",
+        "name": "reload_hidden_in_take",
+        "pass": true
+      }
+    ],
+    "cycles": 6,
+    "dwell_ms": 45000,
+    "dwell_observed_ms": 45001.033,
+    "launch_reload_ms": 252.152,
+    "reclaim_basis": "(agent phys_footprint + aned RSS): (from \u2212 parked 2 s after unload) / (from \u2212 parked at launch)",
+    "reclaim_fraction_after_takes": 0.934,
+    "reclaim_fraction_warm_idle": 0.456,
+    "reclaim_fraction_warm_idle_mic_closed": 0.464,
+    "reload_key_up_to_transcript_ms": {
+      "max": 73.256,
+      "mean": 63.646,
+      "min": 53.311,
+      "n": 6,
+      "p50": 56.679,
+      "p95": 73.256
+    },
+    "reload_loading_to_ready_ms": {
+      "max": 195.421,
+      "mean": 187.7,
+      "min": 177.909,
+      "n": 6,
+      "p50": 189.232,
+      "p95": 195.421
+    },
+    "reload_press_to_engine_ready_ms": {
+      "max": 195.449,
+      "mean": 187.748,
+      "min": 177.962,
+      "n": 6,
+      "p50": 189.291,
+      "p95": 195.449
+    },
+    "snapshots": [
+      {
+        "agent_ane_share_mib": 0.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 19.126,
+        "agent_phys_footprint_mib": 19.126,
+        "aned_rss_mib": 13.953,
+        "label": "parked_at_launch",
+        "load_avg": [
+          8.05,
+          7.06,
+          4.99
+        ],
+        "vm_compressor_mib": 1699.578,
+        "vm_wired_mib": 1767.625
+      },
+      {
+        "agent_ane_share_mib": 572.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 97.423,
+        "agent_phys_footprint_mib": 669.423,
+        "aned_rss_mib": 14.125,
+        "label": "right_after_takes",
+        "load_avg": [
+          8.11,
+          7.15,
+          5.06
+        ],
+        "vm_compressor_mib": 1699.547,
+        "vm_wired_mib": 2435.344
+      },
+      {
+        "agent_ane_share_mib": 0.063,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 97.579,
+        "agent_phys_footprint_mib": 97.642,
+        "aned_rss_mib": 14.188,
+        "label": "warm_idle",
+        "load_avg": [
+          5.31,
+          6.56,
+          4.91
+        ],
+        "vm_compressor_mib": 1699.031,
+        "vm_wired_mib": 1821.016
+      },
+      {
+        "agent_ane_share_mib": 0.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 97.642,
+        "agent_phys_footprint_mib": 97.642,
+        "aned_rss_mib": 14.203,
+        "label": "parked_at_unload",
+        "load_avg": [
+          4.72,
+          6.37,
+          4.87
+        ],
+        "vm_compressor_mib": 1699.031,
+        "vm_wired_mib": 1819.266
+      },
+      {
+        "agent_ane_share_mib": 0.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 61.688,
+        "agent_phys_footprint_mib": 61.688,
+        "aned_rss_mib": 14.203,
+        "label": "parked_unload_plus_2s",
+        "load_avg": [
+          4.72,
+          6.37,
+          4.87
+        ],
+        "vm_compressor_mib": 1699.031,
+        "vm_wired_mib": 1819.016
+      },
+      {
+        "agent_ane_share_mib": 0.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 61.688,
+        "agent_phys_footprint_mib": 61.688,
+        "aned_rss_mib": 14.188,
+        "label": "parked_after_unload",
+        "load_avg": [
+          3.67,
+          6.02,
+          4.78
+        ],
+        "vm_compressor_mib": 1698.844,
+        "vm_wired_mib": 1819.094
+      },
+      {
+        "agent_ane_share_mib": 572.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 98.204,
+        "agent_phys_footprint_mib": 670.204,
+        "aned_rss_mib": 13.125,
+        "label": "after_cycles",
+        "load_avg": [
+          3.23,
+          5.69,
+          4.71
+        ],
+        "vm_compressor_mib": 1697.156,
+        "vm_wired_mib": 2435.891
+      },
+      {
+        "agent_ane_share_mib": 0.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 62.798,
+        "agent_phys_footprint_mib": 62.798,
+        "aned_rss_mib": 13.125,
+        "label": "parked_after_cycles",
+        "load_avg": [
+          3.05,
+          5.62,
+          4.69
+        ],
+        "vm_compressor_mib": 1697.156,
+        "vm_wired_mib": 1843.125
+      },
+      {
+        "agent_ane_share_mib": 0.0,
+        "agent_neural_footprint_mib": 0.0,
+        "agent_own_mib": 62.188,
+        "agent_phys_footprint_mib": 62.188,
+        "aned_rss_mib": 13.109,
+        "label": "parked_mic_closed",
+        "load_avg": [
+          1.69,
+          4.13,
+          4.22
+        ],
+        "vm_compressor_mib": 1694.109,
+        "vm_wired_mib": 1817.547
+      }
+    ],
+    "warm_key_up_to_transcript_ms": {
+      "max": 71.029,
+      "mean": 70.318,
+      "min": 69.609,
+      "n": 4,
+      "p50": 69.904,
+      "p95": 71.029
+    }
+  },
+  "process_windows": [
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.033,
+      "lifetime_max_phys_footprint_mib": 67.626,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "launched Parked: no ASR weights, mic off, HUD hidden",
+      "own_footprint_mib": 19.126,
+      "phys_footprint_mib": 19.126,
+      "secs": 20.005,
+      "wakeups_per_s": 4.149,
+      "window": "parked_at_launch"
+    },
+    {
+      "ane_share_mib": 572.0,
+      "cpu_pct_one_core": 6.559,
+      "lifetime_max_phys_footprint_mib": 669.642,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 572.0,
+      "note": "take loop (Active during takes, ANE share resident)",
+      "own_footprint_mib": 97.423,
+      "phys_footprint_mib": 669.423,
+      "secs": 12.466,
+      "wakeups_per_s": 67.305,
+      "window": "active_takes"
+    },
+    {
+      "ane_share_mib": 0.063,
+      "cpu_pct_one_core": 0.202,
+      "lifetime_max_phys_footprint_mib": 669.642,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.063,
+      "note": "Warm after the last take, ANE share evicted (12 s wait), HUD hidden",
+      "own_footprint_mib": 97.579,
+      "phys_footprint_mib": 97.642,
+      "secs": 20.005,
+      "wakeups_per_s": 19.395,
+      "window": "warm_idle"
+    },
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.201,
+      "lifetime_max_phys_footprint_mib": 669.642,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "Parked again after the dwell dropped the model",
+      "own_footprint_mib": 61.688,
+      "phys_footprint_mib": 61.688,
+      "secs": 20.005,
+      "wakeups_per_s": 19.345,
+      "window": "parked_after_unload"
+    },
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.032,
+      "lifetime_max_phys_footprint_mib": 670.22,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "Parked after takes, warm mic window closed (> 125 s after the last take)",
+      "own_footprint_mib": 62.188,
+      "phys_footprint_mib": 62.188,
+      "secs": 20.005,
+      "wakeups_per_s": 4.499,
+      "window": "parked_mic_closed"
+    },
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 1.061,
+      "lifetime_max_phys_footprint_mib": 670.22,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "launch (after the control socket came up) to the end of the run",
+      "own_footprint_mib": 62.188,
+      "phys_footprint_mib": 62.188,
+      "secs": 285.565,
+      "wakeups_per_s": 20.108,
+      "window": "whole_run"
+    }
+  ],
+  "reload_cycles": [
+    {
+      "cycle": 0,
+      "engine_at_press": "parked",
+      "key_up_to_transcript_ms": 56.679,
+      "loading_to_ready_ms": 195.421,
+      "outcome": "inserted",
+      "parked_by": "dwell",
+      "press_to_engine_ready_ms": 195.449,
+      "ready_state": "active",
+      "reload_hidden_before_key_up": true,
+      "text": "Hello world"
+    },
+    {
+      "cycle": 1,
+      "engine_at_press": "parked",
+      "key_up_to_transcript_ms": 55.847,
+      "loading_to_ready_ms": 180.52,
+      "outcome": "inserted",
+      "parked_by": "pressure_warn",
+      "press_to_engine_ready_ms": 180.547,
+      "ready_state": "active",
+      "reload_hidden_before_key_up": true,
+      "text": "Hello world"
+    },
+    {
+      "cycle": 2,
+      "engine_at_press": "parked",
+      "key_up_to_transcript_ms": 53.311,
+      "loading_to_ready_ms": 177.909,
+      "outcome": "inserted",
+      "parked_by": "pressure_warn",
+      "press_to_engine_ready_ms": 177.962,
+      "ready_state": "active",
+      "reload_hidden_before_key_up": true,
+      "text": "Hello world"
+    },
+    {
+      "cycle": 3,
+      "engine_at_press": "parked",
+      "key_up_to_transcript_ms": 73.256,
+      "loading_to_ready_ms": 192.463,
+      "outcome": "inserted",
+      "parked_by": "pressure_warn",
+      "press_to_engine_ready_ms": 192.53,
+      "ready_state": "active",
+      "reload_hidden_before_key_up": true,
+      "text": "Hello world"
+    },
+    {
+      "cycle": 4,
+      "engine_at_press": "parked",
+      "key_up_to_transcript_ms": 69.55,
+      "loading_to_ready_ms": 189.232,
+      "outcome": "inserted",
+      "parked_by": "pressure_warn",
+      "press_to_engine_ready_ms": 189.291,
+      "ready_state": "active",
+      "reload_hidden_before_key_up": true,
+      "text": "Hello world"
+    },
+    {
+      "cycle": 5,
+      "engine_at_press": "parked",
+      "key_up_to_transcript_ms": 73.233,
+      "loading_to_ready_ms": 190.654,
+      "outcome": "inserted",
+      "parked_by": "pressure_warn",
+      "press_to_engine_ready_ms": 190.711,
+      "ready_state": "active",
+      "reload_hidden_before_key_up": true,
+      "text": "Hello world"
+    }
+  ],
+  "engine_only_park_residue": {
+    "how": "cargo run --release -p parliq-coreml --example residency -- --takes 3 --idle-s 12 --park-dwell-ms 3000 fixtures/e2e/hello.wav (shell process, mini-m4, load avg 3.3, 2026-11-26 23:17)",
+    "phys_start_mib": 1.7,
+    "phys_after_takes_mib": 78.6,
+    "phys_parked_mib": 42.5,
+    "footprint_parked": {
+      "malloc_small_mb": 27,
+      "malloc_large_mb": 13
+    },
+    "reload_take_wall_ms": 358.5,
+    "malloc_zone_pressure_relief_freed_mib": 0.0,
+    "note": "the residue is live heap kept after every MLModel is released; it is reused on reload (no ratchet)"
+  },
+  "qos_self_check": {
+    "how": "target/debug/parliq --qos-check, plain and under taskpolicy -b (mini-m4)",
+    "plain": {
+      "before": 0,
+      "after": 0,
+      "cleared": false
+    },
+    "taskpolicy_b": {
+      "before": 1,
+      "after": 0,
+      "cleared": true
+    },
+    "pass": true
+  },
+  "pressure": {
+    "harness_injected": "e2e pressure-park passes: warn parks a Warm (Keep hot) model, normal loads nothing, next press reloads and pastes",
+    "dispatch_source_real": "not run: needs sudo (bench/spikes/s5-pressure-mini.sh \u2192 cargo xtask e2e pressure-dispatch)"
+  },
+  "e2e": {
+    "hello": {
+      "run": "1795732133-hello",
+      "pass": true,
+      "commit": "5c12acf-dirty",
+      "assertions": [
+        {
+          "name": "inserted",
+          "pass": true
+        },
+        {
+          "name": "text",
+          "pass": true
+        },
+        {
+          "name": "audio_ends_at_fence",
+          "pass": true
+        },
+        {
+          "name": "clipboard_unchanged",
+          "pass": true
+        },
+        {
+          "name": "hud_order",
+          "pass": true
+        }
+      ],
+      "timings": [
+        {
+          "engine_at_press": "parked",
+          "key_up_to_text_ms": 69.832708,
+          "sample_ready_us": 12356
+        }
+      ],
+      "paths": {
+        "verdict": "results/e2e/1795732133-hello/verdict.json (mini-m4, ~/Code/t/m2-residency)",
+        "mp4": "results/e2e/1795732133-hello/run.mp4"
+      }
+    },
+    "cold-after-park": {
+      "run": "1795732181-cold-after-park",
+      "pass": true,
+      "commit": "5c12acf-dirty",
+      "assertions": [
+        {
+          "name": "engine_parked_at_press",
+          "pass": true
+        },
+        {
+          "name": "press_reloaded_model",
+          "pass": true
+        },
+        {
+          "name": "inserted",
+          "pass": true
+        },
+        {
+          "name": "text",
+          "pass": true
+        },
+        {
+          "name": "audio_ends_at_fence",
+          "pass": true
+        },
+        {
+          "name": "warm_after_take",
+          "pass": true
+        },
+        {
+          "name": "parked_after_dwell",
+          "pass": true
+        },
+        {
+          "name": "engine_parked_at_press",
+          "pass": true
+        },
+        {
+          "name": "press_reloaded_model",
+          "pass": true
+        },
+        {
+          "name": "inserted",
+          "pass": true
+        },
+        {
+          "name": "text",
+          "pass": true
+        },
+        {
+          "name": "audio_ends_at_fence",
+          "pass": true
+        },
+        {
+          "name": "clipboard_unchanged",
+          "pass": true
+        },
+        {
+          "name": "hud_order",
+          "pass": true
+        }
+      ],
+      "timings": [
+        {
+          "engine_at_press": "parked",
+          "key_up_to_text_ms": 68.922375,
+          "sample_ready_us": 10682
+        },
+        {
+          "engine_at_press": "parked",
+          "key_up_to_text_ms": 70.462458,
+          "sample_ready_us": -300011
+        }
+      ],
+      "paths": {
+        "verdict": "results/e2e/1795732181-cold-after-park/verdict.json (mini-m4, ~/Code/t/m2-residency)",
+        "mp4": "results/e2e/1795732181-cold-after-park/run.mp4"
+      }
+    },
+    "pressure-park": {
+      "run": "1795732236-pressure-park",
+      "pass": true,
+      "commit": "5c12acf-dirty",
+      "assertions": [
+        {
+          "name": "engine_parked_at_press",
+          "pass": true
+        },
+        {
+          "name": "press_reloaded_model",
+          "pass": true
+        },
+        {
+          "name": "inserted",
+          "pass": true
+        },
+        {
+          "name": "text",
+          "pass": true
+        },
+        {
+          "name": "audio_ends_at_fence",
+          "pass": true
+        },
+        {
+          "name": "clipboard_unchanged",
+          "pass": true
+        },
+        {
+          "name": "hud_order",
+          "pass": true
+        }
+      ],
+      "timings": [
+        {
+          "engine_at_press": "parked",
+          "key_up_to_text_ms": 64.582208,
+          "sample_ready_us": 14994
+        },
+        {
+          "engine_at_press": "parked",
+          "key_up_to_text_ms": 70.164666,
+          "sample_ready_us": -300006
+        }
+      ],
+      "paths": {
+        "verdict": "results/e2e/1795732236-pressure-park/verdict.json (mini-m4, ~/Code/t/m2-residency)",
+        "mp4": "results/e2e/1795732236-pressure-park/run.mp4"
+      }
+    }
+  },
+  "pass_criteria": {
+    "1_parked_initial_le_45mib": {
+      "value_mib": 19.1,
+      "pass_preliminary": true
+    },
+    "1_warm_le_400mib": {
+      "value_mib": 97.6,
+      "pass_preliminary": true
+    },
+    "1_active_le_475mib": {
+      "value_mib": 669.4,
+      "pass_preliminary": false,
+      "note": "ANE share 572 MiB, ADR-047, open"
+    },
+    "2_reclaim_ge_80pct_within_2s": {
+      "value": 0.456,
+      "value_from_right_after_takes": 0.934,
+      "pass_preliminary": false
+    },
+    "2_parked_after_unload_le_45mib": {
+      "value_mib": 61.7,
+      "pass_preliminary": false,
+      "note": "~41 MiB live Core ML residue (ADR-0XX)"
+    },
+    "3_reload_le_250ms": {
+      "p95_ms": 195.449,
+      "hidden_before_key_up": "6/6",
+      "pass_preliminary": true
+    },
+    "3_dwell": "kept at 3 min (reload p95 > 150 ms, < 250 ms)",
+    "4_pressure_and_bg_self_check": {
+      "bg": true,
+      "pressure_harness": true,
+      "pressure_dispatch_source": null
+    }
+  },
+  "decisions": "ADR-0XX (docs/plan/docs/15-decisions.md)"
+}
