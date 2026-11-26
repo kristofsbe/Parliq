@@ -157,6 +157,10 @@ fn start_dictation(
     use parliq_platform::{HotkeySource, HudSurface};
     use std::sync::Arc;
 
+    // 10 §2.4: latency signposts under the profile's agent subsystem.
+    parliq_macos::signpost::OsSignposter::install(
+        parliq_macos::agent::running_profile().signpost_subsystem(),
+    );
     let models = models_dir();
     let engine = EngineHandle::spawn(
         move || {

@@ -18,6 +18,9 @@ thiserror.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
 
+[build-dependencies]
+cc.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 block2.workspace = true

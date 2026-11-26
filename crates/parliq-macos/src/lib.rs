@@ -11,3 +11,4 @@ pub mod hotkey;
 pub mod hud;
 pub mod probes;
 pub mod procstats;
+pub mod signpost;

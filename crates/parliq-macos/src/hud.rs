@@ -35,6 +35,7 @@ use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
 use parliq_platform::hud::{
     Heights, MIN_HEIGHTS, MeterTicker, phase_timer, status_text, timer_text,
 };
+use parliq_platform::signpost::{self, Name};
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use std::cell::RefCell;
 use std::path::Path;
@@ -377,6 +378,7 @@ impl HudView {
         if phase == self.phase && generation == self.generation {
             return;
         }
+        let first_frame = generation != self.generation && phase != HudPhase::Hidden;
         self.phase = phase;
         self.generation = generation;
         self.flash = phase == HudPhase::Listening;
@@ -388,6 +390,9 @@ impl HudView {
             v.apply_phase();
             v.apply_bars();
         });
+        if first_frame {
+            signpost::end(Name::HudFirstFrame, generation);
+        }
     }
 
     fn timer(&mut self, phase: HudPhase, generation: u64, shared: &Shared) {
@@ -425,6 +430,7 @@ impl HudView {
         shared.commits.fetch_add(1, Ordering::Relaxed);
         if self.cue_pending && self.phase == HudPhase::Listening {
             self.cue_pending = false;
+            signpost::end(Name::CaptureReadyCue, self.generation);
             if let Ok(mut at) = shared.cue_at.lock() {
                 *at = Some(Instant::now());
             }
