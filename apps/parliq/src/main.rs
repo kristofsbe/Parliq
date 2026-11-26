@@ -7,7 +7,7 @@
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod coordinator;
 mod demo;
-#[cfg(all(feature = "dev-harness", unix))]
+#[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
 #[cfg(target_os = "macos")]
 mod sui2;
