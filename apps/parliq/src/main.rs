@@ -48,6 +48,13 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             std::process::exit(code);
         }
     }
+    // Delivery proof (06; M1 exit); launched by `cargo xtask deliver` through LaunchServices.
+    if let Some(out) = arg_value(args, "--deliver-probe") {
+        std::process::exit(parliq_macos::deliver::probe::run(
+            std::path::Path::new(&out),
+            BUILD_ID,
+        ));
+    }
     // S8 capture measurements (12 §S8); launched by `cargo xtask s8` through LaunchServices.
     if arg_value(args, "--s8").is_some() {
         std::process::exit(parliq_macos::audio::s8::run(args, BUILD_ID));
