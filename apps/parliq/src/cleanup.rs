@@ -26,13 +26,14 @@ impl TakeCleanup {
         style_name(self.style)
     }
 
-    /// For `takes.resolved_settings_json` (02b).
-    pub fn to_json(&self) -> serde_json::Value {
+    /// For `takes.resolved_settings_json` (02b), with the compiled `Rules::revision()`.
+    pub fn to_json(&self, rules_hash: Option<u64>) -> serde_json::Value {
         serde_json::json!({
             "cleanup": {
                 "style": self.style_name(),
                 "lists": self.lists,
                 "target_bundle": self.bundle,
+                "rules_hash": rules_hash.map(|h| format!("{h:016x}")),
             }
         })
     }

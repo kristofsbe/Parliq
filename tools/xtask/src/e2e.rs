@@ -259,6 +259,27 @@ fn terminal_text() -> String {
         .unwrap_or_default()
 }
 
+/// The newest `n` transcript versions in the dev profile's History: clean text, the
+/// take's resolved style, applied patch count and the guard verdict.
+fn history_cleanup_rows(n: u32) -> Vec<Value> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let db = format!("{home}/Library/Application Support/Parliq Dev/parliq.db");
+    let q = format!(
+        "SELECT v.clean_text AS clean_text, \
+           json_extract(t.resolved_settings_json, '$.cleanup.style') AS style, \
+           json_array_length(json_extract(v.clean_record_json, '$.record.applied')) AS applied, \
+           json_extract(v.clean_record_json, '$.record.report.verified') AS verified \
+         FROM transcript_versions v JOIN takes t ON t.id = v.take_id \
+         ORDER BY v.created_at_ms DESC LIMIT {n}"
+    );
+    Command::new("sqlite3")
+        .args(["-readonly", "-json", &db, &q])
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_default()
+}
+
 fn close_textedit() {
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
 }
@@ -447,6 +468,28 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                     "terminal_shows_text",
                     !text.is_empty() && shown.contains(text),
                     format!("{:?}", shown.trim_end().lines().last().unwrap_or_default()),
+                ));
+                // History holds both takes' CleanRecords and resolved styles (02b, 07 §6.10).
+                std::thread::sleep(Duration::from_millis(1000));
+                let rows = history_cleanup_rows(2);
+                let expect = [
+                    (text.to_owned(), "as_i_type"),
+                    (
+                        takes[0]["text"].as_str().unwrap_or_default().to_owned(),
+                        "light",
+                    ),
+                ];
+                let ok = rows.len() == 2
+                    && rows.iter().zip(expect.iter()).all(|(r, (txt, style))| {
+                        r["clean_text"] == txt.as_str()
+                            && r["style"] == *style
+                            && r["applied"].as_u64().unwrap_or(0) > 0
+                            && r["verified"] == 1
+                    });
+                checks.push(check(
+                    "history_clean_records",
+                    ok,
+                    serde_json::to_string(&rows).unwrap_or_default(),
                 ));
                 takes.push(t);
                 let _ = Command::new("pkill").args(["-x", "Terminal"]).status();

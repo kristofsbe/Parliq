@@ -374,11 +374,13 @@ impl Coordinator {
             accepted_at_ms: parliq_store::now_ms(),
             key_down_host_ns: t.report.press_ns,
             settings_revision: None,
-            rules_revision: self.cleaner.as_ref().map(Cleaner::rules_revision),
-            resolved_settings: t
-                .cleanup
-                .as_ref()
-                .map_or_else(|| serde_json::json!({}), TakeCleanup::to_json),
+            // A `rule_revisions` row id (02b), not the compiled rules hash: the current
+            // pointer until Vocabulary writes revisions. The hash is in the resolved settings.
+            rules_revision: None,
+            resolved_settings: t.cleanup.as_ref().map_or_else(
+                || serde_json::json!({}),
+                |c| c.to_json(self.cleaner.as_ref().map(Cleaner::rules_revision)),
+            ),
             model: self.model.clone(),
             target: TargetApp {
                 bundle_id: t.cleanup.as_ref().and_then(|c| c.bundle.clone()),
