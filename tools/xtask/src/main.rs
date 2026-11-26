@@ -28,7 +28,7 @@ usage: cargo xtask <command>
                                  S9 TCC probes from the installed dev agent (macOS)
   sui2                           S-UI2 machine measurements from the installed dev agent (macOS)
   s8 [--bundle] [--label <host>] [--trials N] [--warm-secs S] [--baseline-secs S]
-     [--device <uid>]… [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
+     [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there

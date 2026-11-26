@@ -72,7 +72,10 @@ pub fn s8(rest: &[String]) -> Result<()> {
     forwarded.extend(["--label".to_string(), label.clone()]);
 
     println!("S8: running from {} (this takes minutes)", app.display());
+    let power = power_source();
     let mut report = launch(&app, &out, &forwarded)?;
+    report["power_source"] = Value::String(power);
+    std::fs::write(&out, serde_json::to_string_pretty(&report)?)?;
 
     if flag("--tone") {
         let tone_out = dir.join(format!("{ts}-{label}-tone.json"));
@@ -131,13 +134,35 @@ fn tone_check(app: &Path, out: &Path, label: &str) -> Result<Value> {
     r
 }
 
+/// `AC Power` or `Battery Power` plus charge, from `pmset` (10 §3.2).
+fn power_source() -> String {
+    let (_, s) = output_any(&mut cmd("pmset", &["-g", "batt"]));
+    let mut lines = s.lines();
+    let source = lines
+        .next()
+        .and_then(|l| l.split('\'').nth(1))
+        .unwrap_or("unknown")
+        .to_string();
+    let charge = lines
+        .next()
+        .and_then(|l| l.split_whitespace().find(|w| w.ends_with("%;")))
+        .map(|w| w.trim_end_matches(';').to_string());
+    match charge {
+        Some(c) => format!("{source} {c}"),
+        None => source,
+    }
+}
+
 fn short_hostname() -> String {
     let (_, h) = output_any(&mut cmd("hostname", &["-s"]));
     if h.is_empty() { "unknown".into() } else { h }
 }
 
 fn summarize(r: &Value) {
-    println!("mic permission: {}", r["mic_permission"]);
+    println!(
+        "mic permission: {}  power: {}",
+        r["mic_permission"], r["power_source"]
+    );
     println!(
         "cg event timestamp domain: {}",
         r["clock"]["cg_event_timestamp_domain"]

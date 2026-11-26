@@ -82,7 +82,10 @@ struct Opts {
     warm_secs: u64,
     baseline_secs: u64,
     signal_secs: u64,
+    hold_secs: u64,
     devices: Vec<String>,
+    /// Include Bluetooth inputs when no `--device` is given (they go last).
+    bluetooth: bool,
     warm_device: Option<String>,
     backends: Vec<Backend>,
     phases: Vec<String>,
@@ -127,7 +130,9 @@ fn parse(args: &[String]) -> Option<Opts> {
         warm_secs: num("--warm-secs", 120),
         baseline_secs: num("--baseline-secs", 30),
         signal_secs: num("--signal-secs", 3),
+        hold_secs: num("--hold-secs", 6),
         devices,
+        bluetooth: args.iter().any(|a| a == "--bluetooth"),
         warm_device: value("--warm-device"),
         backends,
         phases,
@@ -151,11 +156,12 @@ pub fn run(args: &[String], build_id: &str) -> i32 {
             "trials": o.trials, "gap_ms": o.gap.as_millis() as u64,
             "warm_secs": o.warm_secs, "baseline_secs": o.baseline_secs,
             "backends": o.backends.iter().map(|b| b.name()).collect::<Vec<_>>(),
+            "bluetooth_inputs": o.bluetooth,
             "phases": o.phases,
         },
         "clock": clock_report(),
     });
-    let devices = match select_devices(&o.devices) {
+    let devices = match select_devices(&o.devices, o.bluetooth) {
         Ok(d) if !d.is_empty() => d,
         Ok(_) => {
             report["error"] = json!("no input devices");
@@ -174,6 +180,9 @@ pub fn run(args: &[String], build_id: &str) -> i32 {
 
     if o.phases.iter().any(|p| p == "signal") {
         report["signal"] = signal_phase(&o, &devices);
+    }
+    if o.phases.iter().any(|p| p == "indicator") {
+        report["indicator"] = indicator_phase(&o, &devices);
     }
     if o.phases.iter().any(|p| p == "cold") {
         report["cold_open"] = Value::Array(devices.iter().map(|d| cold_phase(&o, d)).collect());
@@ -216,12 +225,15 @@ fn mic_permission() -> &'static str {
     }
 }
 
-/// Input devices to test: the requested UIDs, or all of them. Bluetooth
-/// inputs go last because opening one may switch a headset to HFP.
-fn select_devices(uids: &[String]) -> Result<Vec<DeviceInfo>, String> {
+/// Input devices to test: the requested UIDs, or every wired one (plus
+/// Bluetooth with `--bluetooth`). Bluetooth inputs go last because opening one
+/// switches a headset to HFP, which would spoil the A2DP check.
+fn select_devices(uids: &[String], bluetooth: bool) -> Result<Vec<DeviceInfo>, String> {
     let all = input_devices().map_err(|e| e.to_string())?;
     let mut v: Vec<DeviceInfo> = if uids.is_empty() {
-        all
+        all.into_iter()
+            .filter(|d| bluetooth || !d.bluetooth)
+            .collect()
     } else {
         uids.iter()
             .map(|u| {
@@ -393,6 +405,17 @@ fn cg_roundtrip(count: usize) -> Vec<(u64, u64, u64)> {
                 // SAFETY: as above.
                 CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.05, false);
             }
+            // ADR-034: a tap left alive on a stopped loop swallows events.
+            // Disable, remove and invalidate the source, invalidate the port.
+            if let Some(t) = tap.as_deref() {
+                CGEvent::tap_enable(t, false);
+            }
+            // SAFETY: as above.
+            rl.remove_source(Some(&src), unsafe { kCFRunLoopCommonModes });
+            src.invalidate();
+        }
+        if let Some(t) = tap.as_deref() {
+            t.invalidate();
         }
         r.store(true, Ordering::SeqCst);
     });
@@ -770,13 +793,17 @@ fn warm_phase(o: &Opts, devices: &[DeviceInfo]) -> Value {
         return json!({ "error": "no non-Bluetooth input device for the warm window" });
     };
     // Idle baseline: same process, mic closed.
+    let base_start = unix_ms();
     let r0 = rusage_self();
     thread::sleep(Duration::from_secs(o.baseline_secs));
     let r1 = rusage_self();
-    let baseline = match (r0, r1) {
+    let mut baseline = match (r0, r1) {
         (Some(a), Some(b)) => rusage_delta(&a, &b),
         _ => Value::Null,
     };
+    if !baseline.is_null() {
+        baseline["wall_unix_ms"] = json!([base_start, unix_ms()]);
+    }
     let mut variants = Vec::new();
     for (name, timer) in [("per_block_wake", false), ("timer_100ms", true)] {
         let dev = d.clone();
@@ -840,6 +867,7 @@ fn warm_run(d: &DeviceInfo, secs: u64, timer: bool) -> Value {
         (Welford::default(), Welford::default(), Welford::default());
     let (mut last_cb, mut last_host) = (0u64, 0u64);
     let mut peak = 0f32;
+    let wall_start = unix_ms();
     let r0 = rusage_self();
     let t0 = now_ns();
     let end = t0 + secs * 1_000_000_000;
@@ -868,6 +896,7 @@ fn warm_run(d: &DeviceInfo, secs: u64, timer: bool) -> Value {
         drain_sizes.add(n as f64);
     }
     let r1 = rusage_self();
+    let wall_end = unix_ms();
     let elapsed = (now_ns() - t0) as f64 / 1e9;
     // Coverage on real timestamps: a press now (warm) and one older than the
     // ring (delayed Arm).
@@ -886,6 +915,8 @@ fn warm_run(d: &DeviceInfo, secs: u64, timer: bool) -> Value {
     let drift = fit_drift(&points, f64::from(rate));
     json!({
         "seconds": round(elapsed, 2),
+        // Wall clock only labels the window for powermetrics alignment.
+        "wall_unix_ms": [wall_start, wall_end],
         "process": match (r0, r1) { (Some(a), Some(b)) => rusage_delta(&a, &b), _ => Value::Null },
         "ingress_drains_per_s": round(drains as f64 / elapsed, 2),
         // rusage wakeup counters miss IPC-driven wakeups (the HAL IO thread is
@@ -990,4 +1021,48 @@ fn signal_phase(o: &Opts, devices: &[DeviceInfo]) -> Value {
         "peak_dbfs": peak.iter().map(|&p| { let v = db(f64::from(p)); if v.is_finite() { json!(v) } else { Value::Null } }).collect::<Vec<_>>(),
         "rms_dbfs": sumsq.iter().map(|&s| { let v = db((s / frames.max(1) as f64).sqrt()); if v.is_finite() { json!(v) } else { Value::Null } }).collect::<Vec<_>>(),
     })
+}
+
+/// Holds the unit prepared (initialized, stopped) for `--hold-secs`, then
+/// running, then closed, logging host times, so a screen recording can show
+/// which state lights the macOS orange mic indicator.
+fn indicator_phase(o: &Opts, devices: &[DeviceInfo]) -> Value {
+    let Some(d) = warm_device(o, devices) else {
+        return Value::Null;
+    };
+    let hold = Duration::from_secs(o.hold_secs);
+    let mut marks = Vec::new();
+    marks.push(json!({ "state": "closed", "unix_ms": unix_ms() }));
+    thread::sleep(hold);
+    let (prod, mut cons) = raw_ring(ring_config(&d), Some(thread::current()));
+    let mut drv = AuhalDriver::new();
+    if let Err(e) = drv.prepare(&capture_for(&d), Box::new(prod)) {
+        return json!({ "error": e.to_string() });
+    }
+    marks.push(json!({ "state": "prepared", "unix_ms": unix_ms(),
+                       "device_running_somewhere": super::devices::is_running_somewhere(d.id) }));
+    thread::sleep(hold);
+    if let Err(e) = drv.start() {
+        return json!({ "error": e.to_string(), "marks": marks });
+    }
+    marks.push(json!({ "state": "running", "unix_ms": unix_ms(),
+                       "device_running_somewhere": super::devices::is_running_somewhere(d.id) }));
+    let end = now_ns() + hold.as_nanos() as u64;
+    while now_ns() < end {
+        cons.wait(Duration::from_millis(100));
+        cons.drain(|_, _| {});
+    }
+    let _ = drv.close();
+    marks.push(json!({ "state": "closed", "unix_ms": unix_ms() }));
+    thread::sleep(hold);
+    marks.push(json!({ "state": "end", "unix_ms": unix_ms() }));
+    json!({ "device_uid": d.uid, "hold_secs": o.hold_secs, "marks": marks })
+}
+
+/// Wall-clock ms, used only to label windows for external tools.
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|t| t.as_millis() as u64)
+        .unwrap_or(0)
 }
