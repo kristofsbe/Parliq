@@ -109,7 +109,7 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         let app_handle = app.handle();
         sui2::spawn(hud, move || app_handle.quit(), out, BUILD_ID);
     } else {
-        // Keep the tap alive for the life of the process.
+        // Keep the tap, store and instance lock alive for the life of the process.
         let _agent = start_dictation(args, hud)?;
         app.try_run()
             .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))?;
@@ -145,12 +145,87 @@ impl coordinator::OutputSink for LogSink {
     }
 }
 
+/// What must outlive the dictation loop's setup.
+#[cfg(target_os = "macos")]
+struct Agent {
+    _tap: std::sync::Arc<parliq_macos::hotkey::TapHotkey>,
+    _store: Option<parliq_store::Store>,
+    _lock: Option<std::fs::File>,
+}
+
+/// The model's registry identity until the registry (04 §6) exists: the slug of the
+/// adapter and the SHA-256 of its pinned file list in `s1-files.sha256` (the S1 fetch).
+#[cfg(target_os = "macos")]
+fn model_ref(
+    models: &std::path::Path,
+) -> anyhow::Result<(parliq_store::ModelRef, serde_json::Value)> {
+    use sha2::Digest;
+    let list = models
+        .parent()
+        .map(|p| p.join("s1-files.sha256"))
+        .unwrap_or_default();
+    let text = std::fs::read_to_string(&list).unwrap_or_default();
+    let pinned: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("nemotron-en/"))
+        .collect();
+    let digest: [u8; 32] = sha2::Sha256::digest(pinned.join("\n").as_bytes()).into();
+    let model = parliq_store::ModelRef {
+        id: parliq_core::ModelId::new("nemotron-en-v2-1120ms")?,
+        sha256: parliq_core::Sha256(digest),
+    };
+    let manifest = serde_json::json!({
+        "adapter": parliq_coreml::nemotron::ADAPTER_ID,
+        "upstream": "nvidia/nemotron-speech-streaming-en-0.6b",
+        "lead_in_ms": 160,
+        "pinned_files": pinned.len(),
+        "source": list,
+    });
+    Ok((model, manifest))
+}
+
+/// Opens History under the profile's instance lock (02b). Another running agent holds
+/// the lock; then this one runs without History rather than sharing the database.
+#[cfg(target_os = "macos")]
+fn open_store() -> anyhow::Result<Option<(parliq_store::Store, std::fs::File)>> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let dir = parliq_store::data_dir(
+        parliq_macos::agent::running_profile(),
+        &home.join("Library/Application Support"),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let lock = std::fs::File::create(dir.join("agent.lock"))?;
+    if lock.try_lock().is_err() {
+        tracing::error!(dir = %dir.display(), "another agent holds the instance lock; History is off");
+        return Ok(None);
+    }
+    let (store, report) = parliq_store::Store::open(
+        &dir,
+        parliq_store::StoreOptions {
+            events: Some(Box::new(|e| {
+                if let parliq_store::StoreEvent::Failed { kind, error, .. } = e {
+                    tracing::error!(kind, %error, "history write failed");
+                }
+            })),
+            ..parliq_store::StoreOptions::default()
+        },
+    )?;
+    tracing::info!(
+        db = %store.db_path().display(),
+        recovered = report.takes.len(),
+        "history open"
+    );
+    Ok(Some((store, lock)))
+}
+
 /// The M1 dictation loop: talk-key tap → coordinator → AUHAL capture → Nemotron engine.
 #[cfg(target_os = "macos")]
 fn start_dictation(
     args: &[String],
     hud: std::sync::Arc<dyn sui2::MeasuredHud>,
-) -> anyhow::Result<std::sync::Arc<parliq_macos::hotkey::TapHotkey>> {
+) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
     use parliq_engine::{EngineHandle, SpeechEngine};
     use parliq_macos::audio::ffi::now_ns;
@@ -158,6 +233,7 @@ fn start_dictation(
     use std::sync::Arc;
 
     let models = models_dir();
+    let (model, manifest) = model_ref(&models)?;
     let engine = EngineHandle::spawn(
         move || {
             let e = parliq_coreml::nemotron::NemotronEngine::load(&models, 160)?;
@@ -186,6 +262,17 @@ fn start_dictation(
     }
     #[cfg(not(feature = "dev-harness"))]
     let _ = args;
+    let (store, lock) = match open_store() {
+        Ok(Some((store, lock))) => {
+            coord.set_store(store.handle(), model, manifest);
+            (Some(store), Some(lock))
+        }
+        Ok(None) => (None, None),
+        Err(e) => {
+            tracing::error!(error = %e, "history unavailable");
+            (None, None)
+        }
+    };
     let capture = CaptureHandle::spawn(
         parliq_macos::audio::AuhalDriver::new,
         CaptureConfig::new(now_ns),
@@ -209,7 +296,11 @@ fn start_dictation(
             parliq_macos::audio::ffi::set_user_interactive_qos();
             coord.run();
         })?;
-    Ok(tap)
+    Ok(Agent {
+        _tap: tap,
+        _store: store,
+        _lock: lock,
+    })
 }
 
 #[cfg(not(target_os = "macos"))]

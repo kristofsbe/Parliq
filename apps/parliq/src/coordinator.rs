@@ -8,11 +8,18 @@
 //! the full delivery transaction plug in behind `OutputSink` and the capture output.
 
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
-use parliq_core::{GestureId, ReleaseFence, SampleIndex, TakeId, Transcript};
+use parliq_core::{
+    AudioArtifactId, DraftId, DumpId, GestureId, OnsetReport, ReleaseFence, SampleIndex, TakeId,
+    Transcript, TranscriptVersionId,
+};
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
 use parliq_platform::hud::outcome_hold;
 use parliq_platform::{Edge, EdgeMailbox, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel};
+use parliq_store::{
+    ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle, TakeEnd, TargetApp,
+    TranscriptPurpose,
+};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -162,6 +169,9 @@ impl CaptureOutput for CaptureBridge {
 
 struct Take {
     id: TakeId,
+    dump: DumpId,
+    /// `TakeAccepted` was posted to the store.
+    stored: bool,
     report: TakeReport,
     accepted: bool,
     shown_listening: bool,
@@ -181,6 +191,9 @@ pub struct Coordinator {
     gesture_active: Box<dyn Fn(bool) + Send>,
     sink: Box<dyn OutputSink>,
     observer: Option<Box<dyn Observer>>,
+    /// History writes, never waited on (AGENTS.md: no SQLite wait before the paste).
+    store: Option<StoreHandle>,
+    model: Option<ModelRef>,
     routes: Routes,
     samples: Arc<Mutex<HashMap<GestureId, u64>>>,
     takes: HashMap<GestureId, Take>,
@@ -208,6 +221,8 @@ impl Coordinator {
             gesture_active,
             sink,
             observer: None,
+            store: None,
+            model: None,
             routes: Arc::default(),
             samples: Arc::default(),
             takes: HashMap::new(),
@@ -222,6 +237,54 @@ impl Coordinator {
 
     pub fn set_observer(&mut self, observer: Box<dyn Observer>) {
         self.observer = Some(observer);
+    }
+
+    /// Writes History through `store`; `model` is registered first, so takes can name it.
+    pub fn set_store(&mut self, store: StoreHandle, model: ModelRef, manifest: serde_json::Value) {
+        let cmd = StoreCmd::RegisterModel {
+            model: model.clone(),
+            manifest,
+            at_ms: parliq_store::now_ms(),
+        };
+        self.store = Some(store);
+        self.model = Some(model);
+        self.post(cmd);
+    }
+
+    fn post(&self, cmd: StoreCmd) {
+        if let Some(st) = &self.store
+            && let Err(e) = st.try_post(cmd)
+        {
+            tracing::warn!(error = ?e, "history write dropped");
+        }
+    }
+
+    /// `TakeAccepted` once the gesture is accepted, then the onset report when known.
+    fn store_accept(&mut self, gesture: GestureId) {
+        let Some(t) = self.takes.get_mut(&gesture) else {
+            return;
+        };
+        if t.stored || self.store.is_none() {
+            return;
+        }
+        t.stored = true;
+        let cmd = StoreCmd::TakeAccepted(Box::new(NewTake {
+            take: t.id,
+            dump: t.dump,
+            audio_artifact: AudioArtifactId::new(),
+            accepted_at_ms: parliq_store::now_ms(),
+            key_down_host_ns: t.report.press_ns,
+            settings_revision: None,
+            rules_revision: None,
+            resolved_settings: serde_json::json!({}),
+            model: self.model.clone(),
+            target: TargetApp::default(),
+        }));
+        let onset = t.report.start.map(|s| (t.id, onset(&s, None)));
+        self.post(cmd);
+        if let Some((take, onset)) = onset {
+            self.post(StoreCmd::OnsetReported { take, onset });
+        }
     }
 
     /// The output the capture owner should be spawned with.
@@ -329,12 +392,22 @@ impl Coordinator {
                 self.reduce(input);
             }
             Event::Ready { gesture, report } => {
+                let mut post = None;
                 if let Some(t) = self.takes.get_mut(&gesture) {
                     t.report.start = Some(report);
+                    if t.stored {
+                        post = Some(StoreCmd::OnsetReported {
+                            take: t.id,
+                            onset: onset(&report, None),
+                        });
+                    }
                     if !t.released {
                         t.shown_listening = true;
                         self.set_phase(gesture, HudPhase::Listening);
                     }
+                }
+                if let Some(cmd) = post {
+                    self.post(cmd);
                 }
             }
             Event::Fence { gesture, fence } => {
@@ -342,6 +415,25 @@ impl Coordinator {
                     return;
                 };
                 t.report.fence = Some(fence);
+                let end = if t.draft_only {
+                    TakeEnd::Partial {
+                        reason: "interrupted".into(),
+                    }
+                } else {
+                    TakeEnd::Fenced
+                };
+                let close = t.stored.then(|| StoreCmd::TakeClosed {
+                    take: t.id,
+                    end,
+                    fence: Some(fence),
+                    at_ms: parliq_store::now_ms(),
+                });
+                if let Some(cmd) = close {
+                    self.post(cmd);
+                }
+                let Some(t) = self.takes.get_mut(&gesture) else {
+                    return;
+                };
                 match self.engine.finalize(t.id, fence) {
                     Ok(reply) => {
                         let mailbox = self.mailbox.clone();
@@ -398,6 +490,8 @@ impl Coordinator {
                     gesture,
                     Take {
                         id,
+                        dump: DumpId::new(),
+                        stored: false,
                         report: TakeReport {
                             press_ns,
                             ..TakeReport::default()
@@ -417,6 +511,7 @@ impl Coordinator {
                 if let Some(t) = self.takes.get_mut(&gesture) {
                     t.accepted = true;
                 }
+                self.store_accept(gesture);
                 self.send(CaptureCmd::Accept { gesture });
             }
             HoldAction::Release { gesture, key_up_ns } => self.release(gesture, key_up_ns, false),
@@ -430,6 +525,16 @@ impl Coordinator {
                 let shown = match self.takes.remove(&gesture) {
                     Some(t) => {
                         let _ = self.engine.cancel(t.id);
+                        if t.stored {
+                            self.post(StoreCmd::TakeClosed {
+                                take: t.id,
+                                end: TakeEnd::Cancelled {
+                                    reason: "esc".into(),
+                                },
+                                fence: None,
+                                at_ms: parliq_store::now_ms(),
+                            });
+                        }
                         t.shown_listening
                     }
                     None => false,
@@ -479,14 +584,67 @@ impl Coordinator {
             .and_then(|s| s.get(&gesture).copied())
             .unwrap_or(0);
         self.forget(gesture);
+        // The renderer's presented `listening` frame is the ready cue (02, S-UI2).
+        if t.stored
+            && let Some(start) = t.report.start
+            && let Some(at) = self.hud.listening_presented(gesture.0)
+        {
+            let presented_ns = (self.clock)().saturating_sub(at.elapsed().as_nanos() as u64);
+            let cue_us = (presented_ns as i64 - t.report.press_ns as i64) / 1000;
+            self.post(StoreCmd::OnsetReported {
+                take: t.id,
+                onset: onset(&start, Some(cue_us)),
+            });
+        }
         let outcome = match result {
             Ok(tr) => {
                 let text = tr.text.trim().to_owned();
                 t.report.text = text.clone();
+                if t.stored
+                    && let Some(model) = self.model.clone()
+                {
+                    self.post(StoreCmd::TranscriptStored(Box::new(NewTranscript {
+                        id: TranscriptVersionId::new(),
+                        take: t.id,
+                        purpose: TranscriptPurpose::Original,
+                        parent: None,
+                        created_at_ms: parliq_store::now_ms(),
+                        model,
+                        transcript: tr.clone(),
+                        clean: None,
+                        timing: serde_json::json!({
+                            "key_up_to_transcript_ns": t.report.key_up_ns.map(|k| now.saturating_sub(k)),
+                        }),
+                    })));
+                }
                 if text.is_empty() {
+                    if t.stored {
+                        self.post(StoreCmd::OutputEmpty {
+                            take: t.id,
+                            at_ms: parliq_store::now_ms(),
+                        });
+                    }
                     Outcome::Empty
                 } else {
-                    self.sink.deliver(gesture, &text, t.draft_only)
+                    let o = self.sink.deliver(gesture, &text, t.draft_only);
+                    if o == Outcome::Draft && t.stored {
+                        self.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+                            draft: DraftId::new(),
+                            at_ms: parliq_store::now_ms(),
+                            reason: if t.draft_only {
+                                "interrupted"
+                            } else {
+                                "not_dispatched"
+                            }
+                            .into(),
+                            dump: Some(t.dump),
+                            target: TargetApp::default(),
+                            text: text.clone(),
+                            selection_utf16: None,
+                            sources: vec![t.id],
+                        })));
+                    }
+                    o
                 }
             }
             Err(e) => {
@@ -535,5 +693,17 @@ impl Coordinator {
             },
         );
         self.hide_at = Some((gesture, now + outcome_hold(kind).as_nanos() as u64));
+    }
+}
+
+/// 03's onset report from the capture start (and the presented cue, once known).
+fn onset(s: &StartReport, ready_cue_us: Option<i64>) -> OnsetReport {
+    OnsetReport {
+        start: s.start,
+        coverage: s.coverage,
+        start_uncovered_us: s.start_uncovered_us,
+        sample_ready_us: s.sample_ready_us,
+        ready_cue_us,
+        clip_suspected: None,
     }
 }
