@@ -50,6 +50,8 @@ const PAD: f64 = 8.0;
 /// Text layers are one 11 pt line tall.
 const LINE_H: f64 = 14.0;
 const TIMER_W: f64 = 48.0;
+/// Room the right-aligned `✂?` mark takes from the status line.
+const MARK_SLOT: f64 = 18.0;
 
 /// What other threads can see: the ready-cue stamp and commit counts.
 #[derive(Default)]
@@ -541,6 +543,12 @@ impl HudView {
         let mark = coverage_mark(phase);
         self.mark.setHidden(mark.is_empty());
         self.set_text(&self.mark, mark);
+        // The status line is centred between the dot and the `✂?` slot when it shows,
+        // so a long outcome line (`◆ N kept as said`) never runs under the mark.
+        let (w, h) = (f64::from(dims::W), f64::from(dims::H));
+        let slot = if mark.is_empty() { 0.0 } else { MARK_SLOT };
+        self.status
+            .setFrame(rect(PAD, (h - LINE_H) / 2.0, w - 2.0 * PAD - slot, LINE_H));
     }
 
     fn apply_bars(&self) {

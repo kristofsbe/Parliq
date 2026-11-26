@@ -36,6 +36,7 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
                 .to_owned()
         }
         // `done_held` (13 §2.6): after `done` or `sent` only; `start may be cut` wins the slot.
+        // The `⌃⌥H` hint joins the line when the popover exists (M4, ADR-0XX).
         HudPhase::Outcome {
             kind: kind @ (HudOutcome::Pasted | HudOutcome::Sent),
             words,
@@ -47,7 +48,7 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             } else {
                 '→'
             };
-            format!("{glyph} {words} w   ◆ {held} kept as said   ⌃⌥H")
+            format!("{glyph} {words} w  ◆ {held} kept as said")
         }
         HudPhase::Outcome { kind, words, .. } => match kind {
             HudOutcome::Pasted => format!("✓ pasted · {words} w"),
@@ -209,12 +210,12 @@ mod tests {
         for (phase, text, hold) in [
             (
                 out(HudOutcome::Pasted, false, 2),
-                "✓ 12 w   ◆ 2 kept as said   ⌃⌥H",
+                "✓ 12 w  ◆ 2 kept as said",
                 4_000,
             ),
             (
                 out(HudOutcome::Sent, false, 1),
-                "→ 12 w   ◆ 1 kept as said   ⌃⌥H",
+                "→ 12 w  ◆ 1 kept as said",
                 4_000,
             ),
             (

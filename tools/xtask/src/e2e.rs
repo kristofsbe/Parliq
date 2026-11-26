@@ -443,7 +443,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                     c["style"] == "light" && c["verified"] == true,
                     c.to_string(),
                 ));
-                held_checks(&mut checks, &s.events, &t, "✓ 9 w   ◆ 1 kept as said   ⌃⌥H");
+                held_checks(&mut checks, &s.events, &t, "✓ 9 w  ◆ 1 kept as said");
                 takes.push(t);
 
                 // Styles switch per bundle id at key-down (14 M3): the same words into
@@ -470,7 +470,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                             ],
                     format!("{text:?} {}", t["clean"]),
                 ));
-                held_checks(&mut checks, &s.events, &t, "→ 9 w   ◆ 1 kept as said   ⌃⌥H");
+                held_checks(&mut checks, &s.events, &t, "→ 9 w  ◆ 1 kept as said");
                 // History holds both takes' CleanRecords and resolved styles (02b, 07 §6.10).
                 std::thread::sleep(Duration::from_millis(1000));
                 let rows = history_cleanup_rows(2);
