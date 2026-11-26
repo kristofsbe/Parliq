@@ -34,16 +34,14 @@ pub trait Paths {
     fn store_root(&self, profile: Profile) -> PathBuf;
 }
 
-/// Memory pressure level delivered to the coordinator (coalesced).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PressureLevel {
-    Normal,
-    Warn,
-    Critical,
-}
+/// Memory pressure level, coalesced to the highest level present (defined in core).
+pub use parliq_core::PressureLevel;
 
+/// System memory pressure notifications (04 §7.2, 08 · memory pressure).
+/// `on_level` runs on a utility queue owned by the monitor, never on main; it only
+/// posts (no model or file destruction in the handler). Dropping the monitor stops it.
 pub trait PressureMonitor {
-    fn start(&mut self, on_level: Box<dyn Fn(PressureLevel) + Send>);
+    fn start(&mut self, on_level: Box<dyn Fn(PressureLevel) + Send + Sync>);
 }
 
 /// Wakes a parked thread from any thread (native wakeup primitive).

@@ -120,6 +120,9 @@ pub enum EngineError {
     OutOfOrder { expected: u64, got: u64 },
     #[error("no session for this take")]
     NoSession,
+    /// Residency refused the take (04 §7.2); its audio stays in the spool.
+    #[error("model unavailable: {0}")]
+    Unavailable(&'static str),
     #[error("engine thread is gone")]
     Disconnected,
 }
