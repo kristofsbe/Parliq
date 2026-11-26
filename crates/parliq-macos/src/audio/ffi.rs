@@ -17,6 +17,18 @@ unsafe extern "C" {
     fn mach_timebase_info(info: *mut MachTimebaseInfo) -> c_int;
     fn pthread_self() -> usize;
     fn gethostname(name: *mut u8, len: usize) -> c_int;
+    fn pthread_set_qos_class_self_np(qos: u32, relative_priority: c_int) -> c_int;
+}
+
+/// `QOS_CLASS_USER_INTERACTIVE`.
+const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+
+/// Raises the calling thread to user-interactive QoS (the input and coordinator threads).
+pub fn set_user_interactive_qos() {
+    // SAFETY: no preconditions; affects only the calling thread.
+    unsafe {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    }
 }
 
 /// Short host name (`mini-m4.local` → `mini-m4`).

@@ -15,15 +15,20 @@ s8-cpal = ["parliq-macos/cpal"]
 [dependencies]
 parliq-core.workspace = true
 parliq-platform.workspace = true
+parliq-audio.workspace = true
+parliq-deliver.workspace = true
+parliq-engine.workspace = true
 parliq-ui.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 rune.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 parliq-macos.workspace = true
+parliq-coreml.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,506 @@
+//! The agent's coordinator (02 · Processes and threads): one thread that owns the gesture
+//! lifecycle. Key edges, capture notices and engine results arrive as owned events on one
+//! bounded queue; the hold/latch reducer turns edges into capture and engine commands; the
+//! HUD follows. Portable: only `parliq-platform` traits and portable crates, so the
+//! Windows and Linux ports reuse it.
+//!
+//! M1 slice: hold-to-talk → capture → engine → output sink. The store, spool, cleanup and
+//! the full delivery transaction plug in behind `OutputSink` and the capture output.
+
+use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
+use parliq_core::{GestureId, ReleaseFence, SampleIndex, TakeId, Transcript};
+use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
+use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
+use parliq_platform::{Edge, EdgeMailbox, HudPhase, HudSurface, KeyEdge, MeterLevel};
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The HUD switches to `processing` only if finishing takes longer than this (13 §2.4).
+const PROCESSING_AFTER_NS: u64 = 120_000_000;
+/// How long the outcome stays before the bubble fades.
+const OUTCOME_NS: u64 = 900_000_000;
+const QUEUE: usize = 512;
+
+/// Everything the coordinator reacts to.
+pub enum Event {
+    Edge(KeyEdge),
+    Ready {
+        gesture: GestureId,
+        report: StartReport,
+    },
+    Fence {
+        gesture: GestureId,
+        fence: ReleaseFence,
+    },
+    CaptureFailed {
+        gesture: Option<GestureId>,
+        error: String,
+    },
+    Mic(bool),
+    Transcript {
+        gesture: GestureId,
+        result: Result<Transcript, EngineError>,
+    },
+    #[allow(dead_code)] // posted by the agent's quit path once Quit drains takes (06)
+    Quit,
+}
+
+/// How a finished take leaves the agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Inserted/Unconfirmed come from the delivery transaction (06)
+pub enum Outcome {
+    Inserted,
+    Unconfirmed,
+    Draft,
+    Failed(String),
+    Empty,
+}
+
+/// Where final text goes: the delivery transaction on a real target, a log in tests.
+pub trait OutputSink: Send {
+    /// `draft_only`: interrupted or recovered takes are never auto-pasted (06).
+    fn deliver(&mut self, gesture: GestureId, text: &str, draft_only: bool) -> Outcome;
+}
+
+/// Observes the coordinator (the e2e control socket's event log, traces).
+pub trait Observer: Send {
+    fn hud(&mut self, _gesture: GestureId, _phase: HudPhase) {}
+    fn take(&mut self, _gesture: GestureId, _report: &TakeReport) {}
+}
+
+/// What one finished take looked like.
+#[derive(Clone, Debug, Default)]
+pub struct TakeReport {
+    pub text: String,
+    pub outcome: Option<Outcome>,
+    pub start: Option<StartReport>,
+    pub fence: Option<ReleaseFence>,
+    pub press_ns: u64,
+    pub key_up_ns: Option<u64>,
+    pub transcript_at_ns: Option<u64>,
+    pub audio_samples: u64,
+    pub error: Option<String>,
+}
+
+/// The sending side, handed to the hotkey source, the capture owner and the control socket.
+#[derive(Clone)]
+pub struct Mailbox(SyncSender<Event>);
+
+impl Mailbox {
+    pub fn post(&self, e: Event) -> bool {
+        match self.0.try_send(e) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                tracing::warn!("coordinator queue full");
+                false
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+}
+
+impl EdgeMailbox for Mailbox {
+    fn offer(&self, edge: KeyEdge) -> bool {
+        // `try_send` on a bounded std channel uses its preallocated slots: no allocation
+        // and no blocking, so it is safe from the tap callback.
+        self.post(Event::Edge(edge))
+    }
+}
+
+/// gesture → take routing shared with the ingress thread, which forwards audio straight
+/// to the engine.
+type Routes = Arc<Mutex<HashMap<GestureId, TakeId>>>;
+
+/// The capture owner's output: notices go to the coordinator, audio to the engine.
+pub struct CaptureBridge {
+    mailbox: Mailbox,
+    engine: EngineHandle,
+    routes: Routes,
+    meter: Arc<MeterLevel>,
+    samples: Arc<Mutex<HashMap<GestureId, u64>>>,
+}
+
+impl CaptureOutput for CaptureBridge {
+    fn ready(&mut self, gesture: GestureId, report: StartReport) {
+        self.mailbox.post(Event::Ready { gesture, report });
+    }
+
+    fn audio(&mut self, gesture: GestureId, start: SampleIndex, samples: &[f32]) {
+        // RMS of this block for the HUD meter.
+        if !samples.is_empty() {
+            let ms = samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32;
+            self.meter.publish(10.0 * ms.max(1e-12).log10());
+        }
+        let take = self
+            .routes
+            .lock()
+            .ok()
+            .and_then(|r| r.get(&gesture).copied());
+        if let Some(take) = take {
+            if let Err(e) = self.engine.push(take, start, samples.to_vec()) {
+                tracing::error!(error = %e, "engine push failed");
+            }
+            if let Ok(mut n) = self.samples.lock() {
+                *n.entry(gesture).or_default() = start.0 + samples.len() as u64;
+            }
+        }
+    }
+
+    fn fence(&mut self, gesture: GestureId, fence: ReleaseFence) {
+        self.mailbox.post(Event::Fence { gesture, fence });
+    }
+
+    fn failed(&mut self, gesture: Option<GestureId>, error: String) {
+        self.mailbox.post(Event::CaptureFailed { gesture, error });
+    }
+
+    fn mic(&mut self, live: bool) {
+        self.mailbox.post(Event::Mic(live));
+    }
+}
+
+struct Take {
+    id: TakeId,
+    report: TakeReport,
+    accepted: bool,
+    shown_listening: bool,
+    draft_only: bool,
+    released: bool,
+    /// When `processing` should show if the transcript isn't back yet.
+    processing_at: Option<u64>,
+}
+
+pub struct Coordinator {
+    rx: Receiver<Event>,
+    mailbox: Mailbox,
+    reducer: HoldReducer,
+    capture: Option<CaptureHandle>,
+    engine: EngineHandle,
+    hud: Arc<dyn HudSurface>,
+    gesture_active: Box<dyn Fn(bool) + Send>,
+    sink: Box<dyn OutputSink>,
+    observer: Option<Box<dyn Observer>>,
+    routes: Routes,
+    samples: Arc<Mutex<HashMap<GestureId, u64>>>,
+    takes: HashMap<GestureId, Take>,
+    /// The bubble's current gesture and when to hide it.
+    hide_at: Option<(GestureId, u64)>,
+    clock: fn() -> u64,
+}
+
+impl Coordinator {
+    pub fn new(
+        engine: EngineHandle,
+        hud: Arc<dyn HudSurface>,
+        gesture_active: Box<dyn Fn(bool) + Send>,
+        sink: Box<dyn OutputSink>,
+        clock: fn() -> u64,
+    ) -> Self {
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        Self {
+            rx,
+            mailbox: Mailbox(tx),
+            reducer: HoldReducer::new(HoldConfig::default()),
+            capture: None,
+            engine,
+            hud,
+            gesture_active,
+            sink,
+            observer: None,
+            routes: Arc::default(),
+            samples: Arc::default(),
+            takes: HashMap::new(),
+            hide_at: None,
+            clock,
+        }
+    }
+
+    pub fn mailbox(&self) -> Mailbox {
+        self.mailbox.clone()
+    }
+
+    pub fn set_observer(&mut self, observer: Box<dyn Observer>) {
+        self.observer = Some(observer);
+    }
+
+    /// The output the capture owner should be spawned with.
+    pub fn capture_bridge(&self) -> CaptureBridge {
+        CaptureBridge {
+            mailbox: self.mailbox.clone(),
+            engine: self.engine.clone(),
+            routes: self.routes.clone(),
+            meter: self.hud.meter(),
+            samples: self.samples.clone(),
+        }
+    }
+
+    pub fn set_capture(&mut self, capture: CaptureHandle) {
+        self.capture = Some(capture);
+    }
+
+    fn send(&self, cmd: CaptureCmd) {
+        if let Some(c) = &self.capture {
+            c.send(cmd);
+        }
+    }
+
+    fn set_phase(&mut self, gesture: GestureId, phase: HudPhase) {
+        self.hud.set_phase(phase, gesture.0);
+        if let Some(o) = self.observer.as_mut() {
+            o.hud(gesture, phase);
+        }
+    }
+
+    /// Runs until `Event::Quit`.
+    pub fn run(mut self) {
+        loop {
+            let now = (self.clock)();
+            let wait = self
+                .next_deadline()
+                .map(|d| Duration::from_nanos(d.saturating_sub(now)));
+            let event = match wait {
+                Some(w) => match self.rx.recv_timeout(w) {
+                    Ok(e) => Some(e),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                },
+                None => match self.rx.recv() {
+                    Ok(e) => Some(e),
+                    Err(_) => return,
+                },
+            };
+            match event {
+                Some(Event::Quit) => {
+                    self.send(CaptureCmd::Shutdown);
+                    return;
+                }
+                Some(e) => self.handle(e),
+                None => {}
+            }
+            self.tick((self.clock)());
+        }
+    }
+
+    fn next_deadline(&self) -> Option<u64> {
+        let processing = self.takes.values().filter_map(|t| t.processing_at).min();
+        [
+            self.reducer.deadline(),
+            processing,
+            self.hide_at.map(|(_, t)| t),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    fn tick(&mut self, now: u64) {
+        self.reduce(KeyInput::Tick(now));
+        let due: Vec<GestureId> = self
+            .takes
+            .iter()
+            .filter(|(_, t)| t.processing_at.is_some_and(|at| now >= at))
+            .map(|(g, _)| *g)
+            .collect();
+        for g in due {
+            if let Some(t) = self.takes.get_mut(&g) {
+                t.processing_at = None;
+            }
+            self.set_phase(g, HudPhase::Processing);
+        }
+        if let Some((g, at)) = self.hide_at
+            && now >= at
+        {
+            self.hide_at = None;
+            self.set_phase(g, HudPhase::Hidden);
+        }
+    }
+
+    fn handle(&mut self, e: Event) {
+        match e {
+            Event::Edge(edge) => {
+                let input = match edge.edge {
+                    Edge::TalkDown => KeyInput::TalkDown(edge.host_ns),
+                    Edge::TalkUp => KeyInput::TalkUp(edge.host_ns),
+                    Edge::Chord => KeyInput::Chord(edge.host_ns),
+                    Edge::Esc => KeyInput::Esc(edge.host_ns),
+                    Edge::Invalidated => KeyInput::Invalidated(edge.host_ns),
+                };
+                self.reduce(input);
+            }
+            Event::Ready { gesture, report } => {
+                if let Some(t) = self.takes.get_mut(&gesture) {
+                    t.report.start = Some(report);
+                    if !t.released {
+                        t.shown_listening = true;
+                        self.set_phase(gesture, HudPhase::Listening);
+                    }
+                }
+            }
+            Event::Fence { gesture, fence } => {
+                let Some(t) = self.takes.get_mut(&gesture) else {
+                    return;
+                };
+                t.report.fence = Some(fence);
+                match self.engine.finalize(t.id, fence) {
+                    Ok(reply) => {
+                        let mailbox = self.mailbox.clone();
+                        // The wait happens off the coordinator; the result comes back as an
+                        // event. Engine work is FIFO, so takes finish in order.
+                        std::thread::spawn(move || {
+                            let result = reply.wait();
+                            mailbox.post(Event::Transcript { gesture, result });
+                        });
+                    }
+                    Err(e) => self.finish(gesture, Err(e)),
+                }
+            }
+            Event::CaptureFailed { gesture, error } => {
+                tracing::error!(%error, "capture failed");
+                if let Some(g) = gesture
+                    && let Some(t) = self.takes.get_mut(&g)
+                {
+                    t.report.error = Some(error.clone());
+                    let id = t.id;
+                    let _ = self.engine.cancel(id);
+                    self.finish(g, Err(EngineError::Inference(error)));
+                }
+            }
+            Event::Mic(live) => tracing::debug!(live, "mic"),
+            Event::Transcript { gesture, result } => self.finish(gesture, result),
+            Event::Quit => {}
+        }
+    }
+
+    fn reduce(&mut self, input: KeyInput) {
+        let mut actions = Vec::new();
+        self.reducer.on(input, &mut actions);
+        (self.gesture_active)(self.reducer.active().is_some());
+        for a in actions {
+            self.act(a);
+        }
+    }
+
+    fn act(&mut self, action: HoldAction) {
+        match action {
+            HoldAction::Arm { gesture, press_ns } => {
+                let id = TakeId::new();
+                if let Ok(mut r) = self.routes.lock() {
+                    r.insert(gesture, id);
+                }
+                if let Err(e) =
+                    self.engine
+                        .begin(id, BiasContext::default(), InferencePriority::Dictation)
+                {
+                    tracing::error!(error = %e, "engine begin failed");
+                }
+                self.takes.insert(
+                    gesture,
+                    Take {
+                        id,
+                        report: TakeReport {
+                            press_ns,
+                            ..TakeReport::default()
+                        },
+                        accepted: false,
+                        shown_listening: false,
+                        draft_only: false,
+                        released: false,
+                        processing_at: None,
+                    },
+                );
+                self.hide_at = None;
+                self.send(CaptureCmd::Arm { gesture, press_ns });
+                self.set_phase(gesture, HudPhase::Arming);
+            }
+            HoldAction::Accept { gesture } => {
+                if let Some(t) = self.takes.get_mut(&gesture) {
+                    t.accepted = true;
+                }
+                self.send(CaptureCmd::Accept { gesture });
+            }
+            HoldAction::Release { gesture, key_up_ns } => self.release(gesture, key_up_ns, false),
+            HoldAction::Interrupt { gesture, at_ns } => self.release(gesture, at_ns, true),
+            HoldAction::Abandon { gesture } | HoldAction::Cancel { gesture } => {
+                let cmd = match action {
+                    HoldAction::Abandon { .. } => CaptureCmd::Abandon { gesture },
+                    _ => CaptureCmd::Cancel { gesture },
+                };
+                self.send(cmd);
+                if let Some(t) = self.takes.remove(&gesture) {
+                    let _ = self.engine.cancel(t.id);
+                }
+                self.forget(gesture);
+                // 13: a visible discard would say `too short · discarded`; the HUD copy for
+                // it arrives with the outcome states.
+                self.set_phase(gesture, HudPhase::Hidden);
+            }
+        }
+    }
+
+    fn release(&mut self, gesture: GestureId, key_up_ns: u64, draft_only: bool) {
+        let now = (self.clock)();
+        if let Some(t) = self.takes.get_mut(&gesture) {
+            t.released = true;
+            t.draft_only |= draft_only;
+            t.report.key_up_ns = Some(key_up_ns);
+            t.processing_at = Some(now + PROCESSING_AFTER_NS);
+        }
+        self.send(CaptureCmd::Release { gesture, key_up_ns });
+    }
+
+    fn forget(&mut self, gesture: GestureId) {
+        if let Ok(mut r) = self.routes.lock() {
+            r.remove(&gesture);
+        }
+        if let Ok(mut s) = self.samples.lock() {
+            s.remove(&gesture);
+        }
+    }
+
+    fn finish(&mut self, gesture: GestureId, result: Result<Transcript, EngineError>) {
+        let Some(mut t) = self.takes.remove(&gesture) else {
+            return;
+        };
+        let now = (self.clock)();
+        t.report.transcript_at_ns = Some(now);
+        t.report.audio_samples = self
+            .samples
+            .lock()
+            .ok()
+            .and_then(|s| s.get(&gesture).copied())
+            .unwrap_or(0);
+        self.forget(gesture);
+        let outcome = match result {
+            Ok(tr) => {
+                let text = tr.text.trim().to_owned();
+                t.report.text = text.clone();
+                if text.is_empty() {
+                    Outcome::Empty
+                } else {
+                    self.sink.deliver(gesture, &text, t.draft_only)
+                }
+            }
+            Err(e) => {
+                t.report.error = Some(e.to_string());
+                Outcome::Failed(e.to_string())
+            }
+        };
+        tracing::info!(
+            gesture = gesture.0,
+            ?outcome,
+            text = %t.report.text,
+            "take finished"
+        );
+        t.report.outcome = Some(outcome);
+        if let Some(o) = self.observer.as_mut() {
+            o.take(gesture, &t.report);
+        }
+        // Only the newest gesture owns the bubble.
+        if self.reducer.active().is_none() || self.reducer.active() == Some(gesture) {
+            self.set_phase(gesture, HudPhase::Done);
+            self.hide_at = Some((gesture, now + OUTCOME_NS));
+        }
+    }
+}

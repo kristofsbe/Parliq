@@ -46,36 +46,34 @@ impl FinalizeReply {
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: SyncSender<EngineCmd>,
-    lead_in_ms: u32,
 }
 
 impl EngineHandle {
-    /// Spawns the engine thread and builds the engine on it. Returns once the engine has
-    /// loaded (or failed to).
+    /// Spawns the engine thread and builds the engine on it. Returns at once: commands
+    /// queue while the model loads (a first press during start-up is transcribed when the
+    /// load finishes), and a failed load answers every `finalize` with the load error.
+    /// `queue` must hold the pushes of a take made during the load.
     pub fn spawn<F>(factory: F, queue: usize) -> Result<Self, EngineError>
     where
         F: FnOnce() -> Result<Rc<dyn SpeechEngine>, EngineError> + Send + 'static,
     {
         let (tx, rx) = mpsc::sync_channel::<EngineCmd>(queue);
-        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<u32, EngineError>>(1);
         std::thread::Builder::new()
             .name("parliq-engine".into())
             .spawn(move || match factory() {
-                Ok(engine) => {
-                    let _ = ready_tx.send(Ok(engine.capabilities().lead_in_ms));
-                    serve(&engine, &rx);
-                }
+                Ok(engine) => serve(&engine, &rx),
                 Err(e) => {
-                    let _ = ready_tx.send(Err(e));
+                    tracing::error!(error = %e, "engine failed to load");
+                    let msg = e.to_string();
+                    while let Ok(cmd) = rx.recv() {
+                        if let EngineCmd::Finalize { reply, .. } = cmd {
+                            let _ = reply.send(Err(EngineError::Load(msg.clone())));
+                        }
+                    }
                 }
             })
             .map_err(|e| EngineError::Load(format!("engine thread: {e}")))?;
-        let lead_in_ms = ready_rx.recv().map_err(|_| EngineError::Disconnected)??;
-        Ok(Self { tx, lead_in_ms })
-    }
-
-    pub fn lead_in_ms(&self) -> u32 {
-        self.lead_in_ms
+        Ok(Self { tx })
     }
 
     fn post(&self, cmd: EngineCmd) -> Result<(), EngineError> {
