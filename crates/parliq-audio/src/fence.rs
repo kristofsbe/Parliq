@@ -322,10 +322,10 @@ mod tests {
     /// Name, signal, key-up ms, clock reliable, expected (tail samples, extended).
     type Row = (&'static str, Vec<Seg>, u32, bool, (i64, bool));
 
-    // Protects 03 step 4 fence policy (fixtures F1–F8), one row per rule.
+    // Protects 03 step 4 fence policy (fixtures F1–F10), one row per rule.
     #[test]
     fn fence_policy_table() {
-        let rows: [Row; 9] = [
+        let rows: [Row; 10] = [
             (
                 "F1 quiet 120 ms before release with a settled estimate: zero tail",
                 vec![Quiet(600), Speech(800), Quiet(1_000)],
@@ -389,6 +389,13 @@ mod tests {
                 1_600,
                 true,
                 (1_920, false),
+            ),
+            (
+                "F10 speech for the whole take (N10 speech-level): extended, never zero",
+                vec![Speech(2_000)],
+                1_600,
+                true,
+                (3_200, true),
             ),
         ];
         for (name, segs, key_up, clock, want) in rows {

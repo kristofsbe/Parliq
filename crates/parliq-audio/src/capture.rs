@@ -7,15 +7,28 @@
 //! key-up and cuts the take there. After an accepted take the device stays live for the warm
 //! window, feeding only the pre-roll; otherwise it returns to the prepared state (ADR-036).
 //!
-//! M1 scope: the fence is the key-up projection plus the 120 ms base tail. The speech gate's
-//! quiet shortcut and tail extension (03 step 4) arrive with the gate.
+//! Canonical audio is quantized once to PCM16 (03 step 2) and every consumer gets those
+//! exact values: the engine as `i16 / 32768.0`, the spool as `i16`, so live and replay feed
+//! identical input. The speech gate runs on the same samples; it drives the release fence
+//! (03 step 4, [`crate::fence`]) and, on a cold take, the `EarlyGate` onset check
+//! ([`crate::onset`]). After key-up, audio past what every possible fence includes is held
+//! back until the fence decides, so the output never runs past the fence.
+//!
+//! With a [`SpoolFeed`] the owner also drives the take's spool lifecycle: open (provisional)
+//! at `Arm`, acceptance, audio, hold at key-up (no syncs until the coordinator seals), the
+//! fence, discard on abandon, a `Cancelled` seal on Esc and a `Partial` seal on interruption.
+//! It only enqueues; the writer thread does the disk work.
 
+use crate::fence::{FencePolicy, FenceStep, FenceTracker};
+use crate::gate::SpeechGate;
+use crate::onset::{NoiseRef, OnsetDetector};
 use crate::preroll::{Coverage, PreRoll};
 use crate::resample::Resampler;
 use crate::ring::{RingConfig, RingConsumer, raw_ring};
+use crate::spool::{EndReason, SpoolFeed, StartRecord};
 use parliq_core::{
-    CANONICAL_RATE_HZ, CaptureStart, CoverageCause, GestureId, ReleaseFence, SampleIndex,
-    StartCoverage,
+    CANONICAL_RATE_HZ, CaptureStart, CoverageCause, GestureId, OnsetEvidence, ReleaseFence,
+    SampleIndex, StartCoverage, TakeId,
 };
 use parliq_platform::{DeviceGeometry, FrozenCapture, MicDriver, SourceError};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -63,8 +76,10 @@ impl CaptureConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureCmd {
     /// Physical press: start the mic if needed and admit a take once coverage is known.
+    /// `take` names the take's spool directory and every spool notice.
     Arm {
         gesture: GestureId,
+        take: TakeId,
         press_ns: u64,
     },
     /// The gesture passed the intent threshold: it may start the warm window.
@@ -106,6 +121,9 @@ pub trait CaptureOutput: Send {
     /// Canonical take audio, contiguous from `SampleIndex(0)`, never past the fence.
     fn audio(&mut self, gesture: GestureId, start: SampleIndex, samples: &[f32]);
     fn fence(&mut self, gesture: GestureId, fence: ReleaseFence);
+    /// Acoustic evidence that a cold take's first word may be clipped (03 onset-clip
+    /// detector), reported once, as soon as it is known (usually during the take).
+    fn onset_suspected(&mut self, gesture: GestureId, evidence: OnsetEvidence);
     fn failed(&mut self, gesture: Option<GestureId>, error: String);
     /// The device went live or stopped (the warm indicator).
     fn mic(&mut self, live: bool);
@@ -129,11 +147,25 @@ impl CaptureHandle {
         D: MicDriver,
         F: FnOnce() -> D + Send + 'static,
     {
+        Self::spawn_with_spool(make_driver, config, output, None)
+    }
+
+    /// As [`spawn`](Self::spawn), also writing every take to the spool behind `spool`.
+    pub fn spawn_with_spool<D, F>(
+        make_driver: F,
+        config: CaptureConfig,
+        output: Box<dyn CaptureOutput>,
+        spool: Option<SpoolFeed>,
+    ) -> std::io::Result<Self>
+    where
+        D: MicDriver,
+        F: FnOnce() -> D + Send + 'static,
+    {
         let (tx, rx) = mpsc::channel();
         let join = thread::Builder::new()
             .name("parliq-ingress".into())
             .spawn(move || {
-                let mut owner = Owner::new(make_driver(), config, output, rx);
+                let mut owner = Owner::new(make_driver(), config, output, rx, spool);
                 owner.run();
             })?;
         Ok(Self {
@@ -164,19 +196,31 @@ enum Mic {
     Live,
 }
 
+/// A take whose canonical stream is running.
+struct Live {
+    next_native: u64,
+    origin_ns: u64,
+    rs: Resampler,
+    onset: OnsetDetector,
+    /// Canonical samples already sent to the output and the spool.
+    emitted: u64,
+    /// Present once the key-up is known and the fence is still being decided.
+    tracker: Option<FenceTracker>,
+    fence: Option<ReleaseFence>,
+    /// Pre-roll gap count when the take began: a later gap makes the clock unreliable for
+    /// the quiet shortcut.
+    gaps_at_start: u64,
+}
+
 enum Phase {
     /// Waiting for coverage (cold open in progress).
     Pending,
-    Live {
-        next_native: u64,
-        origin_ns: u64,
-        rs: Resampler,
-        fence: Option<ReleaseFence>,
-    },
+    Live(Box<Live>),
 }
 
 struct Take {
     gesture: GestureId,
+    take: TakeId,
     press_ns: u64,
     accepted: bool,
     /// The warm-window deadline that was running at the press, if any.
@@ -185,17 +229,42 @@ struct Take {
     phase: Phase,
 }
 
+/// Per-take working buffers, allocated once and reused.
+struct Work {
+    gate: SpeechGate,
+    /// Quantized samples produced but not yet emitted; `held[0]` is sample `Live::emitted`.
+    held: Vec<i16>,
+    canon: Vec<f32>,
+    q: Vec<i16>,
+    f: Vec<f32>,
+    nonfinite: u64,
+}
+
+/// Where emitted audio goes.
+struct Sinks<'a> {
+    out: &'a mut dyn CaptureOutput,
+    spool: Option<&'a mut SpoolFeed>,
+    gesture: GestureId,
+    take: TakeId,
+}
+
+/// Canonical samples a device gap's silence can still influence through the resampler.
+const GAP_SMEAR: u64 = 64;
+
 struct Owner<D: MicDriver> {
     driver: D,
     cfg: CaptureConfig,
     out: Box<dyn CaptureOutput>,
     rx: Receiver<CaptureCmd>,
+    spool: Option<SpoolFeed>,
     prepared: Option<Prepared>,
     mic: Mic,
     warm_until: Option<u64>,
     take: Option<Take>,
+    /// The last reliable `N10`, for the next cold take's onset check.
+    noise_ref: Option<NoiseRef>,
     scratch: Vec<f32>,
-    canon: Vec<f32>,
+    work: Work,
 }
 
 impl<D: MicDriver> Owner<D> {
@@ -204,18 +273,41 @@ impl<D: MicDriver> Owner<D> {
         cfg: CaptureConfig,
         out: Box<dyn CaptureOutput>,
         rx: Receiver<CaptureCmd>,
+        spool: Option<SpoolFeed>,
     ) -> Self {
         Self {
             driver,
             cfg,
             out,
             rx,
+            spool,
             prepared: None,
             mic: Mic::Stopped,
             warm_until: None,
             take: None,
+            noise_ref: None,
             scratch: Vec::with_capacity(8192),
-            canon: Vec::with_capacity(4096),
+            work: Work {
+                gate: SpeechGate::new(),
+                held: Vec::with_capacity(8192),
+                canon: Vec::with_capacity(4096),
+                q: Vec::with_capacity(4096),
+                f: Vec::with_capacity(8192),
+                nonfinite: 0,
+            },
+        }
+    }
+
+    fn sinks<'a>(
+        out: &'a mut Box<dyn CaptureOutput>,
+        spool: &'a mut Option<SpoolFeed>,
+        (gesture, take): (GestureId, TakeId),
+    ) -> Sinks<'a> {
+        Sinks {
+            out: out.as_mut(),
+            spool: spool.as_mut(),
+            gesture,
+            take,
         }
     }
 
@@ -234,6 +326,9 @@ impl<D: MicDriver> Owner<D> {
             }
             while let Ok(cmd) = self.rx.try_recv() {
                 if cmd == CaptureCmd::Shutdown {
+                    if let (Some(t), Some(s)) = (self.take.take(), self.spool.as_ref()) {
+                        s.interrupt(t.take, EndReason::Shutdown);
+                    }
                     self.stop_mic();
                     let _ = self.driver.close();
                     return;
@@ -321,16 +416,21 @@ impl<D: MicDriver> Owner<D> {
 
     fn command(&mut self, cmd: CaptureCmd) {
         match cmd {
-            CaptureCmd::Arm { gesture, press_ns } => self.arm(gesture, press_ns),
-            CaptureCmd::Accept { gesture } => {
-                if let Some(t) = self.take.as_mut().filter(|t| t.gesture == gesture) {
-                    t.accepted = true;
-                }
-            }
+            CaptureCmd::Arm {
+                gesture,
+                take,
+                press_ns,
+            } => self.arm(gesture, take, press_ns),
+            CaptureCmd::Accept { gesture } => self.accept(gesture),
             CaptureCmd::Release { gesture, key_up_ns } => {
-                if let Some(t) = self.take.as_mut().filter(|t| t.gesture == gesture) {
+                self.accept(gesture);
+                if let Some(t) = self.take.as_mut().filter(|t| t.gesture == gesture)
+                    && t.key_up_ns.is_none()
+                {
                     t.key_up_ns = Some(key_up_ns);
-                    t.accepted = true;
+                    if let Some(s) = self.spool.as_ref() {
+                        s.hold(t.take, key_up_ns);
+                    }
                 }
                 self.project_fence();
             }
@@ -338,6 +438,9 @@ impl<D: MicDriver> Owner<D> {
                 let Some(t) = self.take.take_if(|t| t.gesture == gesture) else {
                     return;
                 };
+                if let Some(s) = self.spool.as_ref() {
+                    s.discard(t.take);
+                }
                 // An abandoned press never starts or extends the warm window (03): a window
                 // that was already open keeps its old deadline.
                 match t.resume_warm {
@@ -347,6 +450,9 @@ impl<D: MicDriver> Owner<D> {
             }
             CaptureCmd::Cancel { gesture } => {
                 if let Some(t) = self.take.take_if(|t| t.gesture == gesture) {
+                    if let Some(s) = self.spool.as_ref() {
+                        s.cancel(t.take);
+                    }
                     // An accepted take: a quick redo should find the mic warm.
                     self.after_accepted(t.resume_warm);
                 }
@@ -355,33 +461,54 @@ impl<D: MicDriver> Owner<D> {
         }
     }
 
-    fn arm(&mut self, gesture: GestureId, press_ns: u64) {
+    fn accept(&mut self, gesture: GestureId) {
+        if let Some(t) = self.take.as_mut().filter(|t| t.gesture == gesture)
+            && !t.accepted
+        {
+            t.accepted = true;
+            if let Some(s) = self.spool.as_ref() {
+                s.accept(t.take);
+            }
+        }
+    }
+
+    fn arm(&mut self, gesture: GestureId, take: TakeId, press_ns: u64) {
         // A fresh press bounds a take still in its tail at this press (03 step 5).
         if let Some(t) = self.take.as_mut()
-            && let Phase::Live {
-                origin_ns, fence, ..
-            } = &mut t.phase
+            && let Phase::Live(live) = &mut t.phase
         {
-            let bound = project(press_ns, *origin_ns);
-            match fence {
-                Some(f) if f.fence_sample > bound => f.fence_sample = bound,
-                None => {
+            let bound = project(press_ns, live.origin_ns).0;
+            let f = match (live.fence, live.tracker.as_mut()) {
+                (Some(mut f), _) => {
+                    if f.fence_sample.0 > bound {
+                        f.fence_sample = SampleIndex(bound.max(live.emitted));
+                    }
+                    f
+                }
+                (None, Some(tr)) => tr.bound(bound, live.emitted),
+                (None, None) => {
                     t.key_up_ns = Some(press_ns);
-                    *fence = Some(ReleaseFence {
-                        key_up_sample: SampleIndex(bound.0),
-                        fence_sample: bound,
+                    ReleaseFence {
+                        key_up_sample: SampleIndex(bound),
+                        fence_sample: SampleIndex(bound.max(live.emitted)),
                         key_up_host_ns: press_ns,
                         extended_for_speech: false,
-                    });
+                    }
                 }
-                _ => {}
-            }
+            };
+            live.fence = Some(f);
+            let ids = (t.gesture, t.take);
+            let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
+            advance_and_emit(&mut self.work, live, &mut sinks);
             self.drain();
             self.finish_if_fenced();
         }
         if let Some(old) = self.take.take() {
             self.out
                 .failed(Some(old.gesture), "superseded by a new press".into());
+            if let Some(s) = self.spool.as_ref() {
+                s.interrupt(old.take, EndReason::Superseded);
+            }
         }
         if self.mic == Mic::Stopped {
             if let Err(e) = self.start_mic() {
@@ -391,9 +518,13 @@ impl<D: MicDriver> Owner<D> {
         } else if let Some(p) = self.prepared.as_ref() {
             p.ring.set_notify(true);
         }
+        if let (Some(s), Some(p)) = (self.spool.as_mut(), self.prepared.as_ref()) {
+            s.open(take, gesture, press_ns, &p.geometry.name);
+        }
         let resume_warm = self.warm_until.take();
         self.take = Some(Take {
             gesture,
+            take,
             press_ns,
             accepted: false,
             resume_warm,
@@ -412,28 +543,31 @@ impl<D: MicDriver> Owner<D> {
         let channel = self.cfg.channel;
         let take = &mut self.take;
         let out = &mut self.out;
+        let spool = &mut self.spool;
         let scratch = &mut self.scratch;
-        let canon = &mut self.canon;
+        let work = &mut self.work;
         let mut blocks = 0usize;
         p.ring.drain(|meta, samples| {
             blocks += 1;
             p.preroll.write_block(meta, samples, channel);
             if let Some(t) = take.as_mut()
-                && let Phase::Live {
-                    next_native,
-                    rs,
-                    fence,
-                    ..
-                } = &mut t.phase
+                && let Phase::Live(live) = &mut t.phase
             {
                 scratch.clear();
                 let to = p.preroll.next_index();
-                p.preroll.read(*next_native, to, scratch);
-                *next_native = to;
-                canon.clear();
-                let first = rs.produced();
-                rs.process(scratch, canon);
-                emit(out.as_mut(), t.gesture, first, canon, fence.as_ref());
+                let silent = p.preroll.read(live.next_native, to, scratch);
+                live.next_native = to;
+                work.canon.clear();
+                live.rs.process(scratch, &mut work.canon);
+                let gap =
+                    (silent > 0).then(|| work.gate.next() + work.canon.len() as u64 + GAP_SMEAR);
+                let mut sinks = Sinks {
+                    out: out.as_mut(),
+                    spool: spool.as_mut(),
+                    gesture: t.gesture,
+                    take: t.take,
+                };
+                process(work, live, &mut sinks, gap);
             }
         });
         if blocks > 0 && matches!(self.mic, Mic::Starting(_)) {
@@ -457,29 +591,52 @@ impl<D: MicDriver> Owner<D> {
             if let Coverage::Ready(dec) = p.preroll.coverage(t.press_ns, lookback) {
                 let origin_ns =
                     (i128::from(t.press_ns) + i128::from(dec.start_rel_us) * 1000) as u64;
-                self.out.ready(
-                    t.gesture,
-                    StartReport {
-                        start: dec.start,
-                        coverage: dec.coverage,
-                        start_uncovered_us: dec.start_uncovered_us,
-                        sample_ready_us: dec.start_rel_us,
-                        origin_host_ns: origin_ns,
-                    },
-                );
+                let report = StartReport {
+                    start: dec.start,
+                    coverage: dec.coverage,
+                    start_uncovered_us: dec.start_uncovered_us,
+                    sample_ready_us: dec.start_rel_us,
+                    origin_host_ns: origin_ns,
+                };
+                self.out.ready(t.gesture, report);
+                if let Some(s) = self.spool.as_ref() {
+                    s.start(
+                        t.take,
+                        StartRecord {
+                            capture_start: dec.start,
+                            coverage: dec.coverage,
+                            start_uncovered_us: dec.start_uncovered_us,
+                            sample_ready_us: dec.start_rel_us,
+                            origin_host_ns: origin_ns,
+                        },
+                    );
+                }
+                let n_ref = self
+                    .noise_ref
+                    .as_ref()
+                    .and_then(|r| r.usable(&p.geometry.name, now));
                 let mut rs = Resampler::new(p.rate, CANONICAL_RATE_HZ);
                 self.scratch.clear();
                 let to = p.preroll.next_index();
                 p.preroll.read(dec.start_index, to, &mut self.scratch);
-                self.canon.clear();
-                rs.process(&self.scratch, &mut self.canon);
-                t.phase = Phase::Live {
+                self.work.canon.clear();
+                rs.process(&self.scratch, &mut self.work.canon);
+                self.work.gate.restart();
+                self.work.held.clear();
+                let mut live = Box::new(Live {
                     next_native: to,
                     origin_ns,
                     rs,
+                    onset: OnsetDetector::new(dec.start, n_ref),
+                    emitted: 0,
+                    tracker: None,
                     fence: None,
-                };
-                emit(self.out.as_mut(), t.gesture, 0, &self.canon, None);
+                    gaps_at_start: p.preroll.gaps(),
+                });
+                let ids = (t.gesture, t.take);
+                let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
+                process(&mut self.work, &mut live, &mut sinks, None);
+                t.phase = Phase::Live(live);
                 self.project_fence();
             }
         }
@@ -487,7 +644,11 @@ impl<D: MicDriver> Owner<D> {
         if let Mic::Starting(at) = self.mic
             && now.saturating_sub(at) > self.cfg.first_block_timeout.as_nanos() as u64
         {
-            let gesture = self.take.take().map(|t| t.gesture);
+            let failed = self.take.take();
+            if let (Some(t), Some(s)) = (failed.as_ref(), self.spool.as_ref()) {
+                s.interrupt(t.take, EndReason::Device);
+            }
+            let gesture = failed.map(|t| t.gesture);
             let name = self
                 .prepared
                 .as_ref()
@@ -508,40 +669,65 @@ impl<D: MicDriver> Owner<D> {
         }
     }
 
-    /// Computes the fence once both the key-up and the take origin are known.
+    /// Starts the fence decision once both the key-up and the take origin are known.
     fn project_fence(&mut self) {
-        let tail = u64::from(self.cfg.base_tail_ms) * u64::from(CANONICAL_RATE_HZ) / 1000;
+        let policy = FencePolicy::with_base_tail_ms(self.cfg.base_tail_ms);
+        let gaps_now = self.prepared.as_ref().map(|p| p.preroll.gaps());
         if let Some(t) = self.take.as_mut()
             && let Some(key_up_ns) = t.key_up_ns
-            && let Phase::Live {
-                origin_ns, fence, ..
-            } = &mut t.phase
-            && fence.is_none()
+            && let Phase::Live(live) = &mut t.phase
+            && live.tracker.is_none()
+            && live.fence.is_none()
         {
-            let key_up = project(key_up_ns, *origin_ns);
-            *fence = Some(ReleaseFence {
-                key_up_sample: key_up,
-                fence_sample: SampleIndex(key_up.0 + tail),
-                key_up_host_ns: key_up_ns,
-                extended_for_speech: false,
-            });
+            let clock_ok = gaps_now == Some(live.gaps_at_start);
+            live.tracker = Some(FenceTracker::new(
+                policy,
+                project_signed(key_up_ns, live.origin_ns),
+                key_up_ns,
+                clock_ok,
+            ));
+            let ids = (t.gesture, t.take);
+            let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
+            advance_and_emit(&mut self.work, live, &mut sinks);
         }
         self.finish_if_fenced();
     }
 
     fn finish_if_fenced(&mut self) {
         let done = self.take.as_ref().is_some_and(|t| match &t.phase {
-            Phase::Live {
-                rs, fence: Some(f), ..
-            } => rs.produced() >= f.fence_sample.0,
-            _ => false,
+            Phase::Live(live) => live.fence.is_some_and(|f| live.emitted >= f.fence_sample.0),
+            Phase::Pending => false,
         });
         if !done {
             return;
         }
         let Some(t) = self.take.take() else { return };
-        if let Phase::Live { fence: Some(f), .. } = t.phase {
+        if let Phase::Live(live) = &t.phase
+            && let Some(f) = live.fence
+        {
             self.out.fence(t.gesture, f);
+            if let Some(s) = self.spool.as_ref() {
+                s.fence(t.take, f);
+            }
+        }
+        self.work.held.clear();
+        if self.work.nonfinite > 0 {
+            tracing::warn!(
+                gesture = t.gesture.0,
+                samples = self.work.nonfinite,
+                "non-finite input normalized to silence"
+            );
+            self.work.nonfinite = 0;
+        }
+        // Remember the noise floor for the next cold take on this device.
+        if let (Some(n), Some(p)) = (self.work.gate.noise(), self.prepared.as_ref())
+            && n.reliable()
+        {
+            self.noise_ref = Some(NoiseRef {
+                device: p.geometry.name.clone(),
+                n10: n.n10,
+                at_ns: self.now(),
+            });
         }
         if t.accepted {
             self.after_accepted(t.resume_warm);
@@ -574,31 +760,95 @@ impl<D: MicDriver> Owner<D> {
     }
 }
 
-/// `ceil((t - origin) · 16 kHz)`, clamped at 0 (03 step 4).
-fn project(t_ns: u64, origin_ns: u64) -> SampleIndex {
+/// Signed `ceil((t - origin) · 16 kHz)` (03 step 4).
+fn project_signed(t_ns: u64, origin_ns: u64) -> i64 {
     let d = i128::from(t_ns) - i128::from(origin_ns);
-    if d <= 0 {
-        return SampleIndex(0);
-    }
     let rate = i128::from(CANONICAL_RATE_HZ);
     let ns = i128::from(NS_PER_MS) * 1000;
-    SampleIndex(((d * rate + ns - 1) / ns) as u64)
+    (d * rate).div_euclid(ns) as i64 + i64::from((d * rate).rem_euclid(ns) != 0)
 }
 
-/// Sends `canon` (starting at `first`) to the output, cut at the fence.
-fn emit(
-    out: &mut dyn CaptureOutput,
-    gesture: GestureId,
-    first: u64,
-    canon: &[f32],
-    fence: Option<&ReleaseFence>,
-) {
-    let end = fence.map_or(u64::MAX, |f| f.fence_sample.0);
-    if first >= end || canon.is_empty() {
+/// `ceil((t - origin) · 16 kHz)`, clamped at 0 (03 step 4).
+fn project(t_ns: u64, origin_ns: u64) -> SampleIndex {
+    SampleIndex(project_signed(t_ns, origin_ns).max(0) as u64)
+}
+
+/// Quantize once (03 step 2): non-finite → silence, ×32768, round half away from zero,
+/// saturate to s16.
+fn quantize(s: f32, nonfinite: &mut u64) -> i16 {
+    if !s.is_finite() {
+        *nonfinite += 1;
+        return 0;
+    }
+    (s * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+}
+
+/// New canonical samples in `w.canon` (continuing at `w.gate.next()`): quantize, run the
+/// gate and the onset check, then emit what the fence allows. `gap_until` marks samples a
+/// device gap filled with silence.
+fn process(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>, gap_until: Option<u64>) {
+    if w.canon.is_empty() {
         return;
     }
-    let n = ((end - first) as usize).min(canon.len());
-    out.audio(gesture, SampleIndex(first), &canon[..n]);
+    let first = w.gate.next();
+    if let Some(until) = gap_until {
+        w.gate.reset_until(until);
+        if let Some(s) = sinks.spool.as_deref() {
+            s.gap(sinks.take, first, first + w.canon.len() as u64);
+        }
+    }
+    w.q.clear();
+    w.f.clear();
+    for &s in &w.canon {
+        let q = quantize(s, &mut w.nonfinite);
+        w.q.push(q);
+        w.f.push(f32::from(q) / 32_768.0);
+    }
+    let mut evidence = None;
+    let onset = &mut live.onset;
+    w.gate.push(&w.f, |frame| {
+        if evidence.is_none() {
+            evidence = onset.frame(frame);
+        }
+    });
+    if let Some(e) = evidence {
+        sinks.out.onset_suspected(sinks.gesture, e);
+        if let Some(s) = sinks.spool.as_deref() {
+            s.onset(sinks.take, e);
+        }
+    }
+    w.held.extend_from_slice(&w.q);
+    advance_and_emit(w, live, sinks);
+}
+
+/// Advances a pending fence decision and emits held audio up to what it allows.
+fn advance_and_emit(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>) {
+    let mut limit = u64::MAX;
+    if live.fence.is_none()
+        && let Some(t) = live.tracker.as_mut()
+    {
+        match t.advance(&mut w.gate, live.emitted) {
+            FenceStep::Wait { emit_to } => limit = emit_to,
+            FenceStep::Done(f) => live.fence = Some(f),
+        }
+    }
+    if let Some(f) = live.fence {
+        limit = f.fence_sample.0;
+    }
+    let n = (limit.saturating_sub(live.emitted)).min(w.held.len() as u64) as usize;
+    if n == 0 {
+        return;
+    }
+    w.f.clear();
+    w.f.extend(w.held[..n].iter().map(|&q| f32::from(q) / 32_768.0));
+    sinks
+        .out
+        .audio(sinks.gesture, SampleIndex(live.emitted), &w.f);
+    if let Some(s) = sinks.spool.as_deref_mut() {
+        s.pcm(sinks.take, live.emitted, &w.held[..n]);
+    }
+    w.held.drain(..n);
+    live.emitted += n as u64;
 }
 
 #[cfg(test)]
@@ -613,5 +863,20 @@ mod tests {
         assert_eq!(project(1_000_000_001, 0), SampleIndex(16_001));
         assert_eq!(project(62_500, 0), SampleIndex(1));
         assert_eq!(project(62_501, 0), SampleIndex(2));
+        assert_eq!(project_signed(0, 62_501), -1);
+        assert_eq!(project_signed(0, 62_500), -1);
+        assert_eq!(project_signed(0, 62_499), 0);
+    }
+
+    // Protects 03 step 2: quantize once with deterministic rounding and saturation.
+    #[test]
+    fn quantize_rounds_and_saturates() {
+        let mut bad = 0;
+        assert_eq!(quantize(0.5 / 32_768.0, &mut bad), 1);
+        assert_eq!(quantize(-0.5 / 32_768.0, &mut bad), -1);
+        assert_eq!(quantize(1.0, &mut bad), 32_767);
+        assert_eq!(quantize(-1.5, &mut bad), -32_768);
+        assert_eq!(quantize(f32::NAN, &mut bad), 0);
+        assert_eq!(bad, 1);
     }
 }

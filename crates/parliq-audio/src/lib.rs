@@ -1,6 +1,7 @@
 //! Portable capture pipeline (03): raw-block ring, warm pre-roll and the
-//! start-coverage test, clock calibration. The timeline, fence, gate, mel and
-//! spool arrive with M1 (docs/plan/docs/14-milestones.md).
+//! start-coverage test, clock calibration, the capture owner with its resampler,
+//! speech gate, release fence and onset-clip detector, and the spool writer and
+//! recovery reader. Mel and DTX intervals are still to come.
 //!
 //! Platform-free by rule: native drivers live behind
 //! [`parliq_platform::MicDriver`] and write into [`ring::RingProducer`].

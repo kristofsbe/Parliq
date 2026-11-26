@@ -6,7 +6,8 @@
 //! square is kept in a short ring so the release fence can read windows at exact
 //! release-relative boundaries (03 step 4). Causal 20 ms (320-sample) frames aligned to the
 //! take's `SampleIndex(0)` feed a rolling 10th percentile `N10` of valid band RMS over the
-//! previous 2 s. A frame is active above `max(0.00050, 4 · N10)`.
+//! previous 2 s. A frame is active above `max(0.00050, 4 · N10)`, with `N10` capped at
+//! [`NOISE_CAP`] so uninterrupted speech can't raise the bar above itself.
 //!
 //! The gate only runs while a take's canonical stream exists, so the take is its epoch: the
 //! filter, the estimator and every run reset at its start and at any gap inside it. A take
@@ -63,15 +64,23 @@ impl Noise {
         self.frames >= MIN_PRIOR_FRAMES
     }
 
-    /// `max(0.00050, 4 · N10)`.
+    /// `max(0.00050, 4 · N10)`, with `N10` capped at [`NOISE_CAP`].
     pub fn threshold(&self) -> f32 {
         threshold(Some(self.n10))
     }
 }
 
-/// `max(0.00050, 4 · n)`, or the floor alone without an estimate.
+/// Largest `N10` a threshold uses (band RMS, about -50 dBFS). Without quiet frames in the
+/// span (someone talking without pause) `N10` climbs to speech level and `4 · N10` would
+/// call speech inactive, which could take the quiet shortcut mid-word. A real room floor is
+/// far below this, so the cap only bites when speech dominates the estimate (ADR-042).
+pub const NOISE_CAP: f32 = 0.003;
+
+/// `max(0.00050, 4 · min(n, NOISE_CAP))`, or the floor alone without an estimate.
 pub fn threshold(n10: Option<f32>) -> f32 {
-    n10.map_or(ABS_FLOOR, |n| (NOISE_FACTOR * n).max(ABS_FLOOR))
+    n10.map_or(ABS_FLOOR, |n| {
+        (NOISE_FACTOR * n.min(NOISE_CAP)).max(ABS_FLOOR)
+    })
 }
 
 /// Transposed direct form II biquad, f64 state.
@@ -176,6 +185,19 @@ impl SpeechGate {
             frames_reset_at: 0,
             scratch: vec![0.0; NOISE_SPAN_FRAMES].into_boxed_slice(),
         }
+    }
+
+    /// Starts a new take, keeping the allocations (stale ring contents are unreachable:
+    /// every read is bounded by `next`).
+    pub fn restart(&mut self) {
+        self.dc_primed = false;
+        self.hp.iter_mut().for_each(Biquad::reset);
+        self.lp.reset();
+        self.next = 0;
+        self.valid_from = 0;
+        self.frame_acc = 0.0;
+        self.frames_done = 0;
+        self.frames_reset_at = 0;
     }
 
     /// Take-local index of the next sample to be pushed (everything before it has energy).
@@ -376,6 +398,18 @@ mod tests {
             Activity::Inactive,
             "noise between bursts"
         );
+    }
+
+    // Protects ADR-042 noise cap (fixture G4): two seconds of uninterrupted speech make N10
+    // speech-level, but the capped threshold still calls that speech active.
+    #[test]
+    fn uninterrupted_speech_stays_active() {
+        let mut g = SpeechGate::new();
+        let s = tone(700.0, 0.05, 40_000, 0);
+        frames(&mut g, &s);
+        let n = g.noise().expect("estimate");
+        assert!(n.n10 > NOISE_CAP, "{n:?}");
+        assert_eq!(g.window(39_680, 40_000, n.threshold()), Activity::Active);
     }
 
     // Protects 03 speech gate reset (fixture G3): after a gap the estimator restarts, so

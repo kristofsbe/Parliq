@@ -147,6 +147,11 @@ impl SpoolHandle {
     pub fn interrupt(&self, take: TakeId, reason: EndReason) {
         let _ = self.tx.send(Msg::Interrupt { take, reason });
     }
+
+    /// Records engine-side onset evidence (`EarlyFirstWord`) in the sidecar.
+    pub fn onset(&self, take: TakeId, evidence: OnsetEvidence) {
+        let _ = self.tx.send(Msg::Onset { take, evidence });
+    }
 }
 
 /// The capture owner's feed. Every call enqueues and returns; none touches the disk.
