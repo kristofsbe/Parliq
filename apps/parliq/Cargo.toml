@@ -13,6 +13,7 @@ dev-harness = []
 [dependencies]
 parliq-core.workspace = true
 parliq-platform.workspace = true
+parliq-ui.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 

@@ -5,6 +5,7 @@
 //! unless a field name says otherwise (`*_host_ns`).
 
 pub mod audio;
+pub mod design;
 pub mod ids;
 pub mod profile;
 pub mod text;

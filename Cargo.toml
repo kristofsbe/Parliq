@@ -37,6 +37,9 @@ thiserror = "2"
 tracing = "0.1"
 ulid = { version = "3", features = ["serde"] }
 
+# UI: Rune at Hex's tested pin. Bump together with every [patch.crates-io] entry below.
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false, features = ["accessibility"] }
+
 # native (platform and engine-backend crates only; enforced by `xtask lint`)
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false }
@@ -47,6 +50,16 @@ objc2-av-foundation = { version = "0.3", default-features = false }
 objc2-avf-audio = { version = "0.3", default-features = false }
 objc2-core-ml = { version = "0.3", default-features = false }
 block2 = "0.6"
+
+# Rune's workspace patches don't reach dependents, so the same six (Hex Cargo.toml
+# lines 63-68) live here, all at the Rune rev above. Bump them together, as one change.
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

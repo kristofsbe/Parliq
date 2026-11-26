@@ -1,14 +1,11 @@
 //! The agent's main-thread shell: accessory activation and the `NSStatusItem`.
 //!
-//! M0 runs `NSApplication` directly. S-UI2 moves the main loop to Rune (winit
-//! owns `NSApplication`) and schedules this status-item work onto that loop.
+//! Rune (through winit) owns `NSApplication` and the main loop; the status item
+//! is scheduled onto that loop's first turn (13 §3.1.3 · Main thread).
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
-use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
-};
+use objc2_app_kit::{NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{NSBundle, NSString};
 use parliq_core::Profile;
 
@@ -82,18 +79,22 @@ fn menu_item(
     item
 }
 
-/// Runs the accessory app until Quit. Blocks the main thread.
-pub fn run(build_id: &str) -> Result<(), AgentError> {
+thread_local! {
+    /// The status item lives on main for the life of the process.
+    static MENU_BAR: std::cell::RefCell<Option<MenuBar>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Installs the status item. Call from the Rune loop's first turn (an
+/// `AppHandle::update`), once AppKit has started. **Thread:** main only.
+pub fn install_menu_bar(build_id: &str) -> Result<(), AgentError> {
     let mtm = MainThreadMarker::new().ok_or(AgentError::NotMainThread)?;
     let profile = running_profile();
-    let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let _menu_bar = MenuBar::new(mtm, profile, build_id);
+    let bar = MenuBar::new(mtm, profile, build_id);
+    MENU_BAR.with(|slot| *slot.borrow_mut() = Some(bar));
     tracing::info!(
         bundle_id = profile.agent_bundle_id(),
         build_id,
-        "agent shell running"
+        "menu bar installed"
     );
-    app.run();
     Ok(())
 }

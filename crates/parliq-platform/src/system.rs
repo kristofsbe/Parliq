@@ -71,12 +71,32 @@ pub enum HudPhase {
     Done,
 }
 
+/// The current input level, published by audio ingress as f32 dBFS bits and read
+/// by the HUD's meter tick. Lock-free; writing never wakes the UI.
+#[derive(Debug, Default)]
+pub struct MeterLevel(std::sync::atomic::AtomicU32);
+
+impl MeterLevel {
+    pub fn publish(&self, dbfs: f32) {
+        self.0
+            .store(dbfs.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn load(&self) -> f32 {
+        f32::from_bits(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
 /// The HUD surface. Fed from any thread through owned messages; presents nothing
 /// while hidden. Rune overlay by default, AppKit fallback only if S-UI2 trips.
-pub trait HudSurface: Send {
-    fn set_phase(&self, phase: HudPhase);
-    /// Quantized meter level 0..=7; presents only on change.
-    fn set_level(&self, level: u8);
+pub trait HudSurface: Send + Sync {
+    /// Changes the bubble state. `generation` is the take's gesture generation, so a
+    /// stale `listening` never flips a newer take (02 acceptance 1).
+    fn set_phase(&self, phase: HudPhase, generation: u64);
+    /// Where ingress publishes the meter level.
+    fn meter(&self) -> std::sync::Arc<MeterLevel>;
+    /// When the first frame showing `listening` for `generation` was drawn, if it
+    /// has been: the source of `ready_cue_us`.
+    fn listening_presented(&self, generation: u64) -> Option<std::time::Instant>;
 }
 
 /// Authenticated local IPC transport (Unix socket + peer credentials, named pipe

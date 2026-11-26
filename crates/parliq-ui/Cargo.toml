@@ -8,6 +8,16 @@ publish.workspace = true
 
 [dependencies]
 parliq-core.workspace = true
+parliq-platform.workspace = true
+rune.workspace = true
+tracing.workspace = true
+
+# Per-OS Rune features (08 · Rune features for the agent build). No `cfg` in source.
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { workspace = true, features = ["metal-backend"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { workspace = true, features = ["dbus"] }
 
 [lints]
 workspace = true

@@ -3,6 +3,10 @@
 //! Executables choose platform implementations here (02 · Portability rule);
 //! this is the only place outside platform crates where the target OS is named.
 
+mod demo;
+
+use std::path::PathBuf;
+
 /// Set by `cargo xtask bundle`; every bundle gets a fresh one (so S9 rebuilds are binary-changing).
 const BUILD_ID: &str = match option_env!("PARLIQ_BUILD_ID") {
     Some(id) => id,
@@ -10,22 +14,30 @@ const BUILD_ID: &str = match option_env!("PARLIQ_BUILD_ID") {
 };
 
 fn main() -> anyhow::Result<()> {
-    run()
+    let args: Vec<String> = std::env::args().collect();
+    run(&args)
+}
+
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+/// `Contents/Resources/Fonts` beside `Contents/MacOS/parliq` (08 · fonts per bundle).
+fn bundled_fonts_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.parent()?.join("Resources/Fonts");
+    dir.is_dir().then_some(dir)
 }
 
 #[cfg(target_os = "macos")]
-fn run() -> anyhow::Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    let value = |flag: &str| {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .cloned()
-    };
+fn run(args: &[String]) -> anyhow::Result<()> {
     // S9 permission probes (12 §S9); launched by `cargo xtask s9` through LaunchServices.
     for (flag, request) in [("--s9-probe", false), ("--s9-request", true)] {
-        if let Some(out) = value(flag) {
-            let wait = value("--physical-wait")
+        if let Some(out) = arg_value(args, flag) {
+            let wait = arg_value(args, "--physical-wait")
                 .and_then(|s| s.parse().ok())
                 .map(std::time::Duration::from_secs)
                 .unwrap_or_default();
@@ -34,12 +46,22 @@ fn run() -> anyhow::Result<()> {
             std::process::exit(code);
         }
     }
-    parliq_macos::agent::run(BUILD_ID)?;
-    Ok(())
+
+    let (app, hud) = parliq_ui::agent::build(bundled_fonts_dir().as_deref());
+    app.handle().update(|_, _| {
+        if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID) {
+            tracing::error!(%error, "could not install the status item");
+        }
+    });
+    if args.iter().any(|a| a == "--hud-demo") {
+        demo::spawn(std::sync::Arc::new(hud));
+    }
+    app.try_run()
+        .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn run() -> anyhow::Result<()> {
-    let _ = BUILD_ID;
+fn run(_args: &[String]) -> anyhow::Result<()> {
+    let _ = (BUILD_ID, bundled_fonts_dir, arg_value, demo::spawn);
     anyhow::bail!("the Parliq agent runs on macOS in v1; Windows and Linux arrive in M7/M8")
 }

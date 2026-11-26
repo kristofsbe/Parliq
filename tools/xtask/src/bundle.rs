@@ -150,6 +150,23 @@ pub fn bundle(o: &BundleOpts) -> Result<()> {
     {
         fs::create_dir_all(d)?;
     }
+    // Fonts and their licences go into each bundle's own Resources/Fonts (08, 13 §5.4).
+    for res in [
+        app.join("Contents/Resources"),
+        l.studio_app.join("Contents/Resources"),
+    ] {
+        let fonts = res.join("Fonts");
+        fs::create_dir_all(&fonts)?;
+        for entry in fs::read_dir(root.join("assets/fonts"))? {
+            let path = entry?.path();
+            let keep = path
+                .extension()
+                .is_some_and(|e| e == "ttf" || e == "otf" || e == "txt");
+            if let (true, Some(name)) = (keep, path.file_name()) {
+                fs::copy(&path, fonts.join(name))?;
+            }
+        }
+    }
     fs::copy(bin.join("parliq"), &l.agent_exe)?;
     fs::copy(bin.join("parliq-studio"), &l.studio_exe)?;
     fs::copy(bin.join("parliq-worker"), &l.worker_exe)?;
