@@ -2,17 +2,21 @@
 //!
 //! The cache-aware encoder runs one 1120 ms chunk at a time as audio arrives, so a session
 //! encodes during the take and `finalize` only flushes the last partial chunk. The predictor
-//! and joint are the split Core ML pair behind `parliq_decode::DecoderRunner` until the
-//! Accelerate runner replaces them (S2b).
+//! and joint run behind `parliq_decode::DecoderRunner`: the split Core ML pair
+//! (`decoder.mlmodelc` + `joint.mlmodelc`) by default, or the Accelerate / portable runners
+//! over `decoder.parliq-bin` (S2b). They emit identical tokens; on mini-m4 the FP32 Accelerate
+//! runner only ties Core ML on speed and holds more memory, so Core ML stays the default
+//! (ADR-042, provisional) until the M1 Pro numbers or an FP16 kernel change that.
 //!
 //! M1 front end: the bundled preprocessor computes mel per chunk with no cross-chunk STFT
 //! overlap (as qualified in S1); the stateful vDSP mel replaces it in M2 (S4).
 
+use crate::accelerate::accelerate_runner;
 use crate::{ComputeUnits, CoreMlError, CoreMlModel, DType, Tensor};
 use parliq_core::{InferenceStats, ReleaseFence, SampleIndex, Transcript};
 use parliq_decode::{
-    DecodeError, DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec, DecoderState, FrameMap,
-    LstmState, Tokenizer, decode_transducer_chunk,
+    CpuDecoderRunner, DecodeError, DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec,
+    DecoderState, DecoderWeights, FrameMap, LstmState, Tokenizer, decode_transducer_chunk,
 };
 use parliq_engine::{
     BiasContext, CancelToken, EngineCapabilities, EngineError, EngineSession, InferencePriority,
@@ -22,12 +26,43 @@ use parliq_engine::{
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 const HOP: usize = 160;
 /// Mel frames per encoder frame (FastConformer 8x subsampling).
 const SUBSAMPLING: usize = 8;
 pub const ADAPTER_ID: &str = "coreml-nemotron-en-v2";
+/// The converted predictor + joint pack, at the model root (`tools/convert/decoder_bin.py`).
+pub const DECODER_BIN: &str = "decoder.parliq-bin";
+const SHARED_DIR: &str = "nemotron_coreml_1120ms";
+
+/// Which single-step network decodes (04 §4.1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DecoderKind {
+    /// `decoder.parliq-bin` with Accelerate (`cblas_sgemv`, vForce).
+    Accelerate,
+    /// `decoder.parliq-bin` with the portable Rust kernels (reference; Windows/Linux later).
+    Cpu,
+    /// The split Core ML `decoder.mlmodelc` + `joint.mlmodelc`: the default (ADR-042).
+    CoreMlStep,
+}
+
+enum Decoder {
+    Pack {
+        weights: Arc<DecoderWeights>,
+        accelerate: bool,
+    },
+    CoreMl(Rc<StepModels>),
+}
+
+/// Encoder output for a whole take, `[t_len, enc_dim]` row-major (lead-in included).
+pub struct EncodedTake {
+    pub frames: Vec<f32>,
+    pub t_len: usize,
+    /// Frames per encoder call, in order (sums to `t_len`); the engine decodes chunk by chunk.
+    pub chunks: Vec<usize>,
+}
 
 fn load_err(e: impl std::fmt::Display) -> EngineError {
     EngineError::Load(e.to_string())
@@ -67,12 +102,17 @@ impl Shapes {
 struct Models {
     pre: CoreMlModel,
     enc: CoreMlModel,
+}
+
+/// The split Core ML predictor and joint.
+pub struct StepModels {
     dec: CoreMlModel,
     joint: CoreMlModel,
 }
 
 pub struct NemotronEngine {
     models: Rc<Models>,
+    decoder: Decoder,
     tokenizer: Rc<Tokenizer>,
     spec: DecoderSpec,
     shapes: Shapes,
@@ -83,10 +123,16 @@ pub struct NemotronEngine {
 
 impl NemotronEngine {
     /// Loads from a model root laid out like the S1 fetch: `encoder-v2/1120ms/` and
-    /// `nemotron_coreml_1120ms/` under `dir`.
+    /// `nemotron_coreml_1120ms/` under `dir`, decoding with the split Core ML pair.
     pub fn load(dir: &Path, lead_in_ms: u32) -> Result<Self, EngineError> {
+        Self::load_with(dir, lead_in_ms, DecoderKind::CoreMlStep)
+    }
+
+    /// Like [`load`](Self::load) with an explicit decoder; `Accelerate` and `Cpu` read
+    /// `decoder.parliq-bin` from `dir`.
+    pub fn load_with(dir: &Path, lead_in_ms: u32, kind: DecoderKind) -> Result<Self, EngineError> {
         let t0 = Instant::now();
-        let shared = dir.join("nemotron_coreml_1120ms");
+        let shared = dir.join(SHARED_DIR);
         let meta_text = std::fs::read_to_string(shared.join("metadata.json")).map_err(load_err)?;
         let meta: serde_json::Value = serde_json::from_str(&meta_text).map_err(load_err)?;
         let num = |k: &str| -> Result<usize, EngineError> {
@@ -148,8 +194,22 @@ impl NemotronEngine {
             pre: CoreMlModel::load(&shared.join("preprocessor.mlmodelc"), ane).map_err(load_err)?,
             enc: CoreMlModel::load(&dir.join("encoder-v2/1120ms/encoder_int8_v2.mlmodelc"), ane)
                 .map_err(load_err)?,
-            dec: CoreMlModel::load(&shared.join("decoder.mlmodelc"), ane).map_err(load_err)?,
-            joint: CoreMlModel::load(&shared.join("joint.mlmodelc"), ane).map_err(load_err)?,
+        };
+        let decoder = match kind {
+            DecoderKind::CoreMlStep => Decoder::CoreMl(Rc::new(StepModels::load(&shared)?)),
+            DecoderKind::Accelerate | DecoderKind::Cpu => {
+                let weights = DecoderWeights::load(&dir.join(DECODER_BIN))?;
+                if weights.spec != spec {
+                    return Err(EngineError::Load(format!(
+                        "{DECODER_BIN} is for {:?}, the model is {spec:?}",
+                        weights.spec
+                    )));
+                }
+                Decoder::Pack {
+                    weights: Arc::new(weights),
+                    accelerate: kind == DecoderKind::Accelerate,
+                }
+            }
         };
         let caps = EngineCapabilities {
             model_id: "nvidia/nemotron-speech-streaming-en-0.6b@encoder-v2-1120ms".into(),
@@ -172,6 +232,7 @@ impl NemotronEngine {
         };
         Ok(Self {
             models: Rc::new(models),
+            decoder,
             tokenizer: Rc::new(tokenizer),
             spec,
             shapes,
@@ -180,14 +241,66 @@ impl NemotronEngine {
         })
     }
 
+    pub fn decoder_kind(&self) -> DecoderKind {
+        match &self.decoder {
+            Decoder::Pack {
+                accelerate: true, ..
+            } => DecoderKind::Accelerate,
+            Decoder::Pack { .. } => DecoderKind::Cpu,
+            Decoder::CoreMl(_) => DecoderKind::CoreMlStep,
+        }
+    }
+
+    pub fn decoder_spec(&self) -> &DecoderSpec {
+        &self.spec
+    }
+
+    pub fn tokenizer(&self) -> &Tokenizer {
+        &self.tokenizer
+    }
+
+    fn runner(&self) -> Result<Box<dyn DecoderRunner>, EngineError> {
+        Ok(match &self.decoder {
+            Decoder::Pack {
+                weights,
+                accelerate: true,
+            } => Box::new(accelerate_runner(weights.clone())),
+            Decoder::Pack { weights, .. } => Box::new(CpuDecoderRunner::new(weights.clone())),
+            Decoder::CoreMl(m) => {
+                Box::new(CoreMlStepRunner::new(m.clone(), self.spec.clone()).map_err(infer_err)?)
+            }
+        })
+    }
+
+    /// Runs the whole take through the front end and encoder exactly as `transcribe_batch`
+    /// does and returns the encoder frames, so decoders can be compared on identical input.
+    pub fn encode_batch(&self, samples_16k: &[f32]) -> Result<EncodedTake, EngineError> {
+        let mut s = self.session()?;
+        s.keep_encoded = Some(Vec::new());
+        s.push_lead_in()?;
+        for (i, block) in samples_16k.chunks(self.shapes.chunk_samples()).enumerate() {
+            s.push(parliq_core::AudioFrame {
+                start: SampleIndex((i * self.shapes.chunk_samples()) as u64),
+                samples: block,
+            })?;
+        }
+        s.flush(SampleIndex(samples_16k.len() as u64))?;
+        let frames = s.keep_encoded.take().unwrap_or_default();
+        Ok(EncodedTake {
+            t_len: frames.len() / self.spec.enc_dim,
+            frames,
+            chunks: std::mem::take(&mut s.chunk_frames),
+        })
+    }
+
     fn session(&self) -> Result<NemotronSession, EngineError> {
         let s = &self.shapes;
-        let mut runner =
-            StepRunner::new(self.models.clone(), self.spec.clone()).map_err(infer_err)?;
-        let dec_state = DecoderState::start(&mut runner)?;
+        let mut runner = self.runner()?;
+        let dec_state = DecoderState::start(runner.as_mut())?;
         Ok(NemotronSession {
             models: self.models.clone(),
             tokenizer: self.tokenizer.clone(),
+            spec: self.spec.clone(),
             shapes: s.clone(),
             scratch: DecoderScratch::new(&self.spec),
             runner,
@@ -212,6 +325,8 @@ impl NemotronEngine {
                 ..InferenceStats::default()
             },
             first_word: None,
+            keep_encoded: None,
+            chunk_frames: Vec::new(),
         })
     }
 }
@@ -272,9 +387,10 @@ impl SpeechEngine for NemotronEngine {
 pub struct NemotronSession {
     models: Rc<Models>,
     tokenizer: Rc<Tokenizer>,
+    spec: DecoderSpec,
     shapes: Shapes,
     scratch: DecoderScratch,
-    runner: StepRunner,
+    runner: Box<dyn DecoderRunner>,
     dec_state: DecoderState,
     mel_in: Tensor,
     mel_len: Tensor,
@@ -296,6 +412,10 @@ pub struct NemotronSession {
     pieces: Vec<DecodedPiece>,
     stats: InferenceStats,
     first_word: Option<SampleIndex>,
+    /// `encode_batch` only: every chunk's `[frames, enc_dim]` output, appended, and each
+    /// chunk's frame count.
+    keep_encoded: Option<Vec<f32>>,
+    chunk_frames: Vec<usize>,
 }
 
 impl NemotronSession {
@@ -365,7 +485,7 @@ impl NemotronSession {
         self.cache_len = out.take("cache_len_out").map_err(infer_err)?;
         let t2 = Instant::now();
         add(&mut self.stats.encode_us, t2 - t1);
-        let dim = self.runner.spec.enc_dim;
+        let dim = self.spec.enc_dim;
         if self.enc_raw.len() < dim * t_len {
             return Err(EngineError::Inference("encoder output too small".into()));
         }
@@ -375,8 +495,12 @@ impl NemotronSession {
                 self.enc_t[t * dim + ch] = self.enc_raw[ch * t_len + t];
             }
         }
+        if let Some(keep) = &mut self.keep_encoded {
+            keep.extend_from_slice(&self.enc_t);
+            self.chunk_frames.push(t_len);
+        }
         decode_transducer_chunk(
-            &mut self.runner,
+            self.runner.as_mut(),
             &self.tokenizer,
             &self.enc_t,
             t_len,
@@ -392,6 +516,20 @@ impl NemotronSession {
             self.first_word = self.first_word_from_pieces();
         }
         Ok(())
+    }
+
+    /// Drops not-yet-encoded audio past `fence_sample` (already-encoded audio stays), encodes
+    /// the rest as the last chunk and returns the take's audio end.
+    fn flush(&mut self, fence_sample: SampleIndex) -> Result<SampleIndex, EngineError> {
+        let over = self.pushed.saturating_sub(fence_sample.0) as usize;
+        let keep = self.pending.len().saturating_sub(over);
+        self.pending.truncate(keep);
+        if !self.pending.is_empty() {
+            let used = self.pending.len();
+            self.encode_chunk(used)?;
+            self.pending.clear();
+        }
+        Ok(SampleIndex(self.pushed.min(fence_sample.0)))
     }
 
     fn frame_map(&self, audio_end: SampleIndex) -> FrameMap {
@@ -446,16 +584,7 @@ impl EngineSession for NemotronSession {
     fn set_cadence(&mut self, _cadence: StreamCadence) {}
 
     fn finalize(mut self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {
-        // Drop not-yet-encoded audio past the fence; already-encoded audio stays.
-        let over = self.pushed.saturating_sub(fence.fence_sample.0) as usize;
-        let keep = self.pending.len().saturating_sub(over);
-        self.pending.truncate(keep);
-        if !self.pending.is_empty() {
-            let used = self.pending.len();
-            self.encode_chunk(used)?;
-            self.pending.clear();
-        }
-        let audio_end = SampleIndex(self.pushed.min(fence.fence_sample.0));
+        let audio_end = self.flush(fence.fence_sample)?;
         let words = self
             .tokenizer
             .words(&self.pieces, &self.frame_map(audio_end));
@@ -472,9 +601,20 @@ impl EngineSession for NemotronSession {
     fn cancel(self: Box<Self>) {}
 }
 
+impl StepModels {
+    /// Loads `decoder.mlmodelc` and `joint.mlmodelc` from `shared` (`nemotron_coreml_1120ms/`).
+    pub fn load(shared: &Path) -> Result<Self, EngineError> {
+        let ane = ComputeUnits::CpuAndNeuralEngine;
+        Ok(Self {
+            dec: CoreMlModel::load(&shared.join("decoder.mlmodelc"), ane).map_err(load_err)?,
+            joint: CoreMlModel::load(&shared.join("joint.mlmodelc"), ane).map_err(load_err)?,
+        })
+    }
+}
+
 /// The split Core ML predictor (`decoder.mlmodelc`) and full-logit joint (`joint.mlmodelc`).
-struct StepRunner {
-    models: Rc<Models>,
+pub struct CoreMlStepRunner {
+    models: Rc<StepModels>,
     spec: DecoderSpec,
     token: Tensor,
     one: Tensor,
@@ -485,8 +625,8 @@ struct StepRunner {
     buf: Vec<f32>,
 }
 
-impl StepRunner {
-    fn new(models: Rc<Models>, spec: DecoderSpec) -> Result<Self, CoreMlError> {
+impl CoreMlStepRunner {
+    pub fn new(models: Rc<StepModels>, spec: DecoderSpec) -> Result<Self, CoreMlError> {
         let state = [spec.lstm_layers, 1, spec.pred_dim];
         Ok(Self {
             token: Tensor::zeros(&[1, 1], DType::I32)?,
@@ -515,7 +655,7 @@ impl StepRunner {
     }
 }
 
-impl DecoderRunner for StepRunner {
+impl DecoderRunner for CoreMlStepRunner {
     fn spec(&self) -> &DecoderSpec {
         &self.spec
     }
