@@ -128,6 +128,7 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
 - every run also checks that each finished take wrote one physical-take timing line marked `not_physical` and free of the take's text (10 §3.1c);
 - `cold-after-park` (M2: the agent runs with `--warm-dwell-ms 4000`; a take from launch `Parked`, the dwell parks the model, and a second take reloads it on the press and still pastes "hello world"; the take rows carry `engine_at_press`, and the event log carries the `{"engine": …}` residency changes);
 - `pressure-park` (M2: Keep hot; an injected `{"pressure":"warn"}` parks a Warm model, `normal` loads nothing, and the next press reloads and pastes);
+- `retention` (M4, 02b rules 3–5: three takes, a drained Quit, then with the agent stopped two takes' `accepted_at_ms` move back 31 days in the dev DB and one is pinned; on relaunch the startup retention pass unlinks the aged take's spool directory and marks its audio `gone`, its text stays, and the pinned and fresh takes keep their audio; also writes `retention.json`);
 - one per later user-visible feature.
 
 **Limits:** harness edges are injected, so they never count as physical key timing. E2E timings are functional (M4, synthetic edges) and never pass a [10](10-performance.md) budget, which is measured on the M1 Pro.
