@@ -20,6 +20,8 @@ mod ffi;
 mod keymap;
 mod post;
 pub mod probe;
+mod route;
+pub mod s10;
 
 pub use clipboard::{ATTEMPT_MARKER, Flavor, MacClipboard, Snapshot};
 pub use keymap::PasteChord;
@@ -76,12 +78,19 @@ pub struct Prepared {
     baseline: Baseline,
     focus: Option<mpsc::Receiver<FocusRead>>,
     keymap: mpsc::Receiver<Result<PasteChord, String>>,
+    forced_route: Option<PasteRoute>,
 }
 
 impl Prepared {
     /// The frozen target's bundle identifier, for logs and History.
     pub fn target_bundle(&self) -> Option<&str> {
         self.target.as_ref().and_then(|t| t.bundle_id.as_deref())
+    }
+
+    /// Overrides the route table for this attempt. S10 fixtures only.
+    #[doc(hidden)]
+    pub fn force_route(&mut self, route: PasteRoute) {
+        self.forced_route = Some(route);
     }
 }
 
@@ -96,6 +105,9 @@ pub struct AttemptFacts {
     pub selection_before: Option<(u64, u64)>,
     pub paste_keycode: Option<u16>,
     pub layout: Option<String>,
+    /// The input source the chord was resolved for.
+    pub input_source: Option<String>,
+    pub route: Option<PasteRoute>,
     pub baseline_items: Option<usize>,
     pub staged_generation: Option<i64>,
     pub observations: u32,
@@ -161,6 +173,15 @@ impl Deliverer {
             .flatten()
     }
 
+    /// The focused window's title in `pid`'s app, read on the AX worker. S10 only.
+    #[doc(hidden)]
+    pub fn read_window_title(&self, pid: i32) -> Option<String> {
+        self.inner
+            .ax
+            .call(Duration::from_millis(500), move |st| st.window_title(pid))
+            .flatten()
+    }
+
     /// Abandoned clipboard reads still outstanding.
     pub fn stalled_reads(&self) -> usize {
         self.inner.gate.stalled()
@@ -218,6 +239,7 @@ impl Deliverer {
             baseline,
             focus,
             keymap: krx,
+            forced_route: None,
         }
     }
 
@@ -267,6 +289,8 @@ enum MainOutcome {
         posted_us: u64,
         keycode: u16,
         layout: &'static str,
+        source_id: String,
+        route: PasteRoute,
     },
 }
 
@@ -278,6 +302,7 @@ struct MainCtx {
     focus: FocusCheck,
     secure_field: bool,
     modifiers_held: bool,
+    forced_route: Option<PasteRoute>,
     text: String,
     marker: Vec<u8>,
     slot: Arc<DispatchSlot>,
@@ -332,6 +357,15 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
     let (Some(chord), Some(snapshot)) = (chord, c.snapshot) else {
         return MainOutcome::Draft(DeliveryReason::NoBaseline);
     };
+    // A pre-post decision: the other route is never tried after this one starts.
+    // macOS posts only `ToPid` or `Hid`.
+    let route = match c
+        .forced_route
+        .unwrap_or_else(|| route::route_for(c.target.bundle_id.as_deref(), &chord.source_id))
+    {
+        PasteRoute::Hid => PasteRoute::Hid,
+        _ => PasteRoute::ToPid,
+    };
     if !c.slot.claim() {
         return MainOutcome::Draft(DeliveryReason::MainUnavailable);
     }
@@ -385,7 +419,12 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
         };
     }
     c.posts.fetch_add(1, Ordering::SeqCst);
-    pair.post_to(c.target.pid);
+    if route == PasteRoute::Hid {
+        // The target was checked frontmost just above; HID goes to the key window.
+        pair.post_hid();
+    } else {
+        pair.post_to(c.target.pid);
+    }
     // `I2` ends here: the native post returned (dispatch evidence, not acknowledgment).
     parliq_platform::signpost::event(parliq_platform::signpost::Name::DeliveryPost, c.gesture);
     MainOutcome::Posted {
@@ -394,6 +433,8 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
         posted_us: micros(c.t0),
         keycode: chord.keycode,
         layout: chord.layout,
+        source_id: chord.source_id,
+        route,
     }
 }
 
@@ -514,6 +555,7 @@ fn run_attempt(
         focus,
         secure_field,
         modifiers_held,
+        forced_route: p.forced_route,
         text: text.to_owned(),
         marker: id.to_string().into_bytes(),
         slot: slot.clone(),
@@ -565,20 +607,20 @@ fn run_attempt(
             posted_us,
             keycode,
             layout,
+            source_id,
+            route,
         } => {
             facts.paste_keycode = Some(keycode);
             facts.layout = Some(layout.to_string());
+            facts.input_source = Some(source_id);
+            facts.route = Some(route);
             facts.staged_generation = Some(owned.generation().0);
             a.times.slot_us = Some(staged_us);
             a.times.staged_us = Some(staged_us);
             a.times.posted_us = Some(posted_us);
             apply(
                 &mut a,
-                &[
-                    Step::SlotConsumed,
-                    Step::Staged,
-                    Step::PostStarted(PasteRoute::ToPid),
-                ],
+                &[Step::SlotConsumed, Step::Staged, Step::PostStarted(route)],
             );
             (owned, posted_us)
         }

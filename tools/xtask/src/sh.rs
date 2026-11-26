@@ -58,7 +58,9 @@ pub fn mini_dir() -> String {
 
 /// Commands that install the shared `Parliq Dev.app` or drive TCC, the mic or the
 /// screen. Only one may run on mini-m4 at a time, whatever checkout it comes from.
-const EXCLUSIVE: &[&str] = &["bundle", "s8", "s9", "sui2", "deliver", "e2e", "perf"];
+const EXCLUSIVE: &[&str] = &[
+    "bundle", "s8", "s9", "sui2", "deliver", "s10", "e2e", "perf",
+];
 
 /// Wraps a remote command in a mkdir mutex at `~/Code/t/locks/mini-app`; a lock
 /// older than 30 min is treated as stale.

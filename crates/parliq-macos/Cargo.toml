@@ -24,6 +24,7 @@ serde_json.workspace = true
 cc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+unicode-normalization.workspace = true
 objc2.workspace = true
 block2.workspace = true
 objc2-foundation = { workspace = true, features = ["std", "NSString", "NSThread", "NSRunLoop", "NSDate", "NSBundle", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSAttributedString", "NSRange", "NSData", "NSEnumerator"] }

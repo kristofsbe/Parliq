@@ -280,6 +280,13 @@ impl AxState {
         string_attr(&el, "AXValue")
     }
 
+    /// The focused window's title (S10 browser fixtures report their field there).
+    pub fn window_title(&mut self, pid: i32) -> Option<String> {
+        let app = Self::app(pid)?;
+        let win = copy_attr(&app, "AXFocusedWindow").ok()?;
+        string_attr(&win, "AXTitle")
+    }
+
     pub fn forget(&mut self, id: AxFocusId) {
         self.focused.remove(&id.generation);
     }

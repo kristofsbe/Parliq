@@ -7,8 +7,8 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID,
-    CGPreflightPostEventAccess,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
+    CGEventType, CGPreflightPostEventAccess,
 };
 use parliq_deliver::ProcessLaunchIdentity;
 use parliq_platform::{DeliverError, PasteSender, SYNTHETIC_EVENT_TAG};
@@ -72,19 +72,25 @@ pub fn secure_input() -> bool {
     unsafe { ffi::IsSecureEventInputEnabled() }
 }
 
-/// The two prepared events of one ⌘V, built on main just before posting.
+/// The prepared events of one ⌘V, built on main just before posting: the V
+/// down/up pair, plus the Command key's own down/up for the HID route.
 pub struct EventPair {
     down: CFRetained<CGEvent>,
     up: CFRetained<CGEvent>,
+    cmd_down: CFRetained<CGEvent>,
+    cmd_up: CFRetained<CGEvent>,
 }
+
+/// `kVK_Command` (left Command).
+const COMMAND_KEYCODE: u16 = 55;
 
 impl EventPair {
     pub fn new(keycode: u16) -> Option<Self> {
         // A private source: the events never inherit the session's modifier state.
         let source = CGEventSource::new(CGEventSourceStateID::Private);
-        let make = |down| {
-            let ev = CGEvent::new_keyboard_event(source.as_deref(), keycode, down)?;
-            CGEvent::set_flags(Some(&ev), CGEventFlags::MaskCommand);
+        let make = |key, down, flags| {
+            let ev = CGEvent::new_keyboard_event(source.as_deref(), key, down)?;
+            CGEvent::set_flags(Some(&ev), flags);
             CGEvent::set_integer_value_field(
                 Some(&ev),
                 CGEventField::EventSourceUserData,
@@ -92,9 +98,17 @@ impl EventPair {
             );
             Some(ev)
         };
+        let cmd = CGEventFlags::MaskCommand;
+        let cmd_down = make(COMMAND_KEYCODE, true, cmd)?;
+        let cmd_up = make(COMMAND_KEYCODE, false, CGEventFlags(0))?;
+        for ev in [&cmd_down, &cmd_up] {
+            CGEvent::set_type(Some(ev), CGEventType::FlagsChanged);
+        }
         Some(Self {
-            down: make(true)?,
-            up: make(false)?,
+            down: make(keycode, true, cmd)?,
+            up: make(keycode, false, cmd)?,
+            cmd_down,
+            cmd_up,
         })
     }
 
@@ -103,6 +117,17 @@ impl EventPair {
     pub fn post_to(&self, pid: i32) {
         CGEvent::post_to_pid(pid, Some(&self.down));
         CGEvent::post_to_pid(pid, Some(&self.up));
+    }
+
+    /// Posts Command down, V down/up, Command up at the HID event tap (route `hid`).
+    /// The event reaches whatever app is frontmost, so the caller checks the target
+    /// first. The Command pair is required: HID-tap events update the system's
+    /// modifier state, and a bare ⌘-flagged V pair leaves Command held there, so
+    /// every later chord (and the next take's modifier check) sees ⌘ (S10 finding).
+    pub fn post_hid(&self) {
+        for ev in [&self.cmd_down, &self.down, &self.up, &self.cmd_up] {
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(ev));
+        }
     }
 }
 
