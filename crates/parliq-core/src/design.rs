@@ -117,6 +117,10 @@ pub mod hud {
     pub const BAR_MIN_H: f32 = 2.0;
     pub const BAR_MAX_H: f32 = 20.0;
     pub const DOCK_GAP: f32 = 64.0;
+    /// `arming`: ink fill, 1 pt paper border at this alpha, dashed (13 §3.1.2).
+    pub const ARMING_BORDER_ALPHA: f32 = 0.55;
+    /// Dash and gap length of the `arming` border, in points.
+    pub const ARMING_DASH: f32 = 3.0;
 
     /// Bar height in whole points for a level in dBFS (13 §3.1.3):
     /// `h = 2 + 18 · clamp((dBFS + 60) / 60, 0, 1)^0.7`, quantised.

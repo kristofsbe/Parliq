@@ -96,7 +96,7 @@ Notation:
 
 1. **⌥R down.** The input tap thread records the physical timestamp and asks the Rune loop on main to show the HUD ([06-delivery.md](06-delivery.md)). The HUD is ordered in, already built, within the HUD first-frame budget ([10-performance.md](10-performance.md) §1.2), in one of two states. The model starts warming if it's parked. Prepared delivery starts. No sound plays.
    - **Mic warm** (inside the warm window, [03-audio.md](03-audio.md)): straight to `listening` on the first frame. Speak at once; up to 300 ms (**initial**) before the press is already in the ring.
-   - **Mic cold:** `arming` (an outline-only bubble: ash border, no fill, bars hidden) until the first valid sample arrives, then `listening` (the filled ink bubble with an ember border for 300 ms, then the normal border, live bars). If arming lasts more than 400 ms (**initial**), the status reads `mic starting…`. **`listening` is the "you can speak now" cue and it's truthful**: it appears only when real samples are flowing and covered by the ring, so every word from then on is in the take (01 F1a). The cue is the whole bubble changing, so it reads in peripheral vision while you look at the text field.
+   - **Mic cold:** `arming` (an empty ink bubble with a dashed paper border: no ready dot, no bars, no shadow) until the first valid sample arrives, then `listening` (the solid bubble with its shadow, an ember border for 300 ms, then the normal border, the ember ready dot and live bars). If arming lasts more than 400 ms (**initial**), the status reads `mic starting…`. **`listening` is the "you can speak now" cue and it's truthful**: it appears only when real samples are flowing and covered by the ring, so every word from then on is in the take (01 F1a). The cue is the whole bubble changing, so it reads in peripheral vision while you look at the text field.
    - A cold start is recorded as partial coverage, so its outcome line carries the small ash `✂?` glyph (§3.1.2), shown alongside any `◆` item.
 2. **Hold threshold.** The 300 ms (**initial**) hold threshold decides only whether the take is kept; it isn't a wait. Speech during the first 300 ms is recorded. Bars are live from RMS at ≤ 20 Hz from the moment `listening` shows, and the timer starts (1 Hz). A chord during the threshold (⌥ plus another key) discards silently and the chord reaches the app. An abandoned press never starts the warm window and cancels any model warm-up it began (on Belgian AZERTY, Right ⌥ chords type `{ } [ ] | \`).
 3. **Speaking.** No text is shown unless realtime is on (§2.9).
@@ -321,7 +321,7 @@ draft fallback                            error (4 s, click fixes)
 │ ▗▖ ⌁ kept as draft · ⌘↩ insert           │ │ ▗▖ ! accessibility off · fix             │
 └──────────────────────────────────────────┘ └──────────────────────────────────────────┘
 
-arming (outline only, no fill, no bars)   listening (filled; ember border 300 ms)
+arming (ink, dashed border, empty)        listening (solid; ember border 300 ms)
 ┌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┐ ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ╎ ▗▖ ○                 …                   ╎ ┃ ▗▖ ● ▁▃▆█▆▃▂▁▂▅▇▅▂   0:00     [ED][RT]   ┃
 └╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┘ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
@@ -345,7 +345,7 @@ too short after listening (600 ms)        cancelled (2 s)
 | State | Enter when | Content | Exit |
 |---|---|---|---|
 | `hidden` | idle | Overlay hidden. No presents, no frame callbacks, no timers. | key-down |
-| `arming` | key-down with a cold mic, before the first valid sample | Outline-only bubble: no fill, 1 px ash border; Piq `arming`; hollow `○` ready dot in ash; bars hidden; status `…`, or `mic starting…` after 400 ms (**initial**); no timer | first valid sample → `listening`; release before 300 ms → fade out 120 ms; mic failure → `error` |
+| `arming` | key-down with a cold mic, before the first valid sample | Empty bubble: ink fill, 1 px dashed paper@55% border (3 pt dash, 3 pt gap), no shadow; no Piq, no ready dot, no bars; status empty, or `mic starting…` in ash after 400 ms (**initial**); no timer | first valid sample → `listening`; release before 300 ms → fade out 120 ms; mic failure → `error` |
 | `listening` | samples flowing and covered by the ring (immediately when warm) | Filled ink bubble, ember border for 300 ms on entry, then the normal border; Piq `listening` (3 RMS buckets); filled `●` ready dot in ember; live bars in paper; timer `m:ss` (1 Hz); toggles; `+ append` chip when appending. On onset evidence, an ember `◆` replaces the dot and the status reads `start may be cut` for 2 s. A release before the 300 ms hold threshold shows `too short · discarded` (600 ms) with no take. | release, stop tap, Esc |
 | `latched` | toggle mode | As `listening`, plus `🔒` after Piq | stop tap, Esc |
 | `processing` | finishing > 120 ms | Piq `thinking`; bars replaced by a 4-frame dither shimmer at 8 fps; "finishing" or "warming model" | outcome |
@@ -360,7 +360,7 @@ too short after listening (600 ms)        cancelled (2 s)
 | `start` marker | `onset_clip_suspected` (ember) and/or `start_coverage = partial` (ash) on the take | ember `◆ start may be cut` as the outcome's `◆` item; ash `✂?` glyph at the right edge whenever coverage is partial | 4 s, with the outcome |
 | `too_short` | release before the hold threshold after `listening` was shown | `too short · discarded` | 600 ms, then fade |
 
-The change from `arming` to `listening` is bubble-level (outline → filled, ember border flash), so it reads in peripheral vision without reading text. It costs one state change and one 300 ms border reset, not extra presents. Nothing turns ember before real samples arrive.
+The change from `arming` to `listening` is bubble-level (dashed and empty → solid with shadow, ember border flash, dot and bars appear), so it reads in peripheral vision without reading text. It costs one state change and one 300 ms border reset, not extra presents. Nothing turns ember before real samples arrive.
 
 **Marker priority (R2c).** The outcome line shows at most one `◆` item: `start may be cut` › `◆ N kept as said`. The ash `✂?` coverage glyph is a separate fixed slot at the right edge and appears whenever coverage is partial, so the actionable `◆ N kept as said` is never hidden by a routine cold start. The displaced item stays in History (`✂?`, `◆N`) and in the held-back popover. When the `◆ N kept as said` badge is displaced, `⌃⌥H` still opens the popover. Lists appear in the HUD only as part of the delivered text (realtime preview shows plain words); there's no list-specific HUD state.
 
@@ -373,9 +373,9 @@ The HUD is a Rune overlay whose state type is a small `HudState` struct, fed fro
 ```
 overlay root       234×38, transparent
 ├─ shadow          el (2,0,232,36)   fill ink @30%
-└─ bubble          el (0,2,232,36)   arming: no fill, border 1px ash; listening: fill ink, border 1px ember for 300 ms then paper@18%; radius 0, clip
+└─ bubble          el (0,2,232,36)   arming: fill ink, border 1px paper@55% dashed 3/3, no shadow; listening: fill ink, border 1px ember for 300 ms then paper@18%; radius 0, clip
    ├─ piq          image (6,6,24,24) HUD atlas sprite, nearest sampling, integer-aligned
-   ├─ ready        el 6×6            ○ ash outline (arming) / ● ember fill (listening) / ◆ ember (onset evidence, 2 s)
+   ├─ ready        el 6×6            absent (arming) / ● ember fill (listening) / ◆ ember (onset evidence, 2 s)
    ├─ lock         text "🔒"          (hidden unless latched)
    ├─ bars[15]     canvas            2×h pt each, x = 38 + i·4, centred on y = 18, paper (hidden when arming, ember in done_held)
    ├─ shimmer      image             4-frame dither strip, hidden unless processing
@@ -1241,3 +1241,7 @@ The final HTML docs use the same design language. They must be self-contained: n
 - R2b: windowless Rune app with overlays registered before `try_run`; editor overlay options; AX stays on the AX worker; Linux chips via Rune hit regions; `cleanup.lists` in Settings; editor and realtime in M6b; inbox, experiment cards, re-run versions, credits, night owl, lab scene, text size and docs egg deferred (ADR-032).
 
 - R2c: `◆ cold start` replaced by the ash `✂?` glyph in its own slot; one `◆` item (`start may be cut` › `◆ N kept as said`); the nudge counts only flagged takes, never on Bluetooth or with `always`.
+
+## M0 changes
+
+- `arming` is an empty ink bubble with a dashed paper@55% border and no shadow, replacing the unfilled ash outline, which was hard to see on a bright wallpaper (S-UI2 on mini-m4). It stays free of ember: ember still appears only once real samples flow. The `arming` Piq frames are no longer shown; drop them when the atlas is built (§3.1.2, ADR-038).

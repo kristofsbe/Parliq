@@ -1,7 +1,9 @@
 //! The HUD bubble (13 §3.1): a prewarmed Rune overlay behind `HudSurface`.
 //!
-//! Bubble-level ready states: `arming` is outline only (ash border, no fill, no
-//! bars), `listening` is a filled ink bubble with an ember border for 300 ms.
+//! Bubble-level ready states: `arming` is an empty ink bubble with a dashed paper
+//! border (no dot, no bars, no shadow; `mic starting…` after 400 ms), `listening`
+//! is the solid bubble with its shadow, ember dot, bars and an ember border for
+//! 300 ms.
 //!
 //! Cost model (S-UI2):
 //! - The panel is shown once and stays ordered in; `hidden` is an empty,
@@ -149,15 +151,9 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
     );
     let arming = s.phase == HudPhase::Arming;
 
-    let dot = el().key("ready").size(6.0, 6.0);
-    let dot = if arming {
-        dot.border(1.0, ash)
-    } else {
-        dot.fill(ember)
-    };
     let status = match s.phase {
         HudPhase::Arming if s.slow_arming => "mic starting…",
-        HudPhase::Arming => "…",
+        HudPhase::Arming => "",
         HudPhase::Processing => "finishing",
         HudPhase::Done => "✓ pasted",
         _ => "",
@@ -169,8 +165,11 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
         .h_full()
         .center_y()
         .gap(8.0)
-        .px(8.0)
-        .child(dot);
+        .px(8.0);
+    if !arming {
+        // Ember means "the mic is live": nothing shows it before real samples arrive.
+        content = content.child(el().key("ready").size(6.0, 6.0).fill(ember));
+    }
     if s.phase == HudPhase::Listening {
         let mut bars = row()
             .key("bars")
@@ -208,7 +207,12 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
         .size(dims::W, dims::H)
         .pin(Some(0.0), Some(0.0), None, None);
     let bubble = if arming {
-        bubble.border(1.0, ash)
+        // Filled so it reads on a bright wallpaper; dashed and empty so it never
+        // looks like `listening` (solid, ember, live bars).
+        bubble
+            .fill(ink)
+            .border(1.0, paper.alpha(dims::ARMING_BORDER_ALPHA))
+            .border_dash(dims::ARMING_DASH, dims::ARMING_DASH)
     } else {
         let border = if s.flash {
             ember
