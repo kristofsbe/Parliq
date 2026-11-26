@@ -25,7 +25,8 @@
 use super::alloc_audit;
 use super::auhal::AuhalDriver;
 use super::devices::{DeviceInfo, default_input, default_output, describe, input_devices};
-use super::ffi::{now_ns, now_ticks, rusage_self, timebase};
+use super::ffi::{now_ns, now_ticks, timebase};
+use crate::procstats::{ProcStats, self_stats};
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use objc2_core_graphics::CGEvent;
 use parliq_audio::{Coverage, PreRoll, RingConfig, RingConsumer, fit_drift, raw_ring};
@@ -767,8 +768,14 @@ fn warm_device(o: &Opts, devices: &[DeviceInfo]) -> Option<DeviceInfo> {
         .cloned()
 }
 
-fn rusage_delta(a: &super::ffi::Rusage, b: &super::ffi::Rusage) -> Value {
-    let dt = (b.at_ns - a.at_ns) as f64 / 1e9;
+/// A process sample with its host time.
+fn rusage_self() -> Option<(u64, ProcStats)> {
+    self_stats().map(|s| (now_ns(), s))
+}
+
+fn rusage_delta(a: &(u64, ProcStats), b: &(u64, ProcStats)) -> Value {
+    let dt = (b.0 - a.0) as f64 / 1e9;
+    let (a, b) = (&a.1, &b.1);
     if dt <= 0.0 {
         return Value::Null;
     }
@@ -1032,28 +1039,33 @@ fn indicator_phase(o: &Opts, devices: &[DeviceInfo]) -> Value {
     };
     let hold = Duration::from_secs(o.hold_secs);
     let mut marks = Vec::new();
-    marks.push(json!({ "state": "closed", "unix_ms": unix_ms() }));
+    let footprint = || self_stats().map(|s| s.phys_footprint);
+    marks.push(json!({ "state": "closed", "unix_ms": unix_ms(), "phys_footprint": footprint() }));
     thread::sleep(hold);
     let (prod, mut cons) = raw_ring(ring_config(&d), Some(thread::current()));
     let mut drv = AuhalDriver::new();
     if let Err(e) = drv.prepare(&capture_for(&d), Box::new(prod)) {
         return json!({ "error": e.to_string() });
     }
-    marks.push(json!({ "state": "prepared", "unix_ms": unix_ms(),
-                       "device_running_somewhere": super::devices::is_running_somewhere(d.id) }));
+    marks.push(
+        json!({ "state": "prepared", "unix_ms": unix_ms(), "phys_footprint": footprint(),
+                       "device_running_somewhere": super::devices::is_running_somewhere(d.id) }),
+    );
     thread::sleep(hold);
     if let Err(e) = drv.start() {
         return json!({ "error": e.to_string(), "marks": marks });
     }
-    marks.push(json!({ "state": "running", "unix_ms": unix_ms(),
-                       "device_running_somewhere": super::devices::is_running_somewhere(d.id) }));
+    marks.push(
+        json!({ "state": "running", "unix_ms": unix_ms(), "phys_footprint": footprint(),
+                       "device_running_somewhere": super::devices::is_running_somewhere(d.id) }),
+    );
     let end = now_ns() + hold.as_nanos() as u64;
     while now_ns() < end {
         cons.wait(Duration::from_millis(100));
         cons.drain(|_, _| {});
     }
     let _ = drv.close();
-    marks.push(json!({ "state": "closed", "unix_ms": unix_ms() }));
+    marks.push(json!({ "state": "closed", "unix_ms": unix_ms(), "phys_footprint": footprint() }));
     thread::sleep(hold);
     marks.push(json!({ "state": "end", "unix_ms": unix_ms() }));
     json!({ "device_uid": d.uid, "hold_secs": o.hold_secs, "marks": marks })

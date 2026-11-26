@@ -52,9 +52,11 @@ pub fn s8(rest: &[String]) -> Result<()> {
     let dir = crate::root().join("results/s8");
     std::fs::create_dir_all(&dir)?;
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let out = value("--out")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| dir.join(format!("{ts}-{label}.json")));
+    // The agent runs with cwd `/` under LaunchServices, so paths must be absolute.
+    let out = match value("--out") {
+        Some(p) => std::path::absolute(p)?,
+        None => dir.join(format!("{ts}-{label}.json")),
+    };
 
     let mut forwarded: Vec<String> = Vec::new();
     let mut i = 0;
