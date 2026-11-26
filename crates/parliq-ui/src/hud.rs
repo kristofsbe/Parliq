@@ -187,7 +187,7 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
     if warning {
         // Onset evidence: an ember `◆` in the ready dot's place (13 §3.1.3).
         content = content.child(text(ONSET_GLYPH).key("onset").font(MONO_11).color(ember));
-    } else if !arming {
+    } else if s.phase == HudPhase::Listening {
         // Ember means "the mic is live": nothing shows it before real samples arrive.
         content = content.child(el().key("ready").size(6.0, 6.0).fill(ember));
     }

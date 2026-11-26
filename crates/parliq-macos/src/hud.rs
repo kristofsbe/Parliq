@@ -521,7 +521,8 @@ impl HudView {
         self.bubble.setBorderColor(Some(border));
         // Ember means "the mic is live": nothing shows it before real samples arrive.
         let warning = listening && self.onset;
-        self.dot.setHidden(arming || warning);
+        // The dot means "the mic is live": only on the `listening` bubble (13 §3.1.3).
+        self.dot.setHidden(!listening || warning);
         self.diamond.setHidden(!warning);
         self.warn.setHidden(!warning);
         if warning {
