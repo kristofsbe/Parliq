@@ -15,6 +15,7 @@ pub mod models;
 mod read;
 mod recover;
 mod schema;
+mod settings;
 mod writer;
 
 pub use cmd::{
@@ -27,8 +28,11 @@ pub use codes::{
 pub use read::{DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};
 pub use recover::{RecoveredTake, RecoveryReport};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
+pub use settings::{CurrentSettings, RECEIPT_WINDOW_MS, RequestReceipt, SettingsSaved};
 
-use parliq_core::{DeliveryAttemptId, DraftId, DumpId, Profile, TakeId};
+use parliq_core::{
+    DeliveryAttemptId, DraftId, DumpId, Profile, SettingsRevision, SettingsV1, TakeId,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,6 +70,15 @@ pub enum StoreError {
     Stale(&'static str),
     #[error("the store writer has stopped")]
     Closed,
+    /// A compare-and-set lost: another revision is current (02b `Conflict`).
+    #[error("revision conflict; current is {current}")]
+    Conflict { current: u64 },
+    /// A request ID was reused with a different request digest (02b `DuplicateId`).
+    #[error("request ID reused with a different request")]
+    DuplicateId,
+    /// The value failed validation; nothing was written.
+    #[error("invalid: {0}")]
+    Invalid(String),
 }
 
 /// Why [`StoreHandle::try_post`] gave the command back. The caller keeps it and
@@ -103,6 +116,8 @@ pub struct CommitIds {
     pub dump: Option<DumpId>,
     pub draft: Option<DraftId>,
     pub attempt: Option<DeliveryAttemptId>,
+    /// The settings revision a `settings_saved` commit made current.
+    pub settings: Option<SettingsRevision>,
 }
 
 /// Called on the writer thread after every command. Keep it cheap and
@@ -136,6 +151,7 @@ pub fn data_dir(profile: Profile, app_support_root: &Path) -> PathBuf {
 pub(crate) enum Msg {
     Cmd(StoreCmd),
     Flush(SyncSender<()>),
+    SaveSettings(settings::SaveSettings),
     Shutdown,
 }
 
@@ -245,6 +261,30 @@ impl StoreHandle {
             .send(Msg::Flush(tx))
             .map_err(|_| StoreError::Closed)?;
         rx.recv().map_err(|_| StoreError::Closed)
+    }
+}
+
+impl StoreHandle {
+    /// Saves `settings` as the next revision if `expected` is still current (02b
+    /// compare-and-set), recording `receipt` in the same transaction. Waits for the
+    /// writer: **IPC and Studio threads only, never the paste path**. The commit is also
+    /// reported to the event sink as `settings_saved`.
+    pub fn save_settings_blocking(
+        &self,
+        expected: SettingsRevision,
+        settings: SettingsV1,
+        receipt: Option<RequestReceipt>,
+    ) -> Result<SettingsSaved, StoreError> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(Msg::SaveSettings(settings::SaveSettings {
+                expected,
+                settings: Box::new(settings),
+                receipt,
+                reply: tx,
+            }))
+            .map_err(|_| StoreError::Closed)?;
+        rx.recv().map_err(|_| StoreError::Closed)?
     }
 }
 

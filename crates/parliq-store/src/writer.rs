@@ -61,6 +61,29 @@ pub(crate) fn run(
             Msg::Flush(done) => {
                 let _ = done.send(());
             }
+            Msg::SaveSettings(save) => {
+                let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
+                let result = save_settings(&mut conn, &save);
+                drop(span);
+                let event = match &result {
+                    Ok(saved) if !saved.replayed => {
+                        dirty = true;
+                        Some(StoreEvent::Committed {
+                            commit_revision: saved.commit_revision,
+                            kind: "settings_saved",
+                            ids: CommitIds {
+                                settings: Some(saved.revision),
+                                ..CommitIds::default()
+                            },
+                        })
+                    }
+                    _ => None,
+                };
+                let _ = save.reply.send(result);
+                if let (Some(sink), Some(event)) = (events.as_mut(), event) {
+                    sink(event);
+                }
+            }
             Msg::Shutdown => break,
         }
     }
@@ -167,6 +190,39 @@ pub(crate) fn apply(conn: &mut Connection, cmd: StoreCmd) -> Result<u64, StoreEr
     let rev = bump_commit(&tx)?;
     tx.commit()?;
     Ok(rev)
+}
+
+fn save_settings(
+    conn: &mut Connection,
+    save: &crate::settings::SaveSettings,
+) -> Result<crate::SettingsSaved, StoreError> {
+    use crate::settings::Saved;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved = crate::settings::save(
+        &tx,
+        save.expected,
+        &save.settings,
+        save.receipt.as_ref(),
+        crate::now_ms(),
+    )?;
+    let out = match saved {
+        Saved::New(revision) => crate::SettingsSaved {
+            revision,
+            commit_revision: bump_commit(&tx)?,
+            replayed: false,
+        },
+        Saved::Replayed(revision) => {
+            let commit: i64 =
+                tx.query_row("SELECT commit_revision FROM store_state", [], |r| r.get(0))?;
+            crate::SettingsSaved {
+                revision,
+                commit_revision: commit as u64,
+                replayed: true,
+            }
+        }
+    };
+    tx.commit()?;
+    Ok(out)
 }
 
 pub(crate) fn bump_commit(tx: &Transaction<'_>) -> Result<u64, StoreError> {

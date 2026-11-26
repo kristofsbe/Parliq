@@ -128,6 +128,12 @@ impl StoreReader {
     }
 
     /// The latest eligible final payload, or `None` (⌃⌥V then passes through).
+    /// The current settings revision, its record and the commit revision (02b
+    /// `GetSettings`).
+    pub fn current_settings(&self) -> Result<crate::CurrentSettings, StoreError> {
+        crate::settings::current(&self.conn)
+    }
+
     pub fn paste_last(&self) -> Result<Option<PasteLast>, StoreError> {
         type Row = (bool, String, Option<String>, Option<i64>, String, i64, bool);
         let row: Option<Row> = self
