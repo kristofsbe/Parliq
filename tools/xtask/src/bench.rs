@@ -21,9 +21,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const USAGE: &str = "\
 usage: cargo xtask bench <spec> [--label <host>] [--timing-mode background|interactive]
-                         [--passes N] [--threads N] [--normal] [--root <app-support-dir>]
+                         [--passes N] [--threads N] [--normal] [--root <app-support-dir>] [--record]
   <spec>   a name under bench/specs/ (e.g. `ort-e2e`) or a path to a spec JSON
-  Writes results/bench/<run>/scorecard.json and scorecard.md. Models come from the Parliq
+  Writes results/bench/<run>/scorecard.json and scorecard.md; --record also writes the
+  committed copy bench/labs/<host>/<date>-<spec>.{json,md}. Models come from the Parliq
   Dev registry unless --normal (fetch them first: cargo xtask model fetch <id> --dev).
 ";
 
@@ -315,6 +316,18 @@ pub fn bench(rest: &[String]) -> Result<()> {
         "wrote {}/scorecard.{{json,md}}",
         dir.strip_prefix(&root).unwrap_or(&dir).display()
     );
+    if rest.iter().any(|a| a == "--record") {
+        let date = output(&mut cmd("date", &["-u", "+%Y-%m-%d"]))?;
+        let rec = root.join("bench/labs").join(&report.host.label);
+        std::fs::create_dir_all(&rec)?;
+        let stem = format!("{date}-{}", spec.name);
+        std::fs::copy(dir.join("scorecard.json"), rec.join(format!("{stem}.json")))?;
+        std::fs::copy(dir.join("scorecard.md"), rec.join(format!("{stem}.md")))?;
+        println!(
+            "recorded bench/labs/{}/{stem}.{{json,md}}",
+            report.host.label
+        );
+    }
     if report.candidates.iter().any(|c| c.status != "completed") {
         bail!("a candidate failed (see the scorecard)");
     }

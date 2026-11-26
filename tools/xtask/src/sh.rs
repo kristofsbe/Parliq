@@ -116,15 +116,21 @@ pub fn mini(args: &[String]) -> Result<()> {
             &format!("{}/", local.display()),
         ],
     ));
-    // `perf --record` writes committed numbers under bench/perf/<host>/ on the remote.
-    if args[0] == "perf" && args.iter().any(|a| a == "--record") {
-        let bench = crate::root().join("bench/perf");
+    // `perf --record` and `bench --record` write committed numbers under
+    // bench/perf/<host>/ and bench/labs/<host>/ on the remote.
+    let recorded = match args[0].as_str() {
+        "perf" => Some("perf"),
+        "bench" => Some("labs"),
+        _ => None,
+    };
+    if let Some(sub) = recorded.filter(|_| args.iter().any(|a| a == "--record")) {
+        let bench = crate::root().join("bench").join(sub);
         std::fs::create_dir_all(&bench)?;
         let _ = run(&mut cmd(
             "rsync",
             &[
                 "-az",
-                &format!("{MINI_HOST}:{}/bench/perf/", mini_dir()),
+                &format!("{MINI_HOST}:{}/bench/{sub}/", mini_dir()),
                 &format!("{}/", bench.display()),
             ],
         ));
