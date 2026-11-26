@@ -6,9 +6,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)] // bench harness
 
 use parliq_clean::{
-    CleanConfig, CleanInput, CommonWords, Rules, Scratch, Style, Target, TermSpec, UserRuleSpec,
-    clean,
+    CleanConfig, CleanInput, CommonWords, InjectOp, InjectedPatch, Rules, Scratch, Style, Target,
+    TermSpec, UserRuleSpec, clean,
 };
+use parliq_core::text::{PatchClass, RuleId, Stage};
 use parliq_core::{SampleIndex, TermId, Transcript, UserRuleId, WordToken};
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -136,6 +137,48 @@ fn main() {
             black_box(clean(black_box(&ci), &rules, &cfg, &mut scratch));
         });
     }
+
+    // Decorators that flip a negation, past the local check: G2 names one culprit per
+    // round, so every chunk runs all loop candidates and then the fallback ladder.
+    let flip = |find: &str, replace: &str| InjectedPatch {
+        stage: Stage::S8Style,
+        op: InjectOp::Replace {
+            find: find.into(),
+            replace: replace.into(),
+        },
+        class: PatchClass::Lexical,
+        rule: RuleId::borrowed("test.inject"),
+        bypass_local: true,
+        list: None,
+    };
+    let worst = CleanConfig {
+        inject: vec![
+            flip("don't want", "do want"),
+            flip("don't think", "do think"),
+            flip("never lose", "always lose"),
+            flip("not before", "before"),
+            flip("never block", "always block"),
+        ],
+        ..CleanConfig::default()
+    };
+    let ci = CleanInput {
+        transcript: &t320,
+        style: Style::Light,
+        target: Target::Standalone { single_line: false },
+        screen_terms: &[],
+        lists: None,
+    };
+    let r = clean(&ci, &rules, &worst, &mut scratch);
+    eprintln!(
+        "  clean/worst_holdback: path {:?}, {} applied, {} held, {} candidates",
+        r.path,
+        r.applied.len(),
+        r.held_back.len(),
+        r.report.candidates
+    );
+    measure("clean/worst_holdback", 1_000, || {
+        black_box(clean(black_box(&ci), &rules, &worst, &mut scratch));
+    });
 
     let sixty: String = dump.split(' ').take(60).collect::<Vec<_>>().join(" ");
     let t60 = transcript(&sixty);

@@ -31,13 +31,15 @@ fn myers(a: &[u32], b: &[u32], cap: u64) -> Option<Vec<(usize, usize)>> {
     let max = (n + m) as usize;
     let off = max as isize;
     let mut v = vec![0isize; 2 * max + 2];
-    let mut trace: Vec<Vec<isize>> = Vec::new();
+    // Only the diagonals step `d` can read (k ∈ [-d-1, d+1]) are kept per step, so the
+    // trace is O(D²) instead of O(D·(N + M)).
+    let mut trace = Trace::default();
     let width = (n + m) as u64;
     for d in 0..=max as isize {
         if (d as u64 + 1).saturating_mul(width) > cap {
             return None;
         }
-        trace.push(v.clone());
+        trace.push(&v, d, off);
         let mut k = -d;
         while k <= d {
             let ki = (k + off) as usize;
@@ -61,30 +63,45 @@ fn myers(a: &[u32], b: &[u32], cap: u64) -> Option<Vec<(usize, usize)>> {
     Some(Vec::new())
 }
 
-fn backtrack(
-    trace: &[Vec<isize>],
-    a: &[u32],
-    b: &[u32],
-    dmax: isize,
-    off: isize,
-) -> Vec<(usize, usize)> {
+/// Per step `d`: the slice `v[lo..=hi]` around the diagonals that step reads.
+#[derive(Default)]
+struct Trace {
+    vals: Vec<isize>,
+    /// (start in `vals`, `lo`) per step.
+    steps: Vec<(usize, usize)>,
+}
+
+impl Trace {
+    fn push(&mut self, v: &[isize], d: isize, off: isize) {
+        let lo = (off - d - 1).max(0) as usize;
+        let hi = ((off + d + 1) as usize).min(v.len() - 1);
+        self.steps.push((self.vals.len(), lo));
+        self.vals.extend_from_slice(&v[lo..=hi]);
+    }
+
+    fn get(&self, d: isize, i: usize) -> isize {
+        let (start, lo) = self.steps[d as usize];
+        self.vals[start + i - lo]
+    }
+}
+
+fn backtrack(trace: &Trace, a: &[u32], b: &[u32], dmax: isize, off: isize) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     let mut x = a.len() as isize;
     let mut y = b.len() as isize;
     let mut d = dmax;
     while d >= 0 {
-        let v = &trace[d as usize];
         let k = x - y;
         let (px, py) = if d == 0 {
             (0, 0)
         } else {
             let ki = (k + off) as usize;
-            let pk = if k == -d || (k != d && v[ki - 1] < v[ki + 1]) {
+            let pk = if k == -d || (k != d && trace.get(d, ki - 1) < trace.get(d, ki + 1)) {
                 k + 1
             } else {
                 k - 1
             };
-            let px = v[(pk + off) as usize];
+            let px = trace.get(d, (pk + off) as usize);
             (px, px - pk)
         };
         while x > px && y > py && x > 0 && y > 0 && a[(x - 1) as usize] == b[(y - 1) as usize] {
