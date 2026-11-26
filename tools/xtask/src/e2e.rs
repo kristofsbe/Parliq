@@ -231,6 +231,22 @@ fn open_textedit(dir: &Path) -> Result<PathBuf> {
     Ok(doc)
 }
 
+/// The front TextEdit document's text: what actually landed in the target.
+fn textedit_text() -> String {
+    Command::new("osascript")
+        .args([
+            "-e",
+            "tell application \"TextEdit\" to get text of document 1",
+        ])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_owned()
+        })
+        .unwrap_or_default()
+}
+
 fn close_textedit() {
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
 }
@@ -295,6 +311,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     );
     let root = crate::root();
     let hello = root.join("fixtures/e2e/hello.wav");
+    let fillers = root.join("fixtures/e2e/fillers.wav");
     route_input_to_blackhole()?;
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}"));
@@ -345,6 +362,47 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                     t["audio_samples"] == t["fence_sample"],
                     format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
                 ));
+                takes.push(t);
+            }
+            "cleanup-fillers" => {
+                // 07/M3: "um so I think we should uh ship it on Friday" into TextEdit
+                // (Light): the fillers go, every other word stays in order, and the
+                // document holds exactly the cleaned text.
+                let t = held_take(&mut s, &fillers, true, 0)?;
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                let raw = words(t["raw_text"].as_str().unwrap_or_default());
+                checks.push(check(
+                    "raw_has_fillers",
+                    raw.iter().any(|w| w == "um" || w == "uh"),
+                    format!("{:?}", t["raw_text"]),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "fillers_removed",
+                    words(text)
+                        == [
+                            "so", "i", "think", "we", "should", "ship", "it", "on", "friday",
+                        ],
+                    format!("{text:?}"),
+                ));
+                checks.push(check(
+                    "sentence_case",
+                    text.starts_with("So "),
+                    format!("{text:?}"),
+                ));
+                let c = &t["clean"];
+                checks.push(check(
+                    "light_verified",
+                    c["style"] == "light" && c["verified"] == true,
+                    c.to_string(),
+                ));
+                std::thread::sleep(Duration::from_millis(500));
+                let doc = textedit_text();
+                checks.push(check("document_text", doc == text, format!("{doc:?}")));
                 takes.push(t);
             }
             "first-word-cold" => {
@@ -456,7 +514,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 takes.push(t);
             }
             other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
+                "unknown scenario {other:?} (hello, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
             ),
         }
         std::thread::sleep(Duration::from_millis(800));

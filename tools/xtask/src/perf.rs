@@ -816,6 +816,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let mut i1 = Vec::new();
     let mut up_tr = Vec::new();
     let mut i2 = Vec::new();
+    let mut clean_ms = Vec::new();
     let mut observed = Vec::new();
     let mut take_rows = Vec::new();
     let mut mismatched = 0;
@@ -828,6 +829,8 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         let fence_tr = m.and_then(|m| m.event_ms("take.fence_ready", "take.transcript"));
         let key_tr = m.and_then(|m| m.event_ms("take.key_up", "take.transcript"));
         let tr_post = m.and_then(|m| m.event_ms("take.transcript", "deliver.post"));
+        // 07 cleanup on the coordinator thread, inside I2 (10 §2.4 `clean.pipeline`).
+        let clean = m.and_then(|m| m.interval_ms("clean.pipeline"));
         let harness_key_tr = match (t["transcript_at_ns"].as_u64(), t["key_up_ns"].as_u64()) {
             (Some(a), Some(b)) => Some((a as f64 - b as f64) / 1e6),
             _ => None,
@@ -854,6 +857,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         i1.extend(fence_tr);
         up_tr.extend(key_tr);
         i2.extend(tr_post);
+        clean_ms.extend(clean);
         observed.extend(seen_ms);
         take_rows.push(json!({
             "gesture": g,
@@ -866,6 +870,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "fence_ready_to_transcript_ms": ms_or_null(fence_tr),
             "key_up_to_transcript_ms": ms_or_null(key_tr),
             "transcript_to_paste_dispatched_ms": ms_or_null(tr_post),
+            "clean_pipeline_ms": ms_or_null(clean),
             "key_up_to_text_observed_ms": ms_or_null(seen_ms),
             "exact_text_observed": seen.map(|c| c.inserted == text),
             "target_focused_at_key_up": focused_at(&focus, key_up),
@@ -931,6 +936,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "fence_ready_to_transcript_ms_I1": take_metric(&i1, false),
         "key_up_to_transcript_ms": take_metric(&up_tr, false),
         "transcript_to_paste_dispatched_ms_I2": take_metric(&i2, true),
+        "clean_pipeline_ms": take_metric(&clean_ms, false),
         "key_up_to_text_observed_ms_I0_I3": take_metric(&observed, true),
     });
 
