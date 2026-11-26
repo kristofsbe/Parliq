@@ -1,0 +1,9 @@
+/target
+/results
+/fixtures/personal/
+/fixtures/audio/cache/
+/models/
+*.mlmodelc/
+*.mlpackage/
+.DS_Store
+/.claude/settings.local.json

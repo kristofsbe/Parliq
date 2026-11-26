@@ -1,0 +1,271 @@
+# 15 · Decision log
+
+Each record gives the decision, why it was made, the alternatives considered and who pushed for what. Sources:
+- [the brief](../_brief/00-project-brief.md);
+- the round-D reviews ([Sol](../_reviews/R-sol.md), [Gemini](../_reviews/R-gemini.md), [Opus](../_reviews/R-opus.md));
+- [the resolutions](../_reviews/D-resolutions.md);
+- [the UI spike](../_reviews/S-ui-spike.md);
+- the final sign-offs (`_reviews/F-*.md`).
+
+Status values:
+- **Accepted:** decided.
+- **Spike-gated:** a spike decides; the default named here applies until then.
+- **User:** the user decided.
+
+When a spike settles something during the build, add a new record instead of rewriting an old one.
+
+## Scope
+
+### ADR-001 · Local-only macOS dictation; meetings and file transcription in v2 (User)
+- **Decision:** v1 is hold-to-talk dictation on Apple Silicon macOS, with local models only.
+- **Not doing:** no cloud ASR or LLMs, no iOS, no Windows or Linux, and no editor, terminal or remote-session integrations.
+- **v2:** meetings and local file transcription, with their seams designed in from M1 ([11](11-v2-extensions.md)).
+- **Why:** it's a focused portfolio project, and the user doesn't want the support burden.
+
+### ADR-002 · No releases, no notarization, no contributors (User)
+- **Decision:** public MIT source that you build yourself. Signing uses a stable self-signed identity, with the free Personal Team as fallback ([08](08-platform-build.md)). No paid Apple Developer account.
+- **Why:** it's a side project for demos; others can fork it.
+
+### ADR-003 · Brain dumps are the main input; correct words beat polish (User + HIVE study)
+- **Decision:** the target text is vague English prompts and brain dumps to agents and people.
+- **What cleanup does:** it never rephrases. It removes fillers, adds light punctuation and paragraphs, and locks names, numbers and negations ([07](07-cleanup-guards.md)).
+- **Why:** the user's own prompts are lowercase and lightly punctuated, and agents read them fine. Research suggests restructured dictation hurts LLM readers (arXiv:2608.03970).
+
+### ADR-004 · Priorities: speed, then footprint, then accuracy (User)
+- **Decision:** when goals conflict, the higher one wins.
+- **The speed headline:** physical key-up → text observed in the target, measured end to end ([10](10-performance.md)).
+
+## Architecture
+
+### ADR-005 · Three executables: agent, studio, worker (Accepted)
+- **Decision:**
+  - `parliq` is the resident agent. It holds the menu bar, hotkey, audio, engine, cleanup, delivery, HUD, editor and store writer, and it owns every TCC grant.
+  - `parliq-studio` is the main window. It starts on demand and quits on close.
+  - `parliq-worker` is a separate signed binary for Labs bench jobs and the optional runtimes.
+- **Packaging:** one `Parliq.app` with Studio embedded as a helper app ([02](02-architecture.md), [08](08-platform-build.md)).
+- **Why:** it keeps the resident footprint small and keeps third-party inference runtimes out of the always-on process on macOS. (Since R2 the agent links Rune for the HUD and editor, see ADR-026. Studio stays separate so closing it returns its window memory.)
+- **Positions:** all three agents agreed on two-plus processes. Sol pushed for the separate worker executable over `parliq --worker`.
+
+### ADR-006 · Threads with fixed roles, no async runtime (Accepted)
+- **Decision:** threads communicate over bounded queues and atomics. No Tokio in v1. There's no allocation on the HAL thread, and the tap never blocks ([02](02-architecture.md)).
+
+### ADR-007 · Cargo workspace of small crates (Accepted)
+- **Decision:** a workspace instead of one package. Use a crate only where it enforces a real boundary: platform-free core and cleanup, optional backends, the Studio-only UI toolkit ([02](02-architecture.md#workspace-and-public-api)).
+- **Why:** dependency isolation (Rune only in Studio, backends only in the worker), clarity for a portfolio repo, and fast tests for pure crates.
+- **Positions:** A1 (Sol) first suggested a single package. All three agreed on a workspace in round C.
+
+### ADR-008 · Pragmatic dependencies, our own core pipeline (User)
+- **Decision:** use good crates where they save time: the objc2 family, rusqlite, serde, aho-corasick, Unicode crates, Rune.
+- **What we write ourselves:** the hotkey reducer, audio timeline and release fence, spool, mel front end, tokenizer, TDT decoder, streaming orchestration, cleanup and guards, delivery transaction, history model and Labs scoring.
+- **Why:** the user chose "pragmatic like Hex" over near-zero dependencies. The core pipeline is where Parliq's identity and portfolio value live.
+
+### ADR-009 · Event tap on its own CFRunLoop thread (Accepted)
+- **Decision:** a dedicated user-interactive thread. The callback only does constant-time bookkeeping. Pasteboard, TIS and UI stay on main ([06](06-delivery.md)).
+- **Why:** if main stalls during pasteboard reads, the tap risks being disabled by timeout. Hex does the same (`src/suppression.rs`).
+- **Positions:** raised by Gemini (B5) and Opus. Sol adopted it.
+
+### ADR-010 · No disk sync on the paste path (Accepted)
+- **Decision:**
+  - SQLite runs in WAL mode with `synchronous=NORMAL`.
+  - The spool seal and History writes happen asynchronously after dispatch.
+  - Audio is checkpointed during speech.
+  - An in-memory one-shot slot prevents double pastes.
+  - After a crash nothing is pasted automatically ([02](02-architecture.md), [02b](02b-data-ipc.md)).
+- **Positions:** Gemini raised it (B1). Sol redesigned recovery around it.
+
+## Audio and models
+
+### ADR-011 · Our own input-only AUHAL capture; cpal only as a comparator (Spike-gated: S8)
+- **Decision:** device-pinned raw capture with timestamped pre-roll. Built-in mic option to avoid AirPods HFP. No voice processing by default ([03](03-audio.md)).
+
+### ADR-012 · Release fence owned by 03 (Accepted)
+- **Decision:**
+  - 200 ms tail cap.
+  - The tail extends only for a speech run already active in the last 80 ms before key-up.
+  - Resampler group delay is not added to the stored coordinate.
+  - No tones during capture ([03](03-audio.md)).
+- **Positions:** Gemini's first draft used a 400 ms cap and added group delay. All three reviewers converged on 03's definition.
+
+### ADR-013 · Core ML (CPU+ANE) in the agent for daily use; optional runtimes in the worker (Accepted)
+- **Decision:** Core ML is driven from Rust via `objc2-core-ml`. `transcribe-cpp`, `whisper.cpp` and ONNX Runtime sit behind cargo features and link only into `parliq-worker` ([04](04-models-runtime.md)).
+- **Why:** the Neural Engine is the fastest and most power-efficient path, and it leaves the GPU free. Metal memory from the optional runtimes is freed when the worker exits.
+- **Fallback:** if in-process Core ML misses S5's Parked or reclaim gates, qualify a separate daily worker before choosing a route.
+
+### ADR-014 · Default model chosen by spike: Nemotron Streaming EN vs Parakeet Unified EN (Spike-gated: S1/S2b/S4)
+- **Decision:** both start from FluidInference Core ML exports. Day 1 uses `encoder-v2`, because the v1 encoder ran on the CPU.
+- **Selection order:** speed, then footprint/energy, then accuracy, on the user's own recordings ([12](12-spikes.md)).
+- **Dutch candidates:** Parakeet Ultra and Nemotron 3.5 ASR Multilingual.
+
+### ADR-015 · Streaming only at trained Nemotron operating points (Accepted, switching spike-gated: S3)
+- **Decision:** chunks are 80, 160, 560 or 1120 ms. Terminal buckets are {1, 2, 7, 14} encoder frames plus `valid_len`.
+- **Spike-gated:** mid-take cadence switching and cross-function `MLState`.
+- **Fallback ladder:** ping-pong caches → one function with enumerated shapes → fixed 560 ms + DTX ([05](05-streaming.md)).
+- **Positions:** Opus (B1) found that the chunk size is a trained attention setting.
+
+### ADR-016 · The realtime toggle is display-only (Accepted)
+- **Decision:** same session, same cadence, byte-identical delivered text ([05](05-streaming.md), [13](13-ui-design.md)).
+
+### ADR-017 · Model residency: 3-minute dwell, memory pressure overrides (Accepted, tuned by S5)
+- **Decision:** unload after 3 minutes without a take. This is a setting. Report `aned` memory separately in footprint gates ([04](04-models-runtime.md)).
+- **Positions:** Sol proposed 60 s, Gemini 3 min, Opus 10 min. The orchestrator picked the middle until S5 measures reload cost.
+
+## Text, delivery and data
+
+### ADR-018 · Rule-only cleanup with typed patches and guards (Accepted)
+- **Decision:** stages S0–S9 and guards G0–G8. A failing guard holds back only the offending edit, reported as "◆ N kept as said". The pipeline never returns an unverified candidate ([07](07-cleanup-guards.md)).
+
+### ADR-019 · Unconfirmed is never a draft (Accepted)
+- **Decision:** a paste that might have landed stays in History with its evidence, and the HUD says "sent". Drafts are only for editor output or when no paste was posted: a secure field, a target that's gone, or a focus change before dispatch ([06](06-delivery.md)).
+- **Why:** this avoids the same text ending up twice.
+
+### ADR-020 · Retention: text forever, audio 30 days, bench-pinned audio forever (User, confirmed in R2)
+- **Decision:** all three values are configurable. Deleting a take's text also purges the derived Labs results and exports ([02b](02b-data-ipc.md)).
+- **Positions:** Sol wanted 180 days with a "keep forever" option. Opus and Gemini wanted forever. The user confirmed forever for text and 30 days for audio (R2).
+
+### ADR-021 · Spool format: `audio.pcm` + `blocks.idx` (Accepted)
+- **Decision:** indexed, checksummed 16 kHz mono s16 blocks. A FLAC archive is optional, later ([03](03-audio.md)).
+
+### ADR-022 · One owner per contract (Accepted)
+| Contract | Owner |
+|---|---|
+| Core types | 02 |
+| Schema, settings and IPC | 02b |
+| Release fence | 03 |
+| Delivery outcomes | 06 |
+| Patch types and guards | 07 |
+| Budgets | 10 |
+| Design tokens | 13 |
+
+Other documents link to the owner instead of restating the contract.
+
+## UI
+
+### ADR-023 · Studio in Rune; HUD, editor and menu bar in AppKit (Superseded by ADR-026; the measurements stay valid)
+- **Decision:** Rune for `parliq-studio`, pinned like Hex (rev `9d4b4636…`), with GPUI as fallback. AppKit via objc2 for the HUD (CALayer), the floating editor (lazy NSPanel + NSTextView) and the NSStatusItem.
+- **Why (UI spike on the M1 Pro):**
+
+| Measurement | Rune | GPUI | AppKit HUD |
+|---|---|---|---|
+| Studio idle at 30 s | 36.5 MiB, <0.01% CPU | 40 MiB, 0.76% CPU | n/a |
+| Accessibility tree | AccessKit | none | n/a |
+| HUD reveal | n/a | n/a | 14.3 ms |
+| HUD while animating | 18–19 MiB, ~5.5% CPU (Rust overlay) | 20 MiB, ~4.8% CPU (Rust overlay) | +0.2 MiB, 0.6% CPU, no Metal |
+
+- **User directive:** prefer Rune, then GPUI; native only where it's a real benefit. For the resident HUD and editor it is.
+
+### ADR-024 · Design language and Piq (User + Opus)
+- **Decision:**
+  - Lo-fi retro-computing.
+  - Tokens: ink, paper, ash and ember.
+  - Fonts: Space Grotesk and Departure Mono.
+  - Square corners and 1 px borders.
+  - Slow ambient motion, and dictated text is never animated.
+  - Piq, a 12×12 parakeet, is the creature.
+  - Easter eggs live only in Studio and the docs ([13](13-ui-design.md)).
+
+## Revision R2 (user decisions, 2026-11-25)
+Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../_reviews/R2-astra.md), BLOCK) and Claude Fable 5.2 ([review](../_reviews/R2-fable.md), sign-off with conditions) reviewed it. Every finding was accepted and applied in R2b ([resolutions](../_reviews/R2b-resolutions.md)), which refine ADR-027 and ADR-028 below.
+
+### ADR-025 · Steno-tap drop removed (User)
+- **Decision:** no Right ⇧ tap and no "drop the last phrase" during a take. F4, 13 §2.4 and cleanup stage S1 are reserved, so IDs stay stable. `DropFence`, `StenoOutcome` and the steno columns are gone.
+- **What stays:** hold to talk, double-tap to latch, Esc to cancel, ⌃⌥V to paste last, hold again to append, and spoken self-repairs (S4 `repair.typed`).
+
+### ADR-026 · Rune for every surface; AppKit only where Rune has no API (Accepted; S-UI2 can trigger the HUD fallback)
+- **Decision:** Studio, the HUD (a prewarmed Rune overlay) and the floating editor (`rune-kit` `TextArea`, lazy) are all Rune. The macOS menu bar stays an objc2 `NSStatusItem`, because Rune's `Tray` doesn't support macOS yet. There's no Swift anywhere.
+- **Why:**
+  - The user accepts tens of MB.
+  - One toolkit is what makes the Windows and Linux ports cheap. Hex ships the same Rune HUD on all three OSes, using layer-shell on Wayland.
+  - The S-UI numbers still hold: a Rune HUD reveals in 18.6 ms and takes about 15 MiB when hidden. It used 5.7% CPU at 30 Hz with continuous presents, and the target is ≤ 2% by presenting only when the meter changes ([12 §S-UI2](12-spikes.md)).
+- **Fallback:** the AppKit/CALayer HUD behind the same `HudSurface` trait, on macOS only, if Rune misses ≤ 3% CPU or a 24 ms reveal. GPUI is the fallback for every Rune surface if the pin becomes unmaintainable.
+- **Rune vs GPUI:**
+
+| | Rune | GPUI 0.2.2 |
+|---|---|---|
+| Who and how | Anomaly (Hex's authors). Pre-release, pinned by git rev plus 6 patches, no PRs | Zed. Published crate, no patches, shaped by Zed's editor |
+| Platforms | macOS (native Metal), Windows and Linux (wgpu), web | macOS, Windows, Linux |
+| Overlays and tray | Overlays on all three, including Wayland layer-shell; tray on Windows and Linux | Popups; overlay and layer-shell support `[unverified]` |
+| Accessibility | AccessKit on all three | None found |
+| Widgets | `rune-kit`: TextArea with IME, lists, controls | Bring your own, or gpui-component |
+| Agent tooling | Headless PNG render, element-tree dump, scripted input | None comparable |
+| Measured (S-UI) | 24 MiB binary, Studio 36.5 MiB, <0.01% CPU idle | 4.4 MiB binary, Studio 40 MiB, 0.76% CPU idle |
+
+- **Do we need all of Rune?** No. Parliq uses a few windows, a list, text inputs, one text area, a canvas, one overlay and a tray. Build with `default-features = false` plus `metal-backend`, `accessibility` and, on Linux only, `dbus`. Drop `embedded-fonts`, `ogg-audio`, `avif` and release `tooling` ([08](08-platform-build.md)).
+
+### ADR-027 · The first word is never lost (User, hard rule)
+- **Decision:**
+  - **Truthful ready cue:** the HUD shows **arming** at key-down and **listening** only once real samples flow.
+  - **Warm mic by default:** the mic stays warm for 120 s after a take (`audio.warm_window`: off / 120 s / always), so the next press is instant with up to 300 ms of pre-roll.
+  - **Cold starts are flagged, never silently trimmed:** if speech was already active in the first valid frame, the take gets `onset_clip_suspected`.
+  - **Lead-in:** a 160 ms encoder lead-in stops models from dropping an abrupt first word.
+  - **Cleanup:** it may delete the first token only if it's a closed-set filler.
+  - **Proof:** 20 rapid-start clips; warm first-word recall 100%, and zero silent cold losses ([03](03-audio.md), [10](10-performance.md), [12](12-spikes.md)).
+- **No start sound:** the mic would record it.
+- **Trade-off:** the macOS orange mic indicator shows during the warm window. Onboarding explains it and offers the choice.
+
+### ADR-028 · Lists only on an explicit signal (User)
+- **Decision:** S5L formats bullets or numbers only after a spoken list command ("bullet points", "numbered list") or at least 2 in-order labels ("number one … number two …").
+- **Everything else stays a sentence:** "use sol gemini and opus as subagents", "first … then …" and "number one priority" are all left as said. Commas come from the model. The list is applied whole or held whole, and G5 proves the item words are unchanged ([07 §S5L](07-cleanup-guards.md), C90–C136).
+- **Labs only:** a pause-comma rule is a Labs A/B candidate, not v1 cleanup.
+
+### ADR-029 · Portable from M0; macOS first; Windows and Linux ports after M6 (Orchestrator recommendation; user may reorder)
+- **Decision:**
+  - **Platform boundary:** `parliq-platform` traits, with `parliq-macos` now and `parliq-windows`/`parliq-linux` at M7/M8.
+  - **Portability rule:** no `cfg(target_os)` or native bindings outside the platform and engine-backend crates. `xtask check-portable` checks the portable crates against the Windows and Linux targets from M0.
+  - **Order:** v2 comes after the ports.
+- **Why:** it's cheap if done from day one and expensive to retrofit. Hex proves the shape. macOS budgets are never blocked on port parity.
+
+### ADR-030 · Engines per OS (Accepted; P1/P2 decide the details)
+- **macOS:** Core ML on the ANE is the daily engine. ORT, whisper.cpp and transcribe.cpp stay worker-only.
+- **Windows and Linux:** the daily engine is `parliq-ort` in the agent: DirectML or CPU on Windows, CUDA or CPU on Linux. It runs the same Parakeet/Nemotron exports with our own mel front end, tokenizer and TDT decoder. `transcribe.cpp` (Vulkan or CPU) is the fallback.
+
+### ADR-031 · Default hotkeys per OS (Accepted)
+- **macOS:** hold Right ⌥, double-tap to latch, Esc to cancel, ⌃⌥V to paste last.
+- **Windows and Linux:** Right Ctrl, because Right Alt is AltGr on Belgian AZERTY and left Alt opens menus. On Linux the route is the GlobalShortcuts portal, or Hyprland `bind`/`bindr` running `parliq ctl down|up` ([06](06-delivery.md)).
+
+### ADR-027 refinement (R2b) · Coverage is recorded, and evidence is shown live
+- **Coverage:** every take stores `start_coverage` and `start_uncovered_us`, from the physical press to the first trustworthy sample. Partial coverage covers a cold start, a warm ring gap, a stale epoch or a delayed Arm, and it always shows the ash `✂?` glyph (R2c; a separate slot, so it never hides `◆ N kept as said`). A partially covered take is never unmarked.
+- **Acoustic evidence:** two early frames against a noise-relative threshold, or a first decoded word within 160 ms. It shows `start may be cut` **during** the take, so Esc-and-redo is cheap.
+- **Cue timing:** two timestamps, ingress `sample_ready_us` and renderer `ready_cue_us`. The budgets use the presented frame.
+- **The cue itself:** a bubble-level change (outline-only while arming, filled while listening). `mic starting…` appears after 400 ms.
+- **Lead-in:** deterministic zeros of manifest length on every path (live, batch, recovery, worker), so replays match live.
+- **Warm window:** treated as off for Bluetooth input. An abandoned press never starts it.
+- **Proof:** live presses (≥ 50 cold and ≥ 50 warm on the built-in mic, plus controls) against a synchronized reference recording. If more than 10% of cold rapid-start presses lose or flag the first word, the warm default goes back to the user with that number.
+
+### ADR-028 refinement (R2b) · List triggers narrowed for agent prompts
+- **Commands:** only noun commands ("bullet points", "numbered list"…), at a clause start and followed by `:` or a sentence end. Imperatives such as "make a list" and "as bullets" no longer trigger, because prompts ask *the agent* for lists in those words.
+- **Labels:** every label sits at a clause start, with a stop-word check so "number one priority is…" stays prose.
+- **List shape:** one split mode per list (comma or sentence), a `ListEnd` patch, and a lead-in `.` is kept.
+- **Item text:** treated exactly as prose. G5 compares items with the prose rendering.
+- **`cleanup.lists`:** `off | labels | labels+commands`. As I type (agent targets) defaults to `labels`, and Light to `labels+commands`.
+- **Punctuation:** the daily model must punctuate (`punctuation: full`) and meet spoken-list floors, because commas come from the model.
+
+### ADR-032 · Proof before extras; deferrals (Accepted, Fable F8)
+- **M6a, proof:** README numbers, perf CI, a same-Mac comparison with Hex, the Piq HUD atlas and the Polly egg.
+- **M6b, after it:** the floating editor and realtime text. The M1 draft sink and ⌃⌥V already prevent text loss.
+- **Deferred until after M6b:**
+  - nl-BE model selection;
+  - the `transcribe.cpp` and `whisper.cpp` worker backends. `backend-ort` stays in M5, so Labs can bench ONNX releases and M7 reuses it;
+  - the suggestions inbox, correction watch and experiment cards;
+  - re-run versions;
+  - the docs egg, nightcap, lab scene, credits scroll and text-size scaling.
+- **Also:** "tiny" is replaced by "light, with measured numbers" until the comparison exists.
+- **Why:** the top-3 priorities are proven by M0–M3 plus published numbers, so the optional UI must not delay them.
+
+### ADR-033 · Portability gate and platform contracts (Accepted, Astra A2/A6/A9/A10)
+- **IPC:** `parliq-ipc` is a codec only. Transport and peer authentication sit behind `IpcTransport`.
+- **Mic:** `MicDriver::open` takes a `RawBlockSink`, defined in `parliq-platform`.
+- **`check-portable`:** covers 8 crates. `parliq-ui` is excluded until M7 and checked natively on the target machines.
+- **Threads:**
+  - a windowless Rune app with overlays registered before `try_run`;
+  - AX only on the AX worker;
+  - a clipboard snapshot with a hard deadline, falling back to Draft;
+  - native inference objects confined to the engine thread behind `EngineHandle`.
+- **Delivery:** works on an opaque prepared operation with capability evidence. `PasteRoute` has 7 persisted kinds.
+- **Linux control edges:** typed, authenticated, sequence-numbered and stamped with `CLOCK_MONOTONIC`, with a lost-release timeout.
+- **P1 order:** ORT streaming, then whole-take ORT CPU, then `transcribe.cpp` in a daily worker.
+- **S7:** runs only if SpeechAnalyzer is reachable from Rust without Swift.
+
+## Open for the user
+- **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
+- **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.
+- **Warm-window default:** 120 s (ADR-027). S8 measures its idle cost and the cold first-word numbers. You may prefer `always` (instant every time) or `off` (no orange dot, but cold starts are marked).
