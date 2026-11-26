@@ -174,6 +174,10 @@ fn long_takes_live_equals_batch_and_finalize_is_flat() {
                 "rounds": ROUNDS,
                 "live_equals_batch": true,
                 "stats_batch": format!("{:?}", batch.stats),
+                // The mel front end's share per 1120 ms chunk (05 §2.1's < 0.4 ms target).
+                "frontend_ms_per_chunk": batch.stats.frontend_us.unwrap_or(0) as f64
+                    / 1e3
+                    / (batch.stats.encoder_frames.unwrap_or(14) as f64 / 14.0),
             }),
         );
     }
@@ -328,4 +332,84 @@ fn trailing_silence_on_mid_speech_cuts() {
 
 fn super_default() -> u32 {
     parliq_coreml::nemotron::TRAILING_SILENCE_MS
+}
+
+// Protects S4's 15-minute latched take (03 test 6 / 10 #10) on the engine side: the 120 s
+// script eight times over (~15.5 min) streams in 10 ms pushes to the same words as the
+// whole-clip decode, word ranges stay inside the take, and the timeline doesn't drift: every
+// repetition starts on the same chunk phase (the period is a whole number of 1120 ms
+// chunks), so from the second one on its first word must land at exactly the same offset
+// (a frame-derived start moves with the chunk phase, by up to ~0.5 s, never with time).
+// finalize still costs what it costs on a short take.
+#[test]
+#[ignore = "needs the pinned Core ML models and `say` (mini-m4)"]
+fn fifteen_minute_take_keeps_the_timeline() {
+    const REPS: usize = 8;
+    let tmp = std::env::temp_dir().join(format!("parliq-15m-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let engine = Rc::new(NemotronEngine::load(&models().join("nemotron-en"), 160).unwrap());
+    engine.prewarm().unwrap();
+    let (one, script) = say("120s", &tmp);
+    // About a second of silence before each repetition, like a pause in a latched take,
+    // sized so the period is a whole number of chunks.
+    let lead = 16_000 + (17_920 - (16_000 + one.len()) % 17_920) % 17_920;
+    let mut gap = vec![0.0f32; lead];
+    gap.extend_from_slice(&one);
+    let period = gap.len();
+    assert_eq!(period % 17_920, 0);
+    let audio: Vec<f32> = gap.iter().copied().cycle().take(period * REPS).collect();
+    let t0 = Instant::now();
+    let batch = engine
+        .transcribe_batch(
+            &audio,
+            &BiasContext::default(),
+            InferencePriority::Dictation,
+            &CancelToken::default(),
+        )
+        .unwrap();
+    let batch_ms = t0.elapsed().as_secs_f64() * 1e3;
+    let (live_t, fin_ms) = live(&engine, &audio, &[160]);
+    assert_eq!(live_t.text, batch.text);
+    assert_eq!(live_t.words, batch.words);
+    let w = &batch.words;
+    for x in w {
+        let r = x.samples.clone().unwrap();
+        assert!(r.start <= r.end && r.end.0 <= audio.len() as u64);
+    }
+    // The script's first word starts each repetition, `lead` samples in.
+    let first = words(&script)[0].clone();
+    let starts: Vec<u64> = w
+        .iter()
+        .filter(|x| words(&x.text).first() == Some(&first))
+        .map(|x| x.samples.clone().unwrap().start.0)
+        .collect();
+    let mut drift = Vec::new();
+    for k in 0..REPS {
+        let want = (k * period + lead) as i64;
+        let got = starts
+            .iter()
+            .map(|&s| s as i64)
+            .min_by_key(|s| (s - want).abs())
+            .unwrap();
+        drift.push(got - want);
+    }
+    let later = &drift[1..];
+    let spread = later.iter().max().unwrap() - later.iter().min().unwrap();
+    let e = wer(&script.repeat(REPS), &batch.text);
+    eprintln!(
+        "15 min: {:.1} s audio, batch {batch_ms:.0} ms, finalize {fin_ms:.1} ms, WER {e:.3}, \
+         first-word offsets vs expected (samples) {drift:?}",
+        audio.len() as f64 / 16e3
+    );
+    if let Some(p) = std::env::var_os("PARLIQ_15M_OUT") {
+        let rec = serde_json::json!({
+            "audio_s": audio.len() as f64 / 16e3, "batch_ms": batch_ms, "finalize_ms": fin_ms,
+            "wer_vs_script": e, "first_word_offset_samples": drift, "words": w.len(),
+            "live_equals_batch": true, "stats_batch": format!("{:?}", batch.stats),
+        });
+        std::fs::write(p, serde_json::to_string_pretty(&rec).unwrap()).unwrap();
+    }
+    assert!(e <= 0.08, "WER {e}");
+    assert_eq!(spread, 0, "offsets {drift:?}");
+    assert!(fin_ms < 60.0, "finalize {fin_ms} ms");
 }
