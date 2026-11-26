@@ -8,6 +8,7 @@ mod deliver;
 mod doctor;
 mod e2e;
 mod lint;
+mod perf;
 mod s8;
 mod s9;
 mod sh;
@@ -37,6 +38,9 @@ usage: cargo xtask <command>
                                  S8 capture measurements from the installed dev agent (macOS)
   e2e <scenario>                 mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
                                  (hello, first-word-cold, first-word-warm, onset-cold)
+  perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
+                                 perf harness (10 §3): harness takes, signposts, target app, rusage;
+                                 results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
   mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
@@ -120,6 +124,7 @@ fn run() -> Result<()> {
                 "e2e: missing <scenario> (hello, first-word-cold, first-word-warm, onset-cold)"
             ),
         },
+        "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),
         "mini" => sh::mini(rest),
         "mini-sh" => sh::mini_sh(rest),
         "-h" | "--help" | "help" => {

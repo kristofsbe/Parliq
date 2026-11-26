@@ -265,7 +265,12 @@ sudo powermetrics \
 
 Stamp final ASR, slot consumption, native post and exact target observation as separate events. Stamp the asynchronous spool seal and History commit independently. `deliver.paste` is a subspan of `I2`, which also includes cleanup, queueing and any clipboard lease wait. Use the profile-specific signpost subsystem from 08.
 
-Every latency-critical stage emits Darwin signposts under subsystem **`"app.parliq.agent"`** (matching [08-platform-build.md](08-platform-build.md), category `"pipeline"`) via a ~40-LOC C shim compiled by `cc` wrapped in a safe Rust RAII guard `SignpostSpan::begin(name, take_id)`:
+Every latency-critical stage emits Darwin signposts under subsystem **`"app.parliq.agent"`** (the profile's agent bundle id, so `app.parliq.agent.dev` in dev bundles, matching [08-platform-build.md](08-platform-build.md); category `"pipeline"`) via a small C shim compiled by `cc` (`parliq-macos/csrc/signpost.c`) behind the portable API in `parliq_platform::signpost` (ADR-046):
+
+- `begin_at(name, id, t_ns)`, `end_at(name, id, t_ns, value)`, `event_at(name, id, t_ns, value)` for marks with a known host time (key events, the HUD commit), `begin`/`end`/`event` to stamp now, and the RAII guard `SignpostSpan::begin(name, id)` for one-thread stages (`engine.*`, `clean.pipeline`, `deliver.paste`). The composition root installs the sink once (`parliq_macos::signpost::OsSignposter::install(profile.signpost_subsystem())`); without one every call is a single atomic load.
+- **Ids** are the gesture generation (`GestureId.0`): coordinator, ingress and HUD agree on it without sharing state.
+- **Payload** is always `t_ns=<Mach host ns> v=<i64>`: the host time the mark stands for, in the key-event and audio clock domain. Intervals that start at the key-down are begun on the coordinator a moment later with the key event's timestamp, so **`xtask perf` computes every interval from payloads**, never from emission times. `v` carries `sample_ready_us` on `capture.sample_ready` (negative = warm pre-roll before the press).
+- Read back with `log show --signpost --style ndjson --predicate 'subsystem == "app.parliq.agent.dev"'` (what `xtask perf` does) or in Instruments.
 
 | Signpost Interval Name | Start | End |
 |---|---|---|
@@ -284,6 +289,20 @@ Every latency-critical stage emits Darwin signposts under subsystem **`"app.parl
 | `deliver.paste` (`I2`) | Focus recheck + pasteboard stage | `CGEventPost` ⌘V complete |
 | `deliver.target_observed` (`I3`) | `CGEventPost` ⌘V complete | Instrumented target / AX exact text observed |
 | `take.spool_seal_ack` | Async spool seal start (off critical path) | Seal + SQLite WAL `NORMAL` commit complete |
+
+Single-stamp events (same subsystem and payload):
+
+| Event | Stamped at | Emitted by (M1) |
+|---|---|---|
+| `take.key_down` | Key-event host time of the press | coordinator (`Arm`) |
+| `take.key_up` | Key-event host time of the release (`t_up_ns`) | coordinator (`release`) |
+| `take.fence_ready` | Ingress cut the take at the `ReleaseFence` | capture bridge (ingress thread) |
+| `engine.finalize` | Coordinator asked the engine for the final transcript | coordinator |
+| `take.transcript` | Final `Transcript` reached the coordinator (= `transcript_at_ns`) | coordinator |
+| `deliver.post` | ⌘V `CGEventPost` complete | delivery (06), **not wired yet** |
+| `deliver.observed` | Exact text observed (stamped by the observer) | `xtask perf` reads it from the target log instead |
+
+**M1 status:** emitted today: `take.total`, `hud.first_frame` and `capture.ready_cue` (end at the Core Animation HUD's flushed commit, the same point that stamps `ready_cue_us`), `capture.sample_ready`, `take.fence_wait`, and the events above except `deliver.*`. The `engine.*`, `clean.pipeline`, `deliver.paste` and `take.spool_seal_ack` names exist in the API for their owners to wrap with `SignpostSpan`. The Rune HUD (`--rune-hud`, Windows/Linux) doesn't emit the HUD marks yet.
 
 ---
 
@@ -310,6 +329,47 @@ Every latency-critical stage emits Darwin signposts under subsystem **`"app.parl
 | 10 | `long-take` | Single 10–15 min continuous latched take (`01` AC-2.5 / F2 cap) | Bounded scratch/ring memory, checkpointing, no drift; published as its own cohort separate from ≤ 120 s gate |
 | 11 | `cleanup-microbench` | Criterion bench on 320-word dump + **`cleanup-full`** (every case in 07, suite generated from 07) | `≤ 1.0 ms` p95 (target `≤ 0.3 ms`), 0 allocations on identity path |
 | 12 | `studio-open-close` | Launch `parliq-studio` (Rune), visit all 4 tabs, close window, wait 3 s | `parliq-studio` exits (`0 MiB`), `parliq` footprint unchanged (`± 1 MiB`) |
+
+### 3.1a What M1 implements (harness subset, ADR-046)
+
+`cargo xtask perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]`, run from desk-1 as `cargo xtask mini perf …` (it takes the mini-wide app lock). It installs the dev bundle with `dev-harness`, builds and launches the **instrumented target app** (`tools/target-app`, wrapped as an ad-hoc-signed `target/perf/Parliq Target.app`: an `NSTextView` with an Edit menu that appends every change's full text and every focus/activation change, stamped with `mach_absolute_time` × timebase, to `target.jsonl`), drives the agent through its harness socket, reads the run's signposts back from the unified log and samples the agent PID with `proc_pid_rusage` (§2.1).
+
+- **`ready-cue`** (subset of #3b): `--trials` cold then `--trials` warm presses on BlackHole. A trial is down → `listening` → Esc → up before the intent threshold: an abandoned press (`too short · discarded`), which never starts or extends the warm window (03), so cold trials stay cold and warm trials stay inside the window of the last accepted take. Reports press → `sample_ready_us`, press → `hud.first_frame`, press → `capture.ready_cue` per cohort, verifies each cohort from the sign of `sample_ready_us`, and checks `ready_cue_us ≥ sample_ready_us` in every trial.
+- **`end-to-end-target`** (subset of #4): `--takes` held takes of `fixtures/e2e/hello.wav` with the target frontmost (checked from its focus log at every key-up; screenshot kept). Reports `I0` (`take.fence_wait`), `I1` (`take.fence_ready` → `take.transcript`), key-up → transcript, and `I2` / `I0–I3` (key-up → a target change that inserted exactly the take's text). Until delivery posts ⌘V, `I2` and `I0–I3` are reported as **unavailable** with the outcomes seen; they are never estimated.
+- **`m1`** (default): idle sample (`--idle-secs`, after a 10 s settle) → cold cue trials → takes → warm cue trials → a sample inside the warm-mic window. Process windows report CPU % of one core, rusage wakeups/s, `phys_footprint`, lifetime max and neural footprint.
+
+Output: `results/perf/<unix>-<scenario>/{report.json, report.md, events.jsonl, signposts.ndjson, target.jsonl, target.png}`. `report.json` (`schema: parliq.perf.v1`) holds the host stamp (model, chip, macOS, thermal, power, input device), commit, config, checks, `metrics` (`{n, p50, p95, min, max, mean}` in ms, nearest-rank percentiles, or `{n: 0, unavailable: …}`), process windows and per-trial/per-take rows. `--record` also writes `bench/perf/<host>/<date>-<scenario>.{json,md}` (pulled back by `xtask mini`). Every run on mini-m4 is labelled **functional/preliminary** with `budget_eligible: false`: harness edges are stamped on arrival at the agent, not at a physical key, and the M4 isn't the baseline. Budgets pass only on the M1 Pro with physical keys.
+
+### 3.1b First M1 numbers (mini-m4, preliminary)
+
+Generated by `cargo xtask mini perf m1 --record` on 2026-11-26 and pasted verbatim from `bench/perf/mini-m4/2026-11-26-m1.md` (full report: `bench/perf/mini-m4/2026-11-26-m1.json`). **Functional only:** harness edges stamped on arrival, Apple M4, BlackHole input, outcomes `draft` because delivery isn't wired; none of these rows passes or fails a §1 budget. Reading notes: warm `press_to_sample_ready` is −300 ms because the ring's 300 ms look-back covers the press; `hud.first_frame` and the warm cue are sub-millisecond because a harness edge has no tap-to-coordinator path; `I0` ≈ 145 ms on a quiet release (key-up 300 ms after the fixture ends) because capture always waits its 120 ms base tail (`base_tail_ms`) plus block delivery, while §1.2 plans `I0 = 0 ms` on a proven quiet release: an open item for the capture owner (03); the 659 MiB during the take loop drops back to ~88 MiB in the warm-mic window, and the 698 MiB lifetime max is reached during engine load and prewarm at launch.
+
+#### `xtask perf m1` · 73d387d · 27.2.1
+
+functional/preliminary: mini-m4 (Apple M4), harness edges; never passes a 10 budget (M1 Pro, physical keys only)
+
+| Metric | Cohort | n | p50 ms | p95 ms | max ms |
+|---|---|---|---|---|---|
+| press_to_sample_ready_ms | cold | 20 | 16.2 | 17.5 | 17.6 |
+| press_to_sample_ready_ms | warm | 20 | -300.0 | -300.0 | -300.0 |
+| press_to_hud_first_frame_ms | cold | 20 | 0.5 | 0.6 | 2.1 |
+| press_to_hud_first_frame_ms | warm | 20 | 0.5 | 0.5 | 0.6 |
+| press_to_ready_cue_ms | cold | 20 | 43.6 | 46.1 | 61.3 |
+| press_to_ready_cue_ms | warm | 20 | 0.7 | 0.8 | 1.1 |
+| key_up_to_fence_ready_ms_I0 | takes | 20 | 144.8 | 150.3 | 151.8 |
+| fence_ready_to_transcript_ms_I1 | takes | 20 | 47.2 | 54.1 | 57.3 |
+| key_up_to_transcript_ms | takes | 20 | 191.8 | 199.7 | 200.6 |
+| transcript_to_paste_dispatched_ms_I2 | takes | 0 | unavailable | | delivery not wired: outcomes {"draft": 20}; the agent posts no ⌘V yet, so no paste reached the target (never estimated) |
+| key_up_to_text_observed_ms_I0_I3 | takes | 0 | unavailable | | delivery not wired: outcomes {"draft": 20}; the agent posts no ⌘V yet, so no paste reached the target (never estimated) |
+
+| Process window | secs | CPU % (1 core) | wakeups/s | phys_footprint MiB | lifetime max MiB |
+|---|---|---|---|---|---|
+| idle_before_takes | 20.0 | 0.029 | 3.099 | 76.6 | 698.5 |
+| takes_phase | 48.9 | 3.686 | 60.24 | 659.2 | 698.5 |
+| warm_mic_window_after_takes | 20.0 | 0.198 | 17.046 | 87.7 | 698.5 |
+| whole_run | 149.0 | 1.543 | 28.112 | 87.7 | 698.5 |
+
+Checks: ✓ cue_signposts_present, ✓ cue_cohorts_as_intended, ✓ ready_cue_not_before_sample_ready, ✓ target_frontmost_at_key_up, ✓ signposts_match_harness, ✓ take_text
 
 ### 3.2 Preconditions & Paired Run Discipline
 

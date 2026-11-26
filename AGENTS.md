@@ -97,7 +97,7 @@ crates/  parliq-core  parliq-audio  parliq-engine  parliq-coreml  parliq-decode 
          parliq-macos  parliq-ort  parliq-backends
          [parliq-windows: M7]  [parliq-linux: M8]
 apps/    parliq (agent: HUD + Rune editor)  parliq-studio (Rune)  parliq-worker  [parliq-cli: v2]
-tools/   xtask  convert/ (dev-time Python, coremltools)
+tools/   xtask  target-app (instrumented perf/e2e target)  convert/ (dev-time Python, coremltools)
 assets/  fonts, piq sprite grids, dither scenes
 fixtures/ audio fixtures, personal corpus (gitignored), cleanup cases
 docs/plan/ this whole planning folder (spec in docs/plan/docs/)

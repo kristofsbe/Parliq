@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SOCK: &str = "/tmp/parliq-e2e.sock";
+pub(crate) const SOCK: &str = "/tmp/parliq-e2e.sock";
 
 struct Check {
     name: &'static str,
@@ -34,7 +34,7 @@ fn check(name: &'static str, pass: bool, detail: impl Into<String>) -> Check {
 }
 
 /// Lower-case words without punctuation.
-fn words(s: &str) -> Vec<String> {
+pub(crate) fn words(s: &str) -> Vec<String> {
     s.split_whitespace()
         .map(|w| {
             w.trim_matches(|c: char| !c.is_alphanumeric())
@@ -44,16 +44,16 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
-struct Session {
+pub(crate) struct Session {
     stream: UnixStream,
     reader: BufReader<UnixStream>,
     log: std::fs::File,
-    events: Vec<Value>,
+    pub(crate) events: Vec<Value>,
     t0: Instant,
 }
 
 impl Session {
-    fn connect(log: &Path) -> Result<Self> {
+    pub(crate) fn connect(log: &Path) -> Result<Self> {
         let deadline = Instant::now() + Duration::from_secs(30);
         let stream = loop {
             match UnixStream::connect(SOCK) {
@@ -74,7 +74,7 @@ impl Session {
         })
     }
 
-    fn edge(&mut self, e: &str) -> Result<()> {
+    pub(crate) fn edge(&mut self, e: &str) -> Result<()> {
         writeln!(self.stream, "{}", json!({ "edge": e }))?;
         writeln!(
             self.log,
@@ -85,7 +85,7 @@ impl Session {
     }
 
     /// Reads events until `stop` matches one, returning it.
-    fn until(&mut self, what: &str, stop: impl Fn(&Value) -> bool) -> Result<Value> {
+    pub(crate) fn until(&mut self, what: &str, stop: impl Fn(&Value) -> bool) -> Result<Value> {
         loop {
             let mut line = String::new();
             let n = self
@@ -105,17 +105,17 @@ impl Session {
         }
     }
 
-    fn hud(&mut self, phase: &str) -> Result<Value> {
+    pub(crate) fn hud(&mut self, phase: &str) -> Result<Value> {
         self.until(&format!("hud {phase}"), |v| v["hud"] == phase)
     }
 
-    fn take(&mut self) -> Result<Value> {
+    pub(crate) fn take(&mut self) -> Result<Value> {
         Ok(self.until("take report", |v| v.get("take").is_some())?["take"].clone())
     }
 }
 
 /// Plays a fixture into BlackHole (the default input) at real time.
-fn play(wav: &Path) -> Result<Child> {
+pub(crate) fn play(wav: &Path) -> Result<Child> {
     Command::new("ffmpeg")
         .args(["-loglevel", "error", "-re", "-i"])
         .arg(wav)
@@ -164,14 +164,14 @@ fn stop_recording(mut rec: Child) {
     let _ = rec.wait();
 }
 
-fn quit_agent() {
+pub(crate) fn quit_agent() {
     let _ = Command::new("pkill")
         .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
         .status();
     std::thread::sleep(Duration::from_millis(800));
 }
 
-fn launch(app: &Path) -> Result<()> {
+pub(crate) fn launch(app: &Path) -> Result<()> {
     let _ = std::fs::remove_file(SOCK);
     run(&mut cmd(
         "open",
@@ -219,7 +219,12 @@ fn ms(a: &Value, b: &Value) -> Option<f64> {
 }
 
 /// One held take: down, (wait for listening,) play, up after the audio.
-fn held_take(s: &mut Session, wav: &Path, wait_listening: bool, lead_ms: u64) -> Result<Value> {
+pub(crate) fn held_take(
+    s: &mut Session,
+    wav: &Path,
+    wait_listening: bool,
+    lead_ms: u64,
+) -> Result<Value> {
     let player = if lead_ms > 0 {
         // Speech starts before the press: only warm pre-roll can keep it.
         let p = play(wav)?;

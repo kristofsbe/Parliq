@@ -16,6 +16,7 @@ use parliq_core::{
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
 use parliq_platform::hud::outcome_hold;
+use parliq_platform::signpost::{self, Name};
 use parliq_platform::{Edge, EdgeMailbox, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel};
 use parliq_store::{
     AudioEnd, ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle,
@@ -202,6 +203,8 @@ impl CaptureOutput for CaptureBridge {
     }
 
     fn fence(&mut self, gesture: GestureId, fence: ReleaseFence) {
+        signpost::end(Name::TakeFenceWait, gesture.0);
+        signpost::event(Name::FenceReady, gesture.0);
         self.mailbox.post(Event::Fence { gesture, fence });
     }
 
@@ -512,6 +515,16 @@ impl Coordinator {
                             onset: onset(&report, None),
                         });
                     }
+                    let ready_ns = t
+                        .report
+                        .press_ns
+                        .saturating_add_signed(report.sample_ready_us * 1000);
+                    signpost::end_at(
+                        Name::CaptureSampleReady,
+                        gesture.0,
+                        ready_ns,
+                        report.sample_ready_us,
+                    );
                     if !t.released {
                         t.shown_listening = true;
                         self.set_phase(gesture, HudPhase::Listening);
@@ -545,6 +558,7 @@ impl Coordinator {
                 let Some(t) = self.takes.get_mut(&gesture) else {
                     return;
                 };
+                signpost::event(Name::EngineFinalize, gesture.0);
                 match self.engine.finalize(t.id, fence) {
                     Ok(reply) => {
                         let mailbox = self.mailbox.clone();
@@ -626,6 +640,15 @@ impl Coordinator {
     fn act(&mut self, action: HoldAction) {
         match action {
             HoldAction::Arm { gesture, press_ns } => {
+                signpost::event_at(Name::KeyDown, gesture.0, press_ns, 0);
+                for n in [
+                    Name::TakeTotal,
+                    Name::HudFirstFrame,
+                    Name::CaptureSampleReady,
+                    Name::CaptureReadyCue,
+                ] {
+                    signpost::begin_at(n, gesture.0, press_ns);
+                }
                 let id = TakeId::new();
                 if let Ok(mut r) = self.routes.lock() {
                     r.insert(gesture, id);
@@ -678,6 +701,7 @@ impl Coordinator {
                     _ => CaptureCmd::Cancel { gesture },
                 };
                 self.send(cmd);
+                signpost::end(Name::TakeTotal, gesture.0);
                 let shown = match self.takes.remove(&gesture) {
                     Some(t) => {
                         let _ = self.engine.cancel(t.id);
@@ -710,6 +734,8 @@ impl Coordinator {
 
     fn release(&mut self, gesture: GestureId, key_up_ns: u64, draft_only: bool) {
         let now = (self.clock)();
+        signpost::event_at(Name::KeyUp, gesture.0, key_up_ns, 0);
+        signpost::begin_at(Name::TakeFenceWait, gesture.0, key_up_ns);
         if let Some(t) = self.takes.get_mut(&gesture) {
             t.released = true;
             t.draft_only |= draft_only;
@@ -733,6 +759,7 @@ impl Coordinator {
             return;
         };
         let now = (self.clock)();
+        signpost::event_at(Name::Transcript, gesture.0, now, 0);
         t.report.transcript_at_ns = Some(now);
         t.report.audio_samples = self
             .samples
@@ -909,6 +936,7 @@ impl Coordinator {
             self.publish_tap_flags();
         }
         t.report.outcome = Some(outcome);
+        signpost::end(Name::TakeTotal, gesture.0);
         if let Some(o) = self.observer.as_mut() {
             o.take(gesture, &t.report);
         }

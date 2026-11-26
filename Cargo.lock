@@ -2548,6 +2548,7 @@ name = "parliq-macos"
 version = "0.0.1"
 dependencies = [
  "block2 0.6.2",
+ "cc",
  "cpal",
  "dispatch2",
  "objc2 0.6.5",
@@ -2608,6 +2609,17 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "parliq-core",
+]
+
+[[package]]
+name = "parliq-target"
+version = "0.0.1"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "serde_json",
 ]
 
 [[package]]
