@@ -355,6 +355,13 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Revisit when** any of these lands: (1) the same test on the M1 Pro (different bandwidth and Core ML call overhead; the gate machine decides); (2) an mmap'd pack, whose clean file-backed pages would bring footprint to parity and flip the decision on speed; (3) a fused FP16 kernel (S2b bench: ~1/3 faster than FP32 `sgemv`, half the pack; needs inline asm while Rust's `f16` is unstable, and FP16-rounded weights). Switching is a one-line change in `NemotronEngine::load`.
 - **Also:** `DecoderRunner` gains a provided no-op `begin_chunk(enc_frames, t_len)` hint, called once per chunk by `decode_transducer_chunk`. Runners must give the same tokens with or without it, and the loop's behaviour is unchanged.
 
+### ADR-045 · M1 delivery as built (Accepted, `--deliver-probe` on mini-m4)
+- **Snapshot readers:** M1 counts every outstanding clipboard reader against 06's cap of 1, healthy or stalled, so at most one reader thread exists. A press that overlaps a ~1 ms healthy read gets a Draft. Revisit if the probe or e2e ever shows it.
+- **Snapshot and restore APIs:** the snapshot reads through the Carbon Pasteboard so system-translated flavors can be skipped; restore writes `NSPasteboardItem`s with one `writeObjects:`. Some translated flavors (`public.utf16-plain-text`) aren't flagged on boards our own process wrote, so they're restored too; before and after still compare equal.
+- **Field identity at dispatch:** if the AX recheck fails at dispatch, the outcome is Draft, because the field identity is uncertain (06 step 4).
+- **Types:** `CaretContext` stays in `parliq-deliver` until a second crate needs it. The delivery result enums (`DeliveryOutcome`, `DeliveryEvidence`, `ClipboardDisposition`, `PasteRoute`) live once in `parliq-core::delivery`, shared by `parliq-deliver` and the store.
+- **Probe result (mini-m4, 2026-11-26):** exact text in an own field and in TextEdit via `CGEventPostToPid`, selection replaced, 100/100 dictations exact with the sentinel clipboard identical afterwards and no double paste, secure field → Draft with nothing posted (`results/deliver/`).
+
 ## Open for the user
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.
