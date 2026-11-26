@@ -13,6 +13,7 @@ pub mod onset;
 pub mod preroll;
 pub mod resample;
 pub mod ring;
+pub mod spool;
 pub mod wav;
 
 pub use clock::{DriftReport, fit_drift};
