@@ -275,6 +275,14 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
   - Tear a tap down in order: disable it, remove and invalidate its run-loop source, invalidate the port, then stop the thread. A tap left enabled on a stopped loop swallows events.
   - Post the paste chord as a keyboard would: modifiers as flags-changed, explicit flags on every event, about 15 ms between events.
 
+### ADR-035 · S1: the vmmap gate, Day-1 encoder files and lead-in evidence (Accepted, S1 on mini-m4; numbers re-measured on the M1 Pro)
+- **vmmap gate:** S1 (and every later "0 B inference Metal" check) requires no growth of `IOAccelerator` / `AGX` / `Metal` regions over the pre-load baseline. IOSurface is recorded, not gated. On mini-m4 a `CPUOnly` load of the Nemotron EN 1120 ms encoder already maps 15.5 MiB of IOSurface (36 MiB with `CPUAndNeuralEngine`), and IOAccelerator stays at its 144 KiB pre-load level either way, so "0 B IOSurface" can't be met by any Core ML model and doesn't indicate GPU use. IOSurface pages count inside `phys_footprint`, which 10 §1.1 already budgets.
+- **Neural footprint:** on macOS 27 the ~0.6B encoder weights are billed to `ri_neural_footprint` (545–607 MiB on M4), not `phys_footprint` (14–75 MiB after load, 20–118 MiB after 100 predictions). 10 §1.1 already reports the two separately. S5 decides which budget the neural share counts against; S1 doesn't.
+- **Nemotron 3.5 Day-1 files:** `encoder-v2/<tier>ms/encoder_v2.mlmodelc` (shared by `latin/` and `multilingual/`) plus the variant's `decoder_joint`, `preprocessor` and `tokenizer.json`. `prompt_id` is an encoder input; `nl-NL` = 16 in both variants, so `latin/` serves Dutch.
+- **Lead-in evidence:** with 0 ms lead-in, all three Nemotron 3.5 tiers dropped the first word ("Hallo,") of a clip whose speech starts 19 ms in; the initial 160 ms lead-in restored it (WER 0). Nemotron EN and the offline adapters kept their first word at 0 ms. This supports the initial 160 ms; S2b still tunes it on real presses.
+- **Why:** read literally, "0 B IOSurface" would fail every adapter for a reason that has nothing to do with the GPU. The change keeps the Metal guarantee and records the real cost.
+- **Alternatives:** keep "0 B IOSurface" and fail every adapter; or gate on IOSurface above a `CPUOnly` baseline (rejected: it needs a second load per gate, and the `CPUOnly` figure isn't a stable reference).
+
 ## Open for the user
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.

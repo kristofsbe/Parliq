@@ -11,5 +11,29 @@ parliq-core.workspace = true
 parliq-engine.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = [
+    "std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSObject", "NSRange", "NSSet",
+    "NSString", "NSURL", "NSValue",
+] }
+objc2-core-ml = { workspace = true, features = [
+    "std", "block2",
+    "MLModel", "MLModelConfiguration", "MLModelDescription", "MLFeatureDescription", "MLFeatureType",
+    "MLFeatureValue", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLMultiArray",
+    "MLMultiArrayConstraint", "MLMultiArrayShapeConstraint", "MLMultiArrayShapeConstraintType",
+    "MLStateConstraint", "MLModel_MLState", "MLState",
+    "MLComputePlan", "MLComputePlanCost", "MLComputePlanDeviceUsage", "MLComputeDeviceProtocol",
+    "MLCPUComputeDevice", "MLGPUComputeDevice", "MLNeuralEngineComputeDevice",
+    "MLModelStructure", "MLModelStructureProgram", "MLModelStructureProgramFunction",
+    "MLModelStructureProgramBlock", "MLModelStructureProgramOperation",
+    "MLModelStructureNeuralNetwork", "MLModelStructureNeuralNetworkLayer", "MLModelStructurePipeline",
+] }
+block2.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true

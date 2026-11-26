@@ -95,7 +95,7 @@ flowchart LR
 - **Measurements per adapter:** `MLComputePlan` preferred-placement ratios (`preferred_ane_op_pct`, `preferred_gpu_op_pct`), actual per-chunk prediction latency over 100 iterations, `proc_pid_rusage` (`RusageInfoV6`) delta between iteration 10 and 100, and `vmmap --summary` Metal check.
 - **Pass criteria (per adapter):**
   1. Loads and produces valid outputs in pure Rust (`objc2-core-ml`).
-  2. `MLComputePlan` reports `≥ 90%` preferred ANE ops and `0` GPU ops, **paired with** actual prediction latency confirming ANE acceleration (not silent CPU fallback); `vmmap` confirms `0 B` app Metal/IOSurface.
+  2. `MLComputePlan` reports `≥ 90%` preferred ANE ops and `0` GPU ops, **paired with** actual prediction latency confirming ANE acceleration (not silent CPU fallback; the probe requires a `≥ 2×` speedup over a `CPUOnly` load of the same encoder); `vmmap` confirms `0 B` inference Metal growth over the pre-load baseline. IOSurface is recorded, not gated: Core ML backs `MLMultiArray`/ANE I/O with it even on `CPUOnly` (ADR-035).
   3. Iteration 10 → 100 footprint delta `< 2 MiB`.
 - **Bounded fallbacks for every failure:**
   - *Missing macOS 27 `objc2-core-ml` selector:* add a `≤ 150`-LOC ObjC `.m` shim via `cc`.

@@ -1,0 +1,1605 @@
+{
+  "adapters": [
+    {
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "5d87d0bd26dcb8f11a6c887191c2d357cae1498cf8b41a685b6ff2e8e8e9969e",
+          "size": 6938
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_int8_v2.mlmodelc/analytics/coremldata.bin",
+          "sha256": "bfa033f77995d82743fe196216fa5f9cdb4482f98367d053e94e36d630e0e04a",
+          "size": 243
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_int8_v2.mlmodelc/coremldata.bin",
+          "sha256": "4ddbee0baaa8b705a07e66258b0cb062fbc368e39540416384db57c312b2ad01",
+          "size": 608
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_int8_v2.mlmodelc/model.mil",
+          "sha256": "717e23e469ef251f86dd353a5b0af802c0d18ca4a699639e2e090d81c0db1f56",
+          "size": 986423
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_int8_v2.mlmodelc/weights/weight.bin",
+          "sha256": "409df1105de0bed28e68e9d19babcb3885d8edc46bd3640efed64cfd5686f715",
+          "size": 589403200
+        },
+        {
+          "path": "encoder-v2/560ms/encoder_int8_v2.mlmodelc/analytics/coremldata.bin",
+          "sha256": "ef51dbab5c6ce310ce1a537538a4df6b88f13ad5c45c0acaddca055503896daa",
+          "size": 243
+        },
+        {
+          "path": "encoder-v2/560ms/encoder_int8_v2.mlmodelc/coremldata.bin",
+          "sha256": "864a357ae2eb7d6b38ced73d5f23c908096a256516afa498c6730778767ec404",
+          "size": 608
+        },
+        {
+          "path": "encoder-v2/560ms/encoder_int8_v2.mlmodelc/model.mil",
+          "sha256": "a41de82c2bf695dfe83c63a87eb6892c52f09321c8bbca7838f23dfcae861b17",
+          "size": 982983
+        },
+        {
+          "path": "encoder-v2/560ms/encoder_int8_v2.mlmodelc/weights/weight.bin",
+          "sha256": "8ced31411f7903eaec52de85e94c7847228f3e44028d8f0040800e5603943a40",
+          "size": 589057600
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "1e71eacbdeef85ec32ccb31c70670ce73f478fc3427e18c4a17506fcea69b6f6",
+          "size": 243
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder.mlmodelc/coremldata.bin",
+          "sha256": "3fd85d6990627323de4d7970c3c43740d5742e251618afbe8363376827a164a8",
+          "size": 493
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder.mlmodelc/model.mil",
+          "sha256": "8298f16d3926565b77732b549fa9c64fedebb2e5a29a76e33d0b2e970e93ae69",
+          "size": 13093
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder.mlmodelc/weights/weight.bin",
+          "sha256": "d9758e49f9b2b9a0462c933256663d4174209739e62f0ddc14e4147bc50e7818",
+          "size": 14429952
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder_joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "d46ecf790a728d91b8962ec62e597980e288e66c775e45429bf734b54c658ffc",
+          "size": 243
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder_joint.mlmodelc/coremldata.bin",
+          "sha256": "dd0ffdc0887ec882e94710607c82fd26b1f3de66655c03ced1b822e3dc8574c1",
+          "size": 514
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder_joint.mlmodelc/model.mil",
+          "sha256": "517bb31cf87eb8aa80adaa8c3fee2df0fd7d7dd0c8791e615c5023886c39d572",
+          "size": 17146
+        },
+        {
+          "path": "nemotron_coreml_1120ms/decoder_joint.mlmodelc/weights/weight.bin",
+          "sha256": "96cac67a1352e45a2418284779dbd5efe5865159b7b92f328247e5ed31485f52",
+          "size": 17876866
+        },
+        {
+          "path": "nemotron_coreml_1120ms/joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "9191ce6547771319e0cefb4bb25c225102d62ffd22035f83bc64c91cae8c6076",
+          "size": 243
+        },
+        {
+          "path": "nemotron_coreml_1120ms/joint.mlmodelc/coremldata.bin",
+          "sha256": "70798ae506920164d76c1095c0d6227a65965d4288894ce262e0e629356eea0d",
+          "size": 401
+        },
+        {
+          "path": "nemotron_coreml_1120ms/joint.mlmodelc/model.mil",
+          "sha256": "73bcc51b58ff73c7620e31a2c32dc5ef4939e8ec2a77ec22242303422bfafba4",
+          "size": 5064
+        },
+        {
+          "path": "nemotron_coreml_1120ms/joint.mlmodelc/weights/weight.bin",
+          "sha256": "d1d45514a91da39f24e264712a9f8b5a2a90e9cbce04bad3f3f74242bea106d5",
+          "size": 3446978
+        },
+        {
+          "path": "nemotron_coreml_1120ms/metadata.json",
+          "sha256": "9489bd276338d193970ff35ccdebe6d2d50e11f936f8e87bac67f46104226095",
+          "size": 441
+        },
+        {
+          "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/analytics/coremldata.bin",
+          "sha256": "895a438eb038d87b1131286e173803545cea3ac39a42a3321357c7b38ea64961",
+          "size": 243
+        },
+        {
+          "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/coremldata.bin",
+          "sha256": "7581e8d1cd29c65589cf3066cd9ef5878daf1e76008cae211b643d738ec5f8f6",
+          "size": 431
+        },
+        {
+          "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/model.mil",
+          "sha256": "24a26b36944798b1884048ae3fb6ae66b16db0f701d977b9ee3bc276c2f90549",
+          "size": 18545
+        },
+        {
+          "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/weights/weight.bin",
+          "sha256": "297514e2b211d14b0e53cb97193d679bb89ead98d28e578f3f1d049ddbcc36b3",
+          "size": 592384
+        },
+        {
+          "path": "nemotron_coreml_1120ms/tokenizer.json",
+          "sha256": "a87b5b8a0e0a989fa7db3121f279ce6af70e337feb55ab553b8d0658db70b9d3",
+          "size": 18374
+        },
+        {
+          "path": "nemotron_coreml_560ms/metadata.json",
+          "sha256": "e8d93e5afa1e5c87257f6e31a5c336058eeba7d6cacd36ba80fbf9758c3916dc",
+          "size": 438
+        },
+        {
+          "path": "nemotron_coreml_560ms/tokenizer.json",
+          "sha256": "a87b5b8a0e0a989fa7db3121f279ce6af70e337feb55ab553b8d0658db70b9d3",
+          "size": 18374
+        }
+      ],
+      "hf_commit": "0651794847e50f9687bcaa096c3f8ec696ac6fc4",
+      "hf_repo": "FluidInference/nemotron-speech-streaming-en-0.6b-coreml",
+      "id": "nemotron-en",
+      "input": {
+        "language": null,
+        "lead_in_ms": 160,
+        "reference": "Parliq listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally.",
+        "wav": "fixtures/s1-en.wav"
+      },
+      "name": "Nemotron EN Day-1 (encoder-v2)",
+      "raw": "nemotron-en.json",
+      "variants": [
+        {
+          "chunk_ms": 560,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 37539020
+          },
+          "decoder_call_us_p50": 318.791,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 2.65,
+            "cpu_only_p50": 29.937,
+            "iterations": 100,
+            "p50": 11.305,
+            "p95": 11.439
+          },
+          "encoder_load_ms": 229.912,
+          "encoder_out_shape": [
+            1,
+            1024,
+            7
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.27,
+            "cpu_ops": {
+              "ios16.relu": 1,
+              "ios17.add": 9,
+              "ios17.cast": 10,
+              "ios17.clip": 2,
+              "ios17.conv": 2,
+              "ios17.expand_dims": 10,
+              "ios17.floor_div": 2,
+              "ios17.greater_equal": 1,
+              "ios17.less": 5,
+              "ios17.logical_and": 1,
+              "ios17.mul": 4,
+              "ios17.sub": 3,
+              "ios17.transpose": 3,
+              "pad": 1,
+              "tile": 3
+            },
+            "ops_with_usage": 1696,
+            "preferred_ane_op_pct": 96.64,
+            "preferred_cpu_op_pct": 3.36,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 20464288,
+            "delta_10_to_last": 0,
+            "iter_10": 66421480,
+            "iter_last": 66421480,
+            "neural_iter_last": 597590016
+          },
+          "kind": {
+            "chunk_mel_frames": 56,
+            "mode": "cache-aware",
+            "pre_encode_cache": 9
+          },
+          "prompt_id": null,
+          "transcript": "Harlick listens while you hold the key and pastes the text when you let go. The first word is never lost and every edit is checked before it reaches the screen. It all runs locally",
+          "transcription_rtfx": 27.45,
+          "variant": "560ms",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 37539020,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        },
+        {
+          "chunk_ms": 1120,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 37643878
+          },
+          "decoder_call_us_p50": 240.625,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 2.22,
+            "cpu_only_p50": 25.421,
+            "iterations": 100,
+            "p50": 11.467,
+            "p95": 11.602
+          },
+          "encoder_load_ms": 228.247,
+          "encoder_out_shape": [
+            1,
+            1024,
+            14
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.99,
+            "cpu_ops": {
+              "ios17.add": 6,
+              "ios17.cast": 9,
+              "ios17.clip": 2,
+              "ios17.expand_dims": 8,
+              "ios17.floor_div": 1,
+              "ios17.greater_equal": 1,
+              "ios17.less": 5,
+              "ios17.logical_and": 1,
+              "ios17.mul": 1,
+              "ios17.sub": 2,
+              "ios17.transpose": 3,
+              "tile": 1
+            },
+            "ops_with_usage": 1672,
+            "preferred_ane_op_pct": 97.61,
+            "preferred_cpu_op_pct": 2.39,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 30245584,
+            "delta_10_to_last": 0,
+            "iter_10": 68223720,
+            "iter_last": 68223720,
+            "neural_iter_last": 599261184
+          },
+          "kind": {
+            "chunk_mel_frames": 112,
+            "mode": "cache-aware",
+            "pre_encode_cache": 9
+          },
+          "prompt_id": null,
+          "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost and every edit is checked before it reaches the screen. It all runs locally",
+          "transcription_rtfx": 51.01,
+          "variant": "1120ms",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 37643878,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        }
+      ],
+      "variants_passing": 2,
+      "variants_total": 2
+    },
+    {
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "f3ac81fcf0629eb9f69a3bc1ef83da459929baf71db749f03ed582f06eb71939",
+          "size": 5309
+        },
+        {
+          "path": "config.json",
+          "sha256": "6cbe6c76445410c5c6debf3d44c8c3b75e9966bf09bba5cd138c2378c62120f6",
+          "size": 1355
+        },
+        {
+          "path": "metadata.json",
+          "sha256": "2b26a96b76fe1f7a04d3e867f50c75d6ce5dd1650d0dbcd4c35b591b22305f0e",
+          "size": 1046
+        },
+        {
+          "path": "parakeet_unified_decoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "9ae70f6559989f88b856b326e59315798f9f0d08207a19fcc2dd3287a30088a5",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_decoder.mlmodelc/coremldata.bin",
+          "sha256": "ce99c4488840fc463d59f8d4d6d2a9e8ceae8138ead51e3c265dde4d2ba4a0e9",
+          "size": 560
+        },
+        {
+          "path": "parakeet_unified_decoder.mlmodelc/model.mil",
+          "sha256": "6e60965b89c93943aa2be2d991c2461108145851fde05e1d048223a32d4cb20d",
+          "size": 13102
+        },
+        {
+          "path": "parakeet_unified_decoder.mlmodelc/weights/weight.bin",
+          "sha256": "96f990461a5986d5e7309ad1a0f36084fbf0f4b28aec35948f8b8d0dcbf8599e",
+          "size": 14429952
+        },
+        {
+          "path": "parakeet_unified_encoder_int8.mlmodelc/analytics/coremldata.bin",
+          "sha256": "57e116a9d5765e39c0cdf754137ab744ddae34d9c6d68a5fdcad6600ae3a7b6b",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_encoder_int8.mlmodelc/coremldata.bin",
+          "sha256": "54f533d30343d5e62b324a0691e4c262a6768b07b6e88e7aa14c617a2baba8a3",
+          "size": 492
+        },
+        {
+          "path": "parakeet_unified_encoder_int8.mlmodelc/model.mil",
+          "sha256": "c1c5d71c6cbf4d35bba08458746bde3640da7b1b444e1229a269393a58222c10",
+          "size": 1110902
+        },
+        {
+          "path": "parakeet_unified_encoder_int8.mlmodelc/weights/weight.bin",
+          "sha256": "f984b81590a4deae041ae20fbab8981c2d2a5b528b2ac81fae81c432633535c6",
+          "size": 595051904
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_13_13_int8.mlmodelc/analytics/coremldata.bin",
+          "sha256": "ffbbab2cbdc941dd88fc41c41d3f7ac61cc31475a17a1cb06ed7f3b0b25c611b",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_13_13_int8.mlmodelc/coremldata.bin",
+          "sha256": "e1ffdae252dcc276ff2964ee2259a63d9c519b8413302609300d692f6a79b824",
+          "size": 515
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_13_13_int8.mlmodelc/model.mil",
+          "sha256": "64a4bdf20760025c8df072872b9aa71fdbce938f469c976fda690354424cc93c",
+          "size": 949815
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_13_13_int8.mlmodelc/weights/weight.bin",
+          "sha256": "259e5818cf4acee1155409a048ec408eecd8cfc27ade04ba18bca243398cc9b6",
+          "size": 590571264
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc/analytics/coremldata.bin",
+          "sha256": "381de2c3c951682d57c68434c1b514b0a927649959e244207418f1853b0bffa0",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc/coremldata.bin",
+          "sha256": "53d87fd3585ac4dc6a777f8f3471cd83af7e3f45c02084bbbcba8ec37e92a996",
+          "size": 513
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc/model.mil",
+          "sha256": "9c2e11ffd6e06b6acf1ded06a37701bb2f710bd88842420ad2db4f7385303cc0",
+          "size": 924694
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc/weights/weight.bin",
+          "sha256": "19335544401c6bd94344b2b3ae633d0478ea5f02b8173c97868c719051ae7397",
+          "size": 589486784
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/analytics/coremldata.bin",
+          "sha256": "532a29eef8fb961a6670b82912bcfba6c5969de5f2a444192df917ba6f68ba24",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/coremldata.bin",
+          "sha256": "aebf6dec20848b9d6412e8a6643925479159314fcbee15ea0363350ce9fe732b",
+          "size": 513
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/model.mil",
+          "sha256": "6a26ecda0a7c19e0caec5640ac3c49c2111496e63230ec9e146f391f10f456e8",
+          "size": 928896
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/weights/weight.bin",
+          "sha256": "4d2056957de09ac202ffd17127e32acfe7e8c381978bf727400de64f88c7c4ff",
+          "size": 589683392
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/analytics/coremldata.bin",
+          "sha256": "2e1831ca50902be65664ab7dd1182f0d096eaef387e424b135f8cf896ffcec2e",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/coremldata.bin",
+          "sha256": "5f174a7cf6b1a9dd77fb479194f8a286e99d4375b67a86ffc66a42fb36e4d0dc",
+          "size": 513
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/model.mil",
+          "sha256": "ce508730f3ea72cc8459ac491a8afd3477cee7f88b13d2eb5628ea60eef94f22",
+          "size": 935329
+        },
+        {
+          "path": "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/weights/weight.bin",
+          "sha256": "f145c8da6226eb2ad1c312d1a44c7757c97b0b941c73725b36b28ff17d12285b",
+          "size": 589979840
+        },
+        {
+          "path": "parakeet_unified_joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "6c862031ff8a508035a49ab4eb23e0cf50a6f461d6beb1c31491bf11f846c630",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_joint.mlmodelc/coremldata.bin",
+          "sha256": "ad4d567d33f22f2bdb27dc099b9ad698d878b5ba41219d9158d7a1d67a6ea226",
+          "size": 458
+        },
+        {
+          "path": "parakeet_unified_joint.mlmodelc/model.mil",
+          "sha256": "41927d41084fec5be1bf09935a2088a49caa09ccd0524db8e2f5a936fbbbac5b",
+          "size": 5081
+        },
+        {
+          "path": "parakeet_unified_joint.mlmodelc/weights/weight.bin",
+          "sha256": "06831afa6d1beb0c0b10350ebf7886bc37638e951d14e738d7e06fbd2a05012f",
+          "size": 3446978
+        },
+        {
+          "path": "parakeet_unified_joint_decision_single_step.mlmodelc/analytics/coremldata.bin",
+          "sha256": "163877ad14af97ec4107cd854fd1c6d336ee5d40ad25a657cc764fb763f452f5",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_joint_decision_single_step.mlmodelc/coremldata.bin",
+          "sha256": "68a081570a48b52ec9379e153bd56748a5408a50be16767601563f231eaeff03",
+          "size": 556
+        },
+        {
+          "path": "parakeet_unified_joint_decision_single_step.mlmodelc/model.mil",
+          "sha256": "03c21096090bcd0b71c896c5ae0eb815db31a91c6676f572a7868eee4299abe3",
+          "size": 9611
+        },
+        {
+          "path": "parakeet_unified_joint_decision_single_step.mlmodelc/weights/weight.bin",
+          "sha256": "06831afa6d1beb0c0b10350ebf7886bc37638e951d14e738d7e06fbd2a05012f",
+          "size": 3446978
+        },
+        {
+          "path": "parakeet_unified_preprocessor.mlmodelc/analytics/coremldata.bin",
+          "sha256": "be8e41eca751dabf693e0b319652c12637636b26e99be5881ece7a013d4abaca",
+          "size": 243
+        },
+        {
+          "path": "parakeet_unified_preprocessor.mlmodelc/coremldata.bin",
+          "sha256": "0bc9cffe8fafdf1b9d51fe460660a120252fefcf355c46876ea61901107ee11a",
+          "size": 495
+        },
+        {
+          "path": "parakeet_unified_preprocessor.mlmodelc/model.mil",
+          "sha256": "7bb56a71d39dc638ceac0dc9e32306a68ac31057c8ebaa35342bddb6fd1f684f",
+          "size": 29955
+        },
+        {
+          "path": "parakeet_unified_preprocessor.mlmodelc/weights/weight.bin",
+          "sha256": "d374edc6e5cdb6e0429cfee7cc43b3a899150c3c3ebc24edcfb460046a3a9bf1",
+          "size": 592384
+        },
+        {
+          "path": "vocab.json",
+          "sha256": "e1a7bff4f5df133c0f4ad47b8e43c96f6bf1865d99126a4c4725ef51d0108bec",
+          "size": 15088
+        }
+      ],
+      "hf_commit": "d32e972dd4315f1dc3f6be28fb2aab0ab3e80358",
+      "hf_repo": "FluidInference/parakeet-unified-en-0.6b-coreml",
+      "id": "parakeet-unified",
+      "input": {
+        "language": null,
+        "lead_in_ms": 160,
+        "reference": "Parliq listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally.",
+        "wav": "fixtures/s1-en.wav"
+      },
+      "name": "Parakeet Unified EN",
+      "raw": "parakeet-unified.json",
+      "variants": [
+        {
+          "chunk_ms": 160,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 13107200
+          },
+          "decoder_call_us_p50": 126.166,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 4.43,
+            "cpu_only_p50": 51.982,
+            "iterations": 100,
+            "p50": 11.734,
+            "p95": 11.804
+          },
+          "encoder_load_ms": 227.507,
+          "encoder_out_shape": [
+            1,
+            1024,
+            75
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.97,
+            "cpu_ops": {
+              "ios17.add": 3,
+              "ios17.cast": 6,
+              "ios17.expand_dims": 7,
+              "ios17.floor_div": 1,
+              "ios17.less": 5,
+              "ios17.sub": 1,
+              "ios17.transpose": 2,
+              "tile": 1
+            },
+            "ops_with_usage": 1428,
+            "preferred_ane_op_pct": 98.18,
+            "preferred_cpu_op_pct": 1.82,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 19399376,
+            "delta_10_to_last": 0,
+            "iter_10": 63177448,
+            "iter_last": 63177448,
+            "neural_iter_last": 604340224
+          },
+          "kind": {
+            "chunk": 2,
+            "latency_ms": 320,
+            "left": 70,
+            "mode": "buffered",
+            "right": 2,
+            "step_ms": 160
+          },
+          "prompt_id": null,
+          "transcript": "Harleck listens while you hold the key and pastes the text when you let go, the first word is never lost, and every edit is checked before it reaches the screen, it all runs locally",
+          "transcription_rtfx": 8.39,
+          "variant": "70_2_2",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 13107200,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        },
+        {
+          "chunk_ms": 560,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 13736345
+          },
+          "decoder_call_us_p50": 119.25,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 4.44,
+            "cpu_only_p50": 52.947,
+            "iterations": 100,
+            "p50": 11.915,
+            "p95": 11.957
+          },
+          "encoder_load_ms": 224.661,
+          "encoder_out_shape": [
+            1,
+            1024,
+            79
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.95,
+            "cpu_ops": {
+              "ios17.add": 3,
+              "ios17.cast": 6,
+              "ios17.expand_dims": 7,
+              "ios17.floor_div": 1,
+              "ios17.less": 5,
+              "ios17.sub": 1,
+              "ios17.transpose": 2,
+              "tile": 1
+            },
+            "ops_with_usage": 1428,
+            "preferred_ane_op_pct": 98.18,
+            "preferred_cpu_op_pct": 1.82,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 51380968,
+            "delta_10_to_last": 0,
+            "iter_10": 65831656,
+            "iter_last": 65831656,
+            "neural_iter_last": 604864512
+          },
+          "kind": {
+            "chunk": 7,
+            "latency_ms": 640,
+            "left": 70,
+            "mode": "buffered",
+            "right": 1,
+            "step_ms": 560
+          },
+          "prompt_id": null,
+          "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally",
+          "transcription_rtfx": 26.6,
+          "variant": "70_7_1",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 13736345,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        },
+        {
+          "chunk_ms": 560,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 14784921
+          },
+          "decoder_call_us_p50": 119.583,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 4.44,
+            "cpu_only_p50": 54.316,
+            "iterations": 100,
+            "p50": 12.241,
+            "p95": 12.281
+          },
+          "encoder_load_ms": 225.63,
+          "encoder_out_shape": [
+            1,
+            1024,
+            85
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.74,
+            "cpu_ops": {
+              "ios17.add": 3,
+              "ios17.cast": 6,
+              "ios17.expand_dims": 7,
+              "ios17.floor_div": 1,
+              "ios17.less": 5,
+              "ios17.sub": 1,
+              "ios17.transpose": 2,
+              "tile": 1
+            },
+            "ops_with_usage": 1428,
+            "preferred_ane_op_pct": 98.18,
+            "preferred_cpu_op_pct": 1.82,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 73990888,
+            "delta_10_to_last": 0,
+            "iter_10": 88900328,
+            "iter_last": 88900328,
+            "neural_iter_last": 607223808
+          },
+          "kind": {
+            "chunk": 7,
+            "latency_ms": 1120,
+            "left": 70,
+            "mode": "buffered",
+            "right": 7,
+            "step_ms": 560
+          },
+          "prompt_id": null,
+          "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally",
+          "transcription_rtfx": 25.88,
+          "variant": "70_7_7",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 14784921,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        },
+        {
+          "chunk_ms": 1040,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 16882073
+          },
+          "decoder_call_us_p50": 121.375,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 5.2,
+            "cpu_only_p50": 65.437,
+            "iterations": 100,
+            "p50": 12.588,
+            "p95": 12.787
+          },
+          "encoder_load_ms": 226.131,
+          "encoder_out_shape": [
+            1,
+            1024,
+            97
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.74,
+            "cpu_ops": {
+              "ios17.add": 3,
+              "ios17.cast": 6,
+              "ios17.expand_dims": 7,
+              "ios17.floor_div": 1,
+              "ios17.less": 5,
+              "ios17.sub": 1,
+              "ios17.transpose": 2,
+              "tile": 1
+            },
+            "ops_with_usage": 1428,
+            "preferred_ane_op_pct": 98.18,
+            "preferred_cpu_op_pct": 1.82,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 74941160,
+            "delta_10_to_last": 0,
+            "iter_10": 91914984,
+            "iter_last": 91914984,
+            "neural_iter_last": 610369536
+          },
+          "kind": {
+            "chunk": 13,
+            "latency_ms": 2080,
+            "left": 70,
+            "mode": "buffered",
+            "right": 13,
+            "step_ms": 1040
+          },
+          "prompt_id": null,
+          "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen, it all runs locally",
+          "transcription_rtfx": 40.3,
+          "variant": "70_13_13",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 16882073,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        },
+        {
+          "chunk_ms": 15000,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 32610713
+          },
+          "decoder_call_us_p50": 121.792,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 3.59,
+            "cpu_only_p50": 99.163,
+            "iterations": 100,
+            "p50": 27.656,
+            "p95": 27.763
+          },
+          "encoder_load_ms": 231.075,
+          "encoder_out_shape": [
+            1,
+            1024,
+            188
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.75,
+            "cpu_ops": {
+              "ios17.add": 3,
+              "ios17.cast": 6,
+              "ios17.expand_dims": 7,
+              "ios17.floor_div": 1,
+              "ios17.less": 5,
+              "ios17.sub": 1,
+              "ios17.transpose": 2,
+              "tile": 1
+            },
+            "ops_with_usage": 1428,
+            "preferred_ane_op_pct": 98.18,
+            "preferred_cpu_op_pct": 1.82,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 78856936,
+            "delta_10_to_last": 0,
+            "iter_10": 117834496,
+            "iter_last": 117834496,
+            "neural_iter_last": 631029760
+          },
+          "kind": {
+            "mode": "offline",
+            "window_samples": 240000
+          },
+          "prompt_id": null,
+          "transcript": "Parlik listens while you hold the key and pastes the text when you let go, the first word is never lost, and every edit is checked before it reaches the screen, it all runs locally.",
+          "transcription_rtfx": 103.15,
+          "variant": "offline",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 32610713,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.029
+        }
+      ],
+      "variants_passing": 5,
+      "variants_total": 5
+    },
+    {
+      "files": [
+        {
+          "path": "Decoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "fe92b6cfaa012abd5248c0bc877832f19807015abffc60d87b8ccc8ccb48b3b5",
+          "size": 243
+        },
+        {
+          "path": "Decoder.mlmodelc/coremldata.bin",
+          "sha256": "3b06e66768f0df7e21795f50e2b29300e33eeb1a2579dc42c695279c2d308497",
+          "size": 560
+        },
+        {
+          "path": "Decoder.mlmodelc/model.mil",
+          "sha256": "956f600207f88396017ca5c96cfa3acd5bfee60835a5b44b762e033a8fb28955",
+          "size": 13110
+        },
+        {
+          "path": "Decoder.mlmodelc/weights/weight.bin",
+          "sha256": "02a0d219f281b9665bc10c8768649403b2eebbbf4b44c627041d948e0de11bb4",
+          "size": 23604992
+        },
+        {
+          "path": "Encoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "d87101d824d6723cf95304da33755c3c60e762663b9ef2b0c4bd0aa166a09a0d",
+          "size": 243
+        },
+        {
+          "path": "Encoder.mlmodelc/coremldata.bin",
+          "sha256": "397a84a4062f563cbc5f56077c674f09a61d85be5090f61d2f1932afb92ac0fe",
+          "size": 514
+        },
+        {
+          "path": "Encoder.mlmodelc/model.mil",
+          "sha256": "f5d601568a4171d99a314c0fe3f6bc67715da2623732a3fb566e050ea83e5848",
+          "size": 1002653
+        },
+        {
+          "path": "Encoder.mlmodelc/weights/weight.bin",
+          "sha256": "315ba01f33cadbf601d43ac7f5c86208b7aa75fdaa34705c9869d5abe3521c9b",
+          "size": 594211328
+        },
+        {
+          "path": "JointDecisionv3.mlmodelc/analytics/coremldata.bin",
+          "sha256": "68d38ca646aebafa7a9329e2efda50f5767c49e89fdb5f77f212072bb66f97c4",
+          "size": 243
+        },
+        {
+          "path": "JointDecisionv3.mlmodelc/coremldata.bin",
+          "sha256": "5e3af5a4ce686f6c237cadbd9284e10d333bc0e1546633cd0e430e6194044bc4",
+          "size": 592
+        },
+        {
+          "path": "JointDecisionv3.mlmodelc/model.mil",
+          "sha256": "791b3c3cf3eb2079c84623fc880f6bba008d1366e5f8b03e9a8ed8bd4d7194a0",
+          "size": 11777
+        },
+        {
+          "path": "JointDecisionv3.mlmodelc/weights/weight.bin",
+          "sha256": "3f310b85b82341c53ec383025ab094a4e462ee1c592e1ad7c6bfe39cff66ca25",
+          "size": 12642764
+        },
+        {
+          "path": "Preprocessor.mlmodelc/analytics/coremldata.bin",
+          "sha256": "c9beeb989c8d66f8be11df59bc6df277ec76cee404f6865b46243835ef562f6d",
+          "size": 243
+        },
+        {
+          "path": "Preprocessor.mlmodelc/coremldata.bin",
+          "sha256": "dbde3f2300842c1fd51ef3ff948a0bcffe65ffd2dca10707f2509f32c1d65b1d",
+          "size": 486
+        },
+        {
+          "path": "Preprocessor.mlmodelc/metadata.json",
+          "sha256": "2a98699e22d279dd37fa1d238aeb1c6db1df0d6fad687775324157689d8f3acf",
+          "size": 2841
+        },
+        {
+          "path": "Preprocessor.mlmodelc/model.mil",
+          "sha256": "4b8518a956450fec57f06c2a21bdffc26973f7f1fa6842fb38fe917f896b6b93",
+          "size": 28181
+        },
+        {
+          "path": "Preprocessor.mlmodelc/weights/weight.bin",
+          "sha256": "129b76e3aeafa8afa3ea76d995b964b145fe83700d579f6ff42c4c38fa0968ea",
+          "size": 491072
+        },
+        {
+          "path": "README.md",
+          "sha256": "9e9e26b6da628a0dc34b9c55f2029e486fc02304ccd7f83825333572ae11c158",
+          "size": 2235
+        },
+        {
+          "path": "config.json",
+          "sha256": "965c69bf500c7be18958df6438dc1ba897721690ae412937ca7c91e28cec1870",
+          "size": 414
+        },
+        {
+          "path": "parakeet_v3_vocab.json",
+          "sha256": "7ec60e05f1b24480736ec0eed40900f4626bce1fa9a60fd700ec7e2a59198735",
+          "size": 151122
+        }
+      ],
+      "hf_commit": "95eaa59a39d4394f047a4dc5cce480388a60d1b6",
+      "hf_repo": "FluidInference/parakeet-ultra-coreml",
+      "id": "parakeet-ultra",
+      "input": {
+        "language": null,
+        "lead_in_ms": 160,
+        "reference": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
+        "wav": "fixtures/s1-nl.wav"
+      },
+      "name": "Parakeet Ultra (nl-BE offline)",
+      "raw": "parakeet-ultra.json",
+      "variants": [
+        {
+          "chunk_ms": 15000,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 4112384
+          },
+          "decoder_call_us_p50": 272.0,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 3.66,
+            "cpu_only_p50": 96.336,
+            "iterations": 100,
+            "p50": 26.337,
+            "p95": 26.461
+          },
+          "encoder_load_ms": 225.977,
+          "encoder_out_shape": [
+            1,
+            1024,
+            188
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 100.0,
+            "cpu_ops": {
+              "ios17.cast": 2,
+              "ios17.expand_dims": 2,
+              "ios17.less": 1,
+              "ios17.transpose": 1,
+              "tile": 1
+            },
+            "ops_with_usage": 1385,
+            "preferred_ane_op_pct": 99.49,
+            "preferred_cpu_op_pct": 0.51,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 15155920,
+            "delta_10_to_last": -16384,
+            "iter_10": 20136680,
+            "iter_last": 20120296,
+            "neural_iter_last": 636698624
+          },
+          "kind": {
+            "mode": "offline",
+            "window_samples": 240000
+          },
+          "prompt_id": null,
+          "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
+          "transcription_rtfx": 94.89,
+          "variant": "offline",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 4112384,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.0
+        }
+      ],
+      "variants_passing": 1,
+      "variants_total": 1
+    },
+    {
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "a951e47777e9ced023c302242c7352bd127ebc28c7c64397ff3c59042a241d44",
+          "size": 11539
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_v2.mlmodelc/analytics/coremldata.bin",
+          "sha256": "5488ed81fa1e370dd5411218d9b0e0562d01ca33c45b9ea1935bab6c8e8dc943",
+          "size": 243
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_v2.mlmodelc/coremldata.bin",
+          "sha256": "93d7f1b6412b965b379f3359e38f9c4330099b5b41f9d30b85bf7286b098a78d",
+          "size": 572
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_v2.mlmodelc/model.mil",
+          "sha256": "c292d3e125751aa8cef27b59f9820a0f2209d1520d5f5eefd1ee1952fd377098",
+          "size": 1006474
+        },
+        {
+          "path": "encoder-v2/1120ms/encoder_v2.mlmodelc/weights/weight.bin",
+          "sha256": "e3dbd37659c7ef51d2dc691afac42fbdd1f04998fa62816ff0f2eebec5cc3d01",
+          "size": 564646848
+        },
+        {
+          "path": "encoder-v2/2240ms/encoder_v2.mlmodelc/analytics/coremldata.bin",
+          "sha256": "af569fd95237bdf8b91d38094691bfc990fcf3534316fa615bac5964c02809e4",
+          "size": 243
+        },
+        {
+          "path": "encoder-v2/2240ms/encoder_v2.mlmodelc/coremldata.bin",
+          "sha256": "d5471a4edf55ce02dab51e5d01c86b419a7659bcdd6aac216ba6f0b795eae8bf",
+          "size": 573
+        },
+        {
+          "path": "encoder-v2/2240ms/encoder_v2.mlmodelc/model.mil",
+          "sha256": "51787fce434d42079f68f07144ff1c4ee675a383fef7aae24a3a6291d711f093",
+          "size": 1019128
+        },
+        {
+          "path": "encoder-v2/2240ms/encoder_v2.mlmodelc/weights/weight.bin",
+          "sha256": "2e00be98049a22e095452c020f183d2b23728e145cc814ba031436931b4f2e8f",
+          "size": 565336640
+        },
+        {
+          "path": "latin/1120ms/decoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "01fc1bb4684980fc85c4930db3ed32f95a226a5ec4fa64d23506600cb9fecd44",
+          "size": 243
+        },
+        {
+          "path": "latin/1120ms/decoder.mlmodelc/coremldata.bin",
+          "sha256": "6b080ee69b1d930d18a8aac06527cd7a8e1aa767741f4a8a2fb645fd902954d2",
+          "size": 433
+        },
+        {
+          "path": "latin/1120ms/decoder.mlmodelc/model.mil",
+          "sha256": "1b64970c51b2509937d61816d5c647ec707f2e2d4a2d398f5819e31a325fa0f0",
+          "size": 11739
+        },
+        {
+          "path": "latin/1120ms/decoder.mlmodelc/weights/weight.bin",
+          "sha256": "923df635dad8f9688d46afdf1689c0913cc977f9944db30e35a78e5b41799903",
+          "size": 16739072
+        },
+        {
+          "path": "latin/1120ms/decoder_joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "0908aa04510db0fde1188519ae0a067789a7826613e8f96c47832ded7d0de131",
+          "size": 243
+        },
+        {
+          "path": "latin/1120ms/decoder_joint.mlmodelc/coremldata.bin",
+          "sha256": "468b807cf84fff48e2647a842a52b98e78048d1c10847d4cfb4e87e32cd733f7",
+          "size": 454
+        },
+        {
+          "path": "latin/1120ms/decoder_joint.mlmodelc/model.mil",
+          "sha256": "f77316ac52546c2cdd96aa56d53c51723ea09e4bc366467451bd62c78e7e48d5",
+          "size": 15791
+        },
+        {
+          "path": "latin/1120ms/decoder_joint.mlmodelc/weights/weight.bin",
+          "sha256": "5792bda2b88daae2ccb66689069da286e801f7bd168a95aa430590efa93e8e04",
+          "size": 22498714
+        },
+        {
+          "path": "latin/1120ms/joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "0a9f038a2a7406a4586350cc19f2dbc373c7d8a4e2cc1b58235521e76d971cfe",
+          "size": 243
+        },
+        {
+          "path": "latin/1120ms/joint.mlmodelc/coremldata.bin",
+          "sha256": "0118b671fdf025798c1bc9dd8af07ebaace0e7d79a8bb99be444062a3b711ccc",
+          "size": 341
+        },
+        {
+          "path": "latin/1120ms/joint.mlmodelc/model.mil",
+          "sha256": "ab666e63d7bfc7d5641e387b80eb19ca3b97d9d790dc05b1aa1a8fdc8f1ca1a4",
+          "size": 5065
+        },
+        {
+          "path": "latin/1120ms/joint.mlmodelc/weights/weight.bin",
+          "sha256": "66b9d7405fad48fdd8413a7275c04d44933cb9beb80d318c158f80e52ff43fba",
+          "size": 5759706
+        },
+        {
+          "path": "latin/1120ms/metadata.json",
+          "sha256": "bac793dab7167a8d5a6ea2d8a2bfe81066d6ae4759bd429128723926b7b21b24",
+          "size": 3063
+        },
+        {
+          "path": "latin/1120ms/preprocessor.mlmodelc/analytics/coremldata.bin",
+          "sha256": "265c27d899f10ef55d65912885b59e3420ba752d15009a925a1167db666792da",
+          "size": 243
+        },
+        {
+          "path": "latin/1120ms/preprocessor.mlmodelc/coremldata.bin",
+          "sha256": "622d8b08608509dc4753828f396466c04b43e9fdc354173ba1e2a7969df1a583",
+          "size": 371
+        },
+        {
+          "path": "latin/1120ms/preprocessor.mlmodelc/model.mil",
+          "sha256": "12637d7ddfabea2d58e6b7986699c1be7fe970dc589eeac52fcb9ad25ae06ec9",
+          "size": 18449
+        },
+        {
+          "path": "latin/1120ms/preprocessor.mlmodelc/weights/weight.bin",
+          "sha256": "297514e2b211d14b0e53cb97193d679bb89ead98d28e578f3f1d049ddbcc36b3",
+          "size": 592384
+        },
+        {
+          "path": "latin/1120ms/tokenizer.json",
+          "sha256": "6ab62f1a8c2352b0a8359e2f749eff49ea108e02fddb2606fc673678e6ffde06",
+          "size": 47848
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "798d6bd4cbcee96af785447c8fbf9c2a05ec17b6a9c0000668b17cc740605892",
+          "size": 13462
+        },
+        {
+          "path": "multilingual/1120ms/decoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "fdb14a08e42b4806a2d1505501586be71e4f04ca9256c719544fd7ed6937e509",
+          "size": 243
+        },
+        {
+          "path": "multilingual/1120ms/decoder.mlmodelc/coremldata.bin",
+          "sha256": "6d13f9f434a2485bf9bac16e353f0c2ea850ec5a98e44effc33bfe17da8559d5",
+          "size": 433
+        },
+        {
+          "path": "multilingual/1120ms/decoder.mlmodelc/model.mil",
+          "sha256": "f3ed3e9cac9b70e1b00df48b53868dbd3c4dd8cf158af79ded0d05a96e0bf5dc",
+          "size": 11743
+        },
+        {
+          "path": "multilingual/1120ms/decoder.mlmodelc/weights/weight.bin",
+          "sha256": "dcdeccd4ccf46e2675224f9f030d46c1a89e2bda4abb316e901e1a21f1597f8f",
+          "size": 29870592
+        },
+        {
+          "path": "multilingual/1120ms/decoder_joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "8a8e98a54ed1f16c3d5125816a002b991e167d620beb8fcc557f26d9a1c092f8",
+          "size": 243
+        },
+        {
+          "path": "multilingual/1120ms/decoder_joint.mlmodelc/coremldata.bin",
+          "sha256": "0cf3b4fe7bc448f822058c9de3e9fdc72f6277fb72f77836535c829ae3058d0a",
+          "size": 454
+        },
+        {
+          "path": "multilingual/1120ms/decoder_joint.mlmodelc/model.mil",
+          "sha256": "62144df8c1928d571c1df508a576f2d574a6bd6b1f2dba7f3f15cf9605805d6a",
+          "size": 15801
+        },
+        {
+          "path": "multilingual/1120ms/decoder_joint.mlmodelc/weights/weight.bin",
+          "sha256": "01f21eb747fbc53bd0ed7efebea1bf0aa655ebf2816f21d0bb6554c9b7fcfc0b",
+          "size": 48782272
+        },
+        {
+          "path": "multilingual/1120ms/joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "a1a90a7d5f8b86f564a42ab45b42a43eb0bbce6682176916bd94591b28cca447",
+          "size": 243
+        },
+        {
+          "path": "multilingual/1120ms/joint.mlmodelc/coremldata.bin",
+          "sha256": "15415f76583ac18c78be1a4192aad2023432acd9095baf4862b86e5122cf0958",
+          "size": 341
+        },
+        {
+          "path": "multilingual/1120ms/joint.mlmodelc/model.mil",
+          "sha256": "521da827005ddcf3fbd439d12f85c34b1273642635b39a87bfbc931131cd3bf6",
+          "size": 5072
+        },
+        {
+          "path": "multilingual/1120ms/joint.mlmodelc/weights/weight.bin",
+          "sha256": "c0ef0a3a6598f962d2aad598dc6850e4428874033419817121e11f1fff4a9cfe",
+          "size": 18911744
+        },
+        {
+          "path": "multilingual/1120ms/metadata.json",
+          "sha256": "c76ea7b1d9f0d32f872424bf6ba0cde46a9d05347e1b8595c09cef74180c5f8c",
+          "size": 3005
+        },
+        {
+          "path": "multilingual/1120ms/preprocessor.mlmodelc/analytics/coremldata.bin",
+          "sha256": "265c27d899f10ef55d65912885b59e3420ba752d15009a925a1167db666792da",
+          "size": 243
+        },
+        {
+          "path": "multilingual/1120ms/preprocessor.mlmodelc/coremldata.bin",
+          "sha256": "3d1aa8c8e7e283e4944af4b0b701db760ed99ef14919d3f989c599b9f63335a2",
+          "size": 371
+        },
+        {
+          "path": "multilingual/1120ms/preprocessor.mlmodelc/model.mil",
+          "sha256": "12637d7ddfabea2d58e6b7986699c1be7fe970dc589eeac52fcb9ad25ae06ec9",
+          "size": 18449
+        },
+        {
+          "path": "multilingual/1120ms/preprocessor.mlmodelc/weights/weight.bin",
+          "sha256": "297514e2b211d14b0e53cb97193d679bb89ead98d28e578f3f1d049ddbcc36b3",
+          "size": 592384
+        },
+        {
+          "path": "multilingual/1120ms/tokenizer.json",
+          "sha256": "fb70c8fcb6472cda2bdb799b156a8941e72762344a7c636d3b1275f1d53c4a6b",
+          "size": 284969
+        },
+        {
+          "path": "multilingual/2240ms/decoder.mlmodelc/analytics/coremldata.bin",
+          "sha256": "fdb14a08e42b4806a2d1505501586be71e4f04ca9256c719544fd7ed6937e509",
+          "size": 243
+        },
+        {
+          "path": "multilingual/2240ms/decoder.mlmodelc/coremldata.bin",
+          "sha256": "3a89047b6f74ee3d0a74c72f8c8e5016d76d9487d030f0661fe80220b441a6fd",
+          "size": 433
+        },
+        {
+          "path": "multilingual/2240ms/decoder.mlmodelc/model.mil",
+          "sha256": "f3ed3e9cac9b70e1b00df48b53868dbd3c4dd8cf158af79ded0d05a96e0bf5dc",
+          "size": 11743
+        },
+        {
+          "path": "multilingual/2240ms/decoder.mlmodelc/weights/weight.bin",
+          "sha256": "dcdeccd4ccf46e2675224f9f030d46c1a89e2bda4abb316e901e1a21f1597f8f",
+          "size": 29870592
+        },
+        {
+          "path": "multilingual/2240ms/decoder_joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "8a8e98a54ed1f16c3d5125816a002b991e167d620beb8fcc557f26d9a1c092f8",
+          "size": 243
+        },
+        {
+          "path": "multilingual/2240ms/decoder_joint.mlmodelc/coremldata.bin",
+          "sha256": "6404b542fb5d5faa79648fc96a79a0b981cbd087df0378adefd1f45ae56dd86e",
+          "size": 454
+        },
+        {
+          "path": "multilingual/2240ms/decoder_joint.mlmodelc/model.mil",
+          "sha256": "62144df8c1928d571c1df508a576f2d574a6bd6b1f2dba7f3f15cf9605805d6a",
+          "size": 15801
+        },
+        {
+          "path": "multilingual/2240ms/decoder_joint.mlmodelc/weights/weight.bin",
+          "sha256": "01f21eb747fbc53bd0ed7efebea1bf0aa655ebf2816f21d0bb6554c9b7fcfc0b",
+          "size": 48782272
+        },
+        {
+          "path": "multilingual/2240ms/joint.mlmodelc/analytics/coremldata.bin",
+          "sha256": "a1a90a7d5f8b86f564a42ab45b42a43eb0bbce6682176916bd94591b28cca447",
+          "size": 243
+        },
+        {
+          "path": "multilingual/2240ms/joint.mlmodelc/coremldata.bin",
+          "sha256": "8f750980da8ea3397d860f69e0755d3adf61ee763d7f189405d50d4e2d9f8ca0",
+          "size": 341
+        },
+        {
+          "path": "multilingual/2240ms/joint.mlmodelc/model.mil",
+          "sha256": "521da827005ddcf3fbd439d12f85c34b1273642635b39a87bfbc931131cd3bf6",
+          "size": 5072
+        },
+        {
+          "path": "multilingual/2240ms/joint.mlmodelc/weights/weight.bin",
+          "sha256": "c0ef0a3a6598f962d2aad598dc6850e4428874033419817121e11f1fff4a9cfe",
+          "size": 18911744
+        },
+        {
+          "path": "multilingual/2240ms/metadata.json",
+          "sha256": "070ae181941003ff3e7d7ff8e5c5d47aebd026e8458549cef0c9a6803dbec004",
+          "size": 3005
+        },
+        {
+          "path": "multilingual/2240ms/preprocessor.mlmodelc/analytics/coremldata.bin",
+          "sha256": "e918fd75105ef01a971d29b5ec28f531467b42dd60978c29afb1914c4af838af",
+          "size": 243
+        },
+        {
+          "path": "multilingual/2240ms/preprocessor.mlmodelc/coremldata.bin",
+          "sha256": "3d1aa8c8e7e283e4944af4b0b701db760ed99ef14919d3f989c599b9f63335a2",
+          "size": 371
+        },
+        {
+          "path": "multilingual/2240ms/preprocessor.mlmodelc/model.mil",
+          "sha256": "12637d7ddfabea2d58e6b7986699c1be7fe970dc589eeac52fcb9ad25ae06ec9",
+          "size": 18449
+        },
+        {
+          "path": "multilingual/2240ms/preprocessor.mlmodelc/weights/weight.bin",
+          "sha256": "297514e2b211d14b0e53cb97193d679bb89ead98d28e578f3f1d049ddbcc36b3",
+          "size": 592384
+        },
+        {
+          "path": "multilingual/2240ms/tokenizer.json",
+          "sha256": "fb70c8fcb6472cda2bdb799b156a8941e72762344a7c636d3b1275f1d53c4a6b",
+          "size": 284969
+        }
+      ],
+      "hf_commit": "a70b9d1c33594f1f4cf3f4eca9b4a0a8f44a9f59",
+      "hf_repo": "FluidInference/Nemotron-3.5-ASR-Streaming-Multilingual-0.6b-CoreML",
+      "id": "nemotron-ml",
+      "input": {
+        "language": "nl-NL",
+        "lead_in_ms": 160,
+        "reference": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
+        "wav": "fixtures/s1-nl.wav"
+      },
+      "name": "Nemotron 3.5 Multilingual (nl-BE streaming)",
+      "raw": "nemotron-ml.json",
+      "variants": [
+        {
+          "chunk_ms": 1120,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 23802675
+          },
+          "decoder_call_us_p50": 322.25,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 2.3,
+            "cpu_only_p50": 24.312,
+            "iterations": 100,
+            "p50": 10.57,
+            "p95": 10.692
+          },
+          "encoder_load_ms": 225.284,
+          "encoder_out_shape": [
+            1,
+            1024,
+            14
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.99,
+            "cpu_ops": {
+              "ios17.add": 6,
+              "ios17.cast": 11,
+              "ios17.clip": 2,
+              "ios17.expand_dims": 8,
+              "ios17.floor_div": 1,
+              "ios17.gather": 1,
+              "ios17.greater_equal": 1,
+              "ios17.less": 5,
+              "ios17.logical_and": 1,
+              "ios17.mul": 1,
+              "ios17.sub": 2,
+              "ios17.transpose": 3,
+              "tile": 1
+            },
+            "ops_with_usage": 1680,
+            "preferred_ane_op_pct": 97.44,
+            "preferred_cpu_op_pct": 2.56,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 20939472,
+            "delta_10_to_last": 0,
+            "iter_10": 50676480,
+            "iter_last": 50676480,
+            "neural_iter_last": 571555840
+          },
+          "kind": {
+            "chunk_mel_frames": 112,
+            "mode": "cache-aware",
+            "pre_encode_cache": 9
+          },
+          "prompt_id": 16,
+          "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+          "transcription_rtfx": 41.37,
+          "variant": "latin-1120ms",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 23802675,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.0
+        },
+        {
+          "chunk_ms": 1120,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 23802675
+          },
+          "decoder_call_us_p50": 484.792,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 2.25,
+            "cpu_only_p50": 23.797,
+            "iterations": 100,
+            "p50": 10.569,
+            "p95": 10.699
+          },
+          "encoder_load_ms": 61.294,
+          "encoder_out_shape": [
+            1,
+            1024,
+            14
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.99,
+            "cpu_ops": {
+              "ios17.add": 6,
+              "ios17.cast": 11,
+              "ios17.clip": 2,
+              "ios17.expand_dims": 8,
+              "ios17.floor_div": 1,
+              "ios17.gather": 1,
+              "ios17.greater_equal": 1,
+              "ios17.less": 5,
+              "ios17.logical_and": 1,
+              "ios17.mul": 1,
+              "ios17.sub": 2,
+              "ios17.transpose": 3,
+              "tile": 1
+            },
+            "ops_with_usage": 1680,
+            "preferred_ane_op_pct": 97.44,
+            "preferred_cpu_op_pct": 2.56,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 27919080,
+            "delta_10_to_last": 0,
+            "iter_10": 53379864,
+            "iter_last": 53379864,
+            "neural_iter_last": 571555840
+          },
+          "kind": {
+            "chunk_mel_frames": 112,
+            "mode": "cache-aware",
+            "pre_encode_cache": 9
+          },
+          "prompt_id": 16,
+          "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+          "transcription_rtfx": 36.22,
+          "variant": "multilingual-1120ms",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 23802675,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.0
+        },
+        {
+          "chunk_ms": 2240,
+          "criteria": {
+            "c1_loads_valid_outputs": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": true,
+            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_vmmap_0_metal_growth": true,
+            "c3_footprint_delta_lt_2mib": true,
+            "info_iosurface_resident_bytes": 25060966
+          },
+          "decoder_call_us_p50": 470.667,
+          "decoder_placement_cpu_pct": 100.0,
+          "encoder_latency_ms": {
+            "ane_speedup_vs_cpu": 2.61,
+            "cpu_only_p50": 28.437,
+            "iterations": 100,
+            "p50": 10.884,
+            "p95": 11.034
+          },
+          "encoder_load_ms": 143.284,
+          "encoder_out_shape": [
+            1,
+            1024,
+            28
+          ],
+          "encoder_placement": {
+            "ane_cost_weighted_pct": 99.99,
+            "cpu_ops": {
+              "ios17.add": 6,
+              "ios17.cast": 11,
+              "ios17.clip": 2,
+              "ios17.expand_dims": 8,
+              "ios17.floor_div": 1,
+              "ios17.gather": 1,
+              "ios17.greater_equal": 1,
+              "ios17.less": 5,
+              "ios17.logical_and": 1,
+              "ios17.mul": 1,
+              "ios17.sub": 2,
+              "ios17.transpose": 3,
+              "tile": 1
+            },
+            "ops_with_usage": 1680,
+            "preferred_ane_op_pct": 97.44,
+            "preferred_cpu_op_pct": 2.56,
+            "preferred_gpu_op_pct": 0.0
+          },
+          "footprint_bytes": {
+            "after_load": 30491368,
+            "delta_10_to_last": 0,
+            "iter_10": 56787736,
+            "iter_last": 56787736,
+            "neural_iter_last": 574996480
+          },
+          "kind": {
+            "chunk_mel_frames": 224,
+            "mode": "cache-aware",
+            "pre_encode_cache": 9
+          },
+          "prompt_id": 16,
+          "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+          "transcription_rtfx": 42.98,
+          "variant": "multilingual-2240ms",
+          "verdict": "preliminary-pass",
+          "vmmap": {
+            "iosurface_resident_bytes": 25060966,
+            "metal_growth_bytes": 0
+          },
+          "wer_vs_ref": 0.0
+        }
+      ],
+      "variants_passing": 3,
+      "variants_total": 3
+    }
+  ],
+  "host": {
+    "cpu": "Apple M4",
+    "gate_host": false,
+    "label": "mini-m4 (preliminary, not a gate)",
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "memory_bytes": 17179869184,
+    "model": "Mac16,10"
+  },
+  "results_dir": "mini-m4-20261126-153212",
+  "spike": "S1",
+  "status": "preliminary (not a gate: ANE gates run on the M1 Pro)"
+}
