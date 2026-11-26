@@ -6,9 +6,14 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `cpal` comparator for the S8 capture spike (12 §S8); never in the daily agent.
+cpal = ["dep:cpal"]
+
 [dependencies]
 parliq-core.workspace = true
 parliq-platform.workspace = true
+parliq-audio.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
@@ -23,6 +28,10 @@ objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEvent
 
 objc2-av-foundation = { workspace = true, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-avf-audio = { workspace = true, features = ["std", "AVAudioEngine", "AVAudioNode", "AVAudioIONode", "AVAudioMixing", "AVAudioFormat", "AVAudioBuffer", "AVAudioTime", "AVAudioTypes", "block2"] }
+objc2-audio-toolbox = { workspace = true, features = ["std", "AUComponent", "AudioComponent", "AudioOutputUnit", "AudioUnitProperties", "objc2-core-audio-types"] }
+objc2-core-audio = { workspace = true, features = ["std", "AudioHardware", "HostTime", "objc2-core-audio-types"] }
+objc2-core-audio-types = { workspace = true, features = ["std", "CoreAudioBaseTypes"] }
+cpal = { workspace = true, optional = true }
 
 [lints]
 workspace = true

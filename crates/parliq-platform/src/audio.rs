@@ -3,12 +3,27 @@
 use parliq_core::TrackId;
 
 /// One raw callback block as the driver saw it: native rate and channel layout,
-/// stamped with the driver's host time for its first frame.
-#[derive(Clone, Copy, Debug)]
+/// stamped with the driver's clocks for its first frame (03 · `RawBlock`).
+///
+/// All `*_ns` values are monotonic host nanoseconds in the same domain as the
+/// physical key timestamps (mach time on macOS, QPC on Windows,
+/// `CLOCK_MONOTONIC` on Linux); a driver never mixes in wall-clock time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RawBlockMeta {
+    /// Host time of the block's first frame; meaningful only when
+    /// [`host_time_valid`](Self::host_time_valid).
     pub host_ns: u64,
+    /// The driver's device-sample position of the first frame; meaningful only
+    /// when [`sample_time_valid`](Self::sample_time_valid).
+    pub device_sample: u64,
+    /// Host time at which the callback started running (arrival, not capture).
+    pub callback_ns: u64,
     pub frames: u32,
-    /// Set when the driver reports a discontinuity before this block.
+    pub channels: u16,
+    pub host_time_valid: bool,
+    pub sample_time_valid: bool,
+    /// Set when samples are missing before this block: the driver saw a
+    /// sample-time jump, a render error, or the sink dropped earlier blocks.
     pub discontinuity: bool,
 }
 
@@ -18,8 +33,10 @@ pub struct RawBlockMeta {
 /// [`MicDriver::open`]. **Thread:** the OS audio callback (HAL thread). An
 /// implementation must not allocate, lock, log or do I/O.
 pub trait RawBlockSink: Send {
-    /// Copies `samples` (interleaved f32, native channels) into the ring.
-    /// Returns `false` if the block was dropped (ring full); the driver keeps going.
+    /// Copies `samples` (interleaved f32, `meta.channels` channels,
+    /// `meta.frames` frames) into the ring. Returns `false` if the block was
+    /// dropped (ring full or block larger than a slot); the driver keeps going
+    /// and the next accepted block carries `discontinuity`.
     fn push(&mut self, meta: RawBlockMeta, samples: &[f32]) -> bool;
 }
 

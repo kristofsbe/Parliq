@@ -85,6 +85,8 @@ Every performance claim in Parliq's README must sit next to a reproducible numbe
 | **Active Dictation (ANE streaming, `RT = off`)** | **< 15%** of 1 P-core avg | Cruise ~1–3 ANE wakeups/s | **≤ 18 J / min** net SoC (stretch ≤ 12 J/min) `[unverified on M1 Pro]` |
 | **Active Dictation (`RT = on` display-only delta)** | Measured in Labs | ≤ 6.25 HUD updates/s | **≤ +5%** SoC delta (same inference cadence) `[unverified on M1 Pro]` |
 
+> **Warm-mic wakeups (ADR-036):** the warm-mic row counts rusage package-idle + interrupt wakeups (§2.1). The HAL IO thread is woken by IPC from `coreaudiod` and doesn't appear there (~94 callbacks/s at 512 frames, 48 kHz); S8 reports those thread wakeups separately. Preliminary mini-m4 (BlackHole): 0.18% CPU and ~15 rusage wakeups/s with timer-drained ingress, 0.26% and ~0/s with per-block wakes; the M1 Pro session sets the numbers.
+
 ### 1.4 First-Word Gates (hard rule, R2-3, R2b)
 
 Parliq never silently loses the start of speech. These gates are pass/fail, not budgets: any miss fails `--full`, and the gate subset fails `--gate`. **Corpus:** the live rapid-start presses of S8/S2a (≥ 50 cold and ≥ 50 warm on the built-in mic, weak onsets, a missing whole word followed by silence, plus 20 waited-for controls), each with a **synchronized continuous reference recording** as ground truth. A replay of Parliq's own PCM can't show what the mic missed, so replays never stand in for these gates ([12 §S8](12-spikes.md)).

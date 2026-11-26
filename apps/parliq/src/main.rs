@@ -48,6 +48,10 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             std::process::exit(code);
         }
     }
+    // S8 capture measurements (12 §S8); launched by `cargo xtask s8` through LaunchServices.
+    if arg_value(args, "--s8").is_some() {
+        std::process::exit(parliq_macos::audio::s8::run(args, BUILD_ID));
+    }
 
     let (app, hud) = parliq_ui::agent::build(bundled_fonts_dir().as_deref());
     app.handle().update(|_, _| {

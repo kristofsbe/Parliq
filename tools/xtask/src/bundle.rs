@@ -21,6 +21,8 @@ pub struct BundleOpts {
     pub profile: Profile,
     pub install: bool,
     pub harness: bool,
+    /// Adds the S8 `cpal` comparator to the agent (12 §S8).
+    pub s8: bool,
     pub release: bool,
 }
 
@@ -121,12 +123,23 @@ pub fn bundle(o: &BundleOpts) -> Result<()> {
         build.arg("--release");
     }
     build.args(["-p", "parliq", "-p", "parliq-studio", "-p", "parliq-worker"]);
+    let mut features = Vec::new();
     if o.harness {
         ensure!(
             o.profile == Profile::Dev,
             "--harness exists only in dev bundles (08 §E2E)"
         );
-        build.args(["--features", "parliq/dev-harness"]);
+        features.push("parliq/dev-harness");
+    }
+    if o.s8 {
+        ensure!(
+            o.profile == Profile::Dev,
+            "--s8 exists only in dev bundles (12 §S8)"
+        );
+        features.push("parliq/s8-cpal");
+    }
+    if !features.is_empty() {
+        build.args(["--features", &features.join(",")]);
     }
     build
         .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)

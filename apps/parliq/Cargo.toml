@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 # Harness control edges for `xtask e2e`; only ever enabled in dev bundles (08).
 dev-harness = []
+# cpal comparator for the S8 capture spike; only in `xtask bundle --s8` builds.
+s8-cpal = ["parliq-macos/cpal"]
 
 [dependencies]
 parliq-core.workspace = true

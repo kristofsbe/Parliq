@@ -6,6 +6,7 @@
 mod bundle;
 mod doctor;
 mod lint;
+mod s8;
 mod s9;
 mod sh;
 
@@ -17,7 +18,7 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
   doctor                         toolchain, SDK, signing identity, installed bundles
-  bundle [--dev] [--install] [--harness] [--debug]
+  bundle [--dev] [--install] [--harness] [--s8] [--debug]
                                  build + stage + sign + verify Parliq.app (macOS)
   sign <bundle> [--dev]          sign a staged bundle inside-out
   verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
@@ -26,6 +27,10 @@ usage: cargo xtask <command>
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
   sui2                           S-UI2 machine measurements from the installed dev agent (macOS)
+  s8 [--bundle] [--label <host>] [--trials N] [--warm-secs S] [--baseline-secs S]
+     [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
+     [--tone] [--out <file>]
+                                 S8 capture measurements from the installed dev agent (macOS)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
 ";
 
@@ -60,6 +65,7 @@ fn run() -> Result<()> {
             profile,
             install: flag("--install"),
             harness: flag("--harness"),
+            s8: flag("--s8"),
             release: !flag("--debug"),
         }),
         "sign" => match positional() {
@@ -89,6 +95,7 @@ fn run() -> Result<()> {
         } else {
             Profile::Dev
         }),
+        "s8" => s8::s8(rest),
         "mini" => sh::mini(rest),
         "-h" | "--help" | "help" => {
             print!("{USAGE}");
