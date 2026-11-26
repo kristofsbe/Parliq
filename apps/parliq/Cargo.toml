@@ -18,6 +18,7 @@ parliq-platform.workspace = true
 parliq-audio.workspace = true
 parliq-deliver.workspace = true
 parliq-engine.workspace = true
+parliq-ipc.workspace = true
 parliq-store.workspace = true
 parliq-ui.workspace = true
 anyhow.workspace = true

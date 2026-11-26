@@ -26,6 +26,16 @@ pub struct RequestReceipt {
     pub digest: [u8; 32],
 }
 
+impl RequestReceipt {
+    /// `canonical` is the request's canonical encoding (the typed request re-serialized).
+    pub fn new(request_id: impl Into<String>, canonical: &[u8]) -> Self {
+        Self {
+            request_id: request_id.into(),
+            digest: crate::sha256(canonical),
+        }
+    }
+}
+
 /// What a successful save returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingsSaved {

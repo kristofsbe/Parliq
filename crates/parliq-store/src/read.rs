@@ -112,7 +112,8 @@ ORDER BY at DESC, key DESC
 LIMIT 1";
 
 impl StoreReader {
-    pub(crate) fn open(db: &Path) -> Result<Self, StoreError> {
+    /// A read-only connection on an already migrated store (one per reading thread).
+    pub fn open(db: &Path) -> Result<Self, StoreError> {
         Ok(Self {
             conn: schema::open_reader(db)?,
         })

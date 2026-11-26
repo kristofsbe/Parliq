@@ -97,6 +97,12 @@ impl HoldReducer {
         }
     }
 
+    /// New thresholds (02b `input` settings). The caller applies them between gestures,
+    /// so a running gesture keeps the thresholds it started with.
+    pub fn set_config(&mut self, cfg: HoldConfig) {
+        self.cfg = cfg;
+    }
+
     pub fn active(&self) -> Option<GestureId> {
         match self.state {
             State::Arming { g, .. }

@@ -2450,6 +2450,7 @@ dependencies = [
  "parliq-coreml",
  "parliq-deliver",
  "parliq-engine",
+ "parliq-ipc",
  "parliq-macos",
  "parliq-platform",
  "parliq-store",
@@ -2566,6 +2567,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "ulid",
 ]
 
 [[package]]

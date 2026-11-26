@@ -9,8 +9,13 @@ mod coordinator;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod ipc;
+#[cfg(all(test, unix))]
+mod ipc_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+mod live_settings;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod recovery;
 #[cfg(target_os = "macos")]

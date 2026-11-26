@@ -11,7 +11,8 @@ use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartRepor
 use parliq_audio::spool::{SealKind, SpoolHandle, SpoolNotice, SpoolOutput};
 use parliq_core::{
     AudioArtifactId, DraftId, DumpId, GestureId, OnsetEvidence, OnsetReport, PressureLevel,
-    ReleaseFence, ResidencyState, SampleIndex, TakeId, Transcript, TranscriptVersionId,
+    ReleaseFence, ResidencyState, SampleIndex, SettingsRevision, SettingsV1, TakeId, Transcript,
+    TranscriptVersionId,
 };
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
@@ -104,6 +105,11 @@ pub enum Event {
     },
     /// System memory pressure (04 §7.2), from the platform monitor or the harness.
     Pressure(PressureLevel),
+    /// A committed settings revision (02b), applied once no gesture is in flight.
+    Settings {
+        revision: SettingsRevision,
+        settings: Arc<SettingsV1>,
+    },
 }
 
 /// How a finished take leaves the agent.
@@ -149,6 +155,10 @@ pub trait Observer: Send {
     fn recovered(&mut self, _texts: &[String]) {}
     fn engine(&mut self, _state: ResidencyState, _t_ns: u64) {}
     fn pressure(&mut self, _level: PressureLevel) {}
+    /// The input unit started or stopped (warm or capturing).
+    fn mic(&mut self, _live: bool) {}
+    /// A settings revision became the one new takes are admitted under.
+    fn settings(&mut self, _revision: SettingsRevision) {}
 }
 
 /// What one finished take looked like.
@@ -176,6 +186,8 @@ pub struct TakeReport {
     /// When the release fence reached the coordinator, host ns.
     pub fence_at_ns: Option<u64>,
     pub delivery: Option<DeliveryTiming>,
+    /// The settings revision the take was admitted under (02b), when History is open.
+    pub settings_revision: Option<u64>,
 }
 
 /// The delivery facts the physical-take log keeps (no text, no app content).
@@ -344,6 +356,8 @@ pub struct Coordinator {
     quitting: Option<Box<dyn FnOnce() + Send>>,
     /// Shows or hides the recovered-take indicator (count of recovered drafts).
     on_recovered: Option<Box<dyn Fn(usize) + Send>>,
+    /// The settings record new takes are admitted under (02b).
+    live: crate::live_settings::LiveSettings,
 }
 
 impl Coordinator {
@@ -384,6 +398,7 @@ impl Coordinator {
             busy: Arc::default(),
             quitting: None,
             on_recovered: None,
+            live: Default::default(),
         }
     }
 
@@ -411,6 +426,29 @@ impl Coordinator {
     /// Records every finished take's timings to the physical-take log (10 §1.2).
     pub fn set_timings(&mut self, log: crate::timings::TimingLog) {
         self.timings = Some(log);
+    }
+
+    /// The settings revision current at startup; applied before the loop runs.
+    pub fn set_settings(&mut self, revision: SettingsRevision, settings: Arc<SettingsV1>) {
+        self.live.offer(revision, settings);
+        self.apply_pending_settings();
+    }
+
+    /// Applies a pending settings revision once no gesture is active or in flight.
+    fn apply_pending_settings(&mut self) {
+        if self.reducer.active().is_some() || !self.takes.is_empty() || !self.delivering.is_empty()
+        {
+            return;
+        }
+        let Some((revision, _)) = self.live.take_pending() else {
+            return;
+        };
+        self.reducer.set_config(self.live.hold_config());
+        self.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
+        tracing::info!(revision = revision.get(), "settings applied");
+        if let Some(o) = self.observer.as_mut() {
+            o.settings(revision);
+        }
     }
 
     pub fn mailbox(&self) -> Mailbox {
@@ -499,6 +537,7 @@ impl Coordinator {
             open
         });
         self.flush_deferred();
+        self.apply_pending_settings();
         if let Some(st) = &self.store {
             st.set_quiet(!self.window.is_empty());
         }
@@ -531,9 +570,9 @@ impl Coordinator {
             audio_artifact: AudioArtifactId::new(),
             accepted_at_ms: parliq_store::now_ms(),
             key_down_host_ns: t.report.press_ns,
-            settings_revision: None,
+            settings_revision: self.live.revision(),
             rules_revision: None,
-            resolved_settings: serde_json::json!({}),
+            resolved_settings: self.live.resolved_json(),
             model: self.model.clone(),
             target: TargetApp::default(),
         }));
@@ -592,6 +631,7 @@ impl Coordinator {
     }
 
     pub fn set_capture(&mut self, capture: CaptureHandle) {
+        capture.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
         self.capture = Some(capture);
     }
 
@@ -803,7 +843,13 @@ impl Coordinator {
                     self.finish(g, Err(EngineError::Inference(error)));
                 }
             }
-            Event::Mic(live) => tracing::debug!(live, "mic"),
+            Event::Mic(live) => {
+                tracing::debug!(live, "mic");
+                if let Some(o) = self.observer.as_mut() {
+                    o.mic(live);
+                }
+            }
+            Event::Settings { revision, settings } => self.live.offer(revision, settings),
             Event::Onset { gesture, evidence } => self.note_onset(gesture, evidence),
             Event::Spool(n) => self.spool_notice(n),
             Event::Transcript { gesture, result } => self.finish(gesture, result),
@@ -921,6 +967,7 @@ impl Coordinator {
                             press_ns,
                             press_source: self.edge_source,
                             engine_at_press,
+                            settings_revision: self.live.revision().map(SettingsRevision::get),
                             ..TakeReport::default()
                         },
                         accepted: false,
