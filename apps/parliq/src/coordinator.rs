@@ -30,13 +30,18 @@ pub struct TapFlags {
     pub gesture_active: bool,
     pub paste_last_eligible: bool,
 }
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The HUD switches to `processing` only if finishing takes longer than this (13 §2.4).
 const PROCESSING_AFTER_NS: u64 = 120_000_000;
+/// A release window (key-up → outcome) older than this stops deferring disk work: a take
+/// whose engine never answers must not hold History back forever.
+const WINDOW_MAX_NS: u64 = 10_000_000_000;
 const QUEUE: usize = 512;
 
 /// Everything the coordinator reacts to.
@@ -73,8 +78,23 @@ pub enum Event {
         outcome: Outcome,
         chars: usize,
     },
-    #[allow(dead_code)] // posted by the agent's quit path once Quit drains takes (06)
-    Quit,
+    /// Paste Last from the menu (the recovered-take item).
+    PasteLast,
+    /// Startup recovery saved these recovered takes' text as drafts (offered, never
+    /// pasted; `recovery.rs`).
+    Recovered {
+        texts: Vec<String>,
+    },
+    /// Quit (06): finish in-flight takes (deliver one already finalizing, keep one still
+    /// held as a draft), flush deferred History writes, then call `done`. The coordinator
+    /// keeps running so spool seal notices still reach History; `Exit` stops it.
+    Quit {
+        done: Box<dyn FnOnce() + Send>,
+    },
+    /// Stop: flush what is deferred, shut capture down, call `done`, return from `run`.
+    Exit {
+        done: Box<dyn FnOnce() + Send>,
+    },
 }
 
 /// How a finished take leaves the agent.
@@ -117,6 +137,7 @@ pub trait Observer: Send {
     fn hud(&mut self, _gesture: GestureId, _phase: HudPhase) {}
     fn take(&mut self, _gesture: GestureId, _report: &TakeReport) {}
     fn paste_last(&mut self, _outcome: &Outcome, _chars: usize) {}
+    fn recovered(&mut self, _texts: &[String]) {}
 }
 
 /// What one finished take looked like.
@@ -168,6 +189,14 @@ impl SpoolOutput for SpoolBridge {
     fn notice(&mut self, notice: SpoolNotice) {
         self.0.post(Event::Spool(notice));
     }
+}
+
+/// Disk work held back while a take is between key-up and its post (AGENTS.md: no disk
+/// sync, SQLite wait or spool seal between key-up and the paste; persistence happens
+/// afterwards).
+enum Deferred {
+    Store(StoreCmd),
+    Seal(TakeId),
 }
 
 /// gesture → take routing shared with the ingress thread, which forwards audio straight
@@ -267,6 +296,16 @@ pub struct Coordinator {
     /// The bubble's current gesture and when to hide it.
     hide_at: Option<(GestureId, u64)>,
     clock: fn() -> u64,
+    /// Gestures between key-up and their settled outcome, with the key-up time. While any
+    /// is open, History writes and spool seals wait in `deferred`.
+    window: HashMap<GestureId, u64>,
+    deferred: RefCell<Vec<Deferred>>,
+    /// A take is active or in flight; startup recovery yields the engine to it.
+    busy: Arc<AtomicBool>,
+    /// Quit is draining; called once every in-flight take has settled.
+    quitting: Option<Box<dyn FnOnce() + Send>>,
+    /// Shows or hides the recovered-take indicator (count of recovered drafts).
+    on_recovered: Option<Box<dyn Fn(usize) + Send>>,
 }
 
 impl Coordinator {
@@ -299,7 +338,27 @@ impl Coordinator {
             delivering: HashMap::new(),
             hide_at: None,
             clock,
+            window: HashMap::new(),
+            deferred: RefCell::new(Vec::new()),
+            busy: Arc::default(),
+            quitting: None,
+            on_recovered: None,
         }
+    }
+
+    /// True while a take is active or in flight (startup recovery waits on it).
+    pub fn busy_flag(&self) -> Arc<AtomicBool> {
+        self.busy.clone()
+    }
+
+    /// Called with the number of recovered drafts on offer (0 hides the indicator).
+    pub fn set_recovered_indicator(&mut self, f: Box<dyn Fn(usize) + Send>) {
+        self.on_recovered = Some(f);
+    }
+
+    /// The engine handle, shared with startup recovery (same lead-in, same thread).
+    pub fn engine(&self) -> EngineHandle {
+        self.engine.clone()
     }
 
     pub fn mailbox(&self) -> Mailbox {
@@ -335,11 +394,73 @@ impl Coordinator {
         self.post(cmd);
     }
 
+    /// Posts a History write, or defers it while a release window is open.
     fn post(&self, cmd: StoreCmd) {
+        if self.store.is_none() {
+            return;
+        }
+        if self.window.is_empty() {
+            self.flush_deferred();
+            self.post_now(cmd);
+        } else {
+            self.deferred.borrow_mut().push(Deferred::Store(cmd));
+        }
+    }
+
+    fn post_now(&self, cmd: StoreCmd) {
         if let Some(st) = &self.store
             && let Err(e) = st.try_post(cmd)
         {
             tracing::warn!(error = ?e, "history write dropped");
+        }
+    }
+
+    /// Releases deferred disk work in its original order once no window is open.
+    fn flush_deferred(&self) {
+        if !self.window.is_empty() {
+            return;
+        }
+        let work = std::mem::take(&mut *self.deferred.borrow_mut());
+        for d in work {
+            match d {
+                Deferred::Store(cmd) => self.post_now(cmd),
+                Deferred::Seal(take) => {
+                    if let Some(sp) = &self.spool {
+                        sp.seal(take);
+                    }
+                }
+            }
+        }
+    }
+
+    /// End of every coordinator turn: drop stale windows, release deferred work, publish
+    /// the quiet/busy flags, and finish a Quit drain.
+    fn after_turn(&mut self, now: u64) {
+        self.window.retain(|g, at| {
+            let open = now.saturating_sub(*at) < WINDOW_MAX_NS;
+            if !open {
+                tracing::warn!(
+                    gesture = g.0,
+                    "release window expired; History no longer waits"
+                );
+            }
+            open
+        });
+        self.flush_deferred();
+        if let Some(st) = &self.store {
+            st.set_quiet(!self.window.is_empty());
+        }
+        let busy = self.reducer.active().is_some()
+            || !self.takes.is_empty()
+            || !self.delivering.is_empty();
+        self.busy.store(busy, Ordering::Release);
+        if self.quitting.is_some() && self.takes.is_empty() && self.delivering.is_empty() {
+            self.window.clear();
+            self.flush_deferred();
+            if let Some(done) = self.quitting.take() {
+                tracing::info!("quit: in-flight takes settled");
+                done();
+            }
         }
     }
 
@@ -386,10 +507,13 @@ impl Coordinator {
         self.spool = Some(spool);
     }
 
+    /// Seals the take's audio, deferred while another take's release window is open.
     fn seal(&self, take: TakeId) {
-        if let Some(sp) = &self.spool {
-            sp.seal(take);
+        if self.spool.is_none() {
+            return;
         }
+        self.deferred.borrow_mut().push(Deferred::Seal(take));
+        self.flush_deferred();
     }
 
     /// Records onset evidence once: History, the spool sidecar and (during the take) the HUD.
@@ -451,15 +575,32 @@ impl Coordinator {
                 },
             };
             match event {
-                Some(Event::Quit) => {
+                Some(Event::Exit { done }) => {
+                    self.window.clear();
+                    self.flush_deferred();
                     self.send(CaptureCmd::Shutdown);
+                    done();
                     return;
                 }
                 Some(e) => self.handle(e),
                 None => {}
             }
-            self.tick((self.clock)());
+            let now = (self.clock)();
+            self.tick(now);
+            self.after_turn(now);
         }
+    }
+
+    /// Quit (06): a held take is interrupted (kept as a draft, never pasted); a released
+    /// one finishes and is delivered; no new press starts.
+    fn begin_quit(&mut self, done: Box<dyn FnOnce() + Send>) {
+        tracing::info!(
+            held = self.reducer.active().is_some(),
+            in_flight = self.takes.len() + self.delivering.len(),
+            "quit: draining"
+        );
+        self.quitting = Some(done);
+        self.reduce(KeyInput::Invalidated((self.clock)()));
     }
 
     fn next_deadline(&self) -> Option<u64> {
@@ -498,6 +639,8 @@ impl Coordinator {
 
     fn handle(&mut self, e: Event) {
         match e {
+            // Quitting: no new gesture or Paste Last.
+            Event::Edge(_) if self.quitting.is_some() => {}
             Event::Edge(edge) => {
                 let input = match edge.edge {
                     Edge::TalkDown => KeyInput::TalkDown(edge.host_ns),
@@ -597,11 +740,32 @@ impl Coordinator {
             Event::Delivered { gesture, delivered } => self.delivered(gesture, delivered),
             Event::PasteLastDone { outcome, chars } => {
                 tracing::info!(?outcome, chars, "paste last");
+                if matches!(outcome, Outcome::Inserted | Outcome::Unconfirmed)
+                    && let Some(f) = &self.on_recovered
+                {
+                    f(0);
+                }
                 if let Some(o) = self.observer.as_mut() {
                     o.paste_last(&outcome, chars);
                 }
             }
-            Event::Quit => {}
+            Event::PasteLast => self.paste_last(),
+            Event::Recovered { texts } => {
+                tracing::info!(drafts = texts.len(), "recovered takes offered as drafts");
+                if !texts.is_empty() && self.store.is_some() {
+                    self.paste_last_eligible = true;
+                    self.publish_tap_flags();
+                }
+                if let Some(f) = &self.on_recovered {
+                    f(texts.len());
+                }
+                if let Some(o) = self.observer.as_mut() {
+                    o.recovered(&texts);
+                }
+            }
+            Event::Quit { done } => self.begin_quit(done),
+            // Handled in `run`.
+            Event::Exit { done } => done(),
         }
     }
 
@@ -718,6 +882,7 @@ impl Coordinator {
                 };
                 self.send(cmd);
                 signpost::end(Name::TakeTotal, gesture.0);
+                self.window.remove(&gesture);
                 let shown = match self.takes.remove(&gesture) {
                     Some(t) => {
                         let _ = self.engine.cancel(t.id);
@@ -753,6 +918,7 @@ impl Coordinator {
         signpost::event_at(Name::KeyUp, gesture.0, key_up_ns, 0);
         signpost::begin_at(Name::TakeFenceWait, gesture.0, key_up_ns);
         if let Some(t) = self.takes.get_mut(&gesture) {
+            self.window.insert(gesture, now);
             t.released = true;
             t.draft_only |= draft_only;
             t.report.key_up_ns = Some(key_up_ns);
@@ -951,7 +1117,9 @@ impl Coordinator {
             "take finished"
         );
         // The post (or the settled no-post decision) is done: the audio may be sealed now,
-        // never before (03: no disk sync between key-up and the paste).
+        // never before (03: no disk sync between key-up and the paste). History writes
+        // this take deferred are released with it, unless another take is mid-release.
+        self.window.remove(&gesture);
         self.seal(t.id);
         if !t.report.text.is_empty() && self.store.is_some() {
             self.paste_last_eligible = true;

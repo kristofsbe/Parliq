@@ -9,6 +9,10 @@ mod coordinator;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
+#[cfg(test)]
+mod lifecycle_tests;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod recovery;
 #[cfg(target_os = "macos")]
 mod sui2;
 
@@ -111,11 +115,6 @@ fn run(args: &[String]) -> anyhow::Result<()> {
 
     let fonts_dir = bundled_fonts_dir();
     let mut app = parliq_ui::agent::build(fonts_dir.as_deref());
-    app.handle().update(|_, _| {
-        if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID) {
-            tracing::error!(%error, "could not install the status item");
-        }
-    });
     // ADR-040: the macOS HUD is Core Animation; `--rune-hud` keeps the Rune overlay
     // for S-UI2 comparison runs.
     let hud: std::sync::Arc<dyn sui2::MeasuredHud> = if args.iter().any(|a| a == "--rune-hud") {
@@ -130,13 +129,66 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         sui2::spawn(hud, move || app_handle.quit(), out, BUILD_ID);
     } else {
         // Keep the tap, store and instance lock alive for the life of the process.
-        let _agent = start_dictation(args, hud)?;
+        let agent = start_dictation(args, hud)?;
+        install_menu_bar(&app, Some(&agent));
         app.try_run()
             .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))?;
+        drop(agent);
         return Ok(());
     }
+    install_menu_bar(&app, None);
     app.try_run()
         .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))
+}
+
+/// The status item, on the loop's first turn. With a dictation agent, Quit drains it (06)
+/// and the recovered-take item sends Paste Last.
+#[cfg(target_os = "macos")]
+fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
+    let quit: Box<dyn Fn() + Send> = match agent {
+        Some(a) => {
+            let drain = a.drain.clone();
+            Box::new(move || quit_drained(drain.clone()))
+        }
+        None => Box::new(parliq_macos::agent::terminate),
+    };
+    let paste_recovered: Box<dyn Fn() + Send> = match agent {
+        Some(a) => {
+            let mailbox = a.mailbox.clone();
+            Box::new(move || {
+                mailbox.post(coordinator::Event::PasteLast);
+            })
+        }
+        None => Box::new(|| {}),
+    };
+    app.handle().update(move |_, _| {
+        let actions = parliq_macos::agent::MenuActions {
+            quit,
+            paste_recovered,
+        };
+        if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
+            tracing::error!(%error, "could not install the status item");
+        }
+    });
+}
+
+/// 06 Quit: never hang more than ~2 s. The drain runs off main; a main-queue timer
+/// terminates regardless at the bound.
+#[cfg(target_os = "macos")]
+fn quit_drained(drain: std::sync::Arc<std::sync::Mutex<Option<Drain>>>) {
+    let Some(d) = drain.lock().ok().and_then(|mut g| g.take()) else {
+        return; // a second Quit while draining
+    };
+    parliq_macos::agent::terminate_after(QUIT_BOUND);
+    let spawned = std::thread::Builder::new()
+        .name("parliq-quit".into())
+        .spawn(move || {
+            d.run(std::time::Instant::now() + QUIT_BOUND - std::time::Duration::from_millis(300));
+            parliq_macos::agent::terminate();
+        });
+    if spawned.is_err() {
+        parliq_macos::agent::terminate();
+    }
 }
 
 /// `$PARLIQ_MODELS/nemotron-en`, else `~/parliq-models/nemotron-en` (the S1 fetch) until
@@ -234,9 +286,64 @@ impl coordinator::OutputSink for MacSink {
 #[cfg(target_os = "macos")]
 struct Agent {
     _tap: std::sync::Arc<parliq_macos::hotkey::TapHotkey>,
-    _spool: Option<parliq_audio::spool::SpoolWriter>,
-    _store: Option<parliq_store::Store>,
+    /// The spool and store, taken by the Quit drain.
+    drain: std::sync::Arc<std::sync::Mutex<Option<Drain>>>,
+    mailbox: coordinator::Mailbox,
     _lock: Option<std::fs::File>,
+}
+
+/// The whole Quit path, inside the 06 bound.
+#[cfg(target_os = "macos")]
+const QUIT_BOUND: std::time::Duration = std::time::Duration::from_millis(2_000);
+
+/// What Quit closes, in order (06 Quit): the coordinator drains in-flight takes, the spool
+/// seals, the coordinator turns seal notices into History and stops, the store flushes.
+#[cfg(target_os = "macos")]
+struct Drain {
+    mailbox: coordinator::Mailbox,
+    spool: Option<parliq_audio::spool::SpoolWriter>,
+    store: Option<parliq_store::Store>,
+}
+
+#[cfg(target_os = "macos")]
+impl Drain {
+    /// Each step waits only until `deadline`; whatever is left stays recoverable on disk.
+    fn run(mut self, deadline: std::time::Instant) {
+        use std::sync::mpsc;
+        let wait = |rx: mpsc::Receiver<()>, what: &str| {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if rx.recv_timeout(left).is_err() {
+                tracing::warn!(step = what, "quit: drain step timed out");
+            }
+        };
+        let (tx, rx) = mpsc::channel();
+        let posted = self.mailbox.post(coordinator::Event::Quit {
+            done: Box::new(move || {
+                let _ = tx.send(());
+            }),
+        });
+        if posted {
+            wait(rx, "takes");
+        }
+        if let Some(spool) = self.spool.take() {
+            spool.shutdown();
+        }
+        let (tx, rx) = mpsc::channel();
+        if self.mailbox.post(coordinator::Event::Exit {
+            done: Box::new(move || {
+                let _ = tx.send(());
+            }),
+        }) {
+            wait(rx, "coordinator");
+        }
+        if let Some(store) = self.store.take() {
+            if let Err(e) = store.handle().flush_blocking() {
+                tracing::warn!(error = %e, "quit: store flush failed");
+            }
+            drop(store); // joins the writer after its final checkpoint
+        }
+        tracing::info!("quit: drained");
+    }
 }
 
 /// The model's registry identity until the registry (04 §6) exists: the slug of the
@@ -285,7 +392,13 @@ fn data_dir() -> PathBuf {
 /// Opens History under the profile's instance lock (02b). Another running agent holds
 /// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
-fn open_store() -> anyhow::Result<Option<(parliq_store::Store, std::fs::File)>> {
+fn open_store() -> anyhow::Result<
+    Option<(
+        parliq_store::Store,
+        std::fs::File,
+        parliq_store::RecoveryReport,
+    )>,
+> {
     let dir = data_dir();
     std::fs::create_dir_all(&dir)?;
     let lock = std::fs::File::create(dir.join("agent.lock"))?;
@@ -309,7 +422,7 @@ fn open_store() -> anyhow::Result<Option<(parliq_store::Store, std::fs::File)>> 
         recovered = report.takes.len(),
         "history open"
     );
-    Ok(Some((store, lock)))
+    Ok(Some((store, lock, report)))
 }
 
 /// The M1 dictation loop: talk-key tap → coordinator → AUHAL capture → Nemotron engine.
@@ -361,32 +474,43 @@ fn start_dictation(
     }
     #[cfg(not(feature = "dev-harness"))]
     let _ = args;
-    let (store, lock) = match open_store() {
-        Ok(Some((store, lock))) => {
+    let (store, lock, report) = match open_store() {
+        Ok(Some((store, lock, report))) => {
             let reader = store
                 .reader()
                 .map_err(|e| tracing::error!(error = %e, "history reader unavailable"))
                 .ok();
-            coord.set_store(store.handle(), reader, model, manifest);
-            (Some(store), Some(lock))
+            coord.set_store(store.handle(), reader, model.clone(), manifest);
+            (Some(store), Some(lock), Some(report))
         }
-        Ok(None) => (None, None),
+        Ok(None) => (None, None, None),
         Err(e) => {
             tracing::error!(error = %e, "history unavailable");
-            (None, None)
+            (None, None, None)
         }
     };
     // The take spool (03): only with History, since both live under the instance lock.
     let mut spool_writer = None;
     let mut spool_feed = None;
-    if store.is_some() {
+    let mut recovery_job = None;
+    if let Some(store) = &store {
         let root = data_dir().join("takes");
-        match parliq_audio::spool::scan(&root) {
-            Ok(found) if !found.is_empty() => {
-                tracing::info!(takes = found.len(), "spool: takes found at startup")
+        // Startup recovery runs on its own thread after dictation is up (03 step 4).
+        // It only reads directories of earlier sessions: this session's takes get new ids.
+        match (store.reader(), report) {
+            (Ok(reader), Some(report)) => {
+                recovery_job = Some(recovery::RecoveryJob {
+                    spool_root: root.clone(),
+                    report,
+                    store: store.handle(),
+                    reader,
+                    engine: coord.engine(),
+                    model: Some(model),
+                    busy: coord.busy_flag(),
+                });
             }
-            Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "spool scan failed"),
+            (Err(e), _) => tracing::error!(error = %e, "recovery: no reader; skipped"),
+            (_, None) => {}
         }
         match parliq_audio::spool::SpoolWriter::spawn(
             parliq_audio::spool::SpoolConfig::new(root),
@@ -407,6 +531,8 @@ fn start_dictation(
         spool_feed,
     )?;
     coord.set_capture(capture);
+    coord.set_recovered_indicator(Box::new(parliq_macos::agent::set_recovered));
+    let mailbox = coord.mailbox();
     if let Err(e) = tap.start(Box::new(coord.mailbox())) {
         tracing::error!(error = %e, "talk key unavailable");
     }
@@ -425,10 +551,19 @@ fn start_dictation(
             parliq_macos::audio::ffi::set_user_interactive_qos();
             coord.run();
         })?;
+    if let Some(job) = recovery_job
+        && let Err(e) = recovery::spawn(job, mailbox.clone())
+    {
+        tracing::error!(error = %e, "recovery thread failed to start");
+    }
     Ok(Agent {
         _tap: tap,
-        _spool: spool_writer,
-        _store: store,
+        drain: std::sync::Arc::new(std::sync::Mutex::new(Some(Drain {
+            mailbox: mailbox.clone(),
+            spool: spool_writer,
+            store,
+        }))),
+        mailbox,
         _lock: lock,
     })
 }
