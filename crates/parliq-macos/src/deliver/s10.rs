@@ -92,7 +92,13 @@ fn payloads() -> Vec<(&'static str, String)> {
 /// Ways a field may legitimately normalize line breaks (HTML `<input>` value
 /// sanitization, a terminal's Return for LF, contenteditable's trailing break).
 fn candidates(payload: &str) -> Vec<(&'static str, String)> {
+    use unicode_normalization::UnicodeNormalization;
     let mut v = vec![("exact", payload.to_string())];
+    let nfc: String = payload.nfc().collect();
+    if nfc != payload {
+        // Canonically equivalent: WebKit composes combining marks on paste.
+        v.push(("nfc", nfc));
+    }
     if payload.contains('\n') {
         v.push(("lf_to_cr", payload.replace('\n', "\r")));
         v.push(("lf_stripped", payload.replace('\n', "")));
@@ -402,6 +408,13 @@ fn open_target(
             post_key(pid, 45, true); // ⌘N (US key code for n): a new note
             pump(mtm, Duration::from_millis(1500));
             if d.read_focused_value(pid).is_none() {
+                // A first launch shows the welcome sheet: Return presses Continue.
+                post_key(pid, 36, false);
+                pump(mtm, Duration::from_millis(2000));
+                post_key(pid, 45, true);
+                pump(mtm, Duration::from_millis(1500));
+            }
+            if d.read_focused_value(pid).is_none() {
                 return Err(format!(
                     "⌘N did not focus a readable note body (window {:?})",
                     d.read_window_title(pid)
@@ -467,9 +480,10 @@ fn open_target(
             let page = ctx.fixtures.join(field.page());
             open(&["-a", app.path, &page.to_string_lossy()]);
             let pid = front(mtm, 15)?;
-            // A cold Safari can show the page before it takes key focus: reopen once.
+            // A new Safari window keeps key focus in the address field; Tab moves it
+            // into the page, whose focus handler focuses the fixture field.
             if !wait_title_focus(mtm, d, pid, field) {
-                open(&["-a", app.path, &page.to_string_lossy()]);
+                post_key(pid, 48, false);
                 if !wait_title_focus(mtm, d, pid, field) {
                     return Err(format!(
                         "the fixture page did not report a focused field (title {:?})",
@@ -1371,6 +1385,7 @@ mod tests {
         assert_eq!(classify("a\nb", "a\rb"), "normalized:lf_to_cr");
         assert_eq!(classify("a\nb", "ab"), "normalized:lf_stripped");
         assert_eq!(classify("a\nb", "a b"), "normalized:lf_to_space");
+        assert_eq!(classify("e\u{301}", "\u{e9}"), "normalized:nfc");
         assert_eq!(classify("ab", "abc"), "mismatch");
         assert_eq!(classify("ab", ""), "nothing");
     }
