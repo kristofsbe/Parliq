@@ -155,12 +155,37 @@ impl Cleaner {
                 return None;
             }
         };
-        Some(Self {
+        let mut c = Self {
             rules,
             cfg: CleanConfig::default(),
             scratch: Scratch::new(),
             table,
-        })
+        };
+        c.warm_up();
+        Some(c)
+    }
+
+    /// One clean of a short sentence at startup, so the first take doesn't pay the page
+    /// faults of the pipeline's code and tables on the release path (~0.35 ms on mini-m4).
+    fn warm_up(&mut self) {
+        let tr = Transcript {
+            text: "Um, so I think we should, uh, ship it on Friday, not twenty five.".into(),
+            words: Vec::new(),
+            language: None,
+            audio_end: parliq_core::SampleIndex(0),
+            fallback_reason: None,
+            stats: Default::default(),
+        };
+        for style in [Style::Light, Style::AsIType] {
+            let input = CleanInput {
+                transcript: &tr,
+                style,
+                target: Target::Standalone { single_line: false },
+                screen_terms: &[],
+                lists: None,
+            };
+            let _ = clean(&input, &self.rules, &self.cfg, &mut self.scratch);
+        }
     }
 
     /// Recompiles with these user rules, keeping the style table. On a compile error the
