@@ -31,6 +31,17 @@ pub fn set_user_interactive_qos() {
     }
 }
 
+/// `QOS_CLASS_BACKGROUND` (02b worker protocol: normal Labs runs).
+const QOS_CLASS_BACKGROUND: u32 = 0x09;
+
+/// Lowers the calling thread to background QoS; threads it creates afterwards inherit it.
+pub fn set_background_qos() {
+    // SAFETY: no preconditions; affects only the calling thread.
+    unsafe {
+        pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
+    }
+}
+
 /// Short host name (`mini-m4.local` → `mini-m4`).
 pub fn hostname() -> String {
     let mut buf = [0u8; 256];

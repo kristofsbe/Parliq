@@ -167,6 +167,17 @@ pub fn engine_thread_qos() {
     crate::audio::ffi::set_user_interactive_qos();
 }
 
+/// A Labs worker's job thread (02b worker protocol, 09 §1 rule 4): background QoS for
+/// normal runs, user-interactive only for explicit isolated timing runs. Set before the
+/// backend creates its thread pools, which inherit it.
+pub fn worker_thread_qos(interactive: bool) {
+    if interactive {
+        crate::audio::ffi::set_user_interactive_qos();
+    } else {
+        crate::audio::ffi::set_background_qos();
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // App Nap bracket (04 §7.3 rule 2)
 
