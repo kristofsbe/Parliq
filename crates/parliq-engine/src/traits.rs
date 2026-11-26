@@ -1,6 +1,6 @@
 //! 04 §2.2 engine traits.
 
-use parliq_core::{AudioFrame, ReleaseFence, SampleIndex, Transcript};
+use parliq_core::{AudioFrame, FallbackReason, ReleaseFence, SampleIndex, Transcript};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,6 +122,10 @@ pub enum EngineError {
     NoSession,
     #[error("engine thread is gone")]
     Disconnected,
+    /// The streaming result can't be trusted; the scheduler replays `[0, fence)` once
+    /// through `transcribe_batch` (05 §7).
+    #[error("streaming result rejected ({0:?}); replay the fenced audio")]
+    Replay(FallbackReason),
 }
 
 /// Immutable model weights. Lives on the engine thread only.
