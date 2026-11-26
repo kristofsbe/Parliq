@@ -69,7 +69,7 @@ const PORTABLE_GRAPH_ALLOW: &[(&str, &str)] = &[
 
 /// HTTP clients (AGENTS.md privacy rule). Only parliq-store's optional `download`
 /// feature (04 §6.3) and xtask may depend on one; no portable crate and no agent
-/// graph may contain one until the in-app model download lands (ADR-0XX).
+/// graph may contain one until the in-app model download lands (ADR-049).
 const HTTP_CLIENTS: &[&str] = &[
     "ureq",
     "reqwest",
