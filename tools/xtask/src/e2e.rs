@@ -444,10 +444,13 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     std::thread::sleep(Duration::from_millis(1500));
     let timing_before = timing_lines().len();
     let dwell = SHORT_DWELL_MS.to_string();
+    let studio_store = dir.join("history").to_string_lossy().into_owned();
     let mut extra: Vec<&str> = match scenario {
         "cold-after-park" => vec!["--warm-dwell-ms", &dwell],
         // Keep hot: only memory pressure may park.
         "pressure-park" | "pressure-dispatch" => vec!["--warm-dwell-ms", "0"],
+        // Its own History: the shared dev store may hold any checkout's takes or schema.
+        "studio-history" => vec!["--harness-history-dir", &studio_store],
         _ => Vec::new(),
     };
     if rune_hud {

@@ -25,7 +25,9 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
     let app = installed_path(profile)?;
     quit_agent();
     let _ = studio::close();
-    launch_with(&app, &[])?;
+    // Its own History, so the shared dev store's schema or contents can't change the run.
+    let history = dir.join("history").to_string_lossy().into_owned();
+    launch_with(&app, &["--harness-history-dir", &history])?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     let pid = agent_pid()?;
     let idle = Duration::from_secs(o.idle_secs);
