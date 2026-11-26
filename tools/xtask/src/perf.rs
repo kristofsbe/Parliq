@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod residency;
+mod studio;
 
 const AGENT_PATTERN: &str = "Parliq Dev.app/Contents/MacOS/parliq";
 const TARGET_APP: &str = "Parliq Target.app";
@@ -795,8 +796,15 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     );
     crate::e2e::route_input_to_blackhole()?;
     ensure!(
-        ["m1", "ready-cue", "end-to-end-target", "residency"].contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency)",
+        [
+            "m1",
+            "ready-cue",
+            "end-to-end-target",
+            "residency",
+            "studio-open-close"
+        ]
+        .contains(&o.scenario.as_str()),
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, studio-open-close)",
         o.scenario
     );
     let profile = Profile::Dev;
@@ -805,6 +813,22 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir = root.join(format!("results/perf/{ts}-{}", o.scenario));
     std::fs::create_dir_all(&dir)?;
+    if o.scenario == "studio-open-close" {
+        let mut r = studio::run(o, &dir)?;
+        r["scenario"] = json!(o.scenario);
+        r["commit"] = json!(git_rev());
+        r["host"] = host_stamp();
+        let pass = r["checks"]
+            .as_array()
+            .is_some_and(|c| c.iter().all(|c| c["pass"] == true));
+        r["pass"] = json!(pass);
+        std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&r)?)?;
+        std::fs::write(dir.join("report.md"), studio::markdown(&r))?;
+        println!("{}", serde_json::to_string_pretty(&r)?);
+        println!("wrote {}", dir.join("report.json").display());
+        ensure!(pass, "perf studio-open-close failed");
+        return Ok(());
+    }
 
     if !o.no_bundle {
         bundle(&BundleOpts {
