@@ -115,11 +115,48 @@ impl Session {
 }
 
 /// Plays a fixture into BlackHole (the default input) at real time.
+/// ffmpeg's audiotoolbox index of BlackHole 2ch, looked up by name: indices shift when
+/// devices come and go (AirPods auto-switching onto mini-m4 moved it from 0 to 2).
+pub(crate) fn blackhole_index() -> Result<String> {
+    let out = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc",
+            "-t",
+            "0.05",
+        ])
+        .args(["-f", "audiotoolbox", "-list_devices", "true", "-"])
+        .output()
+        .context("ffmpeg device list")?;
+    let text = String::from_utf8_lossy(&out.stderr);
+    for line in text.lines() {
+        if line.contains("BlackHole2ch_UID")
+            && let Some(i) = line.split('[').nth(2).and_then(|r| r.split(']').next())
+        {
+            return Ok(i.trim().to_owned());
+        }
+    }
+    bail!("BlackHole 2ch not found among audiotoolbox devices")
+}
+
+/// The agent captures the system default input: make it BlackHole for harness runs
+/// (08 · machine setup). The output route is left alone.
+pub(crate) fn route_input_to_blackhole() -> Result<()> {
+    run(&mut cmd(
+        "SwitchAudioSource",
+        &["-t", "input", "-s", "BlackHole 2ch"],
+    ))
+}
+
 pub(crate) fn play(wav: &Path) -> Result<Child> {
+    let index = blackhole_index()?;
     Command::new("ffmpeg")
         .args(["-loglevel", "error", "-re", "-i"])
         .arg(wav)
-        .args(["-f", "audiotoolbox", "-audio_device_index", "0", "-"])
+        .args(["-f", "audiotoolbox", "-audio_device_index", &index, "-"])
         .stdin(Stdio::null())
         .spawn()
         .context("ffmpeg playback")
@@ -258,6 +295,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     );
     let root = crate::root();
     let hello = root.join("fixtures/e2e/hello.wav");
+    route_input_to_blackhole()?;
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}"));
     std::fs::create_dir_all(&dir)?;
@@ -281,26 +319,21 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
 
     let mut checks = Vec::new();
     let mut takes = Vec::new();
+    let sentinel = format!("parliq-e2e-sentinel-{ts}");
     let result = (|| -> Result<()> {
+        set_clipboard(&sentinel)?;
+        if scenario != "draft-secure-field" {
+            open_textedit(&dir)?;
+        }
         match scenario {
             "hello" => {
-                let sentinel = format!("parliq-e2e-sentinel-{ts}");
-                set_clipboard(&sentinel)?;
-                open_textedit(&dir)?;
                 let t = held_take(&mut s, &hello, true, 0)?;
-                // The restore lands after the lease; give it a moment before reading.
-                std::thread::sleep(Duration::from_millis(800));
-                let board = clipboard();
                 checks.push(check(
                     "inserted",
                     t["outcome"] == "inserted",
                     t["outcome"].to_string(),
                 ));
-                checks.push(check(
-                    "clipboard_unchanged",
-                    board == sentinel,
-                    format!("{board:?}"),
-                ));
+
                 let w = words(t["text"].as_str().unwrap_or_default());
                 checks.push(check(
                     "text",
@@ -394,10 +427,45 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 ));
                 takes.push(t);
             }
+            "draft-secure-field" => {
+                // 06/M1: a take into a secure field is kept as a draft with nothing posted,
+                // and ⌃⌥V later pastes it into a normal field.
+                let target = crate::perf::build_target_app(&root)?;
+                crate::perf::launch_target_with(&target, &dir.join("target.jsonl"), &["--secure"])?;
+                std::thread::sleep(Duration::from_millis(800));
+                let t = held_take(&mut s, &hello, true, 0)?;
+                checks.push(check(
+                    "kept_as_draft",
+                    t["outcome"] == "draft",
+                    t["outcome"].to_string(),
+                ));
+                checks.push(check(
+                    "reason_secure_field",
+                    t["reason"] == "secure_field",
+                    t["reason"].to_string(),
+                ));
+                crate::perf::quit_target();
+                open_textedit(&dir)?;
+                s.edge("paste_last")?;
+                let p = s.until("paste last result", |v| v.get("paste_last").is_some())?;
+                checks.push(check(
+                    "paste_last_inserted",
+                    p["paste_last"]["outcome"] == "inserted",
+                    p["paste_last"].to_string(),
+                ));
+                takes.push(t);
+            }
             other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold)"
+                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
             ),
         }
+        std::thread::sleep(Duration::from_millis(800));
+        let board = clipboard();
+        checks.push(check(
+            "clipboard_unchanged",
+            board == sentinel,
+            format!("{board:?}"),
+        ));
         Ok(())
     })();
     // HUD order for the last take: arming → listening → … → done → hidden.

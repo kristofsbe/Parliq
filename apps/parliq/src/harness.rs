@@ -39,7 +39,23 @@ fn phase_name(p: HudPhase) -> &'static str {
     }
 }
 
+fn outcome_name(o: &Outcome) -> String {
+    match o {
+        Outcome::Inserted => "inserted".into(),
+        Outcome::Unconfirmed => "unconfirmed".into(),
+        Outcome::Draft => "draft".into(),
+        Outcome::Empty => "empty".into(),
+        Outcome::Failed(e) => format!("failed: {e}"),
+    }
+}
+
 impl Observer for HarnessObserver {
+    fn paste_last(&mut self, outcome: &Outcome, chars: usize) {
+        broadcast(
+            &self.clients,
+            &json!({ "paste_last": { "outcome": outcome_name(outcome), "chars": chars } }),
+        );
+    }
     fn hud(&mut self, gesture: GestureId, phase: HudPhase) {
         let status = match phase {
             HudPhase::Outcome { .. } => parliq_platform::hud::status_text(phase, false),
@@ -79,7 +95,8 @@ impl Observer for HarnessObserver {
                     "fence_sample": r.fence.map(|f| f.fence_sample.0),
                     "key_up_sample": r.fence.map(|f| f.key_up_sample.0),
                                         "audio_samples": r.audio_samples,
-                    "onset": r.onset.map(|e| serde_json::to_value(e).unwrap_or_default()),
+                                        "onset": r.onset.map(|e| serde_json::to_value(e).unwrap_or_default()),
+                    "reason": r.reason,
                     "press_ns": r.press_ns,
                     "key_up_ns": r.key_up_ns,
                     "transcript_at_ns": r.transcript_at_ns,

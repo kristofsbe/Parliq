@@ -35,8 +35,9 @@ mod mac {
     use objc2_app_kit::{
         NSApplication, NSApplicationActivationPolicy, NSApplicationDidBecomeActiveNotification,
         NSApplicationDidFinishLaunchingNotification, NSApplicationDidResignActiveNotification,
-        NSBackingStoreType, NSMenu, NSMenuItem, NSTextDidChangeNotification, NSTextView, NSWindow,
-        NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowStyleMask,
+        NSBackingStoreType, NSMenu, NSMenuItem, NSSecureTextField, NSTextDidChangeNotification,
+        NSTextView, NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+        NSWindowStyleMask,
     };
     use objc2_foundation::{
         NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -169,7 +170,28 @@ mod mac {
         text.setAutomaticSpellingCorrectionEnabled(false);
         text.setContinuousSpellCheckingEnabled(false);
         text.setAutomaticTextCompletionEnabled(false);
-        window.setContentView(Some(&text));
+        // `--secure`: a password field instead (06: secure fields are never pasted into;
+        // nothing about its contents is logged).
+        let secure = std::env::args().any(|a| a == "--secure");
+        let field = secure.then(|| {
+            let f = NSSecureTextField::initWithFrame(
+                NSSecureTextField::alloc(mtm),
+                NSRect::new(NSPoint::new(20.0, 130.0), NSSize::new(680.0, 24.0)),
+            );
+            f.setEditable(true);
+            f
+        });
+        match &field {
+            Some(f) => {
+                let view = objc2_app_kit::NSView::initWithFrame(
+                    objc2_app_kit::NSView::alloc(mtm),
+                    NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
+                );
+                view.addSubview(f);
+                window.setContentView(Some(&view));
+            }
+            None => window.setContentView(Some(&text)),
+        }
         let center = NSNotificationCenter::defaultCenter();
         let mut tokens = Vec::new();
         {
@@ -240,7 +262,10 @@ mod mac {
             });
         }
         window.makeKeyAndOrderFront(None);
-        window.makeFirstResponder(Some(&text));
+        match &field {
+            Some(f) => window.makeFirstResponder(Some(f)),
+            None => window.makeFirstResponder(Some(&text)),
+        };
         app.activate();
         app.run();
         drop(tokens);

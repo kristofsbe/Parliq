@@ -386,18 +386,17 @@ pub(crate) fn quit_target() {
 
 /// Launches the target (frontmost) and waits for its `ready` line.
 pub(crate) fn launch_target(app: &Path, log: &Path) -> Result<()> {
+    launch_target_with(app, log, &[])
+}
+
+/// `extra`: more target-app arguments (`--secure` for the password-field variant).
+pub(crate) fn launch_target_with(app: &Path, log: &Path, extra: &[&str]) -> Result<()> {
     quit_target();
     let _ = std::fs::remove_file(log);
-    run(&mut cmd(
-        "open",
-        &[
-            "-n",
-            &app.to_string_lossy(),
-            "--args",
-            "--out",
-            &log.to_string_lossy(),
-        ],
-    ))?;
+    let (app_s, log_s) = (app.to_string_lossy(), log.to_string_lossy());
+    let mut args = vec!["-n", &*app_s, "--args", "--out", &*log_s];
+    args.extend_from_slice(extra);
+    run(&mut cmd("open", &args))?;
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         if std::fs::read_to_string(log).is_ok_and(|s| s.contains("\"ready\"")) {
@@ -635,6 +634,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "run on mini-m4 (or the MBP): `cargo xtask mini perf {}`",
         o.scenario
     );
+    crate::e2e::route_input_to_blackhole()?;
     ensure!(
         ["m1", "ready-cue", "end-to-end-target"].contains(&o.scenario.as_str()),
         "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target)",

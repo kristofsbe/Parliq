@@ -37,7 +37,7 @@ usage: cargo xtask <command>
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
   e2e <scenario>                 mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
-                                 (hello, first-word-cold, first-word-warm, onset-cold)
+                                 (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)
   perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
@@ -121,7 +121,7 @@ fn run() -> Result<()> {
         "e2e" => match positional() {
             Some(sc) => e2e::e2e(&sc.to_string_lossy(), Profile::Dev),
             None => bail!(
-                "e2e: missing <scenario> (hello, first-word-cold, first-word-warm, onset-cold)"
+                "e2e: missing <scenario> (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
             ),
         },
         "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),

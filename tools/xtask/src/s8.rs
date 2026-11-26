@@ -119,7 +119,7 @@ fn tone_check(app: &Path, out: &Path, label: &str) -> Result<Value> {
             "-f",
             "audiotoolbox",
             "-audio_device_index",
-            "0",
+            &crate::e2e::blackhole_index()?,
             "-",
         ],
     )

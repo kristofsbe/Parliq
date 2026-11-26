@@ -69,6 +69,10 @@ pub enum Event {
         gesture: GestureId,
         delivered: Delivered,
     },
+    PasteLastDone {
+        outcome: Outcome,
+        chars: usize,
+    },
     #[allow(dead_code)] // posted by the agent's quit path once Quit drains takes (06)
     Quit,
 }
@@ -112,6 +116,7 @@ pub trait OutputSink: Send {
 pub trait Observer: Send {
     fn hud(&mut self, _gesture: GestureId, _phase: HudPhase) {}
     fn take(&mut self, _gesture: GestureId, _report: &TakeReport) {}
+    fn paste_last(&mut self, _outcome: &Outcome, _chars: usize) {}
 }
 
 /// What one finished take looked like.
@@ -126,6 +131,8 @@ pub struct TakeReport {
     pub transcript_at_ns: Option<u64>,
     pub audio_samples: u64,
     pub onset: Option<OnsetEvidence>,
+    /// Why delivery kept a draft or failed (06 reason), when it did.
+    pub reason: Option<String>,
     pub error: Option<String>,
 }
 
@@ -588,6 +595,12 @@ impl Coordinator {
             Event::Spool(n) => self.spool_notice(n),
             Event::Transcript { gesture, result } => self.finish(gesture, result),
             Event::Delivered { gesture, delivered } => self.delivered(gesture, delivered),
+            Event::PasteLastDone { outcome, chars } => {
+                tracing::info!(?outcome, chars, "paste last");
+                if let Some(o) = self.observer.as_mut() {
+                    o.paste_last(&outcome, chars);
+                }
+            }
             Event::Quit => {}
         }
     }
@@ -626,12 +639,15 @@ impl Coordinator {
                     tracing::info!("paste last: the original may already be in the target");
                 }
                 let chars = p.text.chars().count();
-                self.sink.deliver(
-                    GestureId(0),
-                    p.text,
-                    false,
-                    Box::new(move |d| tracing::info!(outcome = ?d.outcome, chars, "paste last")),
-                );
+                self.sink.deliver(GestureId(0), p.text, false, {
+                    let mailbox = self.mailbox.clone();
+                    Box::new(move |d| {
+                        mailbox.post(Event::PasteLastDone {
+                            outcome: d.outcome,
+                            chars,
+                        });
+                    })
+                });
             }
             None => tracing::info!("paste last: nothing eligible"),
         }
@@ -849,9 +865,15 @@ impl Coordinator {
     }
 
     fn delivered(&mut self, gesture: GestureId, d: Delivered) {
-        let Some(t) = self.delivering.remove(&gesture) else {
+        let Some(mut t) = self.delivering.remove(&gesture) else {
             return;
         };
+        t.report.reason = d
+            .receipt
+            .as_ref()
+            .and_then(|r| r.reason)
+            .and_then(|x| serde_json::to_value(x).ok())
+            .and_then(|v| v.as_str().map(str::to_owned));
         if t.stored {
             let draft = d.outcome == Outcome::Draft || d.receipt.as_ref().is_some_and(|r| r.draft);
             if let Some(r) = &d.receipt {
