@@ -290,6 +290,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **What "wakeups" means.** The rusage package-idle and interrupt counters (10 §2.1) don't count the HAL IO thread's wakeups, which arrive as IPC from `coreaudiod`: ~94 callbacks/s at 512 frames and 48 kHz show up as ~0/s. 10 §1.3's warm-mic wakeup budget is measured with the rusage counters; S8 reports estimated thread wakeups (callbacks + ingress drains) beside them.
 - **Key timestamps.** Posted CGEvents carry mach-clock **nanoseconds** on macOS 27 (M4), the domain `RawBlockMeta.host_ns` uses after the timebase conversion, so 06's key-down time projects into capture without rescaling. A physical HID key event is checked on the MBP.
 - **Consequence:** 03 gains the prepared unit and the timer-drained warm idle; 12 §S8 keeps every gate open until the M1 Pro session.
+- **Portability (owner question, 2026-11-26).** Choosing AUHAL doesn't make the ports harder. The shared code sits above `MicDriver`: `parliq-audio` (raw-block ring, pre-roll, coverage test, clock fit, fence, spool) and everything after it run unchanged on every OS. The driver below it is about 600 lines per OS either way, because the first-word rule needs what cpal hides on every backend: device sample time and discontinuities (AUHAL), `DATA_DISCONTINUITY` and an independent `TIMESTAMP_ERROR` check (WASAPI, 03), and a start/stop split that removes ~30 ms from every cold press. So the cpal comparator stays, and at M7 it moves out of `parliq-macos` into a small platform-side crate that any OS can use as its bring-up driver; each port then swaps in its native driver when its P1/P2 gate needs it. On Linux, 03 already lets cpal ship if it passes the S8-style checks.
 
 ### ADR-037 · Cleanup spec corrections from the M0 build (Accepted)
 - **Context:** building `parliq-clean` against 07's fixture table and property tests turned up rows that contradicted the guard order, a missing pause, and seams where the pipeline wasn't idempotent.
@@ -301,6 +302,12 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
   - **Interim choices:** a hand-written common-word list (about 1 350 words) stands in for the 20k list, and the phonetic key is a reduced Double Metaphone primary code.
 - **Why:** each change holds back or proves at least as much as the text it replaces, and the property tests (13, run at 25 000 cases) now pass. Details are in 07 "M0 implementation changes".
 - **Open:** source and license the 20k common-word list, then re-check S6 near-miss suggestions against it.
+
+### ADR-038 · The `arming` bubble is filled, dashed and empty (Accepted)
+- **Context:** S-UI2 on mini-m4 showed the outline-only `arming` bubble (1 px ash border, no fill) disappearing on a bright wallpaper. The owner asked for something more distinct, suggesting a black box with an orange (ember) outline, solid or dotted.
+- **Decision:** `arming` is the ink bubble with a 1 px dashed paper@55% border (3 pt dash, 3 pt gap), no shadow, and nothing inside: no ready dot, no bars, no Piq. After 400 ms it shows `mic starting…` in ash. `listening` stays the solid bubble with its shadow, a 300 ms ember border, the ember dot and live bars.
+- **Why:** the ink fill makes it readable on any wallpaper, and dashed + empty vs solid + shadow + bars is still a bubble-level change you see out of the corner of your eye. The outline is paper rather than ember because ember is the truthful "mic is live" signal (13 §3.1.2: nothing turns ember before real samples arrive). An ember outline during `arming` would make people start talking before the mic is ready.
+- **Alternatives:** ember outline, solid or dashed (rejected for the reason above); keep the unfilled ash outline (rejected: it can't be seen on bright wallpapers).
 
 ## Open for the user
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
