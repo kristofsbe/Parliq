@@ -304,7 +304,7 @@ Single-stamp events (same subsystem and payload):
 | `deliver.post` | ⌘V `CGEventPost` complete | delivery (06), **not wired yet** |
 | `deliver.observed` | Exact text observed (stamped by the observer) | `xtask perf` reads it from the target log instead |
 
-**M1 status:** emitted today: `take.total`, `hud.first_frame` and `capture.ready_cue` (end at the Core Animation HUD's flushed commit, the same point that stamps `ready_cue_us`), `capture.sample_ready`, `take.fence_wait`, and the events above except `deliver.*`. The `engine.*`, `clean.pipeline`, `deliver.paste` and `take.spool_seal_ack` names exist in the API for their owners to wrap with `SignpostSpan`. The Rune HUD (`--rune-hud`, Windows/Linux) doesn't emit the HUD marks yet.
+**M1 status:** emitted today: `take.total`, `hud.first_frame` and `capture.ready_cue` (end at the Core Animation HUD's flushed commit, the same point that stamps `ready_cue_us`), `capture.sample_ready`, `take.fence_wait`, and the events above except `deliver.*`. `clean.pipeline` is emitted by the coordinator around `parliq_clean::clean` (M3, ADR-0XX), and `xtask perf` reports it per take as `clean_pipeline_ms`. The `engine.*`, `deliver.paste` and `take.spool_seal_ack` names exist in the API for their owners to wrap with `SignpostSpan`. The Rune HUD (`--rune-hud`, Windows/Linux) doesn't emit the HUD marks yet.
 
 ---
 

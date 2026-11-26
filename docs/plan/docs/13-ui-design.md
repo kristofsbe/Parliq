@@ -423,6 +423,7 @@ Behaviour of the elements:
 - Keyboard: when opened with `⌃⌥H` the panel takes key focus (it's the one HUD element that may). `↑`/`↓` select, `A` applies, `⌫` dismisses, `Esc` closes. Opened by click, it doesn't take focus.
 - `[apply]` follows the override rules in §2.6 step 4. `[edit rule]` opens Studio › Vocabulary with the rule selected.
 - The popover closes when the take's 10-minute window expires. After that, held edits live in History only.
+- **Data (M3, ADR-0XX).** Each take's `CleanRecord` (07 §6.2.5) is stored with its transcript version (`transcript_versions.clean_record_json`). A row is `HeldBack { patch, by, detail }`: the kept words are `source[patch.span]`, the reason line is `detail`, and the proposed text comes from `CleanResult::render_with` on the stored raw `Transcript`. The HUD badge is built in M3 as `✓ N w  ◆ K kept as said`, without the `⌃⌥H` hint and with `◆` in the status colour; the click target, `⌃⌥H` and this popover arrive with Studio and History (M4). On macOS the popover is a second Core Animation panel beside `CaHud` (ADR-040), not a Rune overlay.
 
 #### 3.1.5 Interactions
 
