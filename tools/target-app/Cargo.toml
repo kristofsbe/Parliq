@@ -1,0 +1,23 @@
+[package]
+name = "parliq-target"
+description = "Instrumented target app for xtask perf/e2e (10 §1.2): an editable text view that logs every change with exact text and Mach-ns time."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "parliq-target"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+block2.workspace = true
+objc2-foundation = { workspace = true, features = ["std", "NSString", "NSNotification", "NSOperation", "NSObject", "NSGeometry", "block2"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSWindow", "NSView", "NSText", "NSTextView", "NSScrollView", "NSFont", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSGraphics"] }
+
+[lints]
+workspace = true
