@@ -2,66 +2,73 @@
 //!
 //! Bubble-level ready states: `arming` is outline only (ash border, no fill, no
 //! bars), `listening` is a filled ink bubble with an ember border for 300 ms.
-//! The meter ticks at ≤ 20 Hz only while listening, and presents only when a
-//! quantised bar height changes. Hidden, it schedules nothing and draws nothing.
+//!
+//! Cost model (S-UI2):
+//! - The panel is shown once and stays ordered in; `hidden` is an empty,
+//!   transparent view. A shown overlay with nothing changing draws nothing, and
+//!   this avoids the ~255 ms first-present delay measured on mini-m4 when a
+//!   prewarmed panel is ordered back in (it waits out an occluded state).
+//! - The meter runs on its own parked thread, only while listening, at ≤ 20 Hz,
+//!   and sends an update only when a quantised bar height or the shown second
+//!   changes. Silence builds no frames at all.
+//! - A compositor stamps the first drawn `listening` frame per generation: the
+//!   `ready_cue_us` source.
 
 use crate::tokens::{self, MONO_11};
 use parliq_core::design::{Appearance, hud as dims, motion, roles};
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
+use rune::compose::{Compositor, Frame};
 use rune::{
     Align, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, el,
     row, text,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The first presented `listening` frame per generation (the `ready_cue_us` source).
+/// The first drawn `listening` frame per generation.
 #[derive(Default)]
 struct ReadyCue {
     generation: AtomicU64,
     at: Mutex<Option<Instant>>,
 }
 
+type Heights = [u8; dims::BARS];
+const MIN_HEIGHTS: Heights = [dims::BAR_MIN_H as u8; dims::BARS];
+
 pub struct HudState {
     phase: HudPhase,
     generation: u64,
     since: Instant,
-    meter: Arc<MeterLevel>,
-    history: [f32; dims::BARS],
-    head: usize,
-    heights: [u8; dims::BARS],
+    heights: Heights,
+    shown_secs: u64,
     flash: bool,
     slow_arming: bool,
-    shown_secs: u64,
-    cue: Arc<ReadyCue>,
     cue_pending: bool,
+    cue: Arc<ReadyCue>,
 }
 
 impl HudState {
-    fn new(meter: Arc<MeterLevel>, cue: Arc<ReadyCue>) -> Self {
+    fn new(cue: Arc<ReadyCue>) -> Self {
         Self {
             phase: HudPhase::Hidden,
             generation: 0,
             since: Instant::now(),
-            meter,
-            history: [-120.0; dims::BARS],
-            head: 0,
-            heights: [dims::BAR_MIN_H as u8; dims::BARS],
+            heights: MIN_HEIGHTS,
+            shown_secs: 0,
             flash: false,
             slow_arming: false,
-            shown_secs: 0,
-            cue,
             cue_pending: false,
+            cue,
         }
     }
 
-    fn enter(&mut self, phase: HudPhase, generation: u64, tx: &mut Tx) {
+    fn enter(&mut self, phase: HudPhase, generation: u64, tx: &mut Tx) -> bool {
         if phase == self.phase && generation == self.generation {
-            return;
+            return false;
         }
-        // State changes, never animations (13 §3.1.3): snap, and land any running motion,
-        // so a reveal can never ease through a filled or ember frame before samples flow.
+        // State changes, never animations (13 §3.1.3): snap and land running motion,
+        // so nothing eases through a filled or ember frame before samples flow.
         tx.instant();
         tx.settle();
         self.phase = phase;
@@ -69,17 +76,15 @@ impl HudState {
         self.since = Instant::now();
         self.slow_arming = false;
         self.shown_secs = 0;
+        self.heights = MIN_HEIGHTS;
+        self.flash = phase == HudPhase::Listening;
+        self.cue_pending = phase == HudPhase::Listening;
         match phase {
             HudPhase::Arming => tx.wake_after(ms(motion::ARMING_SLOW_MS)),
-            HudPhase::Listening => {
-                self.flash = true;
-                self.cue_pending = true;
-                self.history = [-120.0; dims::BARS];
-                self.heights = [dims::BAR_MIN_H as u8; dims::BARS];
-                tx.wake_after(Duration::ZERO);
-            }
-            _ => self.flash = false,
+            HudPhase::Listening => tx.wake_after(ms(motion::LISTEN_FLASH_MS)),
+            _ => {}
         }
+        true
     }
 }
 
@@ -87,65 +92,54 @@ fn ms(v: u32) -> Duration {
     Duration::from_millis(u64::from(v))
 }
 
-/// Runs at the start of every frame the overlay draws, and on its own wakes.
-/// Returns true only when what the bubble shows changed.
+/// One-shot timers only: the slow-arming copy and the end of the ember flash.
 fn poll(s: &mut HudState, _t: f64, tx: &mut Tx) -> bool {
     let elapsed = s.since.elapsed();
-    let mut changed = false;
-    match s.phase {
-        HudPhase::Arming if !s.slow_arming => {
-            if elapsed >= ms(motion::ARMING_SLOW_MS) {
-                s.slow_arming = true;
-                changed = true;
-            } else {
-                tx.wake_after(ms(motion::ARMING_SLOW_MS) - elapsed);
-            }
-        }
-        HudPhase::Listening => {
-            if s.cue_pending {
-                // This frame is the first to draw `listening` for this generation.
-                // S-UI2 validates it against screen capture (it precedes the present
-                // by the encode, about a frame).
+    let (due, flag) = match s.phase {
+        HudPhase::Arming if !s.slow_arming => (ms(motion::ARMING_SLOW_MS), &mut s.slow_arming),
+        HudPhase::Listening if s.flash => (ms(motion::LISTEN_FLASH_MS), &mut s.flash),
+        _ => return false,
+    };
+    if elapsed < due {
+        tx.wake_after(due - elapsed);
+        return false;
+    }
+    // slow_arming turns on; flash turns off.
+    *flag = !*flag;
+    tx.instant();
+    true
+}
+
+/// Draws Rune's frame as usual and stamps the first one that shows `listening`.
+struct CueStamp;
+
+impl Compositor<HudState> for CueStamp {
+    fn render(&mut self, f: &mut Frame<'_, HudState>) {
+        f.draw_ui();
+        f.rt.update_if(|s, _| {
+            if s.cue_pending && s.phase == HudPhase::Listening {
                 s.cue_pending = false;
-                s.cue.generation.store(s.generation, Ordering::Release);
                 if let Ok(mut at) = s.cue.at.lock() {
                     *at = Some(Instant::now());
                 }
+                s.cue.generation.store(s.generation, Ordering::Release);
             }
-            if s.flash {
-                if elapsed >= ms(motion::LISTEN_FLASH_MS) {
-                    s.flash = false;
-                    changed = true;
-                } else {
-                    tx.wake_after(ms(motion::LISTEN_FLASH_MS) - elapsed);
-                }
-            }
-            // Meter tick: push the level, re-quantise, present only on change.
-            s.history[s.head] = s.meter.load();
-            s.head = (s.head + 1) % dims::BARS;
-            for i in 0..dims::BARS {
-                let h = dims::bar_height(s.history[(s.head + i) % dims::BARS]);
-                if h != s.heights[i] {
-                    s.heights[i] = h;
-                    changed = true;
-                }
-            }
-            let secs = elapsed.as_secs();
-            if secs != s.shown_secs {
-                s.shown_secs = secs;
-                changed = true;
-            }
-            tx.wake_after(Duration::from_millis(1000 / u64::from(motion::BAR_HZ)));
-        }
-        _ => {}
+            false
+        });
     }
-    if changed {
-        tx.instant();
+
+    fn draws_own(&self) -> bool {
+        false
     }
-    changed
 }
 
 fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
+    let root = el()
+        .key("hud")
+        .size(dims::W + dims::SHADOW, dims::H + dims::SHADOW);
+    if s.phase == HudPhase::Hidden {
+        return root; // transparent: nothing to see, nothing to present
+    }
     let r = roles(Appearance::Hud);
     let (ink, paper, ash, ember) = (
         tokens::color(r.bg),
@@ -153,9 +147,7 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
         tokens::color(r.muted),
         tokens::color(r.accent),
     );
-    // Hidden renders as arming: the prewarmed panel's last frame is an outline, so a
-    // reveal never starts from a filled bubble.
-    let arming = matches!(s.phase, HudPhase::Arming | HudPhase::Hidden);
+    let arming = s.phase == HudPhase::Arming;
 
     let dot = el().key("ready").size(6.0, 6.0);
     let dot = if arming {
@@ -163,7 +155,6 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
     } else {
         dot.fill(ember)
     };
-
     let status = match s.phase {
         HudPhase::Arming if s.slow_arming => "mic starting…",
         HudPhase::Arming => "…",
@@ -226,17 +217,14 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
         };
         bubble.fill(ink).border(1.0, border)
     };
-    let shadow = el()
-        .key("shadow")
-        .size(dims::W, dims::H)
-        .pin(Some(dims::SHADOW), Some(dims::SHADOW), None, None)
-        .fill(tokens::color(r.shadow));
-
-    let mut root = el()
-        .key("hud")
-        .size(dims::W + dims::SHADOW, dims::H + dims::SHADOW);
+    let mut root = root;
     if !arming {
-        root = root.child(shadow);
+        root = root.child(
+            el().key("shadow")
+                .size(dims::W, dims::H)
+                .pin(Some(dims::SHADOW), Some(dims::SHADOW), None, None)
+                .fill(tokens::color(r.shadow)),
+        );
     }
     root.child(bubble.child(content))
 }
@@ -245,19 +233,72 @@ const BAR_KEYS: [&str; dims::BARS] = [
     "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10", "b11", "b12", "b13", "b14",
 ];
 
+/// Shared between the surface and the meter thread.
+struct MeterCtl {
+    listening: AtomicBool,
+    generation: AtomicU64,
+}
+
+/// The meter thread: parked unless listening; then ticks at `BAR_HZ`, keeps the
+/// 15-slot level history and sends an update only when the picture changes.
+fn meter_loop(handle: OverlayHandle<HudState>, level: Arc<MeterLevel>, ctl: Arc<MeterCtl>) {
+    let tick = Duration::from_millis(1000 / u64::from(motion::BAR_HZ));
+    loop {
+        if !ctl.listening.load(Ordering::Acquire) {
+            std::thread::park();
+            continue;
+        }
+        let generation = ctl.generation.load(Ordering::Acquire);
+        let start = Instant::now();
+        let mut history = [-120.0f32; dims::BARS];
+        let (mut head, mut shown, mut secs) = (0usize, MIN_HEIGHTS, 0u64);
+        while ctl.listening.load(Ordering::Acquire)
+            && ctl.generation.load(Ordering::Acquire) == generation
+        {
+            std::thread::sleep(tick);
+            history[head] = level.load();
+            head = (head + 1) % dims::BARS;
+            let mut heights = MIN_HEIGHTS;
+            for (i, h) in heights.iter_mut().enumerate() {
+                *h = dims::bar_height(history[(head + i) % dims::BARS]);
+            }
+            let now_secs = start.elapsed().as_secs();
+            if heights != shown || now_secs != secs {
+                (shown, secs) = (heights, now_secs);
+                handle.update_if(move |s, tx| {
+                    if s.phase != HudPhase::Listening || s.generation != generation {
+                        return false; // stale tick for an older take
+                    }
+                    s.heights = heights;
+                    s.shown_secs = now_secs;
+                    tx.instant();
+                    true
+                });
+            }
+        }
+    }
+}
+
 /// The Rune HUD, registered on the agent's app before `try_run`.
 #[derive(Clone)]
 pub struct RuneHud {
     handle: OverlayHandle<HudState>,
     meter: Arc<MeterLevel>,
     cue: Arc<ReadyCue>,
+    ctl: Arc<MeterCtl>,
+    meter_thread: std::thread::Thread,
 }
 
 impl RuneHud {
-    /// Registers the prewarmed overlay (13 §3.1.1: bottom centre, 64 pt above the Dock).
+    /// Registers the prewarmed overlay (13 §3.1.1: bottom centre, 64 pt above the
+    /// Dock) and shows it once, empty. It is never ordered out again.
     pub fn install<S: 'static>(app: &mut rune::App<S>) -> Self {
         let meter = Arc::new(MeterLevel::default());
         let cue = Arc::new(ReadyCue::default());
+        let ctl = Arc::new(MeterCtl {
+            listening: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+        });
         let spec = OverlaySpec {
             edge: ScreenEdge::Bottom,
             margin: dims::DOCK_GAP,
@@ -274,28 +315,45 @@ impl RuneHud {
                 input: OverlayInput::None,
                 ..Default::default()
             })
-            .poll(poll);
-        let handle = app.overlay(configured, HudState::new(meter.clone(), cue.clone()));
-        Self { handle, meter, cue }
+            .poll(poll)
+            .compositor(CueStamp);
+        let handle = app.overlay(configured, HudState::new(cue.clone()));
+        handle.show();
+        let (h, m, c) = (handle.clone(), meter.clone(), ctl.clone());
+        let meter_thread = std::thread::Builder::new()
+            .name("parliq-hud-meter".into())
+            .spawn(move || meter_loop(h, m, c))
+            .map(|j| j.thread().clone())
+            .unwrap_or_else(|_| std::thread::current());
+        Self {
+            handle,
+            meter,
+            cue,
+            ctl,
+            meter_thread,
+        }
     }
-}
 
-impl RuneHud {
     /// Frames this overlay has presented since launch (S-UI2 counts presents).
     pub fn presents(&self) -> u64 {
         self.handle.surface_stats().totals.presents
+    }
+
+    /// Rune's one-line surface summary (redraws, presents, pacing, wakes).
+    pub fn surface_summary(&self) -> String {
+        self.handle.surface_stats().summary()
     }
 }
 
 impl HudSurface for RuneHud {
     fn set_phase(&self, phase: HudPhase, generation: u64) {
-        if phase == HudPhase::Hidden {
-            self.handle.hide();
-        }
         self.handle
-            .update(move |s, tx| s.enter(phase, generation, tx));
-        if phase != HudPhase::Hidden {
-            self.handle.show();
+            .update_if(move |s, tx| s.enter(phase, generation, tx));
+        let listening = phase == HudPhase::Listening;
+        self.ctl.generation.store(generation, Ordering::Release);
+        self.ctl.listening.store(listening, Ordering::Release);
+        if listening {
+            self.meter_thread.unpark();
         }
     }
 

@@ -1,0 +1,62 @@
+{
+  "spike": "S-UI2",
+  "status": "preliminary (host mini-m4, Apple M4; gates are measured on the MBP M1 Pro)",
+  "date": "2026-11-26",
+  "run": {
+    "after_hide_10s": {
+      "cpu_pct_one_core": 0.023207482154248126,
+      "phys_footprint_mib": 28.89154052734375,
+      "presents": 1,
+      "presents_per_s": 0.09989945328816405,
+      "rune_surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1043 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 10.010064791,
+      "wakeups_per_s": 1.2986928927461325
+    },
+    "build_id": "1795706850-1225c90-dirty",
+    "hidden_10s": {
+      "cpu_pct_one_core": 0.029192236562582814,
+      "phys_footprint_mib": 16.54779052734375,
+      "presents": 0,
+      "presents_per_s": 0.0,
+      "rune_surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 10.010082625,
+      "wakeups_per_s": 0.7991942024554467
+    },
+    "listening_silence_10s": {
+      "cpu_pct_one_core": 0.361411364581712,
+      "phys_footprint_mib": 114.93841552734375,
+      "presents": 12,
+      "presents_per_s": 1.1991045637506903,
+      "rune_surface": "Parliq HUD: 1 redraws/s (0 unpaced), 1 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 1 loop turns/s (0 wakes); totals 520 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 10.007467541,
+      "wakeups_per_s": 27.079778064703092
+    },
+    "metering_30s": {
+      "cpu_pct_one_core": 3.044093932336347,
+      "phys_footprint_mib": 74.93841552734375,
+      "presents": 522,
+      "presents_per_s": 17.398449918741495,
+      "rune_surface": "Parliq HUD: 17 redraws/s (0 unpaced), 17 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 17 loop turns/s (0 wakes); totals 1042 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 30.002672792,
+      "wakeups_per_s": 118.38945232063178
+    },
+    "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase \u2192 first drawn listening frame (compositor), not WindowServer ordering",
+    "reveal_ms": {
+      "p50": 0.566167,
+      "p95": 0.8112090000000001,
+      "trials": 100
+    },
+    "spike": "S-UI2 (machine half)"
+  },
+  "design_changes_from_this_run": [
+    "The HUD panel is shown once and never ordered out; hidden is an empty transparent view. Ordering a prewarmed panel back in cost a constant ~255 ms to first present (one occluded-skipped frame per reveal) on Rune 9d4b463.",
+    "The meter runs on its own parked thread at 20 Hz only while listening and sends an overlay update only when a quantised bar or the shown second changes. A 50 ms poll wake instead cost a frame build per tick (2.0% CPU in silence).",
+    "A compositor (draw_ui + stamp) records the first drawn listening frame per generation for ready_cue_us; poll runs at update time and is not a frame time."
+  ],
+  "open": [
+    "Metering CPU 3.04% on synthetic levels that change every tick (worst case): above the 3% line on the M4. Next: 15 Hz cap and coarser quantisation (12 \u00a7S-UI2 fallback), and a cheaper view; then the MBP run decides.",
+    "Footprint while drawing is 75-115 MiB against the 24 MiB animating gate, falling back to 17-29 MiB after hide: likely Rune's text atlas or pipelines allocated while text is visible. Needs a heap/IOSurface breakdown (vmmap) before any fallback decision.",
+    "Reveal here is set_phase to first drawn frame (compositor), not WindowServer ordering or physical key-down; the screen-capture validation and physical presses run on the MBP.",
+    "Tap health while the HUD animates waits for the M1 hotkey thread."
+  ]
+}
