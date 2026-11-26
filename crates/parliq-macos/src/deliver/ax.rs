@@ -141,6 +141,16 @@ fn cf_range(v: &Cf) -> Option<ffi::CFRange> {
     ok.then_some(r)
 }
 
+/// Whether the element's `AXValue` can be set: false for a terminal's scrollback view,
+/// whose value and selection never follow a paste (S10, ADR-048).
+fn value_settable(el: &Cf) -> bool {
+    let attr = cfstr("AXValue");
+    let mut settable = 0u8;
+    // SAFETY: live element and attribute; `settable` is a valid Boolean out-pointer.
+    let rc = unsafe { ffi::AXUIElementIsAttributeSettable(el.ptr(), raw(&attr), &mut settable) };
+    rc == ffi::AX_OK && settable != 0
+}
+
 fn selection(el: &Cf) -> Option<Range<u64>> {
     let r = cf_range(&copy_attr(el, "AXSelectedTextRange").ok()?)?;
     let start = u64::try_from(r.location).ok()?;
@@ -262,10 +272,28 @@ impl AxState {
                 inserted: None,
             });
         }
+        // A view whose value can't be set (a terminal) can't show the paste: opaque, so
+        // the outcome is `sent` (DispatchOnly), never a false "couldn't verify".
+        if !value_settable(&now) {
+            return Some(Observation {
+                same_element: true,
+                selection: None,
+                inserted: None,
+            });
+        }
+        let sel = selection(&now);
+        // Read up to the observed caret when it moved forward by about the payload, so a
+        // field that composed the text (NFC) is compared with what actually landed.
+        let len = match &sel {
+            Some(r) if r.start == r.end && r.end >= start && r.end - start <= len16 => {
+                r.end - start
+            }
+            _ => len16,
+        };
         Some(Observation {
             same_element: true,
-            selection: selection(&now),
-            inserted: text_at(&now, start, len16),
+            selection: sel,
+            inserted: text_at(&now, start, len),
         })
     }
 

@@ -45,6 +45,11 @@ unsafe extern "C" {
         value: *mut CFTypeRef,
     ) -> i32;
     pub fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    pub fn AXUIElementIsAttributeSettable(
+        element: CFTypeRef,
+        attribute: CFTypeRef,
+        settable: *mut u8,
+    ) -> i32;
     pub fn AXValueCreate(ty: u32, value: *const c_void) -> CFTypeRef;
     pub fn AXValueGetValue(value: CFTypeRef, ty: u32, out: *mut c_void) -> bool;
 

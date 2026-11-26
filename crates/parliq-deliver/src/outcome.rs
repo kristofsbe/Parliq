@@ -339,13 +339,28 @@ pub fn judge(pre: Option<&Range<u64>>, payload: &str, obs: &Observation) -> Verd
     let Some(pre) = pre else {
         return Verdict::Pending;
     };
-    let caret = expected_caret(pre, payload);
-    let caret_ok = obs.selection.as_ref() == Some(&(caret..caret));
-    match (&obs.inserted, caret_ok) {
-        (Some(text), true) if text == payload => Verdict::Confirmed(DeliveryEvidence::ExactText),
-        (None, true) => Verdict::Confirmed(DeliveryEvidence::CaretAndSelection),
+    let collapsed_at = |c: u64| obs.selection.as_ref() == Some(&(c..c));
+    match &obs.inserted {
+        // The caret must sit right after the text that actually landed, so a field that
+        // stores the composed (NFC) form of the same text still proves the insertion.
+        Some(text)
+            if same_text(text, payload)
+                && collapsed_at(pre.start + text.encode_utf16().count() as u64) =>
+        {
+            Verdict::Confirmed(DeliveryEvidence::ExactText)
+        }
+        None if collapsed_at(expected_caret(pre, payload)) => {
+            Verdict::Confirmed(DeliveryEvidence::CaretAndSelection)
+        }
         _ => Verdict::Pending,
     }
+}
+
+/// Byte-exact, or canonically equivalent (Unicode NFC): some fields (WebKit) compose
+/// combining marks on insertion. The same characters either way; never a looser match.
+pub fn same_text(observed: &str, payload: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    observed == payload || observed.nfc().eq(payload.nfc())
 }
 
 /// Evidence when the observation deadline passes without confirmation: a read that
@@ -358,9 +373,15 @@ pub fn unconfirmed_evidence(
     let (Some(pre), Some(obs)) = (pre, last) else {
         return DeliveryEvidence::DispatchOnly;
     };
-    let caret = expected_caret(pre, payload);
+    let caret = match obs.inserted.as_deref() {
+        Some(t) if same_text(t, payload) => pre.start + t.encode_utf16().count() as u64,
+        _ => expected_caret(pre, payload),
+    };
     let contradicts = !obs.same_element
-        || obs.inserted.as_deref().is_some_and(|t| t != payload)
+        || obs
+            .inserted
+            .as_deref()
+            .is_some_and(|t| !same_text(t, payload))
         || obs.selection.as_ref().is_some_and(|s| *s != (caret..caret));
     if contradicts {
         DeliveryEvidence::ObservedMismatch
@@ -690,6 +711,23 @@ mod tests {
                 obs(true, None, None),
                 Verdict::Pending,
                 E::DispatchOnly,
+            ),
+            // S10 (ADR-048): Safari stores the composed form of a decomposed accent.
+            (
+                "canonically equal text with the caret after it",
+                Some(pre.clone()),
+                "cafe\u{301}",
+                obs(true, Some(8..8), Some("caf\u{e9}")),
+                Verdict::Confirmed(E::ExactText),
+                E::DispatchOnly,
+            ),
+            (
+                "canonically equal text but caret at the payload's length",
+                Some(pre.clone()),
+                "cafe\u{301}",
+                obs(true, Some(9..9), Some("caf\u{e9}")),
+                Verdict::Pending,
+                E::ObservedMismatch,
             ),
         ];
         for (name, pre, payload, o, verdict, at_deadline) in cases {
