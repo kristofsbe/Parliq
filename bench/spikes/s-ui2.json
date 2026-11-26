@@ -1,8 +1,84 @@
 {
   "spike": "S-UI2",
-  "status": "preliminary (host mini-m4, Apple M4; gates are measured on the MBP M1 Pro)",
+  "status": "machine half measured on the MBP M1 Pro (gate host) on 2026-11-26: reveal and footprint pass, metering CPU fails (6.64% > 3%), so the AppKit/CALayer fallback applies on macOS (ADR-040). Screen-capture validation, physical presses and tap health wait for M1.",
   "date": "2026-11-26",
-  "run": {
+  "gate_run_mbp_m1": {
+    "after_hide_10s": {
+      "cpu_pct_one_core": 0.06051863273748682,
+      "phys_footprint_mib": 17.875938415527344,
+      "presents": 2,
+      "presents_per_s": 0.19996105342565546,
+      "rune_surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1073 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 10.001947708,
+      "wakeups_per_s": 1.099785793841105
+    },
+    "build_id": "1795709518-3194706",
+    "hidden_10s": {
+      "cpu_pct_one_core": 0.06146761943928707,
+      "phys_footprint_mib": 17.204063415527344,
+      "presents": 0,
+      "presents_per_s": 0.0,
+      "rune_surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 10.005132875,
+      "wakeups_per_s": 0.9994869758288943
+    },
+    "listening_silence_10s": {
+      "cpu_pct_one_core": 0.7324814503810818,
+      "phys_footprint_mib": 21.266563415527344,
+      "presents": 12,
+      "presents_per_s": 1.1998215216293895,
+      "rune_surface": "Parliq HUD: 1 redraws/s (0 unpaced), 1 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 1 loop turns/s (0 wakes); totals 513 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 10.001487541,
+      "wakeups_per_s": 21.096861755316766
+    },
+    "metering_30s": {
+      "cpu_pct_one_core": 6.644537241199279,
+      "phys_footprint_mib": 21.250938415527344,
+      "presents": 558,
+      "presents_per_s": 18.599091098996205,
+      "rune_surface": "Parliq HUD: 19 redraws/s (0 unpaced), 19 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 19 loop turns/s (0 wakes); totals 1071 presents, 0 failed, 1 skipped; pacing: idle",
+      "seconds": 30.001466041,
+      "wakeups_per_s": 108.89467853121971
+    },
+    "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (compositor), not WindowServer ordering",
+    "reveal_ms": {
+      "p50": 1.964292,
+      "p95": 2.229666,
+      "trials": 100
+    },
+    "spike": "S-UI2 (machine half)"
+  },
+  "gate_verdicts_mbp_m1": {
+    "reveal_p95_le_24ms": {
+      "value_ms": 2.23,
+      "verdict": "pass",
+      "note": "set_phase to first drawn listening frame (compositor), not WindowServer ordering"
+    },
+    "metering_cpu": {
+      "value_pct": 6.64,
+      "verdict": "fail (> 3%: AppKit fallback)",
+      "note": "18.6 presents/s on synthetic levels; ~3.4 ms of process CPU per present, spread over Rune layout, Metal submission and Core Animation (sample on mini-m4: no single hotspot), so a 15 Hz cap would still be ~5.5%"
+    },
+    "hidden_presents_and_timers": {
+      "presents": 0,
+      "verdict": "pass"
+    },
+    "presents_after_hide_10s": {
+      "presents": 2,
+      "verdict": "pass with note",
+      "note": "the window starts at set_phase(Hidden), so it includes the frames that clear the bubble; nothing presents after that (rune_surface 0/s)"
+    },
+    "footprint_hidden_le_20MiB": {
+      "value_mib": 17.2,
+      "verdict": "pass"
+    },
+    "footprint_animating_le_24MiB": {
+      "value_mib": 21.3,
+      "verdict": "pass",
+      "note": "the 75-115 MiB seen on mini-m4 is specific to that Mac (M4 GPU allocations); the M1 Pro shows 21.3 MiB"
+    }
+  },
+  "preliminary_run_mini_m4": {
     "after_hide_10s": {
       "cpu_pct_one_core": 0.023207482154248126,
       "phys_footprint_mib": 28.89154052734375,
@@ -40,7 +116,7 @@
       "seconds": 30.002672792,
       "wakeups_per_s": 118.38945232063178
     },
-    "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase \u2192 first drawn listening frame (compositor), not WindowServer ordering",
+    "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (compositor), not WindowServer ordering",
     "reveal_ms": {
       "p50": 0.566167,
       "p95": 0.8112090000000001,
@@ -48,15 +124,14 @@
     },
     "spike": "S-UI2 (machine half)"
   },
-  "design_changes_from_this_run": [
+  "design_changes_from_mini_runs": [
     "The HUD panel is shown once and never ordered out; hidden is an empty transparent view. Ordering a prewarmed panel back in cost a constant ~255 ms to first present (one occluded-skipped frame per reveal) on Rune 9d4b463.",
     "The meter runs on its own parked thread at 20 Hz only while listening and sends an overlay update only when a quantised bar or the shown second changes. A 50 ms poll wake instead cost a frame build per tick (2.0% CPU in silence).",
     "A compositor (draw_ui + stamp) records the first drawn listening frame per generation for ready_cue_us; poll runs at update time and is not a frame time."
   ],
   "open": [
-    "Metering CPU 3.04% on synthetic levels that change every tick (worst case): above the 3% line on the M4. Next: 15 Hz cap and coarser quantisation (12 \u00a7S-UI2 fallback), and a cheaper view; then the MBP run decides.",
-    "Footprint while drawing is 75-123 MiB against the 24 MiB animating gate, back to 17-29 MiB after hide. `footprint` attributes ~95-104 MiB to 'Owned physical footprint (unmapped) (graphics)' (GPU allocations), the same on RUNE_GPU_BACKEND=metal and wgpu. The hidden panel (empty view, GPU device already created) is 16.5 MiB, so the cost comes with drawn content; Rune's glyph atlas is capped at 2048x2048 and starts at 256 rows, so it isn't the atlas alone. Next: isolate (bars without text, text without bars) and compare with the S-UI fixture's 18.5 MiB animating. Ruled out on 2026-11-26: content (the same 103 MiB with text only, bars only, or both), the GPU backend (metal and wgpu equal), and display-sized targets (1920x1080 at 1x). The empty hidden view never draws, so 16.5 MiB is the pre-GPU baseline. Next: Rune's own GPU allocation accounting (procwatch alloc-sites with wgpu counters) on this pin, and a re-run of the S-UI fixture on the same pin and Mac to see whether the pin or macOS 27 changed.",
-    "Reveal here is set_phase to first drawn frame (compositor), not WindowServer ordering or physical key-down; the screen-capture validation and physical presses run on the MBP.",
-    "Tap health while the HUD animates waits for the M1 hotkey thread."
+    "Metering CPU fails on the M1 Pro: the macOS HUD moves to the AppKit/CALayer implementation behind HudSurface (12 S-UI2 bounded fallback, ADR-040). Windows and Linux keep the Rune HUD; the editor and Studio stay Rune.",
+    "mini-m4 still shows 75-115 MiB of GPU allocations while the Rune HUD draws (M4 only; the M1 Pro is 21 MiB). Not a gate; recorded in case it appears on other GPUs at M7/M8.",
+    "Screen-capture validation of ready_cue_us, physical-press reveal and tap health wait for the M1 hotkey thread."
   ]
 }

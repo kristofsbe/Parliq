@@ -155,7 +155,7 @@
         "language": null,
         "lead_in_ms": 160,
         "reference": "Parliq listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally.",
-        "wav": "fixtures/s1-en.wav"
+        "wav": "/Users/kristof/Code/p/Parliq/models/fixtures/s1-en.wav"
       },
       "name": "Nemotron EN Day-1 (encoder-v2)",
       "raw": "nemotron-en.json",
@@ -168,53 +168,52 @@
             "c2_plan_ane_ge_90_and_0_gpu": true,
             "c2_vmmap_0_metal_growth": true,
             "c3_footprint_delta_lt_2mib": true,
-            "info_iosurface_resident_bytes": 37539020
+            "info_iosurface_resident_bytes": 28730982
           },
-          "decoder_call_us_p50": 318.791,
+          "decoder_call_us_p50": 543.709,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 2.65,
-            "cpu_only_p50": 29.937,
+            "ane_speedup_vs_cpu": 4.5,
+            "cpu_only_p50": 66.608,
             "iterations": 100,
-            "p50": 11.305,
-            "p95": 11.439
+            "p50": 14.793,
+            "p95": 15.483
           },
-          "encoder_load_ms": 229.912,
+          "encoder_load_ms": 13835.799,
           "encoder_out_shape": [
             1,
             1024,
             7
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.27,
+            "ane_cost_weighted_pct": 98.26,
             "cpu_ops": {
               "ios16.relu": 1,
               "ios17.add": 9,
-              "ios17.cast": 10,
-              "ios17.clip": 2,
+              "ios17.cast": 15,
+              "ios17.clip": 1,
               "ios17.conv": 2,
-              "ios17.expand_dims": 10,
+              "ios17.expand_dims": 9,
               "ios17.floor_div": 2,
               "ios17.greater_equal": 1,
               "ios17.less": 5,
-              "ios17.logical_and": 1,
               "ios17.mul": 4,
               "ios17.sub": 3,
-              "ios17.transpose": 3,
+              "ios17.transpose": 1,
               "pad": 1,
-              "tile": 3
+              "tile": 2
             },
             "ops_with_usage": 1696,
-            "preferred_ane_op_pct": 96.64,
-            "preferred_cpu_op_pct": 3.36,
+            "preferred_ane_op_pct": 96.7,
+            "preferred_cpu_op_pct": 3.3,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 20464288,
-            "delta_10_to_last": 0,
-            "iter_10": 66421480,
-            "iter_last": 66421480,
-            "neural_iter_last": 597590016
+            "after_load": 26739408,
+            "delta_10_to_last": 98304,
+            "iter_10": 63259416,
+            "iter_last": 63357720,
+            "neural_iter_last": 596312064
           },
           "kind": {
             "chunk_mel_frames": 56,
@@ -223,11 +222,11 @@
           },
           "prompt_id": null,
           "transcript": "Harlick listens while you hold the key and pastes the text when you let go. The first word is never lost and every edit is checked before it reaches the screen. It all runs locally",
-          "transcription_rtfx": 27.45,
+          "transcription_rtfx": 20.92,
           "variant": "560ms",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
-            "iosurface_resident_bytes": 37539020,
+            "iosurface_resident_bytes": 28730982,
             "metal_growth_bytes": 0
           },
           "wer_vs_ref": 0.029
@@ -240,50 +239,48 @@
             "c2_plan_ane_ge_90_and_0_gpu": true,
             "c2_vmmap_0_metal_growth": true,
             "c3_footprint_delta_lt_2mib": true,
-            "info_iosurface_resident_bytes": 37643878
+            "info_iosurface_resident_bytes": 27367833
           },
-          "decoder_call_us_p50": 240.625,
+          "decoder_call_us_p50": 502.334,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 2.22,
-            "cpu_only_p50": 25.421,
+            "ane_speedup_vs_cpu": 2.08,
+            "cpu_only_p50": 35.534,
             "iterations": 100,
-            "p50": 11.467,
-            "p95": 11.602
+            "p50": 17.073,
+            "p95": 17.34
           },
-          "encoder_load_ms": 228.247,
+          "encoder_load_ms": 13756.148,
           "encoder_out_shape": [
             1,
             1024,
             14
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.99,
+            "ane_cost_weighted_pct": 99.14,
             "cpu_ops": {
               "ios17.add": 6,
-              "ios17.cast": 9,
-              "ios17.clip": 2,
-              "ios17.expand_dims": 8,
+              "ios17.cast": 14,
+              "ios17.clip": 1,
+              "ios17.expand_dims": 7,
               "ios17.floor_div": 1,
               "ios17.greater_equal": 1,
               "ios17.less": 5,
-              "ios17.logical_and": 1,
               "ios17.mul": 1,
               "ios17.sub": 2,
-              "ios17.transpose": 3,
-              "tile": 1
+              "ios17.transpose": 1
             },
             "ops_with_usage": 1672,
-            "preferred_ane_op_pct": 97.61,
-            "preferred_cpu_op_pct": 2.39,
+            "preferred_ane_op_pct": 97.67,
+            "preferred_cpu_op_pct": 2.33,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 30245584,
-            "delta_10_to_last": 0,
-            "iter_10": 68223720,
-            "iter_last": 68223720,
-            "neural_iter_last": 599261184
+            "after_load": 47711000,
+            "delta_10_to_last": 32768,
+            "iter_10": 75088688,
+            "iter_last": 75121456,
+            "neural_iter_last": 599752704
           },
           "kind": {
             "chunk_mel_frames": 112,
@@ -292,11 +289,11 @@
           },
           "prompt_id": null,
           "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost and every edit is checked before it reaches the screen. It all runs locally",
-          "transcription_rtfx": 51.01,
+          "transcription_rtfx": 29.18,
           "variant": "1120ms",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
-            "iosurface_resident_bytes": 37643878,
+            "iosurface_resident_bytes": 27367833,
             "metal_growth_bytes": 0
           },
           "wer_vs_ref": 0.029
@@ -515,7 +512,7 @@
         "language": null,
         "lead_in_ms": 160,
         "reference": "Parliq listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally.",
-        "wav": "fixtures/s1-en.wav"
+        "wav": "/Users/kristof/Code/p/Parliq/models/fixtures/s1-en.wav"
       },
       "name": "Parakeet Unified EN",
       "raw": "parakeet-unified.json",
@@ -530,44 +527,43 @@
             "c3_footprint_delta_lt_2mib": true,
             "info_iosurface_resident_bytes": 13107200
           },
-          "decoder_call_us_p50": 126.166,
+          "decoder_call_us_p50": 241.583,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 4.43,
-            "cpu_only_p50": 51.982,
+            "ane_speedup_vs_cpu": 3.38,
+            "cpu_only_p50": 63.493,
             "iterations": 100,
-            "p50": 11.734,
-            "p95": 11.804
+            "p50": 18.789,
+            "p95": 18.872
           },
-          "encoder_load_ms": 227.507,
+          "encoder_load_ms": 15997.715,
           "encoder_out_shape": [
             1,
             1024,
             75
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.97,
+            "ane_cost_weighted_pct": 99.85,
             "cpu_ops": {
               "ios17.add": 3,
-              "ios17.cast": 6,
-              "ios17.expand_dims": 7,
+              "ios17.cast": 7,
+              "ios17.expand_dims": 6,
               "ios17.floor_div": 1,
               "ios17.less": 5,
               "ios17.sub": 1,
-              "ios17.transpose": 2,
-              "tile": 1
+              "ios17.transpose": 1
             },
             "ops_with_usage": 1428,
-            "preferred_ane_op_pct": 98.18,
-            "preferred_cpu_op_pct": 1.82,
+            "preferred_ane_op_pct": 98.32,
+            "preferred_cpu_op_pct": 1.68,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 19399376,
-            "delta_10_to_last": 0,
-            "iter_10": 63177448,
-            "iter_last": 63177448,
-            "neural_iter_last": 604340224
+            "after_load": 50922192,
+            "delta_10_to_last": 16384,
+            "iter_10": 86672176,
+            "iter_last": 86688560,
+            "neural_iter_last": 607436800
           },
           "kind": {
             "chunk": 2,
@@ -579,9 +575,9 @@
           },
           "prompt_id": null,
           "transcript": "Harleck listens while you hold the key and pastes the text when you let go, the first word is never lost, and every edit is checked before it reaches the screen, it all runs locally",
-          "transcription_rtfx": 8.39,
+          "transcription_rtfx": 5.41,
           "variant": "70_2_2",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
             "iosurface_resident_bytes": 13107200,
             "metal_growth_bytes": 0
@@ -598,44 +594,43 @@
             "c3_footprint_delta_lt_2mib": true,
             "info_iosurface_resident_bytes": 13736345
           },
-          "decoder_call_us_p50": 119.25,
+          "decoder_call_us_p50": 222.542,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 4.44,
-            "cpu_only_p50": 52.947,
+            "ane_speedup_vs_cpu": 3.36,
+            "cpu_only_p50": 64.831,
             "iterations": 100,
-            "p50": 11.915,
-            "p95": 11.957
+            "p50": 19.282,
+            "p95": 19.335
           },
-          "encoder_load_ms": 224.661,
+          "encoder_load_ms": 17244.222,
           "encoder_out_shape": [
             1,
             1024,
             79
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.95,
+            "ane_cost_weighted_pct": 99.77,
             "cpu_ops": {
               "ios17.add": 3,
-              "ios17.cast": 6,
-              "ios17.expand_dims": 7,
+              "ios17.cast": 7,
+              "ios17.expand_dims": 6,
               "ios17.floor_div": 1,
               "ios17.less": 5,
               "ios17.sub": 1,
-              "ios17.transpose": 2,
-              "tile": 1
+              "ios17.transpose": 1
             },
             "ops_with_usage": 1428,
-            "preferred_ane_op_pct": 98.18,
-            "preferred_cpu_op_pct": 1.82,
+            "preferred_ane_op_pct": 98.32,
+            "preferred_cpu_op_pct": 1.68,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 51380968,
+            "after_load": 20824856,
             "delta_10_to_last": 0,
-            "iter_10": 65831656,
-            "iter_last": 65831656,
-            "neural_iter_last": 604864512
+            "iter_10": 40928048,
+            "iter_last": 40928048,
+            "neural_iter_last": 608256000
           },
           "kind": {
             "chunk": 7,
@@ -647,9 +642,9 @@
           },
           "prompt_id": null,
           "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally",
-          "transcription_rtfx": 26.6,
+          "transcription_rtfx": 14.83,
           "variant": "70_7_1",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
             "iosurface_resident_bytes": 13736345,
             "metal_growth_bytes": 0
@@ -666,44 +661,43 @@
             "c3_footprint_delta_lt_2mib": true,
             "info_iosurface_resident_bytes": 14784921
           },
-          "decoder_call_us_p50": 119.583,
+          "decoder_call_us_p50": 230.042,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 4.44,
-            "cpu_only_p50": 54.316,
+            "ane_speedup_vs_cpu": 3.44,
+            "cpu_only_p50": 67.063,
             "iterations": 100,
-            "p50": 12.241,
-            "p95": 12.281
+            "p50": 19.514,
+            "p95": 19.639
           },
-          "encoder_load_ms": 225.63,
+          "encoder_load_ms": 16397.135,
           "encoder_out_shape": [
             1,
             1024,
             85
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.74,
+            "ane_cost_weighted_pct": 99.62,
             "cpu_ops": {
               "ios17.add": 3,
-              "ios17.cast": 6,
-              "ios17.expand_dims": 7,
+              "ios17.cast": 7,
+              "ios17.expand_dims": 6,
               "ios17.floor_div": 1,
               "ios17.less": 5,
               "ios17.sub": 1,
-              "ios17.transpose": 2,
-              "tile": 1
+              "ios17.transpose": 1
             },
             "ops_with_usage": 1428,
-            "preferred_ane_op_pct": 98.18,
-            "preferred_cpu_op_pct": 1.82,
+            "preferred_ane_op_pct": 98.32,
+            "preferred_cpu_op_pct": 1.68,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 73990888,
+            "after_load": 92390168,
             "delta_10_to_last": 0,
-            "iter_10": 88900328,
-            "iter_last": 88900328,
-            "neural_iter_last": 607223808
+            "iter_10": 108741424,
+            "iter_last": 108741424,
+            "neural_iter_last": 610320384
           },
           "kind": {
             "chunk": 7,
@@ -715,9 +709,9 @@
           },
           "prompt_id": null,
           "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally",
-          "transcription_rtfx": 25.88,
+          "transcription_rtfx": 14.96,
           "variant": "70_7_7",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
             "iosurface_resident_bytes": 14784921,
             "metal_growth_bytes": 0
@@ -734,44 +728,43 @@
             "c3_footprint_delta_lt_2mib": true,
             "info_iosurface_resident_bytes": 16882073
           },
-          "decoder_call_us_p50": 121.375,
+          "decoder_call_us_p50": 205.834,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 5.2,
-            "cpu_only_p50": 65.437,
+            "ane_speedup_vs_cpu": 3.76,
+            "cpu_only_p50": 77.795,
             "iterations": 100,
-            "p50": 12.588,
-            "p95": 12.787
+            "p50": 20.69,
+            "p95": 20.77
           },
-          "encoder_load_ms": 226.131,
+          "encoder_load_ms": 16550.876,
           "encoder_out_shape": [
             1,
             1024,
             97
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.74,
+            "ane_cost_weighted_pct": 99.63,
             "cpu_ops": {
               "ios17.add": 3,
-              "ios17.cast": 6,
-              "ios17.expand_dims": 7,
+              "ios17.cast": 7,
+              "ios17.expand_dims": 6,
               "ios17.floor_div": 1,
               "ios17.less": 5,
               "ios17.sub": 1,
-              "ios17.transpose": 2,
-              "tile": 1
+              "ios17.transpose": 1
             },
             "ops_with_usage": 1428,
-            "preferred_ane_op_pct": 98.18,
-            "preferred_cpu_op_pct": 1.82,
+            "preferred_ane_op_pct": 98.32,
+            "preferred_cpu_op_pct": 1.68,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 74941160,
+            "after_load": 95257368,
             "delta_10_to_last": 0,
-            "iter_10": 91914984,
-            "iter_last": 91914984,
-            "neural_iter_last": 610369536
+            "iter_10": 112149296,
+            "iter_last": 112149296,
+            "neural_iter_last": 613466112
           },
           "kind": {
             "chunk": 13,
@@ -783,9 +776,9 @@
           },
           "prompt_id": null,
           "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen, it all runs locally",
-          "transcription_rtfx": 40.3,
+          "transcription_rtfx": 23.18,
           "variant": "70_13_13",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
             "iosurface_resident_bytes": 16882073,
             "metal_growth_bytes": 0
@@ -802,44 +795,42 @@
             "c3_footprint_delta_lt_2mib": true,
             "info_iosurface_resident_bytes": 32610713
           },
-          "decoder_call_us_p50": 121.792,
+          "decoder_call_us_p50": 216.75,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 3.59,
-            "cpu_only_p50": 99.163,
+            "ane_speedup_vs_cpu": 2.7,
+            "cpu_only_p50": 118.079,
             "iterations": 100,
-            "p50": 27.656,
-            "p95": 27.763
+            "p50": 43.801,
+            "p95": 44.187
           },
-          "encoder_load_ms": 231.075,
+          "encoder_load_ms": 17989.973,
           "encoder_out_shape": [
             1,
             1024,
             188
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.75,
+            "ane_cost_weighted_pct": 99.95,
             "cpu_ops": {
               "ios17.add": 3,
-              "ios17.cast": 6,
-              "ios17.expand_dims": 7,
+              "ios17.cast": 7,
+              "ios17.expand_dims": 5,
               "ios17.floor_div": 1,
               "ios17.less": 5,
-              "ios17.sub": 1,
-              "ios17.transpose": 2,
-              "tile": 1
+              "ios17.sub": 1
             },
             "ops_with_usage": 1428,
-            "preferred_ane_op_pct": 98.18,
-            "preferred_cpu_op_pct": 1.82,
+            "preferred_ane_op_pct": 98.46,
+            "preferred_cpu_op_pct": 1.54,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 78856936,
+            "after_load": 103809864,
             "delta_10_to_last": 0,
-            "iter_10": 117834496,
-            "iter_last": 117834496,
-            "neural_iter_last": 631029760
+            "iter_10": 139576136,
+            "iter_last": 139576136,
+            "neural_iter_last": 634060800
           },
           "kind": {
             "mode": "offline",
@@ -847,9 +838,9 @@
           },
           "prompt_id": null,
           "transcript": "Parlik listens while you hold the key and pastes the text when you let go, the first word is never lost, and every edit is checked before it reaches the screen, it all runs locally.",
-          "transcription_rtfx": 103.15,
+          "transcription_rtfx": 50.6,
           "variant": "offline",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
             "iosurface_resident_bytes": 32610713,
             "metal_growth_bytes": 0
@@ -970,7 +961,7 @@
         "language": null,
         "lead_in_ms": 160,
         "reference": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
-        "wav": "fixtures/s1-nl.wav"
+        "wav": "/Users/kristof/Code/p/Parliq/models/fixtures/s1-nl.wav"
       },
       "name": "Parakeet Ultra (nl-BE offline)",
       "raw": "parakeet-ultra.json",
@@ -983,43 +974,41 @@
             "c2_plan_ane_ge_90_and_0_gpu": true,
             "c2_vmmap_0_metal_growth": true,
             "c3_footprint_delta_lt_2mib": true,
-            "info_iosurface_resident_bytes": 4112384
+            "info_iosurface_resident_bytes": 3719168
           },
-          "decoder_call_us_p50": 272.0,
+          "decoder_call_us_p50": 454.292,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 3.66,
-            "cpu_only_p50": 96.336,
+            "ane_speedup_vs_cpu": 2.64,
+            "cpu_only_p50": 110.813,
             "iterations": 100,
-            "p50": 26.337,
-            "p95": 26.461
+            "p50": 41.991,
+            "p95": 42.157
           },
-          "encoder_load_ms": 225.977,
+          "encoder_load_ms": 17553.921,
           "encoder_out_shape": [
             1,
             1024,
             188
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 100.0,
+            "ane_cost_weighted_pct": 99.95,
             "cpu_ops": {
-              "ios17.cast": 2,
-              "ios17.expand_dims": 2,
-              "ios17.less": 1,
-              "ios17.transpose": 1,
-              "tile": 1
+              "ios17.cast": 4,
+              "ios17.expand_dims": 1,
+              "ios17.less": 1
             },
             "ops_with_usage": 1385,
-            "preferred_ane_op_pct": 99.49,
-            "preferred_cpu_op_pct": 0.51,
+            "preferred_ane_op_pct": 99.57,
+            "preferred_cpu_op_pct": 0.43,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 15155920,
-            "delta_10_to_last": -16384,
-            "iter_10": 20136680,
-            "iter_last": 20120296,
-            "neural_iter_last": 636698624
+            "after_load": 86639456,
+            "delta_10_to_last": 0,
+            "iter_10": 91161440,
+            "iter_last": 91161440,
+            "neural_iter_last": 639729664
           },
           "kind": {
             "mode": "offline",
@@ -1027,11 +1016,11 @@
           },
           "prompt_id": null,
           "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
-          "transcription_rtfx": 94.89,
+          "transcription_rtfx": 69.09,
           "variant": "offline",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
-            "iosurface_resident_bytes": 4112384,
+            "iosurface_resident_bytes": 3719168,
             "metal_growth_bytes": 0
           },
           "wer_vs_ref": 0.0
@@ -1370,7 +1359,7 @@
         "language": "nl-NL",
         "lead_in_ms": 160,
         "reference": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
-        "wav": "fixtures/s1-nl.wav"
+        "wav": "/Users/kristof/Code/p/Parliq/models/fixtures/s1-nl.wav"
       },
       "name": "Nemotron 3.5 Multilingual (nl-BE streaming)",
       "raw": "nemotron-ml.json",
@@ -1379,55 +1368,71 @@
           "chunk_ms": 1120,
           "criteria": {
             "c1_loads_valid_outputs": true,
-            "c2_latency_confirms_ane_speedup_ge_2x": true,
-            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": false,
+            "c2_plan_ane_ge_90_and_0_gpu": false,
             "c2_vmmap_0_metal_growth": true,
             "c3_footprint_delta_lt_2mib": true,
-            "info_iosurface_resident_bytes": 23802675
+            "info_iosurface_resident_bytes": 98304
           },
-          "decoder_call_us_p50": 322.25,
+          "decoder_call_us_p50": 636.875,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 2.3,
-            "cpu_only_p50": 24.312,
+            "ane_speedup_vs_cpu": 0.18,
+            "cpu_only_p50": 34.087,
             "iterations": 100,
-            "p50": 10.57,
-            "p95": 10.692
+            "p50": 190.794,
+            "p95": 191.259
           },
-          "encoder_load_ms": 225.284,
+          "encoder_load_ms": 16998.784,
           "encoder_out_shape": [
             1,
             1024,
             14
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.99,
+            "ane_cost_weighted_pct": null,
             "cpu_ops": {
-              "ios17.add": 6,
-              "ios17.cast": 11,
+              "ios16.relu": 3,
+              "ios16.sigmoid": 24,
+              "ios16.silu": 72,
+              "ios16.softmax": 24,
+              "ios17.add": 180,
+              "ios17.cast": 17,
               "ios17.clip": 2,
-              "ios17.expand_dims": 8,
-              "ios17.floor_div": 1,
+              "ios17.concat": 73,
+              "ios17.conv": 77,
+              "ios17.expand_dims": 19,
+              "ios17.floor_div": 3,
               "ios17.gather": 1,
               "ios17.greater_equal": 1,
+              "ios17.layer_norm": 144,
               "ios17.less": 5,
-              "ios17.logical_and": 1,
-              "ios17.mul": 1,
-              "ios17.sub": 2,
-              "ios17.transpose": 3,
-              "tile": 1
+              "ios17.linear": 195,
+              "ios17.logical_and": 3,
+              "ios17.logical_not": 2,
+              "ios17.matmul": 72,
+              "ios17.mul": 106,
+              "ios17.reshape": 145,
+              "ios17.slice_by_index": 147,
+              "ios17.sub": 4,
+              "ios17.transpose": 224,
+              "pad": 24,
+              "select": 72,
+              "split": 24,
+              "stack": 2,
+              "tile": 9
             },
-            "ops_with_usage": 1680,
-            "preferred_ane_op_pct": 97.44,
-            "preferred_cpu_op_pct": 2.56,
+            "ops_with_usage": 1674,
+            "preferred_ane_op_pct": 0.0,
+            "preferred_cpu_op_pct": 100.0,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 20939472,
-            "delta_10_to_last": 0,
-            "iter_10": 50676480,
-            "iter_last": 50676480,
-            "neural_iter_last": 571555840
+            "after_load": 1416907632,
+            "delta_10_to_last": -131072,
+            "iter_10": 1422560160,
+            "iter_last": 1422429088,
+            "neural_iter_last": 0
           },
           "kind": {
             "chunk_mel_frames": 112,
@@ -1436,11 +1441,11 @@
           },
           "prompt_id": 16,
           "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
-          "transcription_rtfx": 41.37,
+          "transcription_rtfx": 4.65,
           "variant": "latin-1120ms",
-          "verdict": "preliminary-pass",
+          "verdict": "fail",
           "vmmap": {
-            "iosurface_resident_bytes": 23802675,
+            "iosurface_resident_bytes": 98304,
             "metal_growth_bytes": 0
           },
           "wer_vs_ref": 0.0
@@ -1449,55 +1454,71 @@
           "chunk_ms": 1120,
           "criteria": {
             "c1_loads_valid_outputs": true,
-            "c2_latency_confirms_ane_speedup_ge_2x": true,
-            "c2_plan_ane_ge_90_and_0_gpu": true,
+            "c2_latency_confirms_ane_speedup_ge_2x": false,
+            "c2_plan_ane_ge_90_and_0_gpu": false,
             "c2_vmmap_0_metal_growth": true,
             "c3_footprint_delta_lt_2mib": true,
-            "info_iosurface_resident_bytes": 23802675
+            "info_iosurface_resident_bytes": 147456
           },
-          "decoder_call_us_p50": 484.792,
+          "decoder_call_us_p50": 842.541,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 2.25,
-            "cpu_only_p50": 23.797,
+            "ane_speedup_vs_cpu": 0.18,
+            "cpu_only_p50": 34.014,
             "iterations": 100,
-            "p50": 10.569,
-            "p95": 10.699
+            "p50": 192.41,
+            "p95": 194.161
           },
-          "encoder_load_ms": 61.294,
+          "encoder_load_ms": 16991.016,
           "encoder_out_shape": [
             1,
             1024,
             14
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.99,
+            "ane_cost_weighted_pct": null,
             "cpu_ops": {
-              "ios17.add": 6,
-              "ios17.cast": 11,
+              "ios16.relu": 3,
+              "ios16.sigmoid": 24,
+              "ios16.silu": 72,
+              "ios16.softmax": 24,
+              "ios17.add": 180,
+              "ios17.cast": 17,
               "ios17.clip": 2,
-              "ios17.expand_dims": 8,
-              "ios17.floor_div": 1,
+              "ios17.concat": 73,
+              "ios17.conv": 77,
+              "ios17.expand_dims": 19,
+              "ios17.floor_div": 3,
               "ios17.gather": 1,
               "ios17.greater_equal": 1,
+              "ios17.layer_norm": 144,
               "ios17.less": 5,
-              "ios17.logical_and": 1,
-              "ios17.mul": 1,
-              "ios17.sub": 2,
-              "ios17.transpose": 3,
-              "tile": 1
+              "ios17.linear": 195,
+              "ios17.logical_and": 3,
+              "ios17.logical_not": 2,
+              "ios17.matmul": 72,
+              "ios17.mul": 106,
+              "ios17.reshape": 145,
+              "ios17.slice_by_index": 147,
+              "ios17.sub": 4,
+              "ios17.transpose": 224,
+              "pad": 24,
+              "select": 72,
+              "split": 24,
+              "stack": 2,
+              "tile": 9
             },
-            "ops_with_usage": 1680,
-            "preferred_ane_op_pct": 97.44,
-            "preferred_cpu_op_pct": 2.56,
+            "ops_with_usage": 1674,
+            "preferred_ane_op_pct": 0.0,
+            "preferred_cpu_op_pct": 100.0,
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 27919080,
-            "delta_10_to_last": 0,
-            "iter_10": 53379864,
-            "iter_last": 53379864,
-            "neural_iter_last": 571555840
+            "after_load": 1688144800,
+            "delta_10_to_last": -98304,
+            "iter_10": 1691732920,
+            "iter_last": 1691634616,
+            "neural_iter_last": 0
           },
           "kind": {
             "chunk_mel_frames": 112,
@@ -1505,12 +1526,12 @@
             "pre_encode_cache": 9
           },
           "prompt_id": 16,
-          "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
-          "transcription_rtfx": 36.22,
+          "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+          "transcription_rtfx": 4.53,
           "variant": "multilingual-1120ms",
-          "verdict": "preliminary-pass",
+          "verdict": "fail",
           "vmmap": {
-            "iosurface_resident_bytes": 23802675,
+            "iosurface_resident_bytes": 147456,
             "metal_growth_bytes": 0
           },
           "wer_vs_ref": 0.0
@@ -1523,39 +1544,37 @@
             "c2_plan_ane_ge_90_and_0_gpu": true,
             "c2_vmmap_0_metal_growth": true,
             "c3_footprint_delta_lt_2mib": true,
-            "info_iosurface_resident_bytes": 25060966
+            "info_iosurface_resident_bytes": 22544384
           },
-          "decoder_call_us_p50": 470.667,
+          "decoder_call_us_p50": 835.917,
           "decoder_placement_cpu_pct": 100.0,
           "encoder_latency_ms": {
-            "ane_speedup_vs_cpu": 2.61,
-            "cpu_only_p50": 28.437,
+            "ane_speedup_vs_cpu": 2.17,
+            "cpu_only_p50": 40.504,
             "iterations": 100,
-            "p50": 10.884,
-            "p95": 11.034
+            "p50": 18.658,
+            "p95": 18.85
           },
-          "encoder_load_ms": 143.284,
+          "encoder_load_ms": 17406.981,
           "encoder_out_shape": [
             1,
             1024,
             28
           ],
           "encoder_placement": {
-            "ane_cost_weighted_pct": 99.99,
+            "ane_cost_weighted_pct": 99.66,
             "cpu_ops": {
               "ios17.add": 6,
-              "ios17.cast": 11,
+              "ios17.cast": 15,
               "ios17.clip": 2,
-              "ios17.expand_dims": 8,
+              "ios17.expand_dims": 7,
               "ios17.floor_div": 1,
               "ios17.gather": 1,
               "ios17.greater_equal": 1,
               "ios17.less": 5,
-              "ios17.logical_and": 1,
               "ios17.mul": 1,
               "ios17.sub": 2,
-              "ios17.transpose": 3,
-              "tile": 1
+              "ios17.transpose": 2
             },
             "ops_with_usage": 1680,
             "preferred_ane_op_pct": 97.44,
@@ -1563,11 +1582,11 @@
             "preferred_gpu_op_pct": 0.0
           },
           "footprint_bytes": {
-            "after_load": 30491368,
-            "delta_10_to_last": 0,
-            "iter_10": 56787736,
-            "iter_last": 56787736,
-            "neural_iter_last": 574996480
+            "after_load": 45794696,
+            "delta_10_to_last": 98304,
+            "iter_10": 68371872,
+            "iter_last": 68470176,
+            "neural_iter_last": 577011712
           },
           "kind": {
             "chunk_mel_frames": 224,
@@ -1576,30 +1595,30 @@
           },
           "prompt_id": 16,
           "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
-          "transcription_rtfx": 42.98,
+          "transcription_rtfx": 27.38,
           "variant": "multilingual-2240ms",
-          "verdict": "preliminary-pass",
+          "verdict": "pass",
           "vmmap": {
-            "iosurface_resident_bytes": 25060966,
+            "iosurface_resident_bytes": 22544384,
             "metal_growth_bytes": 0
           },
           "wer_vs_ref": 0.0
         }
       ],
-      "variants_passing": 3,
+      "variants_passing": 1,
       "variants_total": 3
     }
   ],
   "host": {
-    "cpu": "Apple M4",
-    "gate_host": false,
-    "label": "mini-m4 (preliminary, not a gate)",
+    "cpu": "Apple M1 Pro",
+    "gate_host": true,
+    "label": "mbp-m1 (gate host)",
     "macos": "27.2.1",
     "macos_build": "26B131",
-    "memory_bytes": 17179869184,
-    "model": "Mac16,10"
+    "memory_bytes": 34359738368,
+    "model": "MacBookPro18,1"
   },
-  "results_dir": "mini-m4-20261126-153212",
+  "results_dir": "mbp-m1-20261126-171930",
   "spike": "S1",
-  "status": "preliminary (not a gate: ANE gates run on the M1 Pro)"
+  "status": "gate"
 }

@@ -46,8 +46,15 @@
   ],
   "findings": [
     "A listen-only CGEventTapCreate succeeds even without Input Monitoring; only CGPreflightListenEventAccess (and observed events) tell the truth. Status checks must not treat a created tap as granted.",
-    "Tap teardown order matters: a tap whose CFRunLoop stops while still enabled stays in the event path and WindowServer drops the events routed to it (our posted \u2318V vanished). Disable the tap, remove and invalidate its source, invalidate the port, then stop the thread.",
+    "Tap teardown order matters: a tap whose CFRunLoop stops while still enabled stays in the event path and WindowServer drops the events routed to it (our posted ⌘V vanished). Disable the tap, remove and invalidate its source, invalidate the port, then stop the thread.",
     "Synthetic chords must carry explicit flags on every event (otherwise they inherit session modifier state) and post modifiers as flags-changed with a ~15 ms gap, as Hex does.",
-    "An accessory (LSUIElement) app needs an Edit menu with a Paste key equivalent for \u2318V to reach a text field in its own windows."
-  ]
+    "An accessory (LSUIElement) app needs an Edit menu with a Paste key equivalent for ⌘V to reach a text field in its own windows."
+  ],
+  "mbp_m1": {
+    "host": "mbp-m1 (MacBook Pro M1 Pro, macOS 27.2.1)",
+    "identity_sha1": "6FAD193A405E057F2EFC608A740E9ED698903991",
+    "verdict": "pass",
+    "summary": "Microphone was already authorized at the first request. Accessibility needed a second toggle in System Settings (the first did not take: AXIsProcessTrusted false). After that every probe passed, grants survived two binary-changing rebuilds with no new prompt (owner confirmed), and the physical run saw 24 non-synthetic Right Option edges in 15 s.",
+    "raw": "bench/spikes/mbp/s9/"
+  }
 }
