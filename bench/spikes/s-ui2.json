@@ -1,7 +1,54 @@
 {
   "spike": "S-UI2",
-  "status": "machine half measured on the MBP M1 Pro (gate host) on 2026-11-26: reveal and footprint pass, metering CPU fails (6.64% > 3%), so the AppKit/CALayer fallback applies on macOS (ADR-040). Screen-capture validation, physical presses and tap health wait for M1.",
+  "status": "Core Animation HUD measured on the MBP M1 Pro (gate host) on 2026-11-26 (gate_run_mbp_m1_ca): reveal p95 0.51 ms, metering 1.37% CPU, 0 presents while hidden; all pass. The earlier Rune run (gate_run_mbp_m1) failed metering at 6.64%, which is why the macOS HUD is Core Animation (ADR-040). Still open: ready_cue_us validated against screen capture, and tap health under physical presses.",
   "date": "2026-11-26",
+  "gate_run_mbp_m1_ca": {
+    "after_hide_10s": {
+      "cpu_pct_one_core": 0.014469159971699142,
+      "phys_footprint_mib": 17.110267639160156,
+      "presents": 1,
+      "presents_per_s": 0.09994819227431702,
+      "seconds": 10.005183458,
+      "surface": "Parliq HUD (Core Animation): 976 committed changes since launch",
+      "wakeups_per_s": 0.6996373459202192
+    },
+    "build_id": "1795725070-3324e57",
+    "hidden_10s": {
+      "cpu_pct_one_core": 0.03871671879084809,
+      "phys_footprint_mib": 14.219642639160156,
+      "presents": 0,
+      "presents_per_s": 0.0,
+      "seconds": 10.005153125,
+      "surface": "Parliq HUD (Core Animation): 0 committed changes since launch",
+      "wakeups_per_s": 0.6996394670371424
+    },
+    "hud_renderer": "core-animation",
+    "listening_silence_10s": {
+      "cpu_pct_one_core": 0.3729407748138883,
+      "phys_footprint_mib": 17.063392639160156,
+      "presents": 11,
+      "presents_per_s": 1.0997847996093364,
+      "seconds": 10.00195675,
+      "surface": "Parliq HUD (Core Animation): 412 committed changes since launch",
+      "wakeups_per_s": 22.09567642851485
+    },
+    "metering_30s": {
+      "cpu_pct_one_core": 1.3741913764451585,
+      "phys_footprint_mib": 17.110267639160156,
+      "presents": 563,
+      "presents_per_s": 18.763935575843604,
+      "seconds": 30.0043665,
+      "surface": "Parliq HUD (Core Animation): 975 committed changes since launch",
+      "wakeups_per_s": 106.5844866279713
+    },
+    "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (Rune compositor) or first committed listening transaction (Core Animation), not WindowServer ordering",
+    "reveal_ms": {
+      "p50": 0.42620800000000003,
+      "p95": 0.514167,
+      "trials": 100
+    },
+    "spike": "S-UI2 (machine half)"
+  },
   "gate_run_mbp_m1": {
     "after_hide_10s": {
       "cpu_pct_one_core": 0.06051863273748682,

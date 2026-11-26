@@ -1,0 +1,543 @@
+{
+  "alloc_audit": {
+    "installed": true,
+    "method": "libmalloc malloc_logger hook counting allocations on the thread inside a capture callback (AUHAL: whole callback incl. AudioUnitRender; cpal: our data closure only)",
+    "rt_callback_allocs": 0,
+    "rt_callback_frees": 0,
+    "self_test_allocs_seen": 1
+  },
+  "build_id": "1795725419-3324e57",
+  "bundle_id": "app.parliq.agent.dev",
+  "clock": {
+    "audio_host_time_domain": "mach_ticks (AudioTimeStamp.mHostTime), converted with the cached timebase",
+    "cg_event_timestamp_domain": "nanoseconds",
+    "cg_events_seen": 20,
+    "cg_example": {
+      "post_ticks": 2263548918373,
+      "tap_ticks": 2263549102812,
+      "timestamp": 94314544005625
+    },
+    "cg_post_to_timestamp_us": {
+      "max": 5740.08,
+      "mean": 979.68,
+      "min": 72.54,
+      "n": 20,
+      "sd": 1557.54
+    },
+    "cg_timestamp_to_tap_us": {
+      "max": 6454.21,
+      "mean": 1685.67,
+      "min": 277.13,
+      "n": 20,
+      "sd": 1721.32
+    },
+    "note": "posted HID events through a listen-only session tap; physical key events are checked in the MBP session",
+    "timebase": {
+      "denom": 3,
+      "numer": 125
+    }
+  },
+  "cold_open": [
+    {
+      "backends": [
+        {
+          "backend": "auhal",
+          "close_us": {
+            "max": 31637.0,
+            "mean": 27702.8,
+            "min": 25558.4,
+            "n": 30,
+            "p50": 27646.3,
+            "p95": 29489.5,
+            "p99": 31637.0
+          },
+          "device_running_while_prepared": 0,
+          "errors": [],
+          "first_flags_host_sample_valid": [
+            true,
+            true
+          ],
+          "first_frames": 480,
+          "nonzero_seen": 29,
+          "not_cold": 0,
+          "ok": 30,
+          "press_to_first_callback_us": {
+            "max": 96928.8,
+            "mean": 59486.9,
+            "min": 45589.7,
+            "n": 30,
+            "p50": 58077.0,
+            "p95": 68640.5,
+            "p99": 96928.8
+          },
+          "press_to_first_nonzero_us": {
+            "max": 108463.7,
+            "mean": 97317.3,
+            "min": 81450.1,
+            "n": 29,
+            "p50": 97605.9,
+            "p95": 106147.5,
+            "p99": 108463.7
+          },
+          "press_to_first_sample_ts_us": {
+            "max": 76876.8,
+            "mean": 39302.7,
+            "min": 25406.3,
+            "n": 30,
+            "p50": 37893.2,
+            "p95": 48463.7,
+            "p99": 76876.8
+          },
+          "press_to_ingress_ready_us": {
+            "max": 96947.2,
+            "mean": 59520.7,
+            "min": 45620.9,
+            "n": 30,
+            "p50": 58108.6,
+            "p95": 68677.6,
+            "p99": 96947.2
+          },
+          "press_to_open_returned_us": {
+            "max": 61921.8,
+            "mean": 44938.4,
+            "min": 31042.3,
+            "n": 30,
+            "p50": 43504.1,
+            "p95": 54485.1,
+            "p99": 61921.8
+          },
+          "raw_first_sample_ts_us": [
+            76876.8,
+            35047.6,
+            39355.0,
+            37605.9,
+            36386.5,
+            37385.3,
+            36596.6,
+            41920.0,
+            34691.2,
+            45312.1,
+            42552.9,
+            48463.7,
+            33541.5,
+            35804.1,
+            40438.9,
+            25406.3,
+            33755.3,
+            46147.5,
+            40386.5,
+            26416.5,
+            41450.1,
+            34394.9,
+            37893.2,
+            39175.0,
+            37245.5,
+            41097.5,
+            39742.3,
+            33001.6,
+            40585.6,
+            40404.1
+          ],
+          "raw_ingress_ready_us": [
+            96947.2,
+            55219.8,
+            59547.0,
+            57827.6,
+            56603.3,
+            57595.4,
+            56812.4,
+            62136.2,
+            54907.3,
+            65530.5,
+            62772.3,
+            68677.6,
+            53736.8,
+            56082.3,
+            60654.3,
+            45620.9,
+            53966.9,
+            66342.0,
+            60555.6,
+            46618.2,
+            61638.8,
+            54615.6,
+            58108.6,
+            59437.4,
+            57599.6,
+            61470.0,
+            59965.2,
+            53219.8,
+            60830.7,
+            60580.7
+          ],
+          "trials": 30
+        },
+        {
+          "backend": "auhal-prepared",
+          "close_us": {
+            "max": 31473.3,
+            "mean": 27964.3,
+            "min": 25404.5,
+            "n": 30,
+            "p50": 27592.9,
+            "p95": 30602.3,
+            "p99": 31473.3
+          },
+          "device_running_while_prepared": 0,
+          "errors": [],
+          "first_flags_host_sample_valid": [
+            true,
+            true
+          ],
+          "first_frames": 480,
+          "nonzero_seen": 30,
+          "not_cold": 0,
+          "ok": 30,
+          "press_to_first_callback_us": {
+            "max": 28095.7,
+            "mean": 26450.3,
+            "min": 23609.4,
+            "n": 30,
+            "p50": 26643.0,
+            "p95": 27946.5,
+            "p99": 28095.7
+          },
+          "press_to_first_nonzero_us": {
+            "max": 87358.7,
+            "mean": 63530.6,
+            "min": 46097.2,
+            "n": 30,
+            "p50": 66088.7,
+            "p95": 67755.0,
+            "p99": 87358.7
+          },
+          "press_to_first_sample_ts_us": {
+            "max": 7755.0,
+            "mean": 6197.3,
+            "min": 3437.2,
+            "n": 30,
+            "p50": 6369.1,
+            "p95": 7682.4,
+            "p99": 7755.0
+          },
+          "press_to_ingress_ready_us": {
+            "max": 28131.0,
+            "mean": 26483.5,
+            "min": 23634.3,
+            "n": 30,
+            "p50": 26674.1,
+            "p95": 27989.8,
+            "p99": 28131.0
+          },
+          "press_to_open_returned_us": {
+            "max": 16541.7,
+            "mean": 12017.8,
+            "min": 8031.2,
+            "n": 30,
+            "p50": 12402.0,
+            "p95": 15157.2,
+            "p99": 16541.7
+          },
+          "raw_first_sample_ts_us": [
+            5857.5,
+            6440.4,
+            6940.4,
+            6792.4,
+            6646.7,
+            6369.1,
+            4757.8,
+            4928.8,
+            6197.3,
+            3437.2,
+            6460.9,
+            7056.5,
+            6941.3,
+            7358.7,
+            5144.7,
+            6685.7,
+            7682.4,
+            7755.0,
+            6097.2,
+            6193.8,
+            6315.8,
+            6460.3,
+            6553.4,
+            4161.4,
+            6971.2,
+            6952.1,
+            4965.2,
+            6088.7,
+            6017.5,
+            5688.7
+          ],
+          "raw_ingress_ready_us": [
+            28131.0,
+            26934.8,
+            27142.7,
+            27016.0,
+            26876.8,
+            26589.8,
+            24962.8,
+            25144.2,
+            26406.1,
+            23634.3,
+            26699.0,
+            27252.0,
+            27108.3,
+            27488.8,
+            25346.4,
+            26959.2,
+            27858.7,
+            27989.8,
+            26309.7,
+            26397.0,
+            26516.3,
+            26674.1,
+            26766.6,
+            24369.6,
+            27194.3,
+            27158.9,
+            25159.2,
+            26316.5,
+            26213.7,
+            25888.8
+          ],
+          "trials": 30
+        },
+        {
+          "backend": "cpal",
+          "close_us": {
+            "max": 33327.2,
+            "mean": 27942.4,
+            "min": 23891.8,
+            "n": 30,
+            "p50": 27741.6,
+            "p95": 31473.4,
+            "p99": 33327.2
+          },
+          "device_running_while_prepared": 0,
+          "errors": [],
+          "first_flags_host_sample_valid": [
+            true,
+            false
+          ],
+          "first_frames": 480,
+          "nonzero_seen": 30,
+          "not_cold": 0,
+          "ok": 30,
+          "press_to_first_callback_us": {
+            "max": 66814.0,
+            "mean": 61058.5,
+            "min": 49913.2,
+            "n": 30,
+            "p50": 61570.8,
+            "p95": 66697.2,
+            "p99": 66814.0
+          },
+          "press_to_first_nonzero_us": {
+            "max": 106612.0,
+            "mean": 98845.7,
+            "min": 76279.0,
+            "n": 30,
+            "p50": 101092.8,
+            "p95": 106520.4,
+            "p99": 106612.0
+          },
+          "press_to_first_sample_ts_us": {
+            "max": 46612.0,
+            "mean": 40845.7,
+            "min": 29675.3,
+            "n": 30,
+            "p50": 41369.4,
+            "p95": 46520.4,
+            "p99": 46612.0
+          },
+          "press_to_ingress_ready_us": {
+            "max": 66846.5,
+            "mean": 61082.9,
+            "min": 49939.0,
+            "n": 30,
+            "p50": 61593.5,
+            "p95": 66715.3,
+            "p99": 66846.5
+          },
+          "press_to_open_returned_us": {
+            "max": 53079.4,
+            "mean": 46872.9,
+            "min": 36162.4,
+            "n": 30,
+            "p50": 48683.4,
+            "p95": 52982.4,
+            "p99": 53079.4
+          },
+          "raw_first_sample_ts_us": [
+            42915.4,
+            44758.2,
+            44734.3,
+            36087.3,
+            38245.5,
+            42123.4,
+            36426.3,
+            42987.5,
+            41369.4,
+            33479.5,
+            38125.2,
+            44555.4,
+            40297.5,
+            40697.4,
+            36279.0,
+            45507.2,
+            44912.8,
+            42075.9,
+            42724.9,
+            40827.5,
+            44585.8,
+            34785.6,
+            29675.3,
+            36420.1,
+            40129.4,
+            41092.8,
+            41460.0,
+            46612.0,
+            44960.7,
+            46520.4
+          ],
+          "raw_ingress_ready_us": [
+            63133.6,
+            64981.9,
+            64930.7,
+            56321.8,
+            58448.5,
+            62342.0,
+            56815.5,
+            63201.5,
+            61593.5,
+            53684.8,
+            58537.2,
+            64905.1,
+            60531.2,
+            61074.5,
+            56490.8,
+            65681.6,
+            65111.0,
+            62287.9,
+            62928.0,
+            61033.8,
+            64812.1,
+            54995.9,
+            49939.0,
+            56670.3,
+            60348.4,
+            61304.1,
+            61663.8,
+            66846.5,
+            65157.2,
+            66715.3
+          ],
+          "trials": 30
+        }
+      ],
+      "device_name": "AirPods Pro",
+      "device_uid": "bt-redacted:input",
+      "output_route": {
+        "after": {
+          "input_channels": 0,
+          "name": "AirPods Pro",
+          "nominal_rate_hz": 24000.0,
+          "output_channels": 2,
+          "transport": "blue",
+          "uid": "bt-redacted:output"
+        },
+        "before": {
+          "input_channels": 0,
+          "name": "AirPods Pro",
+          "nominal_rate_hz": 48000.0,
+          "output_channels": 2,
+          "transport": "blue",
+          "uid": "bt-redacted:output"
+        },
+        "changed": true,
+        "during_first_trial": [
+          {
+            "input_channels": 0,
+            "name": "AirPods Pro",
+            "nominal_rate_hz": 24000.0,
+            "output_channels": 2,
+            "transport": "blue",
+            "uid": "bt-redacted:output"
+          },
+          {
+            "input_channels": 0,
+            "name": "AirPods Pro",
+            "nominal_rate_hz": 24000.0,
+            "output_channels": 2,
+            "transport": "blue",
+            "uid": "bt-redacted:output"
+          },
+          {
+            "input_channels": 0,
+            "name": "AirPods Pro",
+            "nominal_rate_hz": 24000.0,
+            "output_channels": 2,
+            "transport": "blue",
+            "uid": "bt-redacted:output"
+          }
+        ]
+      },
+      "transport": "blue"
+    }
+  ],
+  "devices": [
+    {
+      "alive": true,
+      "bluetooth": true,
+      "buffer_frames": 480,
+      "input_channels": 1,
+      "input_latency_frames": 240,
+      "input_safety_offset_frames": 0,
+      "name": "AirPods Pro",
+      "nominal_rate_hz": 24000.0,
+      "output_channels": 0,
+      "running_somewhere": false,
+      "transport": "blue",
+      "uid": "bt-redacted:input"
+    }
+  ],
+  "duration_s": 36.8,
+  "host": "mbp-m1-airpods",
+  "mic_permission": "authorized",
+  "options": {
+    "backends": [
+      "auhal",
+      "auhal-prepared",
+      "cpal"
+    ],
+    "baseline_secs": 30,
+    "bluetooth_inputs": true,
+    "gap_ms": 250,
+    "phases": [
+      "cold"
+    ],
+    "trials": 30,
+    "warm_secs": 120
+  },
+  "output_route_final": {
+    "input_channels": 0,
+    "name": "AirPods Pro",
+    "nominal_rate_hz": 24000.0,
+    "output_channels": 2,
+    "transport": "blue",
+    "uid": "bt-redacted:output"
+  },
+  "output_route_initial": {
+    "input_channels": 0,
+    "name": "AirPods Pro",
+    "nominal_rate_hz": 48000.0,
+    "output_channels": 2,
+    "transport": "blue",
+    "uid": "bt-redacted:output"
+  },
+  "power_source": "Battery Power 76%",
+  "spike": "S8",
+  "unix_time": 1795725541
+}

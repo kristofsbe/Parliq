@@ -1,0 +1,320 @@
+{
+  "alloc_audit": {
+    "installed": true,
+    "method": "libmalloc malloc_logger hook counting allocations on the thread inside a capture callback (AUHAL: whole callback incl. AudioUnitRender; cpal: our data closure only)",
+    "rt_callback_allocs": 0,
+    "rt_callback_frees": 0,
+    "self_test_allocs_seen": 1
+  },
+  "build_id": "1795725419-3324e57",
+  "bundle_id": "app.parliq.agent.dev",
+  "clock": {
+    "audio_host_time_domain": "mach_ticks (AudioTimeStamp.mHostTime), converted with the cached timebase",
+    "cg_event_timestamp_domain": "nanoseconds",
+    "cg_events_seen": 20,
+    "cg_example": {
+      "post_ticks": 2269669671284,
+      "tap_ticks": 2269669905715,
+      "timestamp": 94569576417666
+    },
+    "cg_post_to_timestamp_us": {
+      "max": 6780.83,
+      "mean": 547.49,
+      "min": 39.04,
+      "n": 20,
+      "sd": 1510.42
+    },
+    "cg_timestamp_to_tap_us": {
+      "max": 14823.88,
+      "mean": 1369.57,
+      "min": 296.79,
+      "n": 20,
+      "sd": 3229.39
+    },
+    "note": "posted HID events through a listen-only session tap; physical key events are checked in the MBP session",
+    "timebase": {
+      "denom": 3,
+      "numer": 125
+    }
+  },
+  "devices": [
+    {
+      "alive": true,
+      "bluetooth": false,
+      "buffer_frames": 512,
+      "input_channels": 1,
+      "input_latency_frames": 0,
+      "input_safety_offset_frames": 74,
+      "name": "MacBook Pro Microphone",
+      "nominal_rate_hz": 48000.0,
+      "output_channels": 0,
+      "running_somewhere": false,
+      "transport": "bltn",
+      "uid": "BuiltInMicrophoneDevice"
+    }
+  ],
+  "duration_s": 271.5,
+  "host": "mbp-m1-energy",
+  "mic_permission": "authorized",
+  "options": {
+    "backends": [
+      "auhal",
+      "auhal-prepared",
+      "cpal"
+    ],
+    "baseline_secs": 30,
+    "bluetooth_inputs": false,
+    "gap_ms": 250,
+    "phases": [
+      "warm"
+    ],
+    "trials": 100,
+    "warm_secs": 120
+  },
+  "output_route_final": {
+    "input_channels": 0,
+    "name": "MacBook Pro Speakers",
+    "nominal_rate_hz": 48000.0,
+    "output_channels": 2,
+    "transport": "bltn",
+    "uid": "BuiltInSpeakerDevice"
+  },
+  "output_route_initial": {
+    "input_channels": 0,
+    "name": "MacBook Pro Speakers",
+    "nominal_rate_hz": 48000.0,
+    "output_channels": 2,
+    "transport": "bltn",
+    "uid": "BuiltInSpeakerDevice"
+  },
+  "power_source": "AC Power 76%",
+  "spike": "S8",
+  "unix_time": 1795725796,
+  "warm_window": {
+    "baseline_mic_closed": {
+      "billed_energy_mw": 0.001,
+      "cpu_pct": 0.0026,
+      "interrupt_wakeups_per_s": 0.1,
+      "pkg_idle_wakeups_per_s": 0.0,
+      "seconds": 30.0,
+      "wall_unix_ms": [
+        1795725796961,
+        1795725826963
+      ]
+    },
+    "device_name": "MacBook Pro Microphone",
+    "device_uid": "BuiltInMicrophoneDevice",
+    "variants": [
+      {
+        "blocks_per_drain": {
+          "max": 1.0,
+          "mean": 1.0,
+          "min": 1.0,
+          "n": 11251,
+          "sd": 0.0
+        },
+        "callbacks": {
+          "arrival_interval_us": {
+            "max": 11307.58,
+            "mean": 10666.64,
+            "min": 9908.08,
+            "n": 11250,
+            "sd": 116.46
+          },
+          "cost_max_us": 58.08,
+          "cost_mean_us": 16.68,
+          "count": 11252,
+          "max_frames_per_slice": 512,
+          "oversize": 0,
+          "per_s": 93.76,
+          "render_errors": 0,
+          "sample_time_discontinuities": 0,
+          "sink_drops": 0,
+          "timestamp_interval_us": {
+            "max": 10669.13,
+            "mean": 10666.63,
+            "min": 10663.92,
+            "n": 11250,
+            "sd": 0.06
+          }
+        },
+        "clock_drift": {
+          "calibrated_max_residual_ms": 0.0029,
+          "fitted_rate_hz": 48000.1749,
+          "nominal_drift_ms": -0.4372,
+          "nominal_rate_hz": 48000.0,
+          "points": 11251,
+          "rate_error_ppm": 3.644,
+          "span_s": 120.0
+        },
+        "coverage": {
+          "press_1s_ago": {
+            "capture_start": "warm",
+            "sample_ready_us": null,
+            "start_coverage": {
+              "cause": "delayed_arm",
+              "kind": "partial"
+            },
+            "start_rel_us": 547886,
+            "start_uncovered_us": 547886
+          },
+          "warm_press_now": {
+            "capture_start": "warm",
+            "sample_ready_us": null,
+            "start_coverage": {
+              "kind": "full"
+            },
+            "start_rel_us": -300010,
+            "start_uncovered_us": 0
+          },
+          "window_open_cold": {
+            "capture_start": "cold",
+            "sample_ready_us": 86768,
+            "start_coverage": {
+              "cause": "cold",
+              "kind": "partial"
+            },
+            "start_rel_us": 74039,
+            "start_uncovered_us": 74039
+          }
+        },
+        "delta_vs_baseline": {
+          "billed_energy_mw": 0.173,
+          "cpu_pct": 0.4664,
+          "interrupt_wakeups_per_s": -0.08,
+          "pkg_idle_wakeups_per_s": 0.0
+        },
+        "ingress_drains_per_s": 93.75,
+        "ingress_mode": "per_block_wake",
+        "peak_abs": 0.045033048838377,
+        "preroll_gaps": 0,
+        "process": {
+          "billed_energy_mw": 0.174,
+          "cpu_pct": 0.469,
+          "interrupt_wakeups_per_s": 0.02,
+          "pkg_idle_wakeups_per_s": 0.0,
+          "seconds": 120.01
+        },
+        "ring": {
+          "dropped": 0,
+          "dropped_frames": 0,
+          "overflow": false,
+          "oversize": 0,
+          "producer_wakes": 11252,
+          "pushed": 11252
+        },
+        "seconds": 120.01,
+        "thread_wakeups_per_s_est": 187.51,
+        "wall_unix_ms": [
+          1795725827050,
+          1795725947060
+        ]
+      },
+      {
+        "blocks_per_drain": {
+          "max": 10.0,
+          "mean": 9.46,
+          "min": 9.0,
+          "n": 1189,
+          "sd": 0.5
+        },
+        "callbacks": {
+          "arrival_interval_us": {
+            "max": 11296.38,
+            "mean": 10666.65,
+            "min": 9912.83,
+            "n": 11250,
+            "sd": 125.49
+          },
+          "cost_max_us": 50.67,
+          "cost_mean_us": 9.34,
+          "count": 11253,
+          "max_frames_per_slice": 512,
+          "oversize": 0,
+          "per_s": 93.76,
+          "render_errors": 0,
+          "sample_time_discontinuities": 0,
+          "sink_drops": 0,
+          "timestamp_interval_us": {
+            "max": 10671.67,
+            "mean": 10666.63,
+            "min": 10661.88,
+            "n": 11250,
+            "sd": 0.09
+          }
+        },
+        "clock_drift": {
+          "calibrated_max_residual_ms": 0.0048,
+          "fitted_rate_hz": 48000.1758,
+          "nominal_drift_ms": -0.4397,
+          "nominal_rate_hz": 48000.0,
+          "points": 11251,
+          "rate_error_ppm": 3.663,
+          "span_s": 120.0
+        },
+        "coverage": {
+          "press_1s_ago": {
+            "capture_start": "warm",
+            "sample_ready_us": null,
+            "start_coverage": {
+              "cause": "delayed_arm",
+              "kind": "partial"
+            },
+            "start_rel_us": 537515,
+            "start_uncovered_us": 537515
+          },
+          "warm_press_now": {
+            "capture_start": "warm",
+            "sample_ready_us": null,
+            "start_coverage": {
+              "kind": "full"
+            },
+            "start_rel_us": -300006,
+            "start_uncovered_us": 0
+          },
+          "window_open_cold": {
+            "capture_start": "cold",
+            "sample_ready_us": 92916,
+            "start_coverage": {
+              "cause": "cold",
+              "kind": "partial"
+            },
+            "start_rel_us": 68971,
+            "start_uncovered_us": 68971
+          }
+        },
+        "delta_vs_baseline": {
+          "billed_energy_mw": 0.105,
+          "cpu_pct": 0.3211,
+          "interrupt_wakeups_per_s": 9.82,
+          "pkg_idle_wakeups_per_s": 0.16
+        },
+        "ingress_drains_per_s": 9.91,
+        "ingress_mode": "timer_100ms",
+        "peak_abs": 0.016705011948943138,
+        "preroll_gaps": 0,
+        "process": {
+          "billed_energy_mw": 0.106,
+          "cpu_pct": 0.3237,
+          "interrupt_wakeups_per_s": 9.92,
+          "pkg_idle_wakeups_per_s": 0.16,
+          "seconds": 120.02
+        },
+        "ring": {
+          "dropped": 0,
+          "dropped_frames": 0,
+          "overflow": false,
+          "oversize": 0,
+          "producer_wakes": 0,
+          "pushed": 11253
+        },
+        "seconds": 120.02,
+        "thread_wakeups_per_s_est": 103.67,
+        "wall_unix_ms": [
+          1795725947418,
+          1795726067439
+        ]
+      }
+    ]
+  }
+}

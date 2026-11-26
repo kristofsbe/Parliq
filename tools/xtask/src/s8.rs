@@ -77,12 +77,14 @@ pub fn s8(rest: &[String]) -> Result<()> {
     let power = power_source();
     let mut report = launch(&app, &out, &forwarded)?;
     report["power_source"] = Value::String(power);
+    redact(&mut report);
     std::fs::write(&out, serde_json::to_string_pretty(&report)?)?;
 
     if flag("--tone") {
         let tone_out = dir.join(format!("{ts}-{label}-tone.json"));
         let signal = tone_check(&app, &tone_out, &label)?;
         report["signal_with_tone"] = signal["signal"].clone();
+        redact(&mut report);
         std::fs::write(&out, serde_json::to_string_pretty(&report)?)?;
     }
     summarize(&report);
@@ -137,6 +139,55 @@ fn tone_check(app: &Path, out: &Path, label: &str) -> Result<Value> {
 }
 
 /// `AC Power` or `Battery Power` plus charge, from `pmset` (10 §3.2).
+/// Reports are committed to a public repo: Bluetooth addresses in device UIDs become
+/// `bt-redacted`, and an owner's name in a device name ("Alex’s AirPods Pro") is dropped.
+fn redact(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            for (k, val) in map.iter_mut() {
+                if let (true, Value::String(s)) = (k == "name" || k.ends_with("_name"), &mut *val)
+                    && let Some(i) = s.find("\u{2019}s ").or_else(|| s.find("'s "))
+                    && let Some((_, rest)) = s[i..].split_once(' ')
+                {
+                    *s = rest.to_owned();
+                }
+                redact(val);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(redact),
+        Value::String(s) => *s = redact_mac(s),
+        _ => {}
+    }
+}
+
+/// Replaces every `hh-hh-hh-hh-hh-hh` / `hh:hh:hh:hh:hh:hh` run with `bt-redacted`.
+fn redact_mac(s: &str) -> String {
+    let b = s.as_bytes();
+    let is_mac = |w: &[u8]| {
+        w.len() == 17
+            && w.iter().enumerate().all(|(i, c)| {
+                if i % 3 == 2 {
+                    *c == w[2] && (*c == b'-' || *c == b':')
+                } else {
+                    c.is_ascii_hexdigit()
+                }
+            })
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < b.len() {
+        if i + 17 <= b.len() && is_mac(&b[i..i + 17]) {
+            out.push_str("bt-redacted");
+            i += 17;
+        } else {
+            let ch = s[i..].chars().next().unwrap_or_default();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 fn power_source() -> String {
     let (_, s) = output_any(&mut cmd("pmset", &["-g", "batt"]));
     let mut lines = s.lines();
@@ -210,5 +261,31 @@ fn summarize(r: &Value) {
     }
     if !r["signal_with_tone"].is_null() {
         println!("signal with tone: {}", r["signal_with_tone"]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    // Bug: the M1 session's AirPods report published the owner's name and Bluetooth address.
+    #[test]
+    fn redacts_owner_name_and_bluetooth_address() {
+        let mut r = json!({
+            "device_name": "Alex\u{2019}s AirPods Pro",
+            "devices": [{ "name": "Sam's AirPods", "uid": "2C-32-6A-C5-22-71:input" },
+                        { "name": "MacBook Pro Microphone", "uid": "BuiltInMicrophoneDevice" }],
+            "note": "route 00:1A:2B:3C:4D:5E changed",
+        });
+        super::redact(&mut r);
+        assert_eq!(
+            r,
+            json!({
+                "device_name": "AirPods Pro",
+                "devices": [{ "name": "AirPods", "uid": "bt-redacted:input" },
+                            { "name": "MacBook Pro Microphone", "uid": "BuiltInMicrophoneDevice" }],
+                "note": "route bt-redacted changed",
+            })
+        );
     }
 }
