@@ -8,7 +8,8 @@
 //! tell when a paste could not have landed here. Needs no TCC permission.
 //!
 //! Lines: `{"event":"ready","t_ns":…,"pid":…}`, `{"event":"change","seq":…,"t_ns":…,
-//! "text":"…"}`, `{"event":"focus","key":true|false,"t_ns":…}`.
+//! "text":"…"}`, `{"event":"focus","key":true|false,"t_ns":…}`,
+//! `{"event":"active","active":true|false,"t_ns":…}`.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -32,9 +33,10 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{MainThreadMarker, MainThreadOnly, sel};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSMenuItem,
-        NSTextDidChangeNotification, NSTextView, NSWindow, NSWindowDidBecomeKeyNotification,
-        NSWindowDidResignKeyNotification, NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSApplicationDidBecomeActiveNotification,
+        NSApplicationDidFinishLaunchingNotification, NSApplicationDidResignActiveNotification,
+        NSBackingStoreType, NSMenu, NSMenuItem, NSTextDidChangeNotification, NSTextView, NSWindow,
+        NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowStyleMask,
     };
     use objc2_foundation::{
         NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -168,9 +170,6 @@ mod mac {
         text.setContinuousSpellCheckingEnabled(false);
         text.setAutomaticTextCompletionEnabled(false);
         window.setContentView(Some(&text));
-        window.makeKeyAndOrderFront(None);
-        window.makeFirstResponder(Some(&text));
-
         let center = NSNotificationCenter::defaultCenter();
         let mut tokens = Vec::new();
         {
@@ -194,17 +193,42 @@ mod mac {
                 )
             });
         }
-        for (name, key) in [
-            // SAFETY: AppKit's notification-name constants.
-            (unsafe { NSWindowDidBecomeKeyNotification }, true),
-            (unsafe { NSWindowDidResignKeyNotification }, false),
+        // Focus and activation, registered before the window is ordered front so the
+        // first key change is logged too. `ready` follows launch completion.
+        let win: &AnyObject = window.as_ref();
+        let ap: &AnyObject = app.as_ref();
+        for (name, obj, line) in [
+            // SAFETY (all four): AppKit's notification-name constants.
+            (
+                unsafe { NSWindowDidBecomeKeyNotification },
+                win,
+                json!({ "event": "focus", "key": true }),
+            ),
+            (
+                unsafe { NSWindowDidResignKeyNotification },
+                win,
+                json!({ "event": "focus", "key": false }),
+            ),
+            (
+                unsafe { NSApplicationDidBecomeActiveNotification },
+                ap,
+                json!({ "event": "active", "active": true }),
+            ),
+            (
+                unsafe { NSApplicationDidResignActiveNotification },
+                ap,
+                json!({ "event": "active", "active": false }),
+            ),
+            (
+                unsafe { NSApplicationDidFinishLaunchingNotification },
+                ap,
+                json!({ "event": "ready", "pid": std::process::id() }),
+            ),
         ] {
             let log = log.clone();
             let block = RcBlock::new(move |_n: NonNull<NSNotification>| {
-                log.borrow_mut()
-                    .write(json!({ "event": "focus", "key": key }));
+                log.borrow_mut().write(line.clone());
             });
-            let obj: &AnyObject = window.as_ref();
             // SAFETY: as above.
             tokens.push(unsafe {
                 center.addObserverForName_object_queue_usingBlock(
@@ -215,9 +239,8 @@ mod mac {
                 )
             });
         }
-
-        log.borrow_mut()
-            .write(json!({ "event": "ready", "pid": std::process::id() }));
+        window.makeKeyAndOrderFront(None);
+        window.makeFirstResponder(Some(&text));
         app.activate();
         app.run();
         drop(tokens);

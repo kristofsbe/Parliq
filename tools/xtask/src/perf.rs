@@ -421,35 +421,52 @@ struct Change {
     inserted: String,
 }
 
+/// What a change inserted: the new text minus its common prefix and suffix with the old.
+fn insertion(prev: &str, now: &str) -> String {
+    let (p, n): (Vec<char>, Vec<char>) = (prev.chars().collect(), now.chars().collect());
+    let pre = p.iter().zip(&n).take_while(|(a, b)| a == b).count();
+    let suf = p[pre..]
+        .iter()
+        .rev()
+        .zip(n[pre..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    n[pre..n.len() - suf].iter().collect()
+}
+
+/// Whether the target window was key and the app active, from a given host time on.
+#[derive(Clone, Copy, Default, Debug)]
+struct Focus {
+    t_ns: u64,
+    key: bool,
+    active: bool,
+}
+
 /// The target's change log as insertions (the new text minus the common prefix and
-/// suffix with the previous text), plus whether it was key at the end.
-fn read_target(log: &Path) -> (Vec<Change>, Option<bool>) {
+/// suffix with the previous text), plus its focus timeline.
+fn read_target(log: &Path) -> (Vec<Change>, Vec<Focus>) {
     let mut out = Vec::new();
     let mut prev = String::new();
-    let mut key = None;
+    let mut focus: Vec<Focus> = Vec::new();
     let text = std::fs::read_to_string(log).unwrap_or_default();
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
         match v["event"].as_str() {
-            Some("focus") => key = v["key"].as_bool(),
+            Some(ev @ ("focus" | "active")) => {
+                let mut f = focus.last().copied().unwrap_or_default();
+                f.t_ns = v["t_ns"].as_u64().unwrap_or(0);
+                if ev == "focus" {
+                    f.key = v["key"].as_bool().unwrap_or(false);
+                } else {
+                    f.active = v["active"].as_bool().unwrap_or(false);
+                }
+                focus.push(f);
+            }
             Some("change") => {
                 let now = v["text"].as_str().unwrap_or_default().to_owned();
-                let pre = prev
-                    .chars()
-                    .zip(now.chars())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let (p, n): (Vec<char>, Vec<char>) =
-                    (prev.chars().collect(), now.chars().collect());
-                let suf = p[pre..]
-                    .iter()
-                    .rev()
-                    .zip(n[pre..].iter().rev())
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                let inserted: String = n[pre..n.len() - suf].iter().collect();
+                let inserted = insertion(&prev, &now);
                 out.push(Change {
                     t_ns: v["t_ns"].as_u64().unwrap_or(0),
                     inserted,
@@ -459,7 +476,16 @@ fn read_target(log: &Path) -> (Vec<Change>, Option<bool>) {
             _ => {}
         }
     }
-    (out, key)
+    (out, focus)
+}
+
+/// Was the target key and active at `t_ns`?
+fn focused_at(focus: &[Focus], t_ns: u64) -> bool {
+    focus
+        .iter()
+        .rev()
+        .find(|f| f.t_ns <= t_ns)
+        .is_some_and(|f| f.key && f.active)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -521,7 +547,14 @@ struct Run {
     windows: Vec<Value>,
 }
 
-fn drive(s: &mut Session, o: &PerfOpts, pid: i32, wav: &Path, target: &Path) -> Result<Run> {
+fn drive(
+    s: &mut Session,
+    o: &PerfOpts,
+    pid: i32,
+    wav: &Path,
+    target: &Path,
+    shot: &Path,
+) -> Result<Run> {
     let mut r = Run {
         cue: Vec::new(),
         takes: Vec::new(),
@@ -549,6 +582,8 @@ fn drive(s: &mut Session, o: &PerfOpts, pid: i32, wav: &Path, target: &Path) -> 
     }
     if all || sc == "end-to-end-target" {
         focus_target(target);
+        // Evidence that the target is on screen and frontmost when the takes start.
+        let _ = cmd("screencapture", &["-x", &shot.to_string_lossy()]).status();
         let a = sample(pid);
         for _ in 0..o.takes {
             let t = held_take(s, wav, true, 0)?;
@@ -633,7 +668,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let target_log = dir.join("target.jsonl");
     launch_target(&target_app, &target_log)?;
 
-    let result = drive(&mut s, o, pid, &wav, &target_app);
+    let result = drive(&mut s, o, pid, &wav, &target_app, &dir.join("target.png"));
     let last = sample(pid);
     quit_agent();
     quit_target();
@@ -643,7 +678,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         profile.signpost_subsystem(),
         &dir.join("signposts.ndjson"),
     )?;
-    let (changes, target_key_at_end) = read_target(&target_log);
+    let (changes, focus) = read_target(&target_log);
 
     let mut checks = Vec::new();
 
@@ -775,9 +810,24 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "transcript_to_paste_dispatched_ms": ms_or_null(tr_post),
             "key_up_to_text_observed_ms": ms_or_null(seen_ms),
             "exact_text_observed": seen.map(|c| c.inserted == text),
+            "target_focused_at_key_up": focused_at(&focus, key_up),
         }));
     }
     let n_takes = r.takes.len();
+    let unfocused = r
+        .takes
+        .iter()
+        .filter(|t| !focused_at(&focus, t["key_up_ns"].as_u64().unwrap_or(0)))
+        .count();
+    if n_takes > 0 && o.scenario != "ready-cue" {
+        checks.push(check(
+            "target_frontmost_at_key_up",
+            unfocused == 0,
+            format!(
+                "{unfocused} of {n_takes} takes released while the target was not key and active"
+            ),
+        ));
+    }
     let delivered = outcomes.get("inserted").copied().unwrap_or(0)
         + outcomes.get("unconfirmed").copied().unwrap_or(0);
     let no_paste = format!(
@@ -859,7 +909,11 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "checks": checks,
         "metrics": metrics,
         "process": windows,
-        "target": { "changes": changes.len(), "key_at_end": target_key_at_end },
+        "target": {
+            "changes": changes.len(),
+            "focus_events": focus.len(),
+            "screenshot": dir.join("target.png"),
+        },
         "cue_trials": cue_rows,
         "takes": take_rows,
         "paths": {
@@ -974,4 +1028,33 @@ fn markdown(r: &Value) -> String {
     s.push_str(&checks.join(", "));
     s.push('\n');
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Protects 10 §1.2's headline metric: a paste is matched to its take by exactly the
+    // text it inserted, wherever the caret was and whatever text was already there.
+    #[test]
+    fn insertion_is_the_pasted_text() {
+        for (prev, now, want) in [
+            ("", "hello world", "hello world"),
+            ("hello world", "hello world hello world", " hello world"),
+            ("ab", "a hello world b", " hello world "),
+            ("hello", "hellolo", "lo"),
+            ("same", "same", ""),
+        ] {
+            assert_eq!(insertion(prev, now), want, "{prev:?} → {now:?}");
+        }
+    }
+
+    // Protects the reported p50/p95 (10 §4 compares them against the baseline).
+    #[test]
+    fn nearest_rank_percentiles() {
+        let v: Vec<f64> = (1..=20).map(f64::from).collect();
+        assert_eq!(nearest_rank(&v, 0.50), 10.0);
+        assert_eq!(nearest_rank(&v, 0.95), 19.0);
+        assert_eq!(nearest_rank(&[7.0], 0.95), 7.0);
+    }
 }
