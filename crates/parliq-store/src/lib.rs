@@ -11,9 +11,11 @@
 mod cmd;
 mod codes;
 pub mod delivery;
+mod lease;
 pub mod models;
 mod read;
 mod recover;
+pub mod retention;
 mod schema;
 mod writer;
 
@@ -24,7 +26,11 @@ pub use cmd::{
 pub use codes::{
     AttemptSource, AudioRowState, Code, OutputRowState, TakeRowState, TranscriptPurpose,
 };
-pub use read::{DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};
+pub use lease::{AudioLease, AudioLeases, LeaseHolder, MAX_LEASE_TTL};
+pub use read::{AudioMeta, DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};
+pub use retention::{
+    Keep, MarkReport, PassReport, PurgeKey, PurgeKind, RetentionJob, RetentionPolicy, Schedule,
+};
 pub use recover::{RecoveredTake, RecoveryReport};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
 
@@ -64,6 +70,15 @@ pub enum StoreError {
     /// second `TakeClosed`). Nothing was written.
     #[error("{0} is not in a state this command applies to")]
     Stale(&'static str),
+    /// Deleted (tombstoned) or never written; a late writer can't bring it back (02b rule 5).
+    #[error("{0} was deleted")]
+    Gone(&'static str),
+    /// Retention expired the take's audio (02b rule 3); its text is kept.
+    #[error("audio expired")]
+    AudioExpired,
+    /// A delete revoked the read lease (02b rule 2).
+    #[error("lease revoked")]
+    LeaseRevoked,
     #[error("the store writer has stopped")]
     Closed,
 }
@@ -136,6 +151,12 @@ pub fn data_dir(profile: Profile, app_support_root: &Path) -> PathBuf {
 pub(crate) enum Msg {
     Cmd(StoreCmd),
     Flush(SyncSender<()>),
+    /// The retention decide step (02b rule 3), serialized with every other write.
+    Retention {
+        now_ms: i64,
+        limit: u32,
+        reply: SyncSender<Result<MarkReport, StoreError>>,
+    },
     Shutdown,
 }
 
@@ -145,6 +166,7 @@ pub struct Store {
     db_path: PathBuf,
     tx: SyncSender<Msg>,
     quiet: Arc<AtomicBool>,
+    leases: AudioLeases,
     writer: Option<JoinHandle<()>>,
 }
 
@@ -168,14 +190,17 @@ impl Store {
         let (tx, rx) = mpsc::sync_channel(opts.queue_capacity.max(1));
         let quiet = Arc::new(AtomicBool::new(false));
         let q = quiet.clone();
+        let leases = AudioLeases::default();
+        let l = leases.clone();
         let writer = std::thread::Builder::new()
             .name("parliq-store-writer".into())
-            .spawn(move || writer::run(conn, rx, opts.events, &q))?;
+            .spawn(move || writer::run(conn, rx, opts.events, &q, &l))?;
         Ok((
             Store {
                 db_path,
                 tx,
                 quiet,
+                leases,
                 writer: Some(writer),
             },
             report,
@@ -187,6 +212,11 @@ impl Store {
             tx: self.tx.clone(),
             quiet: self.quiet.clone(),
         }
+    }
+
+    /// The audio lease table (02 `lease_audio`), shared with the writer's retention step.
+    pub fn leases(&self) -> AudioLeases {
+        self.leases.clone()
     }
 
     /// A new read-only query connection (one per reading thread).
@@ -234,6 +264,30 @@ impl StoreHandle {
     /// path); queued commands are deferred by the coordinator itself.
     pub fn set_quiet(&self, on: bool) {
         self.quiet.store(on, Ordering::Release);
+    }
+
+    /// Enqueue a write, waiting for queue space. **Never on the paste path**: background
+    /// jobs (retention) only.
+    pub fn post_blocking(&self, cmd: StoreCmd) -> Result<(), StoreError> {
+        if cmd.check_size().is_err() {
+            return Err(StoreError::Inconsistent("text over the 1 MiB limit".into()));
+        }
+        self.tx.send(Msg::Cmd(cmd)).map_err(|_| StoreError::Closed)
+    }
+
+    /// The retention decide step (see [`retention`]): in the writer, after every command
+    /// posted before it. Blocks the calling thread until it commits. **Never on the paste
+    /// path**: the retention job's thread only.
+    pub fn retention_mark(&self, now_ms: i64, limit: u32) -> Result<MarkReport, StoreError> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(Msg::Retention {
+                now_ms,
+                limit,
+                reply,
+            })
+            .map_err(|_| StoreError::Closed)?;
+        rx.recv().map_err(|_| StoreError::Closed)?
     }
 
     /// Block until every command posted before this call is committed (or

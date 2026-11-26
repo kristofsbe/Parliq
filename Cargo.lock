@@ -2627,6 +2627,7 @@ dependencies = [
 name = "parliq-store"
 version = "0.0.1"
 dependencies = [
+ "parliq-audio",
  "parliq-core",
  "parliq-platform",
  "rusqlite",

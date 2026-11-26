@@ -73,6 +73,24 @@ pub enum StoreCmd {
     /// as `Store::open` recovery does, possible-post and never auto-delivered. Stale if the
     /// take's output already settled.
     TakeRecovered { take: TakeId, at_ms: i64 },
+    /// Pin or unpin a Take for the bench (09 `bench_pinned`). A pinned Take keeps its audio
+    /// for `retention.pinned_audio` (02b rule 3). `NotFound` for a deleted Take: a pin
+    /// never recreates a row. Pinning a Take whose audio already expired pins its text.
+    SetPin {
+        take: TakeId,
+        pinned: bool,
+        at_ms: i64,
+    },
+    /// Explicit delete (02b rule 4): the row and every derived copy go in one transaction,
+    /// leases are revoked, and the final unlink is queued under the same ID (the tombstone).
+    /// Delete wins over any pin or lease. `NotFound` if already deleted.
+    DeleteTake { take: TakeId, at_ms: i64 },
+    /// The retention job removed a purge key's files (rule 5). Idempotent; the key row
+    /// stays as the tombstone.
+    PurgeUnlinked {
+        key: crate::retention::PurgeKey,
+        at_ms: i64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +202,9 @@ impl StoreCmd {
             StoreCmd::DeliverySettled { .. } => "delivery_settled",
             StoreCmd::DraftSaved(_) => "draft_saved",
             StoreCmd::TakeRecovered { .. } => "take_recovered",
+            StoreCmd::SetPin { .. } => "set_pin",
+            StoreCmd::DeleteTake { .. } => "delete_take",
+            StoreCmd::PurgeUnlinked { .. } => "purge_unlinked",
         }
     }
 

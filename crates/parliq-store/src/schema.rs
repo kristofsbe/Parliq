@@ -8,10 +8,13 @@ use std::time::Duration;
 /// Parliq's SQLite `application_id` ("PQLQ").
 pub const APPLICATION_ID: i32 = 0x5051_4c51;
 /// The newest schema this build knows.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Ordered embedded migrations; entry `i` moves `user_version` from `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_v1.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_v1.sql"),
+    include_str!("../migrations/0002_retention.sql"),
+];
 
 /// Bounded wait for a lock held by the other connection kind (writer vs reader).
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2_000);
@@ -238,11 +241,11 @@ mod tests {
     fn migration_contract() -> Result<(), StoreError> {
         let seed = default_settings_v1();
 
-        // Empty → v1, then a re-run is a no-op.
+        // Empty → current, then a re-run is a no-op.
         let mut conn = Connection::open_in_memory()?;
         migrate(&mut conn, &seed)?;
         migrate(&mut conn, &seed)?;
-        assert_eq!(version(&conn), 1);
+        assert_eq!(version(&conn), SCHEMA_VERSION);
         let app: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
         assert_eq!(app, APPLICATION_ID);
         let (settings, rules, commit): (i64, i64, i64) = conn.query_row(
@@ -252,25 +255,32 @@ mod tests {
         )?;
         assert_eq!((settings, rules, commit), (1, 1, 0));
 
+        // A v1 DB upgrades one ordered migration at a time.
+        let mut old = Connection::open_in_memory()?;
+        migrate_with(&mut old, &seed, &MIGRATIONS[..1])?;
+        assert_eq!(version(&old), 1);
+
         // A later migration that fails rolls back and leaves v1 intact.
         let broken = [
             MIGRATIONS[0],
             "CREATE TABLE ok_so_far (x INTEGER); NOT SQL;",
         ];
-        assert!(migrate_with(&mut conn, &seed, &broken).is_err());
-        assert_eq!(version(&conn), 1);
-        let leaked: i64 = conn.query_row(
+        assert!(migrate_with(&mut old, &seed, &broken).is_err());
+        assert_eq!(version(&old), 1);
+        let leaked: i64 = old.query_row(
             "SELECT count(*) FROM sqlite_schema WHERE name = 'ok_so_far'",
             [],
             |r| r.get(0),
         )?;
         assert_eq!(leaked, 0);
+        migrate(&mut old, &seed)?;
+        assert_eq!(version(&old), SCHEMA_VERSION);
 
         // Newer than this build.
-        conn.pragma_update(None, "user_version", 2)?;
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)?;
         assert!(matches!(
             migrate(&mut conn, &seed),
-            Err(StoreError::Newer(2, 1))
+            Err(StoreError::Newer(v, SCHEMA_VERSION)) if v == SCHEMA_VERSION + 1
         ));
 
         // Someone else's DB, and tables with no Parliq identity.

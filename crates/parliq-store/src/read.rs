@@ -3,8 +3,9 @@
 use crate::codes::{AudioRowState, Code, OutputRowState, TakeRowState};
 use crate::recover::parse_id;
 use crate::{StoreError, schema};
+use crate::retention::{PurgeKey, PurgeKind};
 use parliq_core::{
-    CaptureStart, CoverageCause, DraftId, DumpId, OnsetEvidence, Sha256, StartCoverage, TakeId,
+    AudioArtifactId, CaptureStart, CoverageCause, DraftId, DumpId, OnsetEvidence, Sha256, StartCoverage, TakeId,
     TranscriptVersionId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -281,4 +282,73 @@ impl StoreReader {
             clip_suspected: ev.as_deref().map(OnsetEvidence::from_sql).transpose()?,
         }))
     }
+
+    /// The take's audio metadata for a lease check (02b rule 2); `None` = no row.
+    pub fn audio(&self, take: TakeId) -> Result<Option<AudioMeta>, StoreError> {
+        type Row = (String, String, Option<i64>, Option<Vec<u8>>);
+        let row: Option<Row> = self
+            .conn
+            .query_row(
+                "SELECT audio_artifact_id, audio_state, canonical_sample_count, audio_sha256
+                 FROM takes WHERE id = ?1",
+                [take.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((artifact, state, samples, digest)) = row else {
+            return Ok(None);
+        };
+        let digest = match digest {
+            Some(d) => Some(Sha256(d.try_into().map_err(|_| StoreError::BadCode {
+                column: "takes.audio_sha256",
+                value: "length".into(),
+            })?)),
+            None => None,
+        };
+        Ok(Some(AudioMeta {
+            artifact: parse_id(&artifact, AudioArtifactId)?,
+            state: AudioRowState::from_sql(&state)?,
+            samples: samples.map(|n| n as u64),
+            digest,
+        }))
+    }
+
+    /// A queued or completed purge key exists for `take` (02b rule 1: spool
+    /// reconciliation honours queued purge keys and never recreates a tombstoned row).
+    pub fn tombstoned(&self, take: TakeId) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM purge_queue WHERE kind = 'take' AND entity_id = ?1)",
+            [take.to_string()],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Purge keys whose files are not unlinked yet, oldest first (at most `limit`).
+    pub fn pending_purges(&self, limit: u32) -> Result<Vec<PurgeKey>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT kind, entity_id FROM purge_queue
+             WHERE unlinked_at_ms IS NULL AND kind IN ('take', 'audio')
+             ORDER BY created_at_ms, kind, entity_id LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (kind, id) = row?;
+            Ok(PurgeKey {
+                kind: PurgeKind::from_sql(&kind)?,
+                take: parse_id(&id, TakeId)?,
+            })
+        })
+        .collect()
+    }
+}
+
+/// What a lease check needs to know about a take's audio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioMeta {
+    pub artifact: AudioArtifactId,
+    pub state: AudioRowState,
+    pub samples: Option<u64>,
+    pub digest: Option<Sha256>,
 }
