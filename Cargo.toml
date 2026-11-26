@@ -28,6 +28,7 @@ parliq-ort = { path = "crates/parliq-ort" }
 parliq-backends = { path = "crates/parliq-backends" }
 
 # third-party (pure Rust unless noted)
+aho-corasick = "1.1"
 anyhow = "1"
 bitflags = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
@@ -36,6 +37,11 @@ smallvec = { version = "1", features = ["serde", "union", "const_generics"] }
 thiserror = "2"
 tracing = "0.1"
 ulid = { version = "3", features = ["serde"] }
+unicode-normalization = "0.1.24"
+unicode-segmentation = "1.12"
+# dev-only (pure Rust)
+proptest = "1.6"
+toml = "1"
 
 # UI: Rune at Hex's tested pin. Bump together with every [patch.crates-io] entry below.
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false, features = ["accessibility"] }

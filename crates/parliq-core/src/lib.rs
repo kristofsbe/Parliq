@@ -14,4 +14,9 @@ pub mod transcript;
 pub use audio::*;
 pub use ids::*;
 pub use profile::Profile;
+pub use text::{
+    Authority, CleanPath, CleanRecord, Evidence, GuardId, GuardReport, HeldBack, HeldBy, Patch,
+    PatchClass, PatchId, ProtectedKind, Reason, RuleId, SrcSpan, Stage, Suggestion, TermId,
+    UserRuleId,
+};
 pub use transcript::*;

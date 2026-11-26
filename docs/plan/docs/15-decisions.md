@@ -291,6 +291,17 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Key timestamps.** Posted CGEvents carry mach-clock **nanoseconds** on macOS 27 (M4), the domain `RawBlockMeta.host_ns` uses after the timebase conversion, so 06's key-down time projects into capture without rescaling. A physical HID key event is checked on the MBP.
 - **Consequence:** 03 gains the prepared unit and the timer-drained warm idle; 12 §S8 keeps every gate open until the M1 Pro session.
 
+### ADR-037 · Cleanup spec corrections from the M0 build (Accepted)
+- **Context:** building `parliq-clean` against 07's fixture table and property tests turned up rows that contradicted the guard order, a missing pause, and seams where the pipeline wasn't idempotent.
+- **Decision:**
+  - **Guard attribution:** a held patch is attributed to the first guard, in G0–G8 order, whose failure names it. G7 always wins and sends the chunk to the fallback ladder. So a deletion of the take's first content origin is a G0 hold (C78, C81), and `you know` is a G4 hold (C76).
+  - **Stages read the current view:** stutters see through closed-set fillers ("the um the"), and a filler inside a spoken number is absorbed by the S7 patch ("twenty um five" → "25").
+  - **G0 closes the whitespace fast path:** a `Whitespace` patch must touch only whitespace, and patch bytes glued onto an untouched word fail G0.
+  - **Case-only decorator edits** may touch `Number` and `Term` spans (C117 "One, two, three").
+  - **Interim choices:** a hand-written common-word list (about 1 350 words) stands in for the 20k list, and the phonetic key is a reduced Double Metaphone primary code.
+- **Why:** each change holds back or proves at least as much as the text it replaces, and the property tests (13, run at 25 000 cases) now pass. Details are in 07 "M0 implementation changes".
+- **Open:** source and license the 20k common-word list, then re-check S6 near-miss suggestions against it.
+
 ## Open for the user
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.

@@ -1,0 +1,988 @@
+# The cleanup-full suite: every live case of 07 §6.9.3 (C01–C137 minus C52, C86, C88).
+#
+# Fields (07 §6.9.1): id, style (light | ait | verbatim), input | input_file, conf
+# ({word = c} or "none"), pauses ([[word, seconds]]), target ({before, after, single_line} |
+# "standalone" | "standalone_single_line"), timings ("synthetic" | "none"), language, lists,
+# rules ([{from, to}]), inject, expect | expect_file, applied (rule ids that must fire,
+# multiset, at least), held ([[rule, by]], exact multiset; one entry per S5L list), path,
+# heard_nothing, lists_out (report.lists), chunks, candidates, suggestions, fallbacks.
+# `cleanup-fast` cases carry `fast = true`.
+
+# ── Fillers, stutters, hedges ───────────────────────────────────────────────────────
+
+[[case]]
+id = "C01"
+fast = true
+input = "Use the smaller model for the bubble."
+expect = "Use the smaller model for the bubble."
+path = "identity"
+
+[[case]]
+id = "C02"
+fast = true
+input = "Um, so I think Whisper is way too big for what I need."
+expect = "So I think Whisper is way too big for what I need."
+applied = ["filler.um", "style.sentence_case"]
+
+[[case]]
+id = "C03"
+fast = true
+input = "I want the bubble to be, uh, really cheap when its idle."
+expect = "I want the bubble to be, really cheap when its idle."
+applied = ["filler.uh"]
+
+[[case]]
+id = "C04"
+fast = true
+input = "So, uh... the thing is, um, it should just work."
+expect = "So, the thing is, it should just work."
+applied = ["filler.uh", "filler.um"]
+
+[[case]]
+id = "C05"
+fast = true
+input = "Er, ER visits are not the use case."
+expect = "ER visits are not the use case."
+applied = ["filler.er"]
+
+[[case]]
+id = "C06"
+fast = true
+input = "The umbrella term here is cleanup, not rewriting."
+expect = "The umbrella term here is cleanup, not rewriting."
+path = "identity"
+
+[[case]]
+id = "C07"
+fast = true
+input = "I mean, I'm not sure we need realtime, you know, like at all."
+expect = "I mean, I'm not sure we need realtime, you know, like at all."
+path = "identity"
+
+[[case]]
+id = "C08"
+fast = true
+input = "It should just work, um."
+expect = "It should just work."
+applied = ["filler.um"]
+
+[[case]]
+id = "C09"
+fast = true
+input = "I I think the the bubble should hide when its idle."
+expect = "I think the bubble should hide when its idle."
+applied = ["dup.i", "dup.the"]
+
+[[case]]
+id = "C10"
+fast = true
+input = "Its really really slow, and I think that that is the bug."
+expect = "Its really really slow, and I think that that is the bug."
+path = "identity"
+
+[[case]]
+id = "C11"
+fast = true
+input = "No, no, don't ship it yet."
+expect = "No, no, don't ship it yet."
+path = "identity"
+
+# ── Names and vocabulary ────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C12"
+fast = true
+input = "Can you look at how oh marky handles the menu bar?"
+expect = "Can you look at how Omarchy handles the menu bar?"
+applied = ["dict.sounds_like"]
+
+[[case]]
+id = "C13"
+fast = true
+input = "Compare super whisper, Glido and in lay for the HUD."
+expect = "Compare Superwhisper, Glaido and Inlay for the HUD."
+applied = ["dict.sounds_like", "dict.sounds_like", "dict.sounds_like"]
+
+[[case]]
+id = "C14"
+fast = true
+input = "Run it on the MBP M1, not the mini."
+expect = "Run it on the mbp-m1, not the mini."
+applied = ["dict.sounds_like"]
+
+[[case]]
+id = "C15"
+fast = true
+input = "Ask sole six point two high to review it, and opus five point five high too."
+expect = "Ask Sol 6.2 high to review it, and Opus 5.5 high too."
+applied = ["dict.sounds_like", "dict.sounds_like"]
+
+[[case]]
+id = "C16"
+fast = true
+input = "Port the HUD to ruin later."
+conf = { "ruin" = 0.38 }
+expect = "Port the HUD to Rune later."
+applied = ["dict.sounds_like"]
+
+[[case]]
+id = "C17"
+fast = true
+input = "Don't ruin the layout."
+conf = { "ruin" = 0.97 }
+expect = "Don't ruin the layout."
+path = "identity"
+
+[[case]]
+id = "C18"
+fast = true
+input = "Port the HUD to ruin later."
+conf = "none"
+expect = "Port the HUD to ruin later."
+path = "identity"
+suggestions = ["RiskyNoConfidence"]
+
+[[case]]
+id = "C19"
+fast = true
+input = "We should review Glado's onboarding."
+conf = { "Glado's" = 0.41 }
+expect = "We should review Gladeo's onboarding."
+applied = ["snap.phonetic"]
+
+[[case]]
+id = "C20"
+fast = true
+input = "The glide path matters here."
+conf = { "glide" = 0.96 }
+expect = "The glide path matters here."
+path = "identity"
+suggestions = ["SnapBelowGate"]
+
+[[case]]
+id = "C21"
+fast = true
+input = "I talked to nora vance about the inlay thing."
+expect = "I talked to Nora Vance about the inlay thing."
+applied = ["dict.recase"]
+
+[[case]]
+id = "C22"
+fast = true
+input = "T3 code needs a GPU i backend."
+expect = "T3 Code needs a GPUI backend."
+applied = ["dict.recase", "dict.sounds_like"]
+
+[[case]]
+id = "C23"
+fast = true
+input = "I told Nora one thing about Kite."
+expect = "I told Nora one thing about Kite."
+path = "identity"
+
+# ── As I type ───────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C24"
+fast = true
+style = "ait"
+input = "I don't want the bubble to use Metal."
+expect = "i dont want the bubble to use metal"
+applied = ["style.lowercase", "style.lowercase", "style.apostrophe_strip", "style.drop_final_period"]
+
+[[case]]
+id = "C25"
+fast = true
+style = "ait"
+input = "We'll see if it's fast enough, I'm not convinced."
+expect = "we'll see if its fast enough, im not convinced"
+applied = ["style.lowercase", "style.apostrophe_strip", "style.apostrophe_strip", "style.drop_final_period"]
+
+[[case]]
+id = "C26"
+fast = true
+style = "ait"
+input = "Check AGENTS.md and the T3 Code settings."
+expect = "check AGENTS.md and the t3code settings"
+
+[[case]]
+id = "C27"
+fast = true
+style = "ait"
+input = "He literally said \"Don't touch auth\" in the review."
+expect = "he literally said \"Don't touch auth\" in the review"
+
+[[case]]
+id = "C28"
+fast = true
+style = "ait"
+input = "Can you make the HUD smaller? It's huge on the MBP M1."
+expect = "can you make the HUD smaller? its huge on the mbp-m1"
+
+[[case]]
+id = "C29"
+fast = true
+style = "ait"
+input = "Ask Sol 6.2 high and Gemini neo high to review the plan."
+expect = "ask sol 6.2 high and gemini neon high to review the plan"
+
+[[case]]
+id = "C30"
+fast = true
+style = "ait"
+input = "Use the Rune UI for the studio, not AppKit."
+expect = "use the rune UI for the studio, not AppKit"
+
+[[case]]
+id = "C31"
+fast = true
+style = "ait"
+input = "ok so dont use rune for the bubble its too heavy"
+expect = "ok so dont use rune for the bubble its too heavy"
+path = "identity"
+
+# ── Numbers ─────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C32"
+fast = true
+input = "It was like twenty five takes in total."
+expect = "It was like 25 takes in total."
+applied = ["itn.cardinal"]
+
+[[case]]
+id = "C33"
+fast = true
+input = "Give me one or two options, not more."
+expect = "Give me one or two options, not more."
+path = "identity"
+
+[[case]]
+id = "C34"
+fast = true
+input = "Try Qwen three point five on the bench."
+expect = "Try Qwen 3.5 on the bench."
+applied = ["itn.decimal"]
+
+[[case]]
+id = "C35"
+fast = true
+input = "Lets meet at three thirty tomorrow."
+expect = "Lets meet at three thirty tomorrow."
+path = "identity"
+
+[[case]]
+id = "C36"
+fast = true
+input = "No one uses the realtime toggle."
+expect = "No one uses the realtime toggle."
+path = "identity"
+
+[[case]]
+id = "C37"
+fast = true
+input = "Memory dropped by forty percent after the fix."
+expect = "Memory dropped by 40% after the fix."
+applied = ["itn.percent"]
+
+[[case]]
+id = "C38"
+fast = true
+input = "We had about a hundred and twenty one or two failures."
+expect = "We had about a hundred and twenty one or two failures."
+path = "identity"
+
+[[case]]
+id = "C39"
+fast = true
+input = "Since twenty twenty four I've used Superwhisper daily."
+expect = "Since 2024 I've used Superwhisper daily."
+applied = ["itn.year"]
+
+[[case]]
+id = "C40"
+fast = true
+input = "It takes five to ten seconds on the mini."
+expect = "It takes five to ten seconds on the mini."
+path = "identity"
+
+[[case]]
+id = "C41"
+input = "The model is like six hundred megs, maybe seven hundred."
+expect = "The model is like 600 megs, maybe 700."
+applied = ["itn.cardinal", "itn.cardinal"]
+
+[[case]]
+id = "C42"
+input = "One in a million takes fails."
+expect = "One in a million takes fails."
+path = "identity"
+
+[[case]]
+id = "C43"
+input = "Set the timeout to two point five seconds."
+expect = "Set the timeout to 2.5 seconds."
+applied = ["itn.decimal"]
+
+[[case]]
+id = "C44"
+input = "Thirty two gigs of RAM is plenty."
+expect = "32 gigs of RAM is plenty."
+applied = ["itn.cardinal"]
+
+[[case]]
+id = "C45"
+input = "Twenty twenty four was the year of hex."
+expect = "Twenty twenty four was the year of hex."
+path = "identity"
+
+# ── Repairs ─────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C46"
+fast = true
+input = "Set the retention to fourteen, sorry, thirty days."
+expect = "Set the retention to 30 days."
+applied = ["repair.typed", "itn.cardinal"]
+
+[[case]]
+id = "C47"
+input = "Set it to 42, not 24."
+expect = "Set it to 42, not 24."
+path = "identity"
+
+[[case]]
+id = "C48"
+fast = true
+input = "We can, sorry, can't ship this week."
+expect = "We can, sorry, can't ship this week."
+held = [["repair.typed", "Refusal"]]
+render_with = "We can't ship this week."
+
+[[case]]
+id = "C49"
+input = "Ship it Tuesday, sorry, Thursday."
+expect = "Ship it Thursday."
+applied = ["repair.typed"]
+
+[[case]]
+id = "C50"
+input = "Use Glaido, I mean, Superwhisper for that."
+expect = "Use Superwhisper for that."
+applied = ["repair.typed"]
+
+[[case]]
+id = "C51"
+input = "Use the mini, no wait, the MBP M1 for the bench."
+expect = "Use the mini, no wait, the mbp-m1 for the bench."
+applied = ["dict.sounds_like"]
+
+# ── Commands, structure, style ──────────────────────────────────────────────────────
+
+[[case]]
+id = "C53"
+fast = true
+input = "Thats the first part. New paragraph. Second, the bench."
+expect = "Thats the first part.\n\nSecond, the bench."
+applied = ["cmd.new_paragraph"]
+
+[[case]]
+id = "C54"
+input = "Add a new line after the header in AGENTS.md."
+expect = "Add a new line after the header in AGENTS.md."
+path = "identity"
+
+[[case]]
+id = "C55"
+input = "First thing. New line. Second thing."
+target = "standalone_single_line"
+expect = "First thing. Second thing."
+applied = ["cmd.new_line"]
+
+[[case]]
+id = "C56"
+input = "so the bench should replay old takes"
+expect = "So the bench should replay old takes."
+applied = ["style.sentence_case", "style.final_period"]
+
+[[case]]
+id = "C57"
+input = "the repo is https://github.com/anomalyco/hex"
+expect = "The repo is https://github.com/anomalyco/hex"
+applied = ["style.sentence_case"]
+
+[[case]]
+id = "C58"
+input_file = "long_pause_90w.txt"
+pauses = [["change.", 1.8]]
+expect_file = "long_pause_90w.light.txt"
+applied = ["style.paragraph"]
+
+[[case]]
+id = "C58-ait"
+style = "ait"
+input_file = "long_pause_90w.txt"
+pauses = [["change.", 1.8]]
+expect_file = "long_pause_90w.ait.txt"
+
+# ── Join ────────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C59"
+input = "Also check the bench."
+target = { before = "…thanks for the review", after = "" }
+expect = " also check the bench."
+applied = ["join.space", "join.case"]
+
+[[case]]
+id = "C60"
+input = "Next, the editor."
+target = { before = "Done. ", after = "" }
+expect = "Next, the editor."
+
+[[case]]
+id = "C61"
+input = "Mostly for long dumps."
+target = { before = "the bench (", after = "" }
+expect = "mostly for long dumps."
+applied = ["join.case"]
+
+[[case]]
+id = "C62"
+input = "Omarchy too."
+target = { before = "…like hex", after = "" }
+expect = " Omarchy too."
+applied = ["join.space"]
+
+[[case]]
+id = "C63"
+input = "really"
+target = { before = "the ", after = "big model" }
+expect = "really "
+applied = ["join.space"]
+
+[[case]]
+id = "C64"
+style = "verbatim"
+input = "Um, so I think hex is fine."
+target = { before = "…ok", after = "" }
+expect = " Um, so I think hex is fine."
+applied = ["join.space"]
+
+# ── Silence ─────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C65"
+input = "[BLANK_AUDIO]"
+expect = ""
+heard_nothing = true
+path = "identity"
+
+[[case]]
+id = "C66"
+input = "ok so dont use rune for the bubble its too heavy"
+expect = "Ok so dont use rune for the bubble its too heavy."
+applied = ["style.sentence_case", "style.final_period"]
+
+# ── Guards (user rules and fault injection) ─────────────────────────────────────────
+
+[[case]]
+id = "C67"
+fast = true
+input = "Wait for the model to load, then dictate."
+rules = [{ from = "for", to = "4" }]
+expect = "Wait for the model to load, then dictate."
+held = [["dict.user_rule", "G1"]]
+
+[[case]]
+id = "C68"
+input = "Don't use no decks for this."
+expect = "Don't use no decks for this."
+held = [["dict.sounds_like", "Protect(Negation)"]]
+
+[[case]]
+id = "C69"
+fast = true
+input = "Can you check if Granola does this?"
+inject = [{ stage = "S8", find = "Can you check if Granola does this?", replace = "Yes, I can check if Granola does this.", bypass_local = true }]
+expect = "Can you check if Granola does this?"
+path = "safe_set"
+pipeline_bug = true
+held = [["test.inject", "G7"]]
+
+[[case]]
+id = "C70"
+style = "ait"
+input = "Check AGENTS.md now."
+inject = [{ stage = "S8", find = "AGENTS.md", replace = "agents.md" }]
+expect = "check AGENTS.md now"
+held = [["test.inject", "Protect(Code)"]]
+applied = ["style.lowercase", "style.drop_final_period"]
+
+[[case]]
+id = "C71"
+input = "Fifteen takes failed."
+inject = [{ stage = "S7", find = "Fifteen", replace = "50", bypass_local = true }]
+expect = "Fifteen takes failed."
+held = [["test.inject", "G1"]]
+
+[[case]]
+id = "C72"
+input = "It's not only Hex but Inlay."
+inject = [{ stage = "S5", find = "not only Hex but Inlay", replace = "only Hex but not Inlay", bypass_local = true }]
+expect = "It's not only Hex but Inlay."
+held = [["test.inject", "G2"]]
+
+[[case]]
+id = "C73"
+input = "1. ship it\n2. bench it"
+inject = [{ stage = "S8", find = "\n", replace = " ", class = "whitespace" }]
+expect = "1. Ship it\n2. Bench it."
+held = [["test.inject", "G5"]]
+applied = ["style.sentence_case", "style.sentence_case", "style.final_period"]
+
+[[case]]
+id = "C74"
+input = "I talked to Nora Vance yesterday."
+inject = [{ stage = "S8", find = "Ben ", replace = "", class = "deletion", bypass_local = true }]
+expect = "I talked to Nora Vance yesterday."
+held = [["test.inject", "G3"]]
+
+[[case]]
+id = "C75"
+input = "Run the bench on the mini."
+inject = [{ stage = "S8", find = "bench", replace = "the bench" }]
+expect = "Run the bench on the mini."
+held = [["test.inject", "G0"]]
+
+[[case]]
+id = "C76"
+input_file = "hedges_30w.txt"
+inject = [
+  { stage = "S5", find = " I think", replace = "", class = "deletion" },
+  { stage = "S5", find = " kind of", replace = "", class = "deletion" },
+  { stage = "S5", find = " you know,", replace = "", class = "deletion" },
+]
+expect_file = "hedges_30w.txt"
+held = [["test.inject", "G4"], ["test.inject", "G4"], ["test.inject", "G5"]]
+
+[[case]]
+id = "C77"
+input_file = "basically_40w.txt"
+rules = [{ from = "basically", to = "" }]
+expect_file = "basically_40w.light.txt"
+applied = ["dict.user_rule", "style.spacing"]
+
+# ── Round E additions ───────────────────────────────────────────────────────────────
+
+[[case]]
+id = "C78"
+fast = true
+input = "Two. Two options."
+inject = [{ stage = "S3", find = "Two. ", replace = "", rule = "dup.two", class = "deletion", bypass_local = true }]
+expect = "Two. Two options."
+held = [["dup.two", "G0"]]
+
+[[case]]
+id = "C79"
+input = "Omarchy is fine but oh marky crashed again."
+expect = "Omarchy is fine but Omarchy crashed again."
+applied = ["dict.sounds_like"]
+
+[[case]]
+id = "C80"
+input_file = "quote_split_1300g.txt"
+expect_file = "quote_split_1300g.light.txt"
+chunks = 2
+
+[[case]]
+id = "C81"
+fast = true
+input = "Um, ship the bench today."
+inject = [{ stage = "S8", op = "delete_word", respawn = true, class = "deletion", bypass_local = true }]
+expect = "Ship the bench today."
+path = "safe_set"
+candidates = 5
+held = [["test.inject", "G5"], ["test.inject", "G5"], ["test.inject", "G5"], ["test.inject", "G0"]]
+applied = ["filler.um", "style.sentence_case"]
+
+[[case]]
+id = "C82"
+fast = true
+input = "Can you check if Granola does this?"
+inject = [{ stage = "S8", find = "Can you check if Granola does this?", replace = "Yes, I can check if Granola does this.", bypass_local = true }]
+expect = "Can you check if Granola does this?"
+path = "safe_set"
+pipeline_bug = true
+held = [["test.inject", "G7"]]
+
+[[case]]
+id = "C83"
+input = "Port  the HUD to ruin later."
+conf = { "ruin" = 0.38 }
+expect = "Port the HUD to Rune later."
+applied = ["dict.sounds_like"]
+fallbacks = 0
+
+[[case]]
+id = "C84"
+style = "ait"
+input = "You've seen it, they're sure there's nothing we've missed and what's left is small."
+expect = "youve seen it, theyre sure theres nothing weve missed and whats left is small"
+applied = ["style.apostrophe_strip", "style.apostrophe_strip", "style.apostrophe_strip", "style.apostrophe_strip", "style.apostrophe_strip", "style.drop_final_period"]
+
+[[case]]
+id = "C85"
+style = "ait"
+input = "I can't and won't ship it."
+expect = "i cant and wont ship it"
+applied = ["style.lowercase", "style.apostrophe_strip", "style.apostrophe_strip", "style.drop_final_period"]
+
+[[case]]
+id = "C87"
+style = "ait"
+input = "- hex\n- inlay"
+inject = [{ stage = "S8", find = "\n", replace = " ", class = "whitespace" }]
+expect = "- hex\n- inlay"
+path = "patched"
+held = [["test.inject", "G5"]]
+
+[[case]]
+id = "C89"
+input = "Use Qwen3, sorry, Qwen4 for the bench."
+expect = "Use Qwen4 for the bench."
+applied = ["repair.typed"]
+
+# ── R2: explicit lists and first words ──────────────────────────────────────────────
+
+[[case]]
+id = "C90"
+fast = true
+input = "numbered list: fix the hotkey, bench parakeet, and ship it"
+expect = "1. Fix the hotkey\n2. Bench parakeet\n3. Ship it"
+applied = ["list.explicit.numbered", "style.sentence_case", "style.sentence_case", "style.sentence_case"]
+lists_out = 1
+
+[[case]]
+id = "C91"
+input = "bullet points check the release fence check the spool check the hotkey"
+pauses = [["points", 0.8], ["fence", 0.8], ["spool", 0.8]]
+expect = "- Check the release fence\n- Check the spool\n- Check the hotkey"
+lists_out = 1
+
+[[case]]
+id = "C92"
+input = "Things to check. Number one, the release fence. Number two, the spool, and number three, the hotkey."
+expect = "Things to check.\n1. The release fence\n2. The spool\n3. The hotkey"
+lists_out = 1
+
+[[case]]
+id = "C93"
+style = "ait"
+lists = "labels+commands"
+input = "bullet points: rune for studio, gpui as the fallback"
+expect = "- rune for studio\n- gpui as the fallback"
+lists_out = 1
+
+[[case]]
+id = "C93-default"
+style = "ait"
+input = "bullet points: rune for studio, gpui as the fallback"
+expect = "bullet points: rune for studio, gpui as the fallback"
+path = "identity"
+lists_out = 0
+
+[[case]]
+id = "C94"
+input = "Point one, the hud has to be fast. Point two, it can't clip the first word."
+expect = "1. The hud has to be fast\n2. It can't clip the first word"
+lists_out = 1
+
+[[case]]
+id = "C95"
+input = "The plan. Numbered list: record twenty five clips, bench both models, pick one."
+expect = "The plan.\n1. Record 25 clips\n2. Bench both models\n3. Pick one"
+applied = ["itn.cardinal", "list.explicit.numbered"]
+lists_out = 1
+
+[[case]]
+id = "C96"
+fast = true
+input = "watch out for the release fence the spool and the hotkey"
+expect = "Watch out for the release fence the spool and the hotkey."
+applied = ["style.sentence_case", "style.final_period"]
+lists_out = 0
+
+[[case]]
+id = "C97"
+input = "use sol, gemini and opus as subagents"
+expect = "Use sol, gemini and opus as subagents."
+lists_out = 0
+
+[[case]]
+id = "C98"
+input = "First we fix the hotkey, second the spool, third the hud."
+expect = "First we fix the hotkey, second the spool, third the hud."
+path = "identity"
+
+[[case]]
+id = "C99"
+input = "Number one priority is speed. Then footprint."
+expect = "Number one priority is speed. Then footprint."
+path = "identity"
+
+[[case]]
+id = "C100"
+input = "Numbered list: ship it, don't bench it."
+inject = [{ stage = "S5L", find = "don't ", replace = "", rule = "list.explicit.numbered", class = "deletion", list = 0, bypass_local = true }]
+expect = "Numbered list: ship it, don't bench it."
+held = [["list.explicit.numbered", "G2"]]
+lists_out = 0
+
+[[case]]
+id = "C101"
+input = "Number one, the fence. Number three, the spool."
+expect = "Number one, the fence. Number three, the spool."
+path = "identity"
+
+[[case]]
+id = "C102"
+input = "okay so the first word has to survive"
+expect = "Okay so the first word has to survive."
+applied = ["style.sentence_case", "style.final_period"]
+
+[[case]]
+id = "C103"
+input = "well, um, the first word matters"
+expect = "Well, the first word matters."
+applied = ["filler.um"]
+
+[[case]]
+id = "C104"
+input = "Um, like, the hud is too slow."
+expect = "Like, the hud is too slow."
+applied = ["filler.um", "style.sentence_case"]
+
+[[case]]
+id = "C105"
+fast = true
+input = "Okay, ship it today."
+rules = [{ from = "okay", to = "" }]
+expect = "Okay, ship it today."
+held = [["dict.user_rule", "G0"]]
+held_detail = "would drop your first word"
+
+[[case]]
+id = "C106"
+input = "Uh, uh, numbered list: fix the fence, fix the spool."
+expect = "1. Fix the fence\n2. Fix the spool"
+applied = ["filler.uh", "filler.uh", "list.explicit.numbered"]
+lists_out = 1
+
+[[case]]
+id = "C107"
+input = "Numbered list: fix the fence, fix the spool."
+target = "standalone_single_line"
+expect = "Numbered list: fix the fence, fix the spool."
+held = [["list.explicit.numbered", "Refusal"]]
+lists_out = 0
+
+[[case]]
+id = "C108"
+input = "make a list of the models we should bench"
+expect = "Make a list of the models we should bench."
+lists_out = 0
+
+[[case]]
+id = "C109"
+input = "bullet the spool is the risky part"
+expect = "Bullet the spool is the risky part."
+lists_out = 0
+
+[[case]]
+id = "C110"
+fast = true
+style = "ait"
+input = "summarize the diff. bullet points, no fluff, max five."
+expect = "summarize the diff. bullet points, no fluff, max five"
+lists_out = 0
+
+[[case]]
+id = "C111"
+style = "ait"
+input = "make a list, then sort it by priority, and send it to sol"
+expect = "make a list, then sort it by priority, and send it to sol"
+path = "identity"
+
+[[case]]
+id = "C112"
+style = "ait"
+lists = "labels+commands"
+input = "write up the review as a numbered list. keep it short, no fluff."
+pauses = [["review", 0.7]]
+expect = "write up the review as a numbered list. keep it short, no fluff"
+lists_out = 0
+
+[[case]]
+id = "C113"
+input = "number one priority is speed. number two priority is footprint."
+expect = "Number one priority is speed. Number two priority is footprint."
+lists_out = 0
+
+[[case]]
+id = "C114"
+input = "point one is that the hud is slow, point two is the spool"
+expect = "Point one is that the hud is slow, point two is the spool."
+lists_out = 0
+
+[[case]]
+id = "C115"
+style = "ait"
+lists = "labels+commands"
+input = "bullet points are fine but skip the bullet lists"
+expect = "bullet points are fine but skip the bullet lists"
+path = "identity"
+
+[[case]]
+id = "C116"
+input = "the three things to watch are the fence, the spool and the hotkey"
+expect = "The three things to watch are the fence, the spool and the hotkey."
+lists_out = 0
+
+[[case]]
+id = "C117"
+input = "one, two, three, testing"
+expect = "One, two, three, testing."
+lists_out = 0
+
+[[case]]
+id = "C118"
+input = "number one, the fence. number two, the spool. number one again, the hud."
+expect = "Number one, the fence. Number two, the spool. Number one again, the hud."
+lists_out = 0
+
+[[case]]
+id = "C119"
+input = "three things. number one the release fence number two the spool number three the hotkey"
+expect = "Three things.\n1. The release fence\n2. The spool\n3. The hotkey"
+lists_out = 1
+
+[[case]]
+id = "C120"
+input = "bullet point, fix the hotkey. bullet point, bench parakeet."
+expect = "- Fix the hotkey\n- Bench parakeet"
+lists_out = 1
+
+[[case]]
+id = "C121"
+fast = true
+input = "numbered list: fix the fence, bench parakeet, ship it. anyway the hud is still slow, and i want it fixed."
+expect = "1. Fix the fence\n2. Bench parakeet\n3. Ship it\n\nAnyway the hud is still slow, and I want it fixed."
+lists_out = 1
+
+[[case]]
+id = "C122"
+input = "to check. number one, the fence. number two, the spool. anyway the hud is slow."
+expect = "To check.\n1. The fence\n2. The spool\n\nAnyway the hud is slow."
+lists_out = 1
+
+[[case]]
+id = "C123"
+input = "bullet points. fix the hotkey, it's flaky on the legion. bench parakeet. ship it."
+expect = "- Fix the hotkey, it's flaky on the legion\n- Bench parakeet\n- Ship it"
+lists_out = 1
+
+[[case]]
+id = "C124"
+input = "bullet points: fix the hotkey on the legion, bench parakeet"
+pauses = [["hotkey", 0.9]]
+expect = "- Fix the hotkey on the legion\n- Bench parakeet"
+lists_out = 1
+
+[[case]]
+id = "C125"
+input = "i think the hud is fine. number one, the fence. number two, the spool."
+expect = "I think the hud is fine.\n1. The fence\n2. The spool"
+lists_out = 1
+
+[[case]]
+id = "C126"
+input = "the parser should end list items with a period"
+expect = "The parser should end list items with a period."
+lists_out = 0
+
+[[case]]
+id = "C127"
+fast = true
+input = "um, okay, ship it today."
+rules = [{ from = "okay", to = "" }]
+expect = "Okay, ship it today."
+held = [["dict.user_rule", "G0"]]
+held_detail = "would drop your first word"
+applied = ["filler.um"]
+
+[[case]]
+id = "C128"
+input = "Hex, sorry, Inlay should handle this."
+expect = "Hex, sorry, Inlay should handle this."
+held = [["repair.typed", "Refusal"]]
+render_with = "Inlay should handle this."
+
+[[case]]
+id = "C129"
+input = "number one, we rank them. then number two gets the budget and number three waits."
+expect = "Number one, we rank them. Then number two gets the budget and number three waits."
+lists_out = 0
+
+[[case]]
+id = "C130"
+input = "the plan for today, number one, the fence. number two, the spool."
+expect = "The plan for today:\n1. The fence\n2. The spool"
+lists_out = 1
+
+[[case]]
+id = "C131"
+input = "bullet points. fix the fence. bench parakeet. end list. the hud is still slow."
+expect = "- Fix the fence\n- Bench parakeet\n\nThe hud is still slow."
+lists_out = 1
+
+[[case]]
+id = "C132"
+input = "bullet points. fix the fence. bench parakeet. new paragraph the hud is still slow."
+pauses = [["paragraph", 0.4]]
+expect = "- Fix the fence\n- Bench parakeet\n\nThe hud is still slow."
+applied = ["cmd.new_paragraph"]
+lists_out = 1
+
+[[case]]
+id = "C133"
+input = "number one. fix the fence. number two. bench parakeet."
+expect = "1. Fix the fence\n2. Bench parakeet"
+lists_out = 1
+
+[[case]]
+id = "C134"
+input = "bullet points. fence, spool, hotkey."
+expect = "Bullet points. Fence, spool, hotkey."
+lists_out = 0
+
+[[case]]
+id = "C135"
+fast = true
+input = "the the the bubble is slow"
+expect = "The bubble is slow."
+applied = ["dup.the", "dup.the", "style.sentence_case", "style.final_period"]
+
+[[case]]
+id = "C136"
+style = "ait"
+input = "i i think the hud is fine"
+expect = "i think the hud is fine"
+applied = ["dup.i"]
+
+[[case]]
+id = "C137"
+input = "bullet points: sol, gemini, or opus"
+expect = "Bullet points: sol, gemini, or opus"
+held = [["list.explicit.bullets", "Refusal"]]
+lists_out = 0

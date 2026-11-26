@@ -6,9 +6,29 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Fault injection for the guard tests (07 §6.9.1). Never enabled in shipped builds.
+fault-inject = []
+
 [dependencies]
 parliq-core.workspace = true
+aho-corasick.workspace = true
+bitflags.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+# Self dev-dependency: integration tests see the `fault-inject` API.
+parliq-clean = { path = ".", features = ["fault-inject"] }
+proptest.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[[bench]]
+name = "clean"
+harness = false
 
 [lints]
 workspace = true
