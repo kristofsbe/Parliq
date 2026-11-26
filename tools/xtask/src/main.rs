@@ -5,6 +5,7 @@
 
 mod bundle;
 mod doctor;
+mod e2e;
 mod lint;
 mod s8;
 mod s9;
@@ -31,6 +32,8 @@ usage: cargo xtask <command>
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
+  e2e <scenario>                 mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
+                                 (hello, first-word-cold, first-word-warm)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
   mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
@@ -100,6 +103,10 @@ fn run() -> Result<()> {
             flag("--rune-hud"),
         ),
         "s8" => s8::s8(rest),
+        "e2e" => match positional() {
+            Some(sc) => e2e::e2e(&sc.to_string_lossy(), Profile::Dev),
+            None => bail!("e2e: missing <scenario> (hello, first-word-cold, first-word-warm)"),
+        },
         "mini" => sh::mini(rest),
         "mini-sh" => sh::mini_sh(rest),
         "-h" | "--help" | "help" => {

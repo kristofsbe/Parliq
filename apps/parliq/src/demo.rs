@@ -35,7 +35,14 @@ pub fn spawn(hud: Arc<dyn HudSurface>) {
             }
             hud.set_phase(HudPhase::Processing, generation);
             sleep(Duration::from_millis(300));
-            hud.set_phase(HudPhase::Done, generation);
+            hud.set_phase(
+                HudPhase::Outcome {
+                    kind: parliq_platform::HudOutcome::Pasted,
+                    words: 132,
+                    partial: generation == 2,
+                },
+                generation,
+            );
             sleep(Duration::from_millis(900));
             hud.set_phase(HudPhase::Hidden, generation);
             sleep(Duration::from_millis(800));

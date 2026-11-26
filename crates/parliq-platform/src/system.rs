@@ -68,7 +68,33 @@ pub enum HudPhase {
     Arming,
     Listening,
     Processing,
-    Done,
+    /// The outcome line (13 §2.5), never more than the evidence supports.
+    Outcome {
+        kind: HudOutcome,
+        /// Words in the delivered or kept text.
+        words: u32,
+        /// Partial start coverage: the ash `✂?` glyph (03, 13 §3.1.2).
+        partial: bool,
+    },
+}
+
+/// What the outcome line says (06 outcomes in 13's words).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudOutcome {
+    /// `Inserted`.
+    Pasted,
+    /// `Unconfirmed`, dispatch only.
+    Sent,
+    /// `Unconfirmed` with an observed mismatch or crash-uncertain.
+    SentUnverified,
+    /// `Draft` / `Failed` with the text kept.
+    Draft,
+    /// Released before the intent threshold after `listening` was shown.
+    TooShort,
+    /// Silence, or nothing usable.
+    HeardNothing,
+    /// The take could not be transcribed.
+    Error,
 }
 
 /// The current input level, published by audio ingress as f32 dBFS bits and read

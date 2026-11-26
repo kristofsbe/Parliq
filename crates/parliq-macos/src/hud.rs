@@ -277,15 +277,20 @@ impl HudView {
         panel.setHidesOnDeactivate(false);
         panel.setBackgroundColor(Some(&NSColor::clearColor()));
 
-        // Layer-hosting view: we own the layer tree, AppKit doesn't redraw it.
-        let root = CALayer::new();
-        root.setGeometryFlipped(true); // top-left origin, like the spec's coordinates
-        root.setFrame(rect(0.0, 0.0, pw, ph));
-        root.setHidden(true);
+        // Layer-hosting view: we own the layer tree, AppKit doesn't redraw it. AppKit syncs
+        // the hosting layer's `hidden` with the view's visibility when it attaches, so the
+        // hosting layer stays visible and empty and `root` (its only child) is what hides.
+        let host = CALayer::new();
+        host.setGeometryFlipped(true); // top-left origin, like the spec's coordinates
+        host.setFrame(rect(0.0, 0.0, pw, ph));
         let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, pw, ph));
-        view.setLayer(Some(&root));
+        view.setLayer(Some(&host));
         view.setWantsLayer(true);
         panel.setContentView(Some(&view));
+        let root = CALayer::new();
+        root.setFrame(rect(0.0, 0.0, pw, ph));
+        root.setHidden(true);
+        host.addSublayer(&root);
 
         let shadow = CALayer::new();
         let s = f64::from(dims::SHADOW);
@@ -464,7 +469,7 @@ impl HudView {
             &self.colors.paper
         };
         self.status.setForegroundColor(Some(color));
-        self.set_text(&self.status, status_text(phase, self.slow_arming));
+        self.set_text(&self.status, &status_text(phase, self.slow_arming));
     }
 
     fn apply_bars(&self) {

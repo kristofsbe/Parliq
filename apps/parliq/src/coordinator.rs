@@ -11,7 +11,8 @@ use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartRepor
 use parliq_core::{GestureId, ReleaseFence, SampleIndex, TakeId, Transcript};
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
-use parliq_platform::{Edge, EdgeMailbox, HudPhase, HudSurface, KeyEdge, MeterLevel};
+use parliq_platform::hud::outcome_hold;
+use parliq_platform::{Edge, EdgeMailbox, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -19,8 +20,6 @@ use std::time::Duration;
 
 /// The HUD switches to `processing` only if finishing takes longer than this (13 §2.4).
 const PROCESSING_AFTER_NS: u64 = 120_000_000;
-/// How long the outcome stays before the bubble fades.
-const OUTCOME_NS: u64 = 900_000_000;
 const QUEUE: usize = 512;
 
 /// Everything the coordinator reacts to.
@@ -428,13 +427,21 @@ impl Coordinator {
                     _ => CaptureCmd::Cancel { gesture },
                 };
                 self.send(cmd);
-                if let Some(t) = self.takes.remove(&gesture) {
-                    let _ = self.engine.cancel(t.id);
-                }
+                let shown = match self.takes.remove(&gesture) {
+                    Some(t) => {
+                        let _ = self.engine.cancel(t.id);
+                        t.shown_listening
+                    }
+                    None => false,
+                };
                 self.forget(gesture);
-                // 13: a visible discard would say `too short · discarded`; the HUD copy for
-                // it arrives with the outcome states.
-                self.set_phase(gesture, HudPhase::Hidden);
+                // 13: once `listening` was visible, a short press is discarded visibly.
+                if shown && matches!(action, HoldAction::Abandon { .. }) {
+                    self.show_outcome(gesture, HudOutcome::TooShort, 0, false);
+                } else {
+                    self.hide_at = None;
+                    self.set_phase(gesture, HudPhase::Hidden);
+                }
             }
         }
     }
@@ -499,8 +506,34 @@ impl Coordinator {
         }
         // Only the newest gesture owns the bubble.
         if self.reducer.active().is_none() || self.reducer.active() == Some(gesture) {
-            self.set_phase(gesture, HudPhase::Done);
-            self.hide_at = Some((gesture, now + OUTCOME_NS));
+            let words = t.report.text.split_whitespace().count() as u32;
+            let partial = t
+                .report
+                .start
+                .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
+            let kind = match t.report.outcome.as_ref() {
+                Some(Outcome::Inserted) => HudOutcome::Pasted,
+                Some(Outcome::Unconfirmed) => HudOutcome::Sent,
+                Some(Outcome::Draft) => HudOutcome::Draft,
+                Some(Outcome::Empty) => HudOutcome::HeardNothing,
+                // 06: a failure with text kept recovers to a draft.
+                Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
+                Some(Outcome::Failed(_)) | None => HudOutcome::Error,
+            };
+            self.show_outcome(gesture, kind, words, partial);
         }
+    }
+
+    fn show_outcome(&mut self, gesture: GestureId, kind: HudOutcome, words: u32, partial: bool) {
+        let now = (self.clock)();
+        self.set_phase(
+            gesture,
+            HudPhase::Outcome {
+                kind,
+                words,
+                partial,
+            },
+        );
+        self.hide_at = Some((gesture, now + outcome_hold(kind).as_nanos() as u64));
     }
 }

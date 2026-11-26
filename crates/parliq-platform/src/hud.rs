@@ -2,7 +2,7 @@
 //! Rune overlay (Windows, Linux) and the Core Animation panel (macOS, ADR-040).
 //! Renderers only draw; what the bubble shows and when it changes lives here.
 
-use crate::{HudPhase, MeterLevel};
+use crate::{HudOutcome, HudPhase, MeterLevel};
 use parliq_core::design::{hud as dims, motion};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,14 +12,41 @@ use std::time::{Duration, Instant};
 pub type Heights = [u8; dims::BARS];
 pub const MIN_HEIGHTS: Heights = [dims::BAR_MIN_H as u8; dims::BARS];
 
-/// The centred status copy for a phase (13 §3.1.2). Listening shows bars and a
-/// timer instead.
-pub fn status_text(phase: HudPhase, slow_arming: bool) -> &'static str {
+/// The status copy for a phase (13 §3.1.2). Listening shows bars and a timer instead.
+pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
     match phase {
-        HudPhase::Arming if slow_arming => "mic starting…",
-        HudPhase::Processing => "finishing",
-        HudPhase::Done => "✓ pasted",
-        _ => "",
+        HudPhase::Arming if slow_arming => "mic starting…".into(),
+        HudPhase::Processing => "finishing".into(),
+        HudPhase::Outcome {
+            kind,
+            words,
+            partial,
+        } => {
+            let line = match kind {
+                HudOutcome::Pasted => format!("✓ pasted · {words} w"),
+                HudOutcome::Sent => format!("→ sent · {words} w"),
+                HudOutcome::SentUnverified => "→ sent · couldn't verify · ⌃⌥V".into(),
+                HudOutcome::Draft => "⌁ kept as draft · ⌃⌥V".into(),
+                HudOutcome::TooShort => "too short · discarded".into(),
+                HudOutcome::HeardNothing => "heard nothing".into(),
+                HudOutcome::Error => "! couldn't transcribe".into(),
+            };
+            if partial {
+                format!("{line}  ✂?")
+            } else {
+                line
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// How long an outcome line stays before the bubble fades (13 §2.5 and edge states).
+pub fn outcome_hold(kind: HudOutcome) -> Duration {
+    match kind {
+        HudOutcome::TooShort => ms(600),
+        HudOutcome::Error => ms(4_000),
+        _ => ms(900),
     }
 }
 

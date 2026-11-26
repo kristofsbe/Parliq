@@ -35,15 +35,19 @@ fn phase_name(p: HudPhase) -> &'static str {
         HudPhase::Arming => "arming",
         HudPhase::Listening => "listening",
         HudPhase::Processing => "processing",
-        HudPhase::Done => "done",
+        HudPhase::Outcome { .. } => "done",
     }
 }
 
 impl Observer for HarnessObserver {
     fn hud(&mut self, gesture: GestureId, phase: HudPhase) {
+        let status = match phase {
+            HudPhase::Outcome { .. } => parliq_platform::hud::status_text(phase, false),
+            _ => String::new(),
+        };
         broadcast(
             &self.clients,
-            &json!({ "hud": phase_name(phase), "gesture": gesture.0, "t_ns": (self.clock)() }),
+            &json!({ "hud": phase_name(phase), "status": status, "gesture": gesture.0, "t_ns": (self.clock)() }),
         );
     }
 

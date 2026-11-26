@@ -1,0 +1,353 @@
+//! `e2e <scenario>`: end-to-end proof on mini-m4 (08 · End-to-end harness).
+//!
+//! Installs the dev bundle with `dev-harness`, records the screen, launches the agent with
+//! its control socket, drives the gesture with harness edges while a fixture WAV plays into
+//! BlackHole (the default input), and asserts on the agent's event stream. Writes
+//! `results/e2e/<run>/{verdict.json,events.jsonl,run.mp4}`. Harness edges never count as
+//! physical key timing; the timings here are functional, never a budget.
+
+use crate::bundle::{BundleOpts, bundle, installed_path};
+use crate::sh::{cmd, git_rev, run};
+use anyhow::{Context, Result, bail, ensure};
+use parliq_core::Profile;
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const SOCK: &str = "/tmp/parliq-e2e.sock";
+
+struct Check {
+    name: &'static str,
+    pass: bool,
+    detail: String,
+}
+
+fn check(name: &'static str, pass: bool, detail: impl Into<String>) -> Check {
+    Check {
+        name,
+        pass,
+        detail: detail.into(),
+    }
+}
+
+/// Lower-case words without punctuation.
+fn words(s: &str) -> Vec<String> {
+    s.split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+struct Session {
+    stream: UnixStream,
+    reader: BufReader<UnixStream>,
+    log: std::fs::File,
+    events: Vec<Value>,
+    t0: Instant,
+}
+
+impl Session {
+    fn connect(log: &Path) -> Result<Self> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let stream = loop {
+            match UnixStream::connect(SOCK) {
+                Ok(s) => break s,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(200))
+                }
+                Err(e) => bail!("agent control socket {SOCK}: {e}"),
+            }
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        Ok(Self {
+            reader: BufReader::new(stream.try_clone()?),
+            stream,
+            log: std::fs::File::create(log)?,
+            events: Vec::new(),
+            t0: Instant::now(),
+        })
+    }
+
+    fn edge(&mut self, e: &str) -> Result<()> {
+        writeln!(self.stream, "{}", json!({ "edge": e }))?;
+        writeln!(
+            self.log,
+            "{}",
+            json!({ "sent": e, "at_ms": self.t0.elapsed().as_millis() as u64 })
+        )?;
+        Ok(())
+    }
+
+    /// Reads events until `stop` matches one, returning it.
+    fn until(&mut self, what: &str, stop: impl Fn(&Value) -> bool) -> Result<Value> {
+        loop {
+            let mut line = String::new();
+            let n = self
+                .reader
+                .read_line(&mut line)
+                .with_context(|| format!("waiting for {what}"))?;
+            ensure!(
+                n > 0,
+                "agent closed the control socket while waiting for {what}"
+            );
+            let v: Value = serde_json::from_str(&line)?;
+            writeln!(self.log, "{}", line.trim())?;
+            self.events.push(v.clone());
+            if stop(&v) {
+                return Ok(v);
+            }
+        }
+    }
+
+    fn hud(&mut self, phase: &str) -> Result<Value> {
+        self.until(&format!("hud {phase}"), |v| v["hud"] == phase)
+    }
+
+    fn take(&mut self) -> Result<Value> {
+        Ok(self.until("take report", |v| v.get("take").is_some())?["take"].clone())
+    }
+}
+
+/// Plays a fixture into BlackHole (the default input) at real time.
+fn play(wav: &Path) -> Result<Child> {
+    Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-re", "-i"])
+        .arg(wav)
+        .args(["-f", "audiotoolbox", "-audio_device_index", "0", "-"])
+        .stdin(Stdio::null())
+        .spawn()
+        .context("ffmpeg playback")
+}
+
+fn record(mp4: &Path) -> Result<Child> {
+    Command::new("ffmpeg")
+        .args([
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "avfoundation",
+            "-capture_cursor",
+            "1",
+            "-framerate",
+            "30",
+            "-i",
+            "0:none",
+            "-vf",
+            "scale=1920:-2",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(mp4)
+        .stdin(Stdio::piped())
+        .spawn()
+        .context("ffmpeg screen recording")
+}
+
+fn stop_recording(mut rec: Child) {
+    if let Some(stdin) = rec.stdin.as_mut() {
+        let _ = stdin.write_all(b"q");
+    }
+    let _ = rec.wait();
+}
+
+fn quit_agent() {
+    let _ = Command::new("pkill")
+        .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
+        .status();
+    std::thread::sleep(Duration::from_millis(800));
+}
+
+fn launch(app: &Path) -> Result<()> {
+    let _ = std::fs::remove_file(SOCK);
+    run(&mut cmd(
+        "open",
+        &["-n", &app.to_string_lossy(), "--args", "--harness", SOCK],
+    ))
+}
+
+fn ms(a: &Value, b: &Value) -> Option<f64> {
+    Some((a.as_u64()? as f64 - b.as_u64()? as f64) / 1e6)
+}
+
+/// One held take: down, (wait for listening,) play, up after the audio.
+fn held_take(s: &mut Session, wav: &Path, wait_listening: bool, lead_ms: u64) -> Result<Value> {
+    let player = if lead_ms > 0 {
+        // Speech starts before the press: only warm pre-roll can keep it.
+        let p = play(wav)?;
+        std::thread::sleep(Duration::from_millis(lead_ms));
+        s.edge("down")?;
+        p
+    } else {
+        s.edge("down")?;
+        if wait_listening {
+            s.hud("listening")?;
+        }
+        play(wav)?
+    };
+    let status = player.wait_with_output()?.status;
+    ensure!(status.success(), "fixture playback failed");
+    std::thread::sleep(Duration::from_millis(300));
+    s.edge("up")?;
+    let take = s.take()?;
+    s.hud("hidden")?;
+    Ok(take)
+}
+
+pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
+    ensure!(
+        cfg!(target_os = "macos"),
+        "run on mini-m4: `cargo xtask mini e2e {scenario}`"
+    );
+    ensure!(
+        profile == Profile::Dev,
+        "e2e runs against the dev bundle only (08)"
+    );
+    let root = crate::root();
+    let hello = root.join("fixtures/e2e/hello.wav");
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}"));
+    std::fs::create_dir_all(&dir)?;
+
+    bundle(&BundleOpts {
+        profile,
+        install: true,
+        harness: true,
+        s8: false,
+        release: true,
+    })?;
+    let app = installed_path(profile)?;
+    quit_agent();
+    let mp4 = dir.join("run.mp4");
+    let rec = record(&mp4)?;
+    std::thread::sleep(Duration::from_millis(1500));
+    launch(&app)?;
+    let mut s = Session::connect(&dir.join("events.jsonl"))?;
+    // Let the engine load (queued commands would also work; this keeps timings clean).
+    std::thread::sleep(Duration::from_secs(3));
+
+    let mut checks = Vec::new();
+    let mut takes = Vec::new();
+    let result = (|| -> Result<()> {
+        match scenario {
+            "hello" => {
+                let t = held_take(&mut s, &hello, true, 0)?;
+                let w = words(t["text"].as_str().unwrap_or_default());
+                checks.push(check(
+                    "text",
+                    w == ["hello", "world"],
+                    format!("{:?}", t["text"]),
+                ));
+                checks.push(check(
+                    "audio_ends_at_fence",
+                    t["audio_samples"] == t["fence_sample"],
+                    format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
+                ));
+                takes.push(t);
+            }
+            "first-word-cold" => {
+                // Speak right at the press, without waiting for `listening`.
+                let t = held_take(&mut s, &hello, false, 0)?;
+                let start = &t["start"];
+                checks.push(check(
+                    "capture_start_cold",
+                    start["capture_start"] == "cold",
+                    start.to_string(),
+                ));
+                checks.push(check(
+                    "partial_coverage_marked",
+                    start["coverage"]["kind"] == "partial"
+                        && start["start_uncovered_us"].as_i64().unwrap_or(0) > 0,
+                    start.to_string(),
+                ));
+                let w = words(t["text"].as_str().unwrap_or_default());
+                checks.push(check(
+                    "first_word_kept",
+                    w.first().is_some_and(|f| f == "hello"),
+                    format!("{:?}", t["text"]),
+                ));
+                takes.push(t);
+            }
+            "first-word-warm" => {
+                let prime = held_take(&mut s, &hello, true, 0)?;
+                takes.push(prime);
+                std::thread::sleep(Duration::from_secs(2));
+                // Speech starts ~150 ms before the press; warm pre-roll must keep it.
+                let t = held_take(&mut s, &hello, false, 150)?;
+                let start = &t["start"];
+                checks.push(check(
+                    "capture_start_warm",
+                    start["capture_start"] == "warm",
+                    start.to_string(),
+                ));
+                checks.push(check(
+                    "full_coverage",
+                    start["coverage"]["kind"] == "full",
+                    start.to_string(),
+                ));
+                checks.push(check(
+                    "preroll_before_press",
+                    start["sample_ready_us"].as_i64().unwrap_or(0) <= -150_000,
+                    start.to_string(),
+                ));
+                let w = words(t["text"].as_str().unwrap_or_default());
+                checks.push(check(
+                    "first_word_kept",
+                    w.first().is_some_and(|f| f == "hello"),
+                    format!("{:?}", t["text"]),
+                ));
+                takes.push(t);
+            }
+            other => bail!("unknown scenario {other:?} (hello, first-word-cold, first-word-warm)"),
+        }
+        Ok(())
+    })();
+    // HUD order for the last take: arming → listening → … → done → hidden.
+    let phases: Vec<&str> = s.events.iter().filter_map(|e| e["hud"].as_str()).collect();
+    let last: Vec<&str> = match phases.iter().rposition(|p| *p == "arming") {
+        Some(i) => phases[i..].to_vec(),
+        None => Vec::new(),
+    };
+    let ordered = last.first() == Some(&"arming")
+        && last.contains(&"listening")
+        && last.ends_with(&["done", "hidden"]);
+    if result.is_ok() {
+        checks.push(check("hud_order", ordered, last.join(" → ")));
+    }
+    stop_recording(rec);
+    quit_agent();
+
+    let timings: Vec<Value> = takes
+        .iter()
+        .map(|t| {
+            json!({
+                "key_up_to_text_ms": ms(&t["transcript_at_ns"], &t["key_up_ns"]),
+                "sample_ready_us": t["start"]["sample_ready_us"],
+            })
+        })
+        .collect();
+    let pass = result.is_ok() && checks.iter().all(|c| c.pass);
+    let verdict = json!({
+        "scenario": scenario,
+        "commit": git_rev(),
+        "pass": pass,
+        "error": result.as_ref().err().map(|e| format!("{e:#}")),
+        "assertions": checks.iter().map(|c| json!({"name": c.name, "pass": c.pass, "detail": c.detail})).collect::<Vec<_>>(),
+        "takes": takes,
+        "timings": timings,
+        "note": "harness edges (not physical key timing); functional timings on mini-m4, never a budget",
+        "paths": { "mp4": mp4, "events": dir.join("events.jsonl") },
+    });
+    let out = dir.join("verdict.json");
+    std::fs::write(&out, serde_json::to_string_pretty(&verdict)?)?;
+    println!("{}", serde_json::to_string_pretty(&verdict)?);
+    println!("wrote {}", out.display());
+    ensure!(pass, "e2e {scenario} failed");
+    Ok(())
+}
