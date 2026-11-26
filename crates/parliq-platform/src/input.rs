@@ -12,6 +12,8 @@ pub enum Edge {
     Esc,
     /// The tap was disabled or invalidated, or secure input / lock took the keyboard.
     Invalidated,
+    /// ⌃⌥V, consumed only while Paste Last has an eligible payload (06).
+    PasteLast,
 }
 
 /// Where an edge came from. `Harness` edges are injected (`xtask e2e`) and never
@@ -56,5 +58,8 @@ pub trait HotkeySource {
     fn start(&mut self, mailbox: Box<dyn EdgeMailbox>) -> Result<(), HotkeyError>;
     /// Tells the source whether a gesture is active, so Esc is consumed only then.
     fn set_gesture_active(&self, active: bool);
+    /// Tells the source whether Paste Last has an eligible payload, so ⌃⌥V is consumed
+    /// only then (otherwise it reaches the focused app).
+    fn set_paste_last_eligible(&self, eligible: bool);
     fn stop(&mut self);
 }

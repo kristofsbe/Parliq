@@ -31,6 +31,8 @@ pub const PARLIQ_EVENT_TAG: i64 = 0x5041_524C_4951_0001;
 
 const KEY_RIGHT_OPTION: i64 = 61;
 const KEY_ESCAPE: i64 = 53;
+/// The physical V key (same position on ANSI QWERTY and Belgian AZERTY).
+const KEY_V: i64 = 9;
 /// `NX_DEVICERALTKEYMASK`: the sided bit for Right Option in the event flags.
 const DEVICE_RIGHT_ALT: u64 = 0x0000_0040;
 /// Modifiers that make a talk-key press non-bare (command, control, shift, left option,
@@ -51,8 +53,11 @@ struct Shared {
     /// The current press is bare (no other modifier held at its down).
     bare: AtomicBool,
     gesture_active: AtomicBool,
+    paste_last_eligible: AtomicBool,
     /// An Esc down was consumed; consume its up too.
     esc_held: AtomicBool,
+    /// A ⌃⌥V down was consumed; consume its up too (06: owned down/up pairs).
+    v_held: AtomicBool,
     ordinal: AtomicU64,
     overflow: AtomicU64,
     tap: AtomicPtr<CFMachPort>,
@@ -157,10 +162,27 @@ unsafe extern "C-unwind" fn callback(
             }
             return std::ptr::null_mut();
         }
+        // ⌃⌥V exactly (either Option, no Command/Shift), only when eligible.
+        let exact = CGEventFlags::MaskControl.0 | CGEventFlags::MaskAlternate.0;
+        let extra = CGEventFlags::MaskCommand.0 | CGEventFlags::MaskShift.0;
+        if key == KEY_V
+            && flags & exact == exact
+            && flags & extra == 0
+            && s.paste_last_eligible.load(Ordering::Relaxed)
+        {
+            if !repeat {
+                s.v_held.store(true, Ordering::Relaxed);
+                s.offer(Edge::PasteLast, t);
+            }
+            return std::ptr::null_mut();
+        }
         if talk && bare && !repeat {
             s.offer(Edge::Chord, t);
         }
         return pass;
+    }
+    if ty == CGEventType::KeyUp && key == KEY_V && s.v_held.swap(false, Ordering::Relaxed) {
+        return std::ptr::null_mut();
     }
     if ty == CGEventType::KeyUp && key == KEY_ESCAPE && s.esc_held.swap(false, Ordering::Relaxed) {
         return std::ptr::null_mut();
@@ -185,7 +207,9 @@ impl HotkeySource for TapHotkey {
             talk_down: AtomicBool::new(false),
             bare: AtomicBool::new(false),
             gesture_active: AtomicBool::new(false),
+            paste_last_eligible: AtomicBool::new(false),
             esc_held: AtomicBool::new(false),
+            v_held: AtomicBool::new(false),
             ordinal: AtomicU64::new(0),
             overflow: AtomicU64::new(0),
             tap: AtomicPtr::new(std::ptr::null_mut()),
@@ -215,6 +239,12 @@ impl HotkeySource for TapHotkey {
     fn set_gesture_active(&self, active: bool) {
         if let Some(s) = &self.shared {
             s.gesture_active.store(active, Ordering::Relaxed);
+        }
+    }
+
+    fn set_paste_last_eligible(&self, eligible: bool) {
+        if let Some(s) = &self.shared {
+            s.paste_last_eligible.store(eligible, Ordering::Relaxed);
         }
     }
 

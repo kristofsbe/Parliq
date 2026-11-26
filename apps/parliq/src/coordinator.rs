@@ -17,9 +17,17 @@ use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
 use parliq_platform::hud::outcome_hold;
 use parliq_platform::{Edge, EdgeMailbox, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel};
 use parliq_store::{
-    ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle, TakeEnd, TargetApp,
-    TranscriptPurpose,
+    ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle, StoreReader,
+    TakeEnd, TargetApp, TranscriptPurpose,
 };
+
+/// What the talk-key source should consume right now (06: Esc only during a gesture,
+/// ⌃⌥V only with an eligible Paste Last payload).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TapFlags {
+    pub gesture_active: bool,
+    pub paste_last_eligible: bool,
+}
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -188,11 +196,13 @@ pub struct Coordinator {
     capture: Option<CaptureHandle>,
     engine: EngineHandle,
     hud: Arc<dyn HudSurface>,
-    gesture_active: Box<dyn Fn(bool) + Send>,
+    tap_flags: Box<dyn Fn(TapFlags) + Send>,
+    paste_last_eligible: bool,
     sink: Box<dyn OutputSink>,
     observer: Option<Box<dyn Observer>>,
     /// History writes, never waited on (AGENTS.md: no SQLite wait before the paste).
     store: Option<StoreHandle>,
+    reader: Option<StoreReader>,
     model: Option<ModelRef>,
     routes: Routes,
     samples: Arc<Mutex<HashMap<GestureId, u64>>>,
@@ -206,7 +216,7 @@ impl Coordinator {
     pub fn new(
         engine: EngineHandle,
         hud: Arc<dyn HudSurface>,
-        gesture_active: Box<dyn Fn(bool) + Send>,
+        tap_flags: Box<dyn Fn(TapFlags) + Send>,
         sink: Box<dyn OutputSink>,
         clock: fn() -> u64,
     ) -> Self {
@@ -218,10 +228,12 @@ impl Coordinator {
             capture: None,
             engine,
             hud,
-            gesture_active,
+            tap_flags,
+            paste_last_eligible: false,
             sink,
             observer: None,
             store: None,
+            reader: None,
             model: None,
             routes: Arc::default(),
             samples: Arc::default(),
@@ -240,7 +252,19 @@ impl Coordinator {
     }
 
     /// Writes History through `store`; `model` is registered first, so takes can name it.
-    pub fn set_store(&mut self, store: StoreHandle, model: ModelRef, manifest: serde_json::Value) {
+    pub fn set_store(
+        &mut self,
+        store: StoreHandle,
+        reader: Option<StoreReader>,
+        model: ModelRef,
+        manifest: serde_json::Value,
+    ) {
+        // A payload from an earlier session is eligible too (06 Paste Last).
+        self.paste_last_eligible = reader
+            .as_ref()
+            .and_then(|r| r.paste_last().ok().flatten())
+            .is_some();
+        self.reader = reader;
         let cmd = StoreCmd::RegisterModel {
             model: model.clone(),
             manifest,
@@ -388,6 +412,10 @@ impl Coordinator {
                     Edge::Chord => KeyInput::Chord(edge.host_ns),
                     Edge::Esc => KeyInput::Esc(edge.host_ns),
                     Edge::Invalidated => KeyInput::Invalidated(edge.host_ns),
+                    Edge::PasteLast => {
+                        self.paste_last();
+                        return;
+                    }
                 };
                 self.reduce(input);
             }
@@ -467,9 +495,40 @@ impl Coordinator {
     fn reduce(&mut self, input: KeyInput) {
         let mut actions = Vec::new();
         self.reducer.on(input, &mut actions);
-        (self.gesture_active)(self.reducer.active().is_some());
+        self.publish_tap_flags();
         for a in actions {
             self.act(a);
+        }
+    }
+
+    fn publish_tap_flags(&self) {
+        (self.tap_flags)(TapFlags {
+            gesture_active: self.reducer.active().is_some(),
+            paste_last_eligible: self.paste_last_eligible && self.reader.is_some(),
+        });
+    }
+
+    /// ⌃⌥V: re-deliver the latest eligible payload (06 Paste Last). Never during a take.
+    fn paste_last(&mut self) {
+        if self.reducer.active().is_some() {
+            return;
+        }
+        let payload = self.reader.as_ref().and_then(|r| match r.paste_last() {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!(error = %e, "paste last read failed");
+                None
+            }
+        });
+        match payload {
+            Some(p) => {
+                if p.may_duplicate {
+                    tracing::info!("paste last: the original may already be in the target");
+                }
+                let outcome = self.sink.deliver(GestureId(0), &p.text, false);
+                tracing::info!(?outcome, chars = p.text.chars().count(), "paste last");
+            }
+            None => tracing::info!("paste last: nothing eligible"),
         }
     }
 
@@ -658,6 +717,10 @@ impl Coordinator {
             text = %t.report.text,
             "take finished"
         );
+        if !t.report.text.is_empty() && self.store.is_some() {
+            self.paste_last_eligible = true;
+            self.publish_tap_flags();
+        }
         t.report.outcome = Some(outcome);
         if let Some(o) = self.observer.as_mut() {
             o.take(gesture, &t.report);

@@ -1,7 +1,7 @@
 //! The e2e control socket (08 · End-to-end harness), compiled only with `dev-harness`.
 //!
 //! A Unix socket that accepts JSON lines `{"edge":"down"}` / `{"edge":"up"}` /
-//! `{"edge":"esc"}` and injects them as `EdgeSource::Harness` edges (never physical key
+//! `{"edge":"esc"}` / `{"edge":"chord"}` / `{"edge":"paste_last"}` and injects them as `EdgeSource::Harness` edges (never physical key
 //! timing), and streams the coordinator's HUD phases and finished takes back to every
 //! connected client as JSON lines.
 
@@ -119,6 +119,7 @@ pub fn serve(
                             Some("up") => Edge::TalkUp,
                             Some("esc") => Edge::Esc,
                             Some("chord") => Edge::Chord,
+                            Some("paste_last") => Edge::PasteLast,
                             _ => continue,
                         };
                         mailbox.offer(KeyEdge {

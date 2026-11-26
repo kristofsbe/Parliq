@@ -245,12 +245,12 @@ fn start_dictation(
     )?;
     let hud_surface: Arc<dyn HudSurface> = hud;
     let mut tap = parliq_macos::hotkey::TapHotkey::new();
-    let (active_tx, active_rx) = std::sync::mpsc::channel::<bool>();
+    let (flags_tx, flags_rx) = std::sync::mpsc::channel::<coordinator::TapFlags>();
     let mut coord = coordinator::Coordinator::new(
         engine,
         hud_surface,
-        Box::new(move |a| {
-            let _ = active_tx.send(a);
+        Box::new(move |f| {
+            let _ = flags_tx.send(f);
         }),
         Box::new(LogSink),
         now_ns,
@@ -264,7 +264,11 @@ fn start_dictation(
     let _ = args;
     let (store, lock) = match open_store() {
         Ok(Some((store, lock))) => {
-            coord.set_store(store.handle(), model, manifest);
+            let reader = store
+                .reader()
+                .map_err(|e| tracing::error!(error = %e, "history reader unavailable"))
+                .ok();
+            coord.set_store(store.handle(), reader, model, manifest);
             (Some(store), Some(lock))
         }
         Ok(None) => (None, None),
@@ -284,10 +288,11 @@ fn start_dictation(
     }
     let tap = Arc::new(tap);
     let t = tap.clone();
-    // Esc is consumed only while a gesture is active (06).
+    // Esc only during a gesture, ⌃⌥V only with an eligible payload (06).
     std::thread::spawn(move || {
-        for active in active_rx {
-            t.set_gesture_active(active);
+        for f in flags_rx {
+            t.set_gesture_active(f.gesture_active);
+            t.set_paste_last_eligible(f.paste_last_eligible);
         }
     });
     std::thread::Builder::new()
