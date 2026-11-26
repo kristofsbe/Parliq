@@ -34,8 +34,8 @@ is the transformers port of the `.nemo` checkpoint in the same commit; the FP32 
 `decoder.prediction.dec_rnn.lstm.*`, `encoder_projector` → `joint.enc`,
 `decoder.decoder_projector` → `joint.pred`, `joint.head` → `joint.joint_net.2`.
 
-**Output (pinned).** `decoder.parliq-bin`, 35,753,094 bytes, SHA-256
-`6a234737302331c3f0e60aadfe63cc04386e550bc4b773a58cd35799465cc654`. The output is deterministic.
+**Output (pinned).** `decoder.parliq-bin`, 37,061,190 bytes, SHA-256
+`243128c744ab63c4cd9ef995c9927a0990b07c043359b827b6aa984372de2079`. The output is deterministic.
 
 **Architecture checks.** The `.nemo`'s `model_config.yaml` says `RNNTDecoder` with
 `normalization_mode: null`, `blank_as_pad: true`, `pred_hidden: 640`, `pred_rnn_layers: 2`
@@ -43,7 +43,7 @@ is the transformers port of the `.nemo` checkpoint in the same commit; the FP32 
 `joint_hidden: 640`, `log_softmax: null`. The script then checks:
 
 1. shapes, and that the blank embedding row is zero (so priming with blank equals NeMo's
-   zero-input start);
+   zero-input start; the blank row of `lstm.0.in` is then exactly the zero-input gate row);
 2. with `--coreml-weights`: every tensor, cast to FP16, equals the FluidInference Core ML split
    models' weights (`decoder.mlmodelc`, `joint.mlmodelc`, S1 pinned) bit for bit, the LSTM ones
    only after permuting PyTorch's gate order `i, f, g, o` to MIL's `i, f, o, z` (and it fails
@@ -66,7 +66,7 @@ row-major tensors, then a provenance JSON (converter, source repo, commit, file,
 | 16 | u32 | `vocab_size` (non-blank pieces, 1024) |
 | 20 | u32 | `blank_id` (1024, must equal `vocab_size`) |
 | 24 | u32 | `enc_dim` (1024) |
-| 28 | u32 | `pred_dim` (640: embedding width = LSTM hidden = predictor output) |
+| 28 | u32 | `pred_dim` (640: LSTM hidden = predictor output) |
 | 32 | u32 | `joint_dim` (640) |
 | 36 | u32 | `lstm_layers` (2) |
 | 40 | u32 | tensor count |
@@ -74,14 +74,17 @@ row-major tensors, then a provenance JSON (converter, source repo, commit, file,
 | 48 | u64 | provenance JSON offset |
 | 56 | u64 | provenance JSON length |
 
-Tensor entry: `name: [u8; 40]` (ASCII, NUL-padded), `rows: u32`, `cols: u32`, `offset: u64`
+Gate rows are in PyTorch order `i, f, g, o`. Layer 0's input is always an embedding row, so its
+input half is a lookup: a step reads 19.7 MB of LSTM weights instead of 26.2 MB
+(`bench/spikes/s2.json`). Tensor entry: `name: [u8; 40]` (ASCII, NUL-padded), `rows: u32`, `cols: u32`, `offset: u64`
 (from file start), `bytes: u64` (= rows·cols·4).
 
 | Tensor | Shape | Contents |
 |---|---|---|
-| `embed` | [1025, 640] | prediction embedding; row 1024 (blank) is zero |
-| `lstm.<l>.w` | [2560, 1280] | `[W_ih \| W_hh]`, gate rows `i, f, g, o` (PyTorch order) |
-| `lstm.<l>.b` | [1, 2560] | `b_ih + b_hh` |
+| `lstm.0.in` | [1025, 2560] | layer 0's input gates per token: `embed·W_ih0ᵀ + b_ih0 + b_hh0`, accumulated in float64, rounded once |
+| `lstm.0.w` | [2560, 640] | `W_hh0` |
+| `lstm.<l>.w` (l ≥ 1) | [2560, 1280] | `[W_ih \| W_hh]` |
+| `lstm.<l>.b` (l ≥ 1) | [1, 2560] | `b_ih + b_hh` |
 | `joint.enc.w`, `joint.enc.b` | [640, 1024], [1, 640] | encoder projection |
 | `joint.pred.w`, `joint.pred.b` | [640, 640], [1, 640] | predictor projection |
 | `joint.out.w`, `joint.out.b` | [1025, 640], [1, 1025] | output layer (blank last) |

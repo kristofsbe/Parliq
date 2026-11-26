@@ -1,27 +1,32 @@
 //! The predictor + joint step over a [`DecoderWeights`] pack (04 §4.1, S2b).
 //!
-//! [`NetRunner`] holds the math once; a [`StepKernels`] backend supplies the matrix-vector
-//! products and activations. [`CpuDecoderRunner`] is the portable reference (plain Rust), and
-//! `parliq-coreml` plugs in Accelerate (`cblas_sgemv`, vForce) on macOS.
+//! [`NetRunner`] holds the math once; a [`StepKernels`] backend supplies the matrix products
+//! and activations. [`CpuDecoderRunner`] is the portable reference (plain Rust), and
+//! `parliq-coreml` plugs in Accelerate (`cblas_sgemv`/`sgemm`, vForce) on macOS.
 //!
 //! Math (NeMo `RNNTDecoder.predict` + `RNNTJoint` in eval mode, verified against the pinned
 //! checkpoint's config and PyTorch's own modules by `tools/convert/decoder_bin.py`):
 //!
 //! ```text
-//! x_0 = embed[token]                       (blank row = 0, so the blank prime = zero input)
-//! per layer l: z = W_l·[x_l | h_l] + b_l;  i, f, o = σ(z_i, z_f, z_o);  g = tanh(z_g)
-//!              c_l' = f⊙c_l + i⊙g;  h_l' = o⊙tanh(c_l');  x_{l+1} = h_l'
+//! layer 0:     z = T[token] + W_hh0·h_0        (T = embed·W_ih0ᵀ + b, precomputed per token;
+//!                                              the blank row is the zero-input row)
+//! layer l ≥ 1: z = W_l·[h_{l-1}' | h_l] + b_l
+//! each layer:  i, f, o = σ(z_i, z_f, z_o);  g = tanh(z_g);  c' = f⊙c + i⊙g;  h' = o⊙tanh(c')
 //! pred_out = h_{L-1}'
 //! logits   = W_out·relu(W_enc·enc_t + b_enc + W_pred·pred_out + b_pred) + b_out
 //! ```
 //!
 //! The encoder projection only changes with the frame and the predictor projection only with
-//! the emitted token, so both are cached and reused while their input is bit-identical; the
-//! result is the same as recomputing them. Every buffer is allocated at construction: a step
-//! allocates nothing.
+//! the emitted token, so both are cached while their input is bit-identical. `begin_chunk`
+//! projects a whole encoder chunk in one batch (one pass over `W_enc` instead of one per frame).
+//! Buffers are allocated at construction (a chunk longer than any before grows them once); a
+//! step allocates nothing.
 
 use crate::{DecodeError, DecoderRunner, DecoderSpec, DecoderWeights, LstmState};
 use std::sync::Arc;
+
+/// Encoder frames per chunk the runner preallocates for (the 1120 ms Nemotron chunk is 14).
+const CHUNK_FRAMES: usize = 16;
 
 /// The numeric primitives a [`NetRunner`] needs. Callers guarantee the slice shapes in the
 /// method docs (the runner checks them once against the pack).
@@ -29,6 +34,19 @@ pub trait StepKernels {
     /// `y = a·x + b` for row-major `a` with `y.len()` rows and `x.len()` columns;
     /// `a.len() == y.len() * x.len()` and `b.len() == y.len()`.
     fn affine(&mut self, a: &[f32], b: &[f32], x: &[f32], y: &mut [f32]);
+
+    /// `affine` for `n` inputs at once: row `r` of `ys` (`n × b.len()`) is `a·xs[r] + b`, with
+    /// `xs` `n × cols` row-major.
+    fn affine_rows(&mut self, a: &[f32], b: &[f32], xs: &[f32], n: usize, ys: &mut [f32]) {
+        if n == 0 {
+            return;
+        }
+        let (cols, rows) = (xs.len() / n, b.len());
+        for (x, y) in xs.chunks_exact(cols).zip(ys.chunks_exact_mut(rows)) {
+            self.affine(a, b, x, y);
+        }
+    }
+
     /// `v = 1 / (1 + exp(-v))`, elementwise. `v.len() <= max_len` given at construction.
     fn sigmoid(&mut self, v: &mut [f32]);
     /// `v = tanh(v)`, elementwise. `v.len() <= max_len` given at construction.
@@ -99,12 +117,12 @@ pub type CpuDecoderRunner = NetRunner<PortableKernels>;
 pub struct NetRunner<K> {
     w: Arc<DecoderWeights>,
     k: K,
-    /// `[x | h]` input of one LSTM layer.
+    /// `[h_{l-1}' | h_l]` input of a layer after the first.
     xh: Vec<f32>,
     gates: Vec<f32>,
-    /// Scratch for `tanh(c)` and the next layer's input.
+    /// Scratch for `tanh(c)`.
     tmp: Vec<f32>,
-    x: Vec<f32>,
+    /// The last frame `step_joint` projected, and its projection.
     enc_key: Vec<f32>,
     enc_proj: Vec<f32>,
     enc_valid: bool,
@@ -112,10 +130,41 @@ pub struct NetRunner<K> {
     pred_proj: Vec<f32>,
     pred_valid: bool,
     hidden: Vec<f32>,
+    /// The current chunk's frames and their batch projections (`begin_chunk`).
+    chunk_enc: Vec<f32>,
+    chunk_proj: Vec<f32>,
+    chunk_len: usize,
+    /// First chunk row not yet consumed by `step_joint`.
+    chunk_next: usize,
 }
 
 fn same_bits(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// One LSTM cell update from pre-activation `gates` (i, f, g, o): updates `c` and `h` in place.
+fn cell<K: StepKernels>(
+    k: &mut K,
+    gates: &mut [f32],
+    h: &mut [f32],
+    c: &mut [f32],
+    tmp: &mut [f32],
+) {
+    let n = h.len();
+    let (ifg, o) = gates.split_at_mut(3 * n);
+    let (if_, g) = ifg.split_at_mut(2 * n);
+    k.sigmoid(if_);
+    k.tanh(g);
+    k.sigmoid(o);
+    let (i, f) = if_.split_at(n);
+    for j in 0..n {
+        c[j] = f[j] * c[j] + i[j] * g[j];
+    }
+    tmp.copy_from_slice(c);
+    k.tanh(tmp);
+    for j in 0..n {
+        h[j] = o[j] * tmp[j];
+    }
 }
 
 impl<K: StepKernels> NetRunner<K> {
@@ -127,7 +176,6 @@ impl<K: StepKernels> NetRunner<K> {
             xh: vec![0.0; 2 * h],
             gates: vec![0.0; 4 * h],
             tmp: vec![0.0; h],
-            x: vec![0.0; h],
             enc_key: vec![0.0; enc],
             enc_proj: vec![0.0; j],
             enc_valid: false,
@@ -135,12 +183,37 @@ impl<K: StepKernels> NetRunner<K> {
             pred_proj: vec![0.0; j],
             pred_valid: false,
             hidden: vec![0.0; j],
+            chunk_enc: vec![0.0; CHUNK_FRAMES * enc],
+            chunk_proj: vec![0.0; CHUNK_FRAMES * j],
+            chunk_len: 0,
+            chunk_next: 0,
             w,
         }
     }
 
     pub fn weights(&self) -> &Arc<DecoderWeights> {
         &self.w
+    }
+
+    /// Makes `enc_proj` the projection of `enc_t`: reuse the last one, take the chunk's batch
+    /// row, or compute it.
+    fn project_enc(&mut self, enc_t: &[f32]) {
+        if self.enc_valid && same_bits(&self.enc_key, enc_t) {
+            return;
+        }
+        let (e, j) = (self.w.spec.enc_dim, self.w.joint_dim);
+        let found = (self.chunk_next..self.chunk_len)
+            .find(|&r| same_bits(&self.chunk_enc[r * e..(r + 1) * e], enc_t));
+        if let Some(r) = found {
+            self.enc_proj
+                .copy_from_slice(&self.chunk_proj[r * j..(r + 1) * j]);
+            self.chunk_next = r + 1;
+        } else {
+            let w = &*self.w;
+            self.k.affine(&w.enc_w, &w.enc_b, enc_t, &mut self.enc_proj);
+        }
+        self.enc_key.copy_from_slice(enc_t);
+        self.enc_valid = true;
     }
 }
 
@@ -175,35 +248,22 @@ impl<K: StepKernels> DecoderRunner for NetRunner<K> {
         }
         let tok = token_id as usize;
         let row = w
-            .embed
-            .get(tok * h..(tok + 1) * h)
+            .token_gates
+            .get(tok * 4 * h..(tok + 1) * 4 * h)
             .ok_or_else(|| DecodeError::Runner(format!("token {token_id} out of range")))?;
-        self.x.copy_from_slice(row);
-        for (l, layer) in w.lstm.iter().enumerate() {
-            let (hl, cl) = (
-                &mut state.h[l * h..(l + 1) * h],
-                &mut state.c[l * h..(l + 1) * h],
-            );
-            self.xh[..h].copy_from_slice(&self.x);
+        let (h0, c0) = (&mut state.h[..h], &mut state.c[..h]);
+        self.k.affine(&w.lstm0_w, row, h0, &mut self.gates);
+        cell(&mut self.k, &mut self.gates, h0, c0, &mut self.tmp);
+        for (l, layer) in w.lstm.iter().enumerate().map(|(i, x)| (i + 1, x)) {
+            let (below, rest) = state.h.split_at_mut(l * h);
+            let hl = &mut rest[..h];
+            self.xh[..h].copy_from_slice(&below[(l - 1) * h..]);
             self.xh[h..].copy_from_slice(hl);
             self.k.affine(&layer.w, &layer.b, &self.xh, &mut self.gates);
-            let (ifg, o) = self.gates.split_at_mut(3 * h);
-            let (if_, g) = ifg.split_at_mut(2 * h);
-            self.k.sigmoid(if_);
-            self.k.tanh(g);
-            self.k.sigmoid(o);
-            let (i, f) = if_.split_at(h);
-            for k in 0..h {
-                cl[k] = f[k] * cl[k] + i[k] * g[k];
-            }
-            self.tmp.copy_from_slice(cl);
-            self.k.tanh(&mut self.tmp);
-            for k in 0..h {
-                hl[k] = o[k] * self.tmp[k];
-            }
-            self.x.copy_from_slice(hl);
+            let cl = &mut state.c[l * h..(l + 1) * h];
+            cell(&mut self.k, &mut self.gates, hl, cl, &mut self.tmp);
         }
-        pred_out.copy_from_slice(&self.x);
+        pred_out.copy_from_slice(&state.h[n - h..]);
         Ok(())
     }
 
@@ -213,10 +273,10 @@ impl<K: StepKernels> DecoderRunner for NetRunner<K> {
         pred_out: &[f32],
         logits_out: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let w = &*self.w;
-        if enc_t.len() != w.spec.enc_dim
-            || pred_out.len() != w.spec.pred_dim
-            || logits_out.len() != w.spec.vocab_size + 1
+        let spec = &self.w.spec;
+        if enc_t.len() != spec.enc_dim
+            || pred_out.len() != spec.pred_dim
+            || logits_out.len() != spec.vocab_size + 1
         {
             return Err(DecodeError::Shape(format!(
                 "joint inputs {}/{} and logits {}",
@@ -225,11 +285,8 @@ impl<K: StepKernels> DecoderRunner for NetRunner<K> {
                 logits_out.len()
             )));
         }
-        if !(self.enc_valid && same_bits(&self.enc_key, enc_t)) {
-            self.k.affine(&w.enc_w, &w.enc_b, enc_t, &mut self.enc_proj);
-            self.enc_key.copy_from_slice(enc_t);
-            self.enc_valid = true;
-        }
+        self.project_enc(enc_t);
+        let w = &*self.w;
         if !(self.pred_valid && same_bits(&self.pred_key, pred_out)) {
             self.k
                 .affine(&w.pred_w, &w.pred_b, pred_out, &mut self.pred_proj);
@@ -247,6 +304,32 @@ impl<K: StepKernels> DecoderRunner for NetRunner<K> {
         self.k.affine(&w.out_w, &w.out_b, &self.hidden, logits_out);
         Ok(())
     }
+
+    fn begin_chunk(&mut self, enc_frames: &[f32], t_len: usize) -> Result<(), DecodeError> {
+        let w = &*self.w;
+        let (e, j) = (w.spec.enc_dim, w.joint_dim);
+        if enc_frames.len() != t_len * e {
+            return Err(DecodeError::Shape(format!(
+                "{} encoder values for {t_len} frames of {e}",
+                enc_frames.len()
+            )));
+        }
+        if self.chunk_enc.len() < t_len * e {
+            self.chunk_enc.resize(t_len * e, 0.0);
+            self.chunk_proj.resize(t_len * j, 0.0);
+        }
+        self.chunk_enc[..t_len * e].copy_from_slice(enc_frames);
+        self.k.affine_rows(
+            &w.enc_w,
+            &w.enc_b,
+            enc_frames,
+            t_len,
+            &mut self.chunk_proj[..t_len * j],
+        );
+        self.chunk_len = t_len;
+        self.chunk_next = 0;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -255,17 +338,19 @@ mod tests {
     use crate::DecoderState;
     use std::path::PathBuf;
 
-    // Protects S2b: the caches never change a result. A fresh runner per call (nothing cached)
-    // and one long-lived runner give bit-identical logits on the same trajectory.
+    // Protects S2b: the caches never change a result. A fresh runner per call (nothing cached,
+    // no chunk batch) and one long-lived runner fed through `begin_chunk` give bit-identical
+    // logits on the same trajectory (portable kernels batch row by row).
     #[test]
     fn cached_projections_equal_recomputation() {
         let w = Arc::new(DecoderWeights::from_bytes(&crate::weights::tests::tiny()).unwrap());
         let mut warm = CpuDecoderRunner::new(w.clone());
         let mut st = DecoderState::start(&mut warm).unwrap();
-        let frames = [[0.3f32, -1.0, 0.5], [0.3, -1.0, 0.5], [1.5, 0.2, -0.7]];
+        let frames = [0.3f32, -1.0, 0.5, 0.3, -1.0, 0.5, 1.5, 0.2, -0.7];
+        warm.begin_chunk(&frames, 3).unwrap();
         let mut a = vec![0.0; 4];
         let mut b = vec![0.0; 4];
-        for (n, enc) in frames.iter().enumerate() {
+        for (n, enc) in frames.as_chunks::<3>().0.iter().enumerate() {
             for tok in [n as u32 % 3, 2] {
                 warm.step_joint(enc, &st.pred_out, &mut a).unwrap();
                 CpuDecoderRunner::new(w.clone())

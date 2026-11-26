@@ -107,6 +107,13 @@ pub trait DecoderRunner {
         pred_out: &[f32],
         logits_out: &mut [f32],
     ) -> Result<(), DecodeError>;
+
+    /// Called once per chunk before its frames are decoded (`[t_len, enc_dim]` row-major), so
+    /// a runner can prepare per-frame work in one batch. A hint only: `step_joint` must give
+    /// the same result whether or not it was called.
+    fn begin_chunk(&mut self, _enc_frames: &[f32], _t_len: usize) -> Result<(), DecodeError> {
+        Ok(())
+    }
 }
 
 /// Decodes `t_len` encoder frames (`[t_len, enc_dim]` row-major) greedily, appending pieces.
@@ -133,6 +140,7 @@ pub fn decode_transducer_chunk(
     if scratch.logits_buf.len() != spec.logits_len() {
         return Err(DecodeError::Shape("scratch sized for another spec".into()));
     }
+    runner.begin_chunk(&enc_frames[..t_len * dim], t_len)?;
     let durs = spec.duration_bins.as_slice();
     let mut t = state.carry_frame_skip;
     while t < t_len {

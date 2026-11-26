@@ -34,7 +34,7 @@ FILE = "model.safetensors"
 URL = f"https://huggingface.co/{REPO}/resolve/{COMMIT}/{FILE}"
 SHA256 = "bddd8a7300826efd19cf7e01f1c7db8402bed6786fc4c7739632894f69c71473"
 SIZE = 2472413604
-CONVERTER = "parliq-convert-decoder-bin-1"
+CONVERTER = "parliq-convert-decoder-bin-1"  # bump when the output changes
 
 VOCAB = 1024  # non-blank pieces
 BLANK = 1024
@@ -140,11 +140,19 @@ def load_upstream(path: Path) -> dict[str, np.ndarray]:
 
 
 def tensors(t: dict[str, np.ndarray]) -> list[tuple[str, np.ndarray]]:
-    """The pack, in file order. LSTM: [W_ih | W_hh] with PyTorch gate order i, f, g, o."""
-    out = [("embed", t["decoder.embedding.weight"])]
-    for l in range(LAYERS):
+    """The pack, in file order (gate order i, f, g, o as in PyTorch).
+
+    Layer 0's input is always an embedding row, so its input half collapses into a per-token
+    table `lstm.0.in` = embed·W_ih0ᵀ + b_ih0 + b_hh0, accumulated in float64 and rounded once;
+    layer 0 then only needs W_hh0 at run time (19.7 MB of weights per step instead of 26.2 MB).
+    Later layers keep [W_ih | W_hh] so one matrix-vector product covers both inputs."""
+    f64 = lambda k: t[k].astype(np.float64)
+    table = f64("decoder.embedding.weight") @ f64("decoder.lstm.weight_ih_l0").T
+    table += f64("decoder.lstm.bias_ih_l0") + f64("decoder.lstm.bias_hh_l0")
+    out = [("lstm.0.in", table), ("lstm.0.w", t["decoder.lstm.weight_hh_l0"])]
+    for l in range(1, LAYERS):
         w = np.concatenate([t[f"decoder.lstm.weight_ih_l{l}"], t[f"decoder.lstm.weight_hh_l{l}"]], axis=1)
-        b = t[f"decoder.lstm.bias_ih_l{l}"] + t[f"decoder.lstm.bias_hh_l{l}"]
+        b = f64(f"decoder.lstm.bias_ih_l{l}") + f64(f"decoder.lstm.bias_hh_l{l}")
         out += [(f"lstm.{l}.w", w), (f"lstm.{l}.b", b[None, :])]
     out += [
         ("joint.enc.w", t["encoder_projector.weight"]),
