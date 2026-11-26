@@ -2,7 +2,816 @@
   "spike": "S10-S11",
   "date": "2026-11-26",
   "s10": {
-    "status": "pending: owned by the M1 delivery slice (06); this file holds only S11 so far"
+    "spike": "S10",
+    "owner": "06 (parliq-macos::deliver)",
+    "host": "mini-m4 (Mac mini M4, macOS 27.2.1), U.S. layout; Parliq Dev launched through LaunchServices with its Accessibility grant",
+    "command": "cargo xtask mini s10 --bundle",
+    "run": {
+      "json": "results/s10/1795722880-s10.json",
+      "mp4": "results/s10/1795722880-s10.mp4",
+      "build_id": "1795722843-94b169d"
+    },
+    "procedure": "The --s10 mode of the installed agent pastes five payloads per route (ToPid, then Hid) into each target through the real Deliverer, with the target frontmost. The landing is checked by a readback that does not use the deliverer's verification: the focused AX value before/after (TextEdit, Notes), raw tty bytes from a raw-mode reader with bracketed paste on (Terminal, Ghostty; fixtures/s10/term-reader.sh), the fixture page's own value length + FNV-1a hash in its title (Safari, Chrome; fixtures/s10/*.html), or the auto-saved file (VS Code, isolated user-data-dir). The clipboard is a two-item sentinel (text, binary, RTF), compared byte for byte after every attempt. A landing counts if it is exact or a named field normalization (NFC, LF to CR, LF to space).",
+    "payloads": [
+      {
+        "id": "ascii",
+        "preview": "Hello from Parliq, take one.",
+        "utf16": 28,
+        "utf8_bytes": 28
+      },
+      {
+        "id": "accents",
+        "preview": "Naïve café, déjà vu: Ærøskøbing, Größe, école, ñ, ½ ✓",
+        "utf16": 55,
+        "utf8_bytes": 69
+      },
+      {
+        "id": "emoji",
+        "preview": "Emoji 😀 👍🏽 👨‍👩‍👧 🇧🇪 done",
+        "utf16": 32,
+        "utf8_bytes": 52
+      },
+      {
+        "id": "multiline",
+        "preview": "Line one\nLine two\n\tindented three\nlast line",
+        "utf16": 43,
+        "utf8_bytes": 43
+      },
+      {
+        "id": "long",
+        "preview": "Sentence 1 of the long paragraph keeps going with plain word…(2023 chars)… words, commas, and one period. The end.",
+        "utf16": 2023,
+        "utf8_bytes": 2023
+      }
+    ],
+    "result": "pass. Every target landed every payload on both routes, with the sentinel clipboard identical after all 110 attempts and exactly one post each. The route is ToPid for every target, so the qualified Hid list stays empty and the per-bundle fallback is unused. The first run found an HID posting bug (a ⌘-flagged V pair at the HID tap left Command held in the HID system state), fixed by posting Command down/up around the pair (ADR-046).",
+    "route_table": [
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Ghostty",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Google Chrome · contenteditable",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Google Chrome · input",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Google Chrome · textarea",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Notes",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Safari · contenteditable",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Safari · input",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Safari · textarea",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Terminal",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "TextEdit",
+        "to_pid_ok": true
+      },
+      {
+        "hid_ok": true,
+        "route": "to_pid",
+        "target": "Visual Studio Code",
+        "to_pid_ok": true
+      }
+    ],
+    "summary": [
+      {
+        "target": "Ghostty",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "observed_mismatch": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 35,
+          "n": 5,
+          "p50": 31,
+          "p95": 35
+        }
+      },
+      {
+        "target": "Ghostty",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "observed_mismatch": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 44,
+          "n": 5,
+          "p50": 31,
+          "p95": 44
+        }
+      },
+      {
+        "target": "Google Chrome · contenteditable",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 40,
+          "n": 5,
+          "p50": 40,
+          "p95": 40
+        }
+      },
+      {
+        "target": "Google Chrome · contenteditable",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 40,
+          "n": 5,
+          "p50": 40,
+          "p95": 40
+        }
+      },
+      {
+        "target": "Google Chrome · input",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:lf_to_space": 1
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 40,
+          "n": 5,
+          "p50": 39,
+          "p95": 40
+        }
+      },
+      {
+        "target": "Google Chrome · input",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:lf_to_space": 1
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 43,
+          "n": 5,
+          "p50": 40,
+          "p95": 43
+        }
+      },
+      {
+        "target": "Google Chrome · textarea",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 64,
+          "n": 5,
+          "p50": 40,
+          "p95": 64
+        }
+      },
+      {
+        "target": "Google Chrome · textarea",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 88,
+          "n": 5,
+          "p50": 39,
+          "p95": 88
+        }
+      },
+      {
+        "target": "Notes",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "inserted": 5
+        },
+        "evidence": {
+          "exact_text": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 67,
+          "n": 5,
+          "p50": 55,
+          "p95": 67
+        }
+      },
+      {
+        "target": "Notes",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "inserted": 5
+        },
+        "evidence": {
+          "exact_text": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 74,
+          "n": 5,
+          "p50": 54,
+          "p95": 74
+        }
+      },
+      {
+        "target": "Safari · contenteditable",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:nfc": 1
+        },
+        "outcome": {
+          "inserted": 4,
+          "unconfirmed": 1
+        },
+        "evidence": {
+          "exact_text": 4,
+          "observed_mismatch": 1
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 95,
+          "n": 5,
+          "p50": 89,
+          "p95": 95
+        }
+      },
+      {
+        "target": "Safari · contenteditable",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:nfc": 1
+        },
+        "outcome": {
+          "inserted": 4,
+          "unconfirmed": 1
+        },
+        "evidence": {
+          "exact_text": 4,
+          "observed_mismatch": 1
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 129,
+          "n": 5,
+          "p50": 84,
+          "p95": 129
+        }
+      },
+      {
+        "target": "Safari · input",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 3,
+          "normalized:lf_to_space": 1,
+          "normalized:nfc": 1
+        },
+        "outcome": {
+          "inserted": 3,
+          "unconfirmed": 2
+        },
+        "evidence": {
+          "exact_text": 3,
+          "observed_mismatch": 2
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 97,
+          "n": 5,
+          "p50": 90,
+          "p95": 97
+        }
+      },
+      {
+        "target": "Safari · input",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 3,
+          "normalized:lf_to_space": 1,
+          "normalized:nfc": 1
+        },
+        "outcome": {
+          "inserted": 3,
+          "unconfirmed": 2
+        },
+        "evidence": {
+          "exact_text": 3,
+          "observed_mismatch": 2
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 105,
+          "n": 5,
+          "p50": 95,
+          "p95": 105
+        }
+      },
+      {
+        "target": "Safari · textarea",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:nfc": 1
+        },
+        "outcome": {
+          "inserted": 4,
+          "unconfirmed": 1
+        },
+        "evidence": {
+          "exact_text": 4,
+          "observed_mismatch": 1
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 96,
+          "n": 5,
+          "p50": 89,
+          "p95": 96
+        }
+      },
+      {
+        "target": "Safari · textarea",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:nfc": 1
+        },
+        "outcome": {
+          "inserted": 3,
+          "unconfirmed": 2
+        },
+        "evidence": {
+          "dispatch_only": 1,
+          "exact_text": 3,
+          "observed_mismatch": 1
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 112,
+          "n": 5,
+          "p50": 92,
+          "p95": 112
+        }
+      },
+      {
+        "target": "Terminal",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:lf_to_cr": 1
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "observed_mismatch": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 36,
+          "n": 5,
+          "p50": 31,
+          "p95": 36
+        }
+      },
+      {
+        "target": "Terminal",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 4,
+          "normalized:lf_to_cr": 1
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "observed_mismatch": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 62,
+          "n": 5,
+          "p50": 31,
+          "p95": 62
+        }
+      },
+      {
+        "target": "TextEdit",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "inserted": 5
+        },
+        "evidence": {
+          "exact_text": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 47,
+          "n": 5,
+          "p50": 43,
+          "p95": 47
+        }
+      },
+      {
+        "target": "TextEdit",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "inserted": 5
+        },
+        "evidence": {
+          "exact_text": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 88,
+          "n": 5,
+          "p50": 43,
+          "p95": 88
+        }
+      },
+      {
+        "target": "Visual Studio Code",
+        "route": "hid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 148,
+          "n": 5,
+          "p50": 142,
+          "p95": 148
+        }
+      },
+      {
+        "target": "Visual Studio Code",
+        "route": "to_pid",
+        "landed_as_sent": "5/5",
+        "readback": {
+          "exact": 5
+        },
+        "outcome": {
+          "unconfirmed": 5
+        },
+        "evidence": {
+          "dispatch_only": 5
+        },
+        "clipboard": {
+          "restored": 5
+        },
+        "clipboard_sentinel_ok": "5/5",
+        "double_posts": 0,
+        "press_to_first_observed_ms": {
+          "max": 160,
+          "n": 5,
+          "p50": 142,
+          "p95": 160
+        }
+      }
+    ],
+    "layouts": [
+      {
+        "layout": "com.apple.keylayout.Belgian",
+        "attempts": [
+          {
+            "route": "to_pid",
+            "outcome": "inserted",
+            "paste_keycode": 9,
+            "readback": "exact"
+          },
+          {
+            "route": "hid",
+            "outcome": "inserted",
+            "paste_keycode": 9,
+            "readback": "exact"
+          }
+        ]
+      },
+      {
+        "layout": "com.apple.keylayout.DVORAK-QWERTYCMD",
+        "attempts": [
+          {
+            "route": "to_pid",
+            "outcome": "inserted",
+            "paste_keycode": 9,
+            "readback": "exact"
+          },
+          {
+            "route": "hid",
+            "outcome": "inserted",
+            "paste_keycode": 9,
+            "readback": "exact"
+          }
+        ]
+      },
+      {
+        "layout": "com.apple.keylayout.Dvorak",
+        "attempts": [
+          {
+            "route": "to_pid",
+            "outcome": "inserted",
+            "paste_keycode": 47,
+            "readback": "exact"
+          },
+          {
+            "route": "hid",
+            "outcome": "inserted",
+            "paste_keycode": 47,
+            "readback": "exact"
+          }
+        ]
+      }
+    ],
+    "layouts_restored": true,
+    "held_modifier": {
+      "synthetic_hid_shift_visible": true,
+      "outcome": "draft",
+      "reason": "modifiers_held",
+      "posts": 0
+    },
+    "stalled_provider": {
+      "pass": true,
+      "fixture": "a child process (--s10-stall-provider) promises public.utf8-plain-text with an NSPasteboardItemDataProvider that never returns",
+      "presses": [
+        {
+          "press": 0,
+          "outcome": "draft",
+          "reason": "no_baseline",
+          "deliver_to_receipt_ms": 155.4,
+          "stalled_reads_after": 1
+        },
+        {
+          "press": 1,
+          "outcome": "draft",
+          "reason": "baseline_saturated",
+          "deliver_to_receipt_ms": 26.1,
+          "stalled_reads_after": 1
+        },
+        {
+          "press": 2,
+          "outcome": "draft",
+          "reason": "baseline_saturated",
+          "deliver_to_receipt_ms": 26.2,
+          "stalled_reads_after": 1
+        },
+        {
+          "press": 3,
+          "outcome": "draft",
+          "reason": "baseline_saturated",
+          "deliver_to_receipt_ms": 26.1,
+          "stalled_reads_after": 1
+        },
+        {
+          "press": 4,
+          "outcome": "draft",
+          "reason": "baseline_saturated",
+          "deliver_to_receipt_ms": 26.0,
+          "stalled_reads_after": 1
+        }
+      ],
+      "max_stalled_reads": 1,
+      "posts_during_stall": 0,
+      "ax_worker_answered_during_stall": true,
+      "clipboard_generation_untouched": true,
+      "stuck_read_returned": "when the provider process was killed",
+      "next_take": {
+        "outcome": "inserted",
+        "evidence": "exact_text",
+        "inserted_exact": true,
+        "clipboard_sentinel_ok": true
+      }
+    },
+    "evidence_notes": [
+      "Safari composes combining marks to NFC and the HTML <input> turns LF into a space (Safari and Chrome); Terminal sends LF as CR inside bracketed paste. The text matches up to these named normalizations.",
+      "Deliverer evidence is weaker than the landing for Terminal and Ghostty (ObservedMismatch: their AX text area doesn't move its selection) and for Safari's NFC and <input> multi-line cases (ObservedMismatch), and absent for Chrome and VS Code (DispatchOnly: web and Electron AX off). It never claimed Inserted for text that did not land. Follow-up in ADR-046.",
+      "The first press of a cold Safari page read no AX focus (-25212) and stayed DispatchOnly; the text landed."
+    ],
+    "pending": [
+      "Slack and T3 Code: not installed on mini-m4",
+      "physical held modifiers and real key timing: MBP sessions (S8/S9)"
+    ],
+    "bounded_fallback": "not needed"
   },
   "s11": {
     "spike": "S11",
