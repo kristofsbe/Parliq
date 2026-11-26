@@ -243,6 +243,7 @@ flowchart LR
   - *Warm-window cost above target:* shorten the default window (e.g. 60 s) rather than turn it off, and record the trade-off in `15-decisions.md`; `off` stays a user choice.
   - *Onset detector false-flags waited-for controls:* tune the noise-relative threshold against `N10`; never trade away cold recall. Coverage markers don't depend on the detector, so a missed acoustic flag still leaves the `✂?` glyph and the take is never unmarked.
   - *HFP switch still triggers on a specific Bluetooth headset/macOS build:* warn in onboarding/HUD, recommend explicit built-in/USB mic UID, and never mutate global macOS audio defaults.
+- **Status (2026-11-26):** the capture prototype is built (`AuhalDriver`, the `parliq-audio` ring and pre-roll coverage test, `cargo xtask s8`) and ran on mini-m4 against BlackHole only, so its numbers are preliminary (`bench/spikes/s8.md`, ADR-036). Every gate above waits for the M1 Pro session in `s8.md`; the live rapid-start presses also need M1's hotkey take path and the S-UI2 cue.
 
 ---
 
