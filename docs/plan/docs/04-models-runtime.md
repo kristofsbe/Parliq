@@ -252,7 +252,7 @@ Core ML `.mlmodelc` bundles and GGUF/ONNX weights cannot be executed reliably fr
 | **Frontend (Mel)** | 16 kHz, `n_fft=512`, `win=400`, `hop=160`, Hann, `preemph=0.97`, 128 Slaney log-Mel, `log_guard=2^-24`, `dither=0.0`, `center=true` (pad `256` on chunk 0, stateful overlap thereafter), **no** whole-utterance norm | Same FastConformer 128-Mel streaming frontend (`pre_encode_cache=9`); verify exact centering/norm against `preprocessor.mlmodelc` in S1 | Same 128-Mel frontend; per-window normalization per exported tier (`70_*` vs offline 15 s) — golden-checked vs `Preprocessor.mlmodelc` | Same 128-Mel frontend with **per-utterance** feature mean/var norm (`mel [1,128,1501]`) — golden-checked vs `Preprocessor.mlmodelc` |
 | **Encoder Inputs / Outputs & Axes** | `mel [1, 128, C+9]` (`C ∈ {8,16,56,112}`; Day-1 `encoder-v2`: `56/112`+9; the 2240 ms export is unused because it is not a trained operating point), `cache_channel [1,24,70,1024]`, `cache_time [1,24,1024,8]`, `cache_len [1]` → `enc [1,1024,T_enc]` + updated caches (or `MLState` in S3) | `mel [1, 128, C+9]` (`56/112/224/448`+9 in FI; trained `[56, R]` for `R ∈ {0,1,3,6,13}` upstream) + `prompt_id [1]` i32 (language ID, `nl-NL` = 16) + caches (`att_context [42,13]` in FI LAYERPOS: `cache_channel [1,24,42,1024]`, `cache_time [1,24,1024,8]`, `cache_len [1]`) → `enc [1,1024,T_enc]`; Day-1 file `encoder-v2/<tier>ms/encoder_v2.mlmodelc` (S1) | `70_13_13`: `mel [1,128,769] → enc [1,1024,97]`; `70_7_7`: `560 ms` step; offline: `mel [1,128,1501] → enc [1,1024,188]` | Fixed 15 s window `mel [1,128,1501] → enc [1,1024,188]` + valid length mask |
 | **Dtypes & Valid-Length Mask** | FP16 activations / INT8 per-channel weights (`encoder-v2`); explicit `valid_len` mask on terminal buckets (S3) | FP16 activations / LAYERPOS mixed INT8 (first/last 3 layers) + 6-bit LUT (middle 18 layers) | FP16 or INT8 encoder; explicit chunk-valid slice `[L .. L+C)` | INT8 per-channel encoder; FP16 decoder/joint; explicit `audio_len` mask |
-| **Decoder Interface** | RNN-T (`2×640` LSTM, `vocab=1024`, `blank=1024`, `durs=[]`); Day-1 fused `decoder_joint.mlmodelc`, target `AccelerateDecoderRunner` | RNN-T (`latin`: `vocab=2828`; `multilingual`: `vocab=13087`); Day-1 fused `decoder_joint.mlmodelc` or separate `decoder`/`joint` | RNN-T (`2×640` LSTM, `vocab=1024`, `blank=1024`, `durs=[]`); probe separate vs fused | TDT (`vocab=8192`, `blank=8192`, `durs=[0,1,2,3,4]`); Day-1 `Decoder.mlmodelc` + top-K 64 `JointDecisionv3.mlmodelc`, target `AccelerateDecoderRunner` |
+| **Decoder Interface** | RNN-T (`2×640` LSTM, `vocab=1024`, `blank=1024`, `durs=[]`); M1 default split `decoder.mlmodelc` + `joint.mlmodelc`; `AccelerateDecoderRunner` over `decoder.parliq-bin` token-parity verified (S2b, ADR-042) | RNN-T (`latin`: `vocab=2828`; `multilingual`: `vocab=13087`); Day-1 fused `decoder_joint.mlmodelc` or separate `decoder`/`joint` | RNN-T (`2×640` LSTM, `vocab=1024`, `blank=1024`, `durs=[]`); probe separate vs fused | TDT (`vocab=8192`, `blank=8192`, `durs=[0,1,2,3,4]`); Day-1 `Decoder.mlmodelc` + top-K 64 `JointDecisionv3.mlmodelc`, target `AccelerateDecoderRunner` |
 | **Tokenizer & Reconstruction** | SentencePiece Unigram (`vocab.json`, `▁` U+2581 word boundary, NFKC disabled/exact piece bytes, no special lang tag) | SentencePiece Unigram (`latin` 2,828 or full 13,087), language prompt prefix + `strip_lang_tags=true` | SentencePiece Unigram (`vocab.json`, 1,024 pieces) | SentencePiece Unigram (`parakeet_v3_vocab.json`, 8,192 pieces) |
 
 > **Cache Tensor Footprint Math:** For Nemotron EN, `cache_channel [1, 24, 70, 1024]` = `1,720,320` elements = **3.28 MiB** in FP16 (**6.56 MiB** for an explicit front+back ping-pong pair, or 6.56 MiB per buffer in FP32). `cache_time [1, 24, 1024, 8]` = `196,608` elements = **0.375 MiB** in FP16 (**0.75 MiB** per ping-pong pair).
@@ -294,7 +294,7 @@ Lives outside the Rust workspace (`Python 3.11+`, `torch`, `nemo_toolkit[asr]`, 
 Upstream Checkpoint (nvidia/nemotron-speech-streaming-en-0.6b, sha ebe59e5a8171)
  ├── 1. Mel params + golden mel_ref.npy -> manifest.json (portable Rust mel; optional `vDSP` `MelKernel` in `parliq-coreml`)
  ├── 2. SentencePiece tokenizer.model -> vocab.json (id, piece, score, special IDs)
- ├── 3. Prediction LSTM + Joint weights -> decoder.parliq-bin (raw aligned tensor pack + header)
+ ├── 3. Prediction LSTM + Joint weights -> decoder.parliq-bin (decoder_bin.py, built for S2b; README)
  └── 4. Stateful Streaming Encoder (coremltools >= 8.2, min_deployment_target=macOS15)
         ├── Rewrite 3D (B,T,C) Linear/LayerNorm -> 4D (B,C,1,T) Conv2d(1x1) where ANE-faster
         ├── Trained operating points ONLY: att_context_size = [70, R], R in {0, 1, 6, 13}
@@ -324,9 +324,11 @@ Upstream Checkpoint (nvidia/nemotron-speech-streaming-en-0.6b, sha ebe59e5a8171)
 
 The encoder runs once per chunk on the ANE, whereas the RNN-T / TDT prediction network (2-layer LSTM, hidden 640, ~7M params) + joint network (~2M params) runs **sequentially one emitted token at a time** (30–250 steps per utterance). Calling Core ML `predictionFromFeatures` per token incurs per-call ObjC/Core ML runtime overhead (measured directly in Spike S1/S2 — not XPC), and top-K Core ML joints (like `JointDecisionv3`) hide full logits needed for entropy confidence and vocabulary biasing.
 
-Executing the LSTM + joint matrix-vector products in Rust via Apple Accelerate **`cblas_sgemv`** (matrix-vector, *not* `sgemm`) gives direct zero-copy access to raw logits:
-- **Weight precision & memory accounting:** Apple Accelerate BLAS does not expose FP16 `gemv`. `AccelerateDecoderRunner` either stores FP32 weights (**~36 MiB** resident for ~9M params, explicitly counted inside the Warm `≤ 380 MiB` budget) or keeps FP16 storage with BNNS/vDSP per-step conversion (benchmarked in Spike S2b).
-- **Zero-allocation loop:** All intermediate activations and logits live in pre-allocated `DecoderScratch` buffers reused across steps and released on `Active → Warm`.
+Executing the LSTM + joint matrix-vector products in Rust via Apple Accelerate **`cblas_sgemv`** (matrix-vector; one `sgemm` per encoder chunk for the joint's encoder projection) gives direct zero-copy access to raw logits:
+- **Weights (`decoder.parliq-bin`, built):** `tools/convert/decoder_bin.py` reads the FP32 predictor and joint from the pinned upstream `model.safetensors` (SHA-256 checked), proves the name mapping and LSTM gate order against the S1 Core ML FP16 weights (bit-equal after the MIL `i,f,o,z` permutation), and writes a 37.1 MB FP32 pack. Format and provenance: `tools/convert/README.md`. Layer 0's input half is stored as a per-token table (`embed·W_ih0ᵀ + b`, 1025 × 2560, accumulated in float64), so a step reads 19.7 MB of LSTM weights instead of 26.2 MB.
+- **Weight precision & memory accounting:** Apple Accelerate BLAS does not expose FP16 `gemv`. The FP32 pack costs **~38 MiB `phys_footprint`** over the Core ML split models (mini-m4, `bench/spikes/s2.json`), counted inside the Warm `≤ 380 MiB` budget when the Accelerate runner is in use. S2b measured the FP16 options: per-block `vImage` FP16→FP32 conversion plus `sgemv` is slower than FP32; a fused FP16 kernel (`fcvtl` + `fmla`) is ~1/3 faster than FP32 `sgemv` and would halve the pack, but needs inline asm while Rust's `f16` is unstable (ADR-042).
+- **Zero-allocation loop:** All intermediate activations and logits live in buffers preallocated per runner and reused across steps; the encoder and predictor projections are cached while their input is bit-identical.
+- **S2b result (mini-m4, preliminary):** on the S1 fixture the Accelerate and portable runners emit exactly the Core ML split decoder's tokens, match a float64 PyTorch golden to ~1e-6, and Accelerate decodes a 10 s take in ~96% of Core ML's time (slower predictor, much cheaper joint). The release path only pays the last chunk (~2 ms either way), so the Core ML split decoder stays the macOS default for now (ADR-042).
 
 `parliq-decode` abstracts the single-step network behind `DecoderRunner`, cleanly separating immutable `DecoderSpec` from mutable `DecoderRunner`, `DecoderState`, and `DecoderScratch`:
 
@@ -344,7 +346,7 @@ pub struct DecoderScratch {
     pub logits_buf: Vec<f32>,
 }
 
-pub trait DecoderRunner: Send {
+pub trait DecoderRunner {
     fn spec(&self) -> &DecoderSpec;
 
     /// Advance 2-layer LSTM prediction network by one non-blank token,
@@ -364,12 +366,19 @@ pub trait DecoderRunner: Send {
         pred_out: &[f32],
         logits_out: &mut [f32],
     ) -> Result<(), DecodeError>;
+
+    /// Hint before a chunk's frames are decoded, so a runner can batch per-frame work
+    /// (the pack runners project the whole chunk with one `sgemm`). Default: no-op.
+    fn begin_chunk(&mut self, enc_frames: &[f32], t_len: usize) -> Result<(), DecodeError> {
+        Ok(())
+    }
 }
 ```
 
 Implementations:
-1. **`AccelerateDecoderRunner` (target daily path):** Loads `decoder.parliq-bin`, executes matrix-vector steps via `cblas_sgemv` / `vDSP` with pre-allocated scratch.
-2. **`CoreMlStepDecoderRunner` (Day-1 bootstrap):** A Core ML export with separate predictor and full-logit joint calls (`decoder.mlmodelc` + `joint.mlmodelc`) can implement `DecoderRunner`. A fused or decision-only export (`decoder_joint.mlmodelc` / `JointDecisionv3.mlmodelc`) uses its own adapter over the verified token, duration and recurrent-state contract. It doesn't enter the full-logit loop or synthesize logits. Unavailable confidence, alternatives and biasing stay absent (`None`). S1 qualifies the matching path against reference fixtures.
+1. **`AccelerateDecoderRunner` (`parliq-coreml`, built; macOS target daily path, ADR-042):** `parliq_decode::NetRunner` over `decoder.parliq-bin` with Accelerate kernels (`cblas_sgemv`, `cblas_sgemm`, vForce/vDSP activations). `NemotronEngine::load_with(.., DecoderKind::Accelerate)` selects it.
+2. **`CpuDecoderRunner` (`parliq-decode`, built):** the same `NetRunner` with plain-Rust kernels; the portable reference and the Windows/Linux decoder.
+3. **`CoreMlStepRunner` (Day-1 bootstrap, current macOS default):** A Core ML export with separate predictor and full-logit joint calls (`decoder.mlmodelc` + `joint.mlmodelc`) can implement `DecoderRunner`. A fused or decision-only export (`decoder_joint.mlmodelc` / `JointDecisionv3.mlmodelc`) uses its own adapter over the verified token, duration and recurrent-state contract. It doesn't enter the full-logit loop or synthesize logits. Unavailable confidence, alternatives and biasing stay absent (`None`). S1 qualifies the matching path against reference fixtures.
 
 ### 4.2 TDT / RNN-T Decoder Algorithm (Compile-Verified Rust)
 
@@ -532,7 +541,7 @@ Under the profile-specific owner-private Application Support root (`~/Library/Ap
 │   │       ├── manifest.json              # Adapter contract, shapes, license, file SHA-256s
 │   │       ├── receipt.verified.json      # { total_bytes, root_sha256, preferred_ane_op_pct, files: [{path, size, mtime_ns, inode}] }
 │   │       ├── Encoder.mlmodelc/          # Compiled Core ML bundle
-│   │       ├── decoder.parliq-bin         # Extracted LSTM+Joint weights (or decoder_joint.mlmodelc)
+│   │       ├── decoder.parliq-bin         # FP32 predictor + joint pack (tools/convert/README.md)
 │   │       └── vocab.json                 # SentencePiece pieces + scores
 │   └── custom/                            # User-imported Core ML / GGUF / ONNX models
 │       └── custom-<16hex>/
@@ -618,7 +627,7 @@ Under the profile-specific owner-private Application Support root (`~/Library/Ap
   "artifacts": [
     { "role": "encoder", "path": "Encoder.mlmodelc/model.mil", "bytes": 123456, "sha256": "..." },
     { "role": "encoder", "path": "Encoder.mlmodelc/weights/weight.bin", "bytes": 412000000, "sha256": "..." },
-    { "role": "decoder_bin", "path": "decoder.parliq-bin", "bytes": 36800000, "sha256": "..." },
+    { "role": "decoder_bin", "path": "decoder.parliq-bin", "bytes": 37061190, "sha256": "243128c744ab63c4cd9ef995c9927a0990b07c043359b827b6aa984372de2079" },
     { "role": "vocab", "path": "vocab.json", "bytes": 32768, "sha256": "..." }
   ],
   "root_sha256": "sha256-of-sorted-path-bytes-sha256-lines"
