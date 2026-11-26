@@ -1,0 +1,446 @@
+//! Studio's state and its handlers (13 §3.3.1 shell, §3.3.2 History, §4.4 keys).
+
+use crate::agent_link::{AgentLink, AgentRequest, LinkError};
+use crate::backend::{Backend, ReadyAudio, Reply, Request};
+use crate::search;
+use parliq_core::{PatchId, TakeId};
+use parliq_store::{CleanData, HistoryCursor, HistoryRow, TakeDetail};
+use rune::{Key, KeyEvent, Player, PlayerState, TextEdit, Tx};
+use std::time::Duration;
+
+/// The rail's tabs (13 §3.3.1). Only History is built in this milestone slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    History,
+    Vocabulary,
+    Labs,
+    Settings,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 4] = [Tab::History, Tab::Vocabulary, Tab::Labs, Tab::Settings];
+
+    /// `--tab <name>` (02b `StudioTab`, as the menu passes it).
+    pub fn parse(s: &str) -> Option<Tab> {
+        Some(match s {
+            "history" => Tab::History,
+            "vocabulary" => Tab::Vocabulary,
+            "labs" => Tab::Labs,
+            "settings" => Tab::Settings,
+            _ => return None,
+        })
+    }
+
+    pub fn rail_label(self) -> &'static str {
+        match self {
+            Tab::History => "01 HIST",
+            Tab::Vocabulary => "02 VOCAB",
+            Tab::Labs => "03 LABS",
+            Tab::Settings => "04 SET",
+        }
+    }
+}
+
+pub enum Detail {
+    None,
+    Loading,
+    Loaded(Box<TakeDetail>),
+    Failed(String),
+}
+
+pub enum Audio {
+    None,
+    Loading(TakeId),
+    Ready {
+        take: TakeId,
+        wave: String,
+        duration_ms: u64,
+        player: Option<Player>,
+    },
+    Failed(TakeId, String),
+}
+
+pub struct Studio {
+    pub tab: Tab,
+    pub backend: Backend,
+    pub link: Box<dyn AgentLink>,
+    pub search: TextEdit,
+    /// The query the list shows; a search runs when the box's text differs.
+    pub query: String,
+    seq: u64,
+    pub rows: Vec<HistoryRow>,
+    /// Bumped when `rows` is replaced, for `virtual_rows_version`.
+    pub rows_version: u64,
+    pub more: Option<HistoryCursor>,
+    pub list_error: Option<String>,
+    pub loaded_once: bool,
+    pub selected: Option<TakeId>,
+    pub detail: Detail,
+    pub audio: Audio,
+    /// One status line for actions (copied, needs the agent, …).
+    pub notice: Option<String>,
+    /// Confirm before ⌫ deletes (13 §3.3.2).
+    pub confirm_delete: Option<TakeId>,
+    pub export: Option<crate::audio::ExportDir>,
+    waker: Option<rune::Waker>,
+}
+
+impl Studio {
+    pub fn new(
+        tab: Tab,
+        backend: Backend,
+        link: Box<dyn AgentLink>,
+        export: Option<crate::audio::ExportDir>,
+    ) -> Self {
+        let mut s = Self {
+            tab,
+            backend,
+            link,
+            search: TextEdit::new(""),
+            query: String::new(),
+            seq: 0,
+            rows: Vec::new(),
+            rows_version: 0,
+            more: None,
+            list_error: None,
+            loaded_once: false,
+            selected: None,
+            detail: Detail::None,
+            audio: Audio::None,
+            notice: None,
+            confirm_delete: None,
+            export,
+            waker: None,
+        };
+        s.reload();
+        // Headless runs serve inline: land the first page (and its first detail) now.
+        s.pump();
+        s
+    }
+
+    pub fn set_waker(&mut self, waker: rune::Waker) {
+        self.backend.set_waker(waker.clone());
+        self.waker = Some(waker);
+    }
+
+    /// Re-runs the list query from the top.
+    pub fn reload(&mut self) {
+        self.seq += 1;
+        self.backend.send(Request::List {
+            seq: self.seq,
+            filter: search::parse(&self.query),
+            after: None,
+        });
+    }
+
+    pub fn load_more(&mut self) {
+        if let Some(after) = self.more.take() {
+            self.backend.send(Request::List {
+                seq: self.seq,
+                filter: search::parse(&self.query),
+                after: Some(after),
+            });
+        }
+    }
+
+    pub fn select(&mut self, take: TakeId) {
+        if self.selected == Some(take) {
+            return;
+        }
+        self.selected = Some(take);
+        self.confirm_delete = None;
+        self.notice = None;
+        self.stop_audio();
+        self.detail = Detail::Loading;
+        self.backend.send(Request::Detail { take });
+    }
+
+    /// Moves the selection by `delta` rows (↑/↓).
+    pub fn step(&mut self, delta: isize, tx: &mut Tx) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let at = self
+            .selected
+            .and_then(|t| self.rows.iter().position(|r| r.take == t));
+        let next = match at {
+            None => 0,
+            Some(i) => (i as isize + delta).clamp(0, self.rows.len() as isize - 1) as usize,
+        };
+        let take = self.rows[next].take;
+        self.select(take);
+        tx.scroll_into_view(row_key(take));
+        if next + 1 == self.rows.len() {
+            self.load_more();
+        }
+    }
+
+    fn stop_audio(&mut self) {
+        if let Audio::Ready {
+            player: Some(p), ..
+        } = &self.audio
+        {
+            p.pause();
+        }
+        self.audio = Audio::None;
+    }
+
+    pub fn detail(&self) -> Option<&TakeDetail> {
+        match &self.detail {
+            Detail::Loaded(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// `Space` / `▶`: loads the take's audio on first use, then plays or pauses.
+    pub fn toggle_play(&mut self, tx: &mut Tx) {
+        let Some(d) = self.detail() else { return };
+        let take = d.summary.take;
+        match &self.audio {
+            Audio::Ready {
+                take: t,
+                player: Some(p),
+                ..
+            } if *t == take => {
+                if matches!(p.state(), PlayerState::Playing) {
+                    p.pause();
+                } else {
+                    p.play();
+                    tx.wake_after(Duration::from_millis(100));
+                }
+            }
+            Audio::Ready { take: t, .. } | Audio::Failed(t, _) if *t == take => {}
+            Audio::Loading(t) if *t == take => {}
+            _ => {
+                let info = d.audio;
+                self.audio = Audio::Loading(take);
+                self.backend.send(Request::Audio { take, info });
+            }
+        }
+    }
+
+    pub fn copy_final(&mut self, tx: &mut Tx) {
+        let Some(text) = self
+            .detail()
+            .and_then(|d| d.latest())
+            .map(|v| v.final_text().to_owned())
+        else {
+            return;
+        };
+        tx.copy(text);
+        self.notice = Some("copied final text".into());
+    }
+
+    fn ask(&mut self, req: AgentRequest, what: &str) {
+        self.notice = Some(match self.link.request(req) {
+            Ok(()) => format!("{what}: sent to the agent"),
+            Err(e @ LinkError::NotConnected) => format!("{what} · {e}"),
+        });
+    }
+
+    /// `R`: re-transcribe with the current model (02b `Rerun`, through the agent).
+    pub fn rerun(&mut self) {
+        let Some(d) = self.detail() else { return };
+        let req = AgentRequest::Rerun {
+            take: d.summary.take,
+            expected: d.summary.revision,
+        };
+        self.ask(req, "re-run");
+    }
+
+    /// `⌘B`: pin or unpin for the bench.
+    pub fn toggle_pin(&mut self) {
+        let Some(d) = self.detail() else { return };
+        let req = AgentRequest::SetPin {
+            take: d.summary.take,
+            expected: d.summary.revision,
+            pinned: !d.pinned,
+        };
+        self.ask(req, if d.pinned { "unpin" } else { "pin to bench" });
+    }
+
+    /// `A`: apply the first held-back edit (13 §2.6).
+    pub fn apply_held(&mut self) {
+        let Some(d) = self.detail() else { return };
+        let first = d.latest().and_then(|v| match &v.clean {
+            CleanData::Record(r) => r.held_back.first().map(|h| h.patch.id),
+            _ => None,
+        });
+        let Some(patch) = first else {
+            self.notice = Some("nothing was kept as said".into());
+            return;
+        };
+        self.apply_patch(patch);
+    }
+
+    pub fn apply_patch(&mut self, patch: PatchId) {
+        let Some(d) = self.detail() else { return };
+        let req = AgentRequest::ApplyHeld {
+            take: d.summary.take,
+            expected: d.summary.revision,
+            patch,
+        };
+        self.ask(req, "apply held edit");
+    }
+
+    /// `⌫`: asks once, deletes on the second press.
+    pub fn delete(&mut self) {
+        let Some((take, expected)) = self.detail().map(|d| (d.summary.take, d.summary.revision))
+        else {
+            return;
+        };
+        if self.confirm_delete != Some(take) {
+            self.confirm_delete = Some(take);
+            self.notice = Some("press ⌫ again to delete this take and its audio".into());
+            return;
+        }
+        self.confirm_delete = None;
+        let req = AgentRequest::Delete { take, expected };
+        self.ask(req, "delete");
+    }
+
+    /// Applies replies from the backend; true when anything changed.
+    pub fn pump(&mut self) -> bool {
+        let replies = self.backend.drain();
+        let changed = !replies.is_empty();
+        for r in replies {
+            self.apply(r);
+        }
+        changed
+    }
+
+    fn apply(&mut self, r: Reply) {
+        match r {
+            Reply::List { seq, append, rows } => {
+                if seq != self.seq {
+                    return; // an older query's answer
+                }
+                self.loaded_once = true;
+                match rows {
+                    Ok(rows) => {
+                        self.list_error = None;
+                        self.more = (rows.len() as u32 == crate::backend::PAGE)
+                            .then(|| rows.last().map(HistoryRow::cursor))
+                            .flatten();
+                        if append {
+                            self.rows.extend(rows);
+                        } else {
+                            self.rows = rows;
+                            self.rows_version += 1;
+                        }
+                        if self.selected.is_none()
+                            && let Some(first) = self.rows.first().map(|r| r.take)
+                        {
+                            self.select(first);
+                        }
+                    }
+                    Err(e) => {
+                        self.rows.clear();
+                        self.rows_version += 1;
+                        self.list_error = Some(e);
+                    }
+                }
+            }
+            Reply::Detail { take, detail } => {
+                if self.selected != Some(take) {
+                    return;
+                }
+                self.detail = match detail {
+                    Ok(Some(d)) => Detail::Loaded(d),
+                    Ok(None) => Detail::Failed("this take is gone".into()),
+                    Err(e) => Detail::Failed(e),
+                };
+            }
+            Reply::Audio { take, audio } => {
+                if self.selected != Some(take) {
+                    return;
+                }
+                self.audio = match audio {
+                    Ok(a) => self.ready(take, a),
+                    Err(e) => Audio::Failed(take, e),
+                };
+            }
+        }
+    }
+
+    fn ready(&self, take: TakeId, a: ReadyAudio) -> Audio {
+        let player = a.wav.map(|path| {
+            let p = Player::audio(path.to_string_lossy().into_owned());
+            if let Some(w) = &self.waker {
+                p.set_waker(w.clone());
+            }
+            p.play();
+            p
+        });
+        Audio::Ready {
+            take,
+            wave: a.wave,
+            duration_ms: a.duration_ms,
+            player,
+        }
+    }
+
+    /// Before every frame: replies, the search box, and the playhead while audio plays.
+    pub fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = self.pump();
+        if self.search.text != self.query {
+            self.query = self.search.text.clone();
+            self.selected = None;
+            self.detail = Detail::None;
+            self.stop_audio();
+            self.reload();
+            changed = true;
+        }
+        if let Audio::Ready {
+            player: Some(p), ..
+        } = &self.audio
+            && matches!(p.state(), PlayerState::Playing)
+        {
+            tx.wake_after(Duration::from_millis(100));
+            changed = true;
+        }
+        changed
+    }
+
+    /// 13 §4.4 Studio keys. Keys reach here when the focused control didn't take them.
+    pub fn on_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        let in_search = tx.focused() == Some("search");
+        if e.mods.cmd {
+            match &e.key {
+                Key::Command('1') => self.tab = Tab::History,
+                Key::Command('2') => self.tab = Tab::Vocabulary,
+                Key::Command('3') => self.tab = Tab::Labs,
+                Key::Command('4') | Key::Command(',') => self.tab = Tab::Settings,
+                Key::Command('f') => {
+                    self.tab = Tab::History;
+                    tx.focus("search", true);
+                }
+                Key::Command('c') if !in_search => self.copy_final(tx),
+                Key::Command('b') => self.toggle_pin(),
+                Key::Command('w') => tx.close_window(),
+                _ => return false,
+            }
+            return true;
+        }
+        if self.tab != Tab::History {
+            return false;
+        }
+        match &e.key {
+            Key::Up => self.step(-1, tx),
+            Key::Down => self.step(1, tx),
+            Key::Escape if in_search => tx.blur(),
+            Key::Enter if in_search => tx.blur(),
+            _ if in_search => return false,
+            Key::Text(t) if t == " " => self.toggle_play(tx),
+            Key::Text(t) if t.eq_ignore_ascii_case("r") => self.rerun(),
+            Key::Text(t) if t.eq_ignore_ascii_case("a") => self.apply_held(),
+            Key::Backspace | Key::Delete => self.delete(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub fn row_key(take: TakeId) -> String {
+    format!("row-{take}")
+}

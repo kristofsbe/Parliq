@@ -17,9 +17,9 @@ fn view(_: &AgentUi, _: &mut Cx<AgentUi>) -> El {
     el()
 }
 
-/// Reads the packaged fonts once at launch. Rune takes `'static` bytes, so they
+/// Reads the packaged fonts once at launch (the agent and Studio, each from its own bundle). Rune takes `'static` bytes, so they
 /// are leaked deliberately: two files, alive for the whole process anyway.
-fn load_fonts(dir: Option<&Path>) -> &'static [&'static [u8]] {
+pub fn load_fonts(dir: Option<&Path>) -> &'static [&'static [u8]] {
     let Some(dir) = dir else { return &[] };
     let loaded: Vec<&'static [u8]> = fonts::FILES
         .iter()
