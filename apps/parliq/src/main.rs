@@ -139,17 +139,6 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))
 }
 
-/// `$PARLIQ_MODELS/nemotron-en`, else `~/parliq-models/nemotron-en` (the S1 fetch) until
-/// the model registry (04 §6) lands.
-#[cfg(target_os = "macos")]
-fn models_dir() -> PathBuf {
-    std::env::var_os("PARLIQ_MODELS")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("parliq-models")))
-        .unwrap_or_default()
-        .join("nemotron-en")
-}
-
 /// Keeps final text as a draft without posting (ports without a delivery owner yet).
 #[cfg(not(target_os = "macos"))]
 struct LogSink;
@@ -239,35 +228,28 @@ struct Agent {
     _lock: Option<std::fs::File>,
 }
 
-/// The model's registry identity until the registry (04 §6) exists: the slug of the
-/// adapter and the SHA-256 of its pinned file list in `s1-files.sha256` (the S1 fetch).
+/// The default engine's verified model from the registry (04 §6). On first launch it
+/// migrates the S1 fetch (`$PARLIQ_MODELS/nemotron-en`, `~/parliq-models/nemotron-en`).
 #[cfg(target_os = "macos")]
-fn model_ref(
-    models: &std::path::Path,
-) -> anyhow::Result<(parliq_store::ModelRef, serde_json::Value)> {
-    use sha2::Digest;
-    let list = models
-        .parent()
-        .map(|p| p.join("s1-files.sha256"))
+fn installed_model() -> anyhow::Result<parliq_store::models::InstalledModel> {
+    use parliq_store::models;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
         .unwrap_or_default();
-    let text = std::fs::read_to_string(&list).unwrap_or_default();
-    let pinned: Vec<&str> = text
-        .lines()
-        .filter(|l| l.contains("nemotron-en/"))
-        .collect();
-    let digest: [u8; 32] = sha2::Sha256::digest(pinned.join("\n").as_bytes()).into();
-    let model = parliq_store::ModelRef {
-        id: parliq_core::ModelId::new("nemotron-en-v2-1120ms")?,
-        sha256: parliq_core::Sha256(digest),
-    };
-    let manifest = serde_json::json!({
-        "adapter": parliq_coreml::nemotron::ADAPTER_ID,
-        "upstream": "nvidia/nemotron-speech-streaming-en-0.6b",
-        "lead_in_ms": 160,
-        "pinned_files": pinned.len(),
-        "source": list,
-    });
-    Ok((model, manifest))
+    let legacy = models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home);
+    let model = models::Registry::new(&data_dir())
+        .resolve(&models::default_model(), &legacy)
+        .map_err(|e| {
+            anyhow::anyhow!("{e}; run `cargo xtask model fetch` (add --dev for Parliq Dev)")
+        })?;
+    anyhow::ensure!(
+        model.manifest.adapter_id == parliq_coreml::nemotron::ADAPTER_ID,
+        "model {} needs adapter {}",
+        model.id,
+        model.manifest.adapter_id
+    );
+    tracing::info!(model = %model.id, dir = %model.dir.display(), rehashed = model.rehashed, "model verified");
+    Ok(model)
 }
 
 /// The profile's private data directory (History, the take spool, the instance lock).
@@ -328,11 +310,12 @@ fn start_dictation(
     parliq_macos::signpost::OsSignposter::install(
         parliq_macos::agent::running_profile().signpost_subsystem(),
     );
-    let models = models_dir();
-    let (model, manifest) = model_ref(&models)?;
+    let installed = installed_model()?;
+    let (model, manifest) = (installed.model_ref(), installed.manifest_json());
+    let (models, lead_in_ms) = (installed.dir, installed.manifest.audio.lead_in_ms);
     let engine = EngineHandle::spawn(
         move || {
-            let e = parliq_coreml::nemotron::NemotronEngine::load(&models, 160)?;
+            let e = parliq_coreml::nemotron::NemotronEngine::load(&models, lead_in_ms)?;
             e.prewarm()?;
             tracing::info!("engine ready");
             Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
