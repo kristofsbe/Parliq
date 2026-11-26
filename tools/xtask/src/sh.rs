@@ -49,7 +49,7 @@ pub fn cmd(program: &str, args: &[&str]) -> Command {
 }
 
 pub const MINI_HOST: &str = "mini-m4";
-pub const MINI_DIR: &str = "Code/Parliq";
+pub const MINI_DIR: &str = "Code/p/Parliq";
 
 /// Syncs the working tree to mini-m4 and runs `cargo xtask <args>` there.
 pub fn mini(args: &[String]) -> Result<()> {
