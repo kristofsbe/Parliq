@@ -346,7 +346,7 @@ const TARGET_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// Builds `target/perf/Parliq Target.app` (ad-hoc signed; no TCC needed).
-fn build_target_app(root: &Path) -> Result<PathBuf> {
+pub(crate) fn build_target_app(root: &Path) -> Result<PathBuf> {
     run(cmd(
         "cargo",
         &[
@@ -379,12 +379,12 @@ fn build_target_app(root: &Path) -> Result<PathBuf> {
     Ok(app)
 }
 
-fn quit_target() {
+pub(crate) fn quit_target() {
     let _ = cmd("pkill", &["-f", TARGET_PATTERN]).status();
 }
 
 /// Launches the target (frontmost) and waits for its `ready` line.
-fn launch_target(app: &Path, log: &Path) -> Result<()> {
+pub(crate) fn launch_target(app: &Path, log: &Path) -> Result<()> {
     quit_target();
     let _ = std::fs::remove_file(log);
     run(&mut cmd(
@@ -416,7 +416,7 @@ fn focus_target(app: &Path) {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-struct Change {
+pub(crate) struct Change {
     t_ns: u64,
     inserted: String,
 }
@@ -436,7 +436,7 @@ fn insertion(prev: &str, now: &str) -> String {
 
 /// Whether the target window was key and the app active, from a given host time on.
 #[derive(Clone, Copy, Default, Debug)]
-struct Focus {
+pub(crate) struct Focus {
     t_ns: u64,
     key: bool,
     active: bool,
@@ -444,7 +444,7 @@ struct Focus {
 
 /// The target's change log as insertions (the new text minus the common prefix and
 /// suffix with the previous text), plus its focus timeline.
-fn read_target(log: &Path) -> (Vec<Change>, Vec<Focus>) {
+pub(crate) fn read_target(log: &Path) -> (Vec<Change>, Vec<Focus>) {
     let mut out = Vec::new();
     let mut prev = String::new();
     let mut focus: Vec<Focus> = Vec::new();
@@ -480,7 +480,7 @@ fn read_target(log: &Path) -> (Vec<Change>, Vec<Focus>) {
 }
 
 /// Was the target key and active at `t_ns`?
-fn focused_at(focus: &[Focus], t_ns: u64) -> bool {
+pub(crate) fn focused_at(focus: &[Focus], t_ns: u64) -> bool {
     focus
         .iter()
         .rev()

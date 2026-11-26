@@ -64,7 +64,7 @@ Register the Cargo alias in `.cargo/config.toml` as `xtask = "run --package xtas
 | `cargo xtask verify <bundle>` | Validate expected plists, executable architectures, bundle path and effective designated requirements. Verify each nested object, then `codesign --verify --deep --strict --verbose=2` on the outer bundle. Inspect default agent linkage as well as a feature-enabled worker build. |
 | `cargo xtask tokens [--check]` | Generate or validate the shared design-token outputs owned by [13](13-ui-design.md). |
 | `cargo xtask assets [--check-glyphs] [--report]` | Prepare deterministic raster assets and validate/report glyph coverage from packaged font sources. [Assets](13-ui-design.md) |
-| `cargo xtask perf` | Run perf scenarios and regenerate the measured README budget table. [Performance](10-performance.md) |
+| `cargo xtask perf [m1\|ready-cue\|end-to-end-target]` | Run perf scenarios and regenerate the measured README budget table. M1: harness takes on mini-m4 against the dev bundle and the instrumented target app (`tools/target-app`), signposts read back from the unified log, `results/perf/<run>/report.json`; `--record` keeps the numbers in `bench/perf/<host>/`. [Performance §3.1a](10-performance.md) |
 | `cargo xtask e2e <scenario> [--keep]` | Run one end-to-end scenario against the real dev bundle on mini-m4 and write MP4 + JSON proof to `results/e2e/`. [End-to-end harness](#end-to-end-harness-cargo-xtask-e2e) |
 | `cargo xtask model import <path> --adapter <id> [--in-place]` | Developer entry point for the agent’s verified import. The adapter must support the manifest, model family and enabled worker feature. [Model imports](04-models-runtime.md) |
 | `cargo xtask bench [--export]` | Attach to agent-owned Labs runs or run isolated developer fixtures and export scorecards. [Labs](09-labs.md) |
@@ -105,7 +105,7 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
 **One scenario run:**
 1. `xtask bundle --dev --install` with the `dev-harness` cargo feature. That feature exists only in dev bundles (`app.parliq.agent.dev`, its own data dir), so harness takes never mix with real history or stats.
 2. Start the screen recording: `ffmpeg -f avfoundation -capture_cursor 1 -framerate 30 -i "0:none" -vf scale=1920:-2 -pix_fmt yuv420p results/e2e/<run>/run.mp4`. The capture is stopped with `q` on stdin so the MP4 is finalized.
-3. Launch the dev app and the target: the **instrumented target app** from [10](10-performance.md), which writes the exact received bytes and timestamps to JSON (no TCC needed), plus TextEdit as a real-app smoke target that is checked from the video frames.
+3. Launch the dev app and the target: the **instrumented target app** from [10](10-performance.md) (`tools/target-app`; `xtask perf` builds it as `target/perf/Parliq Target.app` and launches it with `open`), which writes the exact received text, focus changes and Mach-ns timestamps to JSONL (no TCC needed), plus TextEdit as a real-app smoke target that is checked from the video frames.
 4. Drive the gesture through a `Ctl` client with `ControlEdge { source: "harness" }` ([06 §Linux control edges](06-delivery.md), [02b](02b-data-ipc.md)): send `down`, wait for the `listening` state from Studio IPC, play the fixture WAV into BlackHole (`ffmpeg -re -i <fixture>.wav -f audiotoolbox -audio_device_index 0 -`), then send `up`.
 5. Assert:
    - exact text in the target, matching the fixture's expected cleaned output;
