@@ -574,6 +574,7 @@ fn start_dictation(
     let mut spool_writer = None;
     let mut spool_feed = None;
     let mut recovery_job = None;
+    let mut retention_job = None;
     if let Some(store) = &store {
         let root = data_dir().join("takes");
         // Startup recovery runs on its own thread after dictation is up (03 step 4).
@@ -592,6 +593,18 @@ fn start_dictation(
             }
             (Err(e), _) => tracing::error!(error = %e, "recovery: no reader; skipped"),
             (_, None) => {}
+        }
+        // Retention (02b rule 3–5): after recovery, then hourly, yielding to dictation.
+        if let Ok(reader) = store.reader() {
+            let (spool_root, busy) = (root.clone(), coord.busy_flag());
+            retention_job = Some(parliq_store::RetentionJob::new(
+                store.handle(),
+                reader,
+                Box::new(move |key: parliq_store::PurgeKey| {
+                    parliq_audio::spool::remove_take(&spool_root, key.take)
+                }),
+                Box::new(move || busy.load(Ordering::Acquire)),
+            ));
         }
         match parliq_audio::spool::SpoolWriter::spawn(
             parliq_audio::spool::SpoolConfig::new(root),
@@ -632,10 +645,19 @@ fn start_dictation(
             parliq_macos::audio::ffi::set_user_interactive_qos();
             coord.run();
         })?;
-    if let Some(job) = recovery_job
-        && let Err(e) = recovery::spawn(job, mailbox.clone())
+    let recovery_thread = recovery_job.and_then(|job| {
+        recovery::spawn(job, mailbox.clone())
+            .map_err(|e| tracing::error!(error = %e, "recovery thread failed to start"))
+            .ok()
+    });
+    if let Some(job) = retention_job
+        && let Err(e) = job.spawn(
+            recovery_thread,
+            parliq_store::Schedule::default(),
+            Some(Box::new(parliq_macos::residency::retention_thread_qos)),
+        )
     {
-        tracing::error!(error = %e, "recovery thread failed to start");
+        tracing::error!(error = %e, "retention thread failed to start");
     }
     if let Ok(mut slot) = drain.lock() {
         *slot = Some(Drain {
