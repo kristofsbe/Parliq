@@ -7,6 +7,9 @@
 
 pub mod capture;
 pub mod clock;
+pub mod fence;
+pub mod gate;
+pub mod onset;
 pub mod preroll;
 pub mod resample;
 pub mod ring;
