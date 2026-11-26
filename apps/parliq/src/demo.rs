@@ -45,8 +45,12 @@ pub fn spawn(hud: Arc<dyn HudSurface>) {
                 },
                 generation,
             );
-            // The fourth cycle is the widest line: `◆ 2 kept as said   ⌃⌥H` plus `✂?`.
-            sleep(Duration::from_millis(if generation == 4 { 4_000 } else { 900 }));
+            // The fourth cycle is the widest line: `◆ 2 kept as said` plus `✂?`.
+            sleep(Duration::from_millis(if generation == 4 {
+                4_000
+            } else {
+                900
+            }));
             hud.set_phase(HudPhase::Hidden, generation);
             sleep(Duration::from_millis(800));
         }
