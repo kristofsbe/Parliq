@@ -91,6 +91,19 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             BUILD_ID,
         ));
     }
+    // S10 paste route × app fixtures (12 §S10); launched by `cargo xtask s10`.
+    if let Some(out) = arg_value(args, "--s10") {
+        let fixtures = arg_value(args, "--fixtures").unwrap_or_default();
+        std::process::exit(parliq_macos::deliver::s10::run(
+            std::path::Path::new(&out),
+            std::path::Path::new(&fixtures),
+            BUILD_ID,
+        ));
+    }
+    // The S10 stalled pasteboard provider, a plain child of the S10 run.
+    if args.iter().any(|a| a == "--s10-stall-provider") {
+        std::process::exit(parliq_macos::deliver::s10::stall_provider());
+    }
     // S8 capture measurements (12 §S8); launched by `cargo xtask s8` through LaunchServices.
     if arg_value(args, "--s8").is_some() {
         std::process::exit(parliq_macos::audio::s8::run(args, BUILD_ID));

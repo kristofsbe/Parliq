@@ -125,7 +125,7 @@ fn play(wav: &Path) -> Result<Child> {
         .context("ffmpeg playback")
 }
 
-fn record(mp4: &Path) -> Result<Child> {
+pub(crate) fn record(mp4: &Path) -> Result<Child> {
     Command::new("ffmpeg")
         .args([
             "-loglevel",
@@ -155,7 +155,7 @@ fn record(mp4: &Path) -> Result<Child> {
         .context("ffmpeg screen recording")
 }
 
-fn stop_recording(mut rec: Child) {
+pub(crate) fn stop_recording(mut rec: Child) {
     // Let the tail of the run (outcome line, pasted text) reach the file.
     std::thread::sleep(Duration::from_secs(3));
     if let Some(stdin) = rec.stdin.as_mut() {

@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 const CYCLES: usize = 100;
 const TEXTEDIT: &str = "com.apple.TextEdit";
 
-static CMD_V_SEEN: AtomicU64 = AtomicU64::new(0);
+pub(super) static CMD_V_SEEN: AtomicU64 = AtomicU64::new(0);
 
 struct Check {
     name: &'static str,
@@ -218,11 +218,11 @@ fn run_checks(mtm: MainThreadMarker, d: &Deliverer, checks: &mut Vec<Check>) -> 
     })
 }
 
-fn inserted_exact(r: &DeliveryReceipt) -> bool {
+pub(super) fn inserted_exact(r: &DeliveryReceipt) -> bool {
     r.outcome == DeliveryOutcome::Inserted && r.evidence == DeliveryEvidence::ExactText
 }
 
-fn stats(v: &mut [u64]) -> Value {
+pub(super) fn stats(v: &mut [u64]) -> Value {
     if v.is_empty() {
         return Value::Null;
     }
@@ -232,13 +232,29 @@ fn stats(v: &mut [u64]) -> Value {
 }
 
 /// One press-to-receipt cycle, pumping main throughout (as the agent's loop would).
-fn deliver(
+pub(super) fn deliver(
     mtm: MainThreadMarker,
     d: &Deliverer,
     g: u64,
     text: &str,
 ) -> (DeliveryReceipt, AttemptFacts) {
-    let prepared = d.prepare(GestureId(g));
+    deliver_with(mtm, d, g, text, None, &mut || ())
+}
+
+/// [`deliver`] with an optional forced route, calling `tick` on every pump turn
+/// until the receipt arrives (S10 polls its independent readback there).
+pub(super) fn deliver_with(
+    mtm: MainThreadMarker,
+    d: &Deliverer,
+    g: u64,
+    text: &str,
+    route: Option<parliq_deliver::PasteRoute>,
+    tick: &mut dyn FnMut(),
+) -> (DeliveryReceipt, AttemptFacts) {
+    let mut prepared = d.prepare(GestureId(g));
+    if let Some(route) = route {
+        prepared.force_route(route);
+    }
     pump(mtm, Duration::from_millis(20));
     let (tx, rx) = mpsc::channel();
     d.deliver(prepared, text.to_owned(), move |r, f| {
@@ -247,6 +263,7 @@ fn deliver(
     let t = Instant::now();
     loop {
         pump(mtm, Duration::from_millis(4));
+        tick();
         if let Ok(x) = rx.try_recv() {
             return x;
         }
@@ -346,7 +363,7 @@ fn clipboard_check(
     }
 }
 
-fn describe(s: &Snapshot) -> Value {
+pub(super) fn describe(s: &Snapshot) -> Value {
     json!(
         s.items
             .iter()
@@ -358,13 +375,13 @@ fn describe(s: &Snapshot) -> Value {
     )
 }
 
-fn board_snapshot() -> Option<Snapshot> {
+pub(super) fn board_snapshot() -> Option<Snapshot> {
     // The probe owns the board's content here, so a main-thread read cannot stall.
     MacClipboard.snapshot().ok().map(|(s, _)| s)
 }
 
 /// Two items, several types, binary bytes: the board the user "had copied".
-fn write_sentinel() -> Retained<NSPasteboard> {
+pub(super) fn write_sentinel() -> Retained<NSPasteboard> {
     let pb = NSPasteboard::generalPasteboard();
     let a = NSPasteboardItem::new();
     a.setString_forType(
@@ -393,7 +410,7 @@ fn write_sentinel() -> Retained<NSPasteboard> {
 
 /// Pumps the main run loop (AppKit events and the main dispatch queue) for `dur`,
 /// counting ⌘V key-downs that reach this app.
-fn pump(mtm: MainThreadMarker, dur: Duration) {
+pub(super) fn pump(mtm: MainThreadMarker, dur: Duration) {
     let app = NSApplication::sharedApplication(mtm);
     let deadline = Instant::now() + dur;
     while Instant::now() < deadline {
@@ -423,7 +440,7 @@ fn pump(mtm: MainThreadMarker, dur: Duration) {
 
 /// An accessory app has no menu bar, so ⌘V needs an Edit menu whose Paste item
 /// carries the key equivalent (S9 finding).
-fn install_edit_menu(mtm: MainThreadMarker) {
+pub(super) fn install_edit_menu(mtm: MainThreadMarker) {
     let item = |title: &str, action, key: &str| {
         // SAFETY: plain initializer; the selectors are standard responder actions.
         unsafe {
@@ -444,14 +461,14 @@ fn install_edit_menu(mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
 }
 
-struct ProbeWindow {
+pub(super) struct ProbeWindow {
     window: Retained<NSWindow>,
     plain: Retained<NSTextField>,
-    secure: Retained<NSSecureTextField>,
+    pub(super) secure: Retained<NSSecureTextField>,
 }
 
 impl ProbeWindow {
-    fn new(mtm: MainThreadMarker) -> Self {
+    pub(super) fn new(mtm: MainThreadMarker) -> Self {
         let rect = NSRect::new(NSPoint::new(200.0, 200.0), NSSize::new(520.0, 120.0));
         // SAFETY: standard AppKit construction on main.
         unsafe {
@@ -491,7 +508,7 @@ impl ProbeWindow {
         self.window.makeKeyAndOrderFront(None);
     }
 
-    fn focus_plain(&self, mtm: MainThreadMarker) {
+    pub(super) fn focus_plain(&self, mtm: MainThreadMarker) {
         self.activate(mtm);
         self.window.makeFirstResponder(Some(&self.plain));
     }
@@ -502,7 +519,7 @@ impl ProbeWindow {
     }
 
     /// Replaces the text and puts the caret at its end, as a user would.
-    fn set_plain(&self, mtm: MainThreadMarker, s: &str) {
+    pub(super) fn set_plain(&self, mtm: MainThreadMarker, s: &str) {
         self.plain.setStringValue(&NSString::from_str(s));
         self.focus_plain(mtm);
         let len = s.encode_utf16().count();
@@ -515,11 +532,11 @@ impl ProbeWindow {
         }
     }
 
-    fn plain(&self) -> String {
+    pub(super) fn plain(&self) -> String {
         self.plain.stringValue().to_string()
     }
 
-    fn close(&self) {
+    pub(super) fn close(&self) {
         self.window.close();
     }
 }
