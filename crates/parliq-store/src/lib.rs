@@ -11,6 +11,7 @@
 mod cmd;
 mod codes;
 pub mod delivery;
+mod history;
 pub mod models;
 mod read;
 mod recover;
@@ -23,6 +24,10 @@ pub use cmd::{
 };
 pub use codes::{
     AttemptSource, AudioRowState, Code, OutputRowState, TakeRowState, TranscriptPurpose,
+};
+pub use history::{
+    AttemptDetail, AudioInfo, CleanData, HistoryBadge, HistoryCursor, HistoryFilter, HistoryRow,
+    TakeDetail, VersionDetail,
 };
 pub use read::{DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};
 pub use recover::{RecoveredTake, RecoveryReport};

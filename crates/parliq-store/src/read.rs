@@ -118,6 +118,10 @@ impl StoreReader {
         })
     }
 
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
     pub fn commit_revision(&self) -> Result<u64, StoreError> {
         let r: i64 = self.conn.query_row(
             "SELECT commit_revision FROM store_state WHERE singleton = 1",
