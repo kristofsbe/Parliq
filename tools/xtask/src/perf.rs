@@ -8,8 +8,9 @@
 //!
 //! Scenarios:
 //! - `ready-cue` (10 §3.1 #3b, harness subset): press → `listening` presented, cold and
-//!   warm. A trial is down → listening → Esc → up, which never starts or extends the warm
-//!   window, so cold trials stay cold.
+//!   warm. A trial is down → listening → Esc → up before the intent threshold: an
+//!   abandoned press, which never starts or extends the warm window, so cold trials stay
+//!   cold.
 //! - `end-to-end-target` (#4, harness subset): held takes of `fixtures/e2e/hello.wav`
 //!   into BlackHole with the target app frontmost: `I0`, `I1`, key-up → transcript, and
 //!   `I2`/`I3`/key-up → text observed once delivery posts ⌘V (reported unavailable,
@@ -528,7 +529,8 @@ impl Cohort {
     }
 }
 
-/// One cue trial: down → listening → Esc → up → hidden. Returns the gesture id.
+/// One cue trial: down → listening → Esc → up → hidden, an abandoned press (03: it never
+/// starts or extends the warm window). Returns the gesture id.
 fn cue_trial(s: &mut Session) -> Result<u64> {
     s.edge("down")?;
     let arming = s.hud("arming")?;
