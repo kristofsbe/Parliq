@@ -10,6 +10,7 @@ mod doctor;
 mod e2e;
 mod lint;
 mod perf;
+mod physical;
 mod s10;
 mod s8;
 mod s9;
@@ -41,11 +42,15 @@ usage: cargo xtask <command>
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
-  e2e <scenario>                 mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
-                                 (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)
+  e2e <scenario> [--rune-hud]    mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
+                                 (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field,
+                                 cancel, warming-model); --rune-hud draws the HUD with the Rune overlay
   perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
+  perf physical [--file <path>] [--normal] [--record]
+                                 10 §1.2 p50/p95 from the agent's physical-take log (default: the dev
+                                 profile's timings.jsonl); budget_eligible only for physical M1 Pro takes
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
   mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
@@ -132,11 +137,21 @@ fn run() -> Result<()> {
         ),
         "s8" => s8::s8(rest),
         "e2e" => match positional() {
-            Some(sc) => e2e::e2e(&sc.to_string_lossy(), Profile::Dev),
-            None => bail!(
-                "e2e: missing <scenario> (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
-            ),
+            Some(sc) => e2e::e2e(&sc.to_string_lossy(), Profile::Dev, flag("--rune-hud")),
+            None => bail!("e2e: missing <scenario> ({})", e2e::SCENARIOS),
         },
+        "perf" if positional().is_some_and(|p| p.as_os_str() == "physical") => physical::physical(
+            rest.iter()
+                .position(|a| a == "--file")
+                .and_then(|i| rest.get(i + 1))
+                .map(std::path::Path::new),
+            if flag("--normal") {
+                Profile::Normal
+            } else {
+                Profile::Dev
+            },
+            flag("--record"),
+        ),
         "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),
         "mini" => sh::mini(rest),
         "mini-sh" => sh::mini_sh(rest),
