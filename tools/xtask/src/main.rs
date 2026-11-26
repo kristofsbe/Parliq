@@ -16,6 +16,7 @@ mod s10;
 mod s8;
 mod s9;
 mod sh;
+mod studio;
 
 use anyhow::{Result, bail};
 use parliq_core::Profile;

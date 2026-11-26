@@ -120,6 +120,17 @@ impl Session {
         Ok(())
     }
 
+    /// Runs the menu's Open Studio action through the harness.
+    pub(crate) fn studio_open(&mut self) -> Result<()> {
+        writeln!(self.stream, "{}", json!({ "studio": "open" }))?;
+        writeln!(
+            self.log,
+            "{}",
+            json!({ "sent_studio": "open", "at_ms": self.t0.elapsed().as_millis() as u64 })
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn take(&mut self) -> Result<Value> {
         Ok(self.until("take report", |v| v.get("take").is_some())?["take"].clone())
     }
@@ -394,7 +405,7 @@ pub(crate) fn held_take(
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
+pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, studio-history";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -864,6 +875,70 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 let t = held_take(&mut s, &hello, true, 0)?;
                 check_cold_take(&mut checks, &s, from, &t);
                 takes.push(t);
+            }
+            "studio-history" => {
+                // M4: a real take, then Studio opened from the agent (the menu's action, via
+                // the harness) shows it in History, and quits when its window closes while
+                // the agent keeps running. Frames from run.mp4 show the list and detail.
+                let t = held_take(&mut s, &hello, true, 0)?;
+                checks.push(check(
+                    "take_text",
+                    words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+                    format!("{:?}", t["text"]),
+                ));
+                takes.push(t);
+                close_textedit();
+                let log_from = crate::studio::log_len();
+                s.studio_open()?;
+                let running = crate::studio::wait_running(Duration::from_secs(15));
+                checks.push(check(
+                    "studio_launched",
+                    running.is_some(),
+                    format!("{running:?}"),
+                ));
+                // First frame and the History query, then hold still for the recording.
+                std::thread::sleep(Duration::from_secs(5));
+                let shot = dir.join("studio.png");
+                let _ = Command::new("screencapture")
+                    .args(["-x", "-C"])
+                    .arg(&shot)
+                    .status();
+                let log = crate::studio::log_since(log_from);
+                let rows = log
+                    .lines()
+                    .filter(|l| l.contains("history loaded"))
+                    .filter_map(|l| {
+                        l.split("rows=")
+                            .nth(1)?
+                            .split_whitespace()
+                            .next()?
+                            .parse::<u64>()
+                            .ok()
+                    })
+                    .next_back();
+                checks.push(check(
+                    "history_lists_takes",
+                    rows.is_some_and(|n| n >= 1),
+                    format!("rows={rows:?}"),
+                ));
+                let detail = log.lines().find(|l| l.contains("take detail loaded"));
+                checks.push(check(
+                    "detail_shows_outcome",
+                    detail.is_some_and(|l| l.contains("pasted ✓")),
+                    detail.unwrap_or("no detail line").trim().to_owned(),
+                ));
+                let how = crate::studio::close();
+                let gone = crate::studio::wait_gone(Duration::from_secs(5));
+                checks.push(check(
+                    "studio_exits_on_close",
+                    gone.is_some(),
+                    format!("{how}: {gone:?}"),
+                ));
+                let agent_alive = Command::new("pgrep")
+                    .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
+                    .output()
+                    .is_ok_and(|o| o.status.success());
+                checks.push(check("agent_keeps_running", agent_alive, ""));
             }
             other => bail!("unknown scenario {other:?} ({SCENARIOS})"),
         }

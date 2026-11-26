@@ -322,6 +322,14 @@ impl Studio {
                         self.more = (rows.len() as u32 == crate::backend::PAGE)
                             .then(|| rows.last().map(HistoryRow::cursor))
                             .flatten();
+                        if !append {
+                            // Counts only: dictated text never goes to the log.
+                            tracing::info!(
+                                rows = rows.len(),
+                                query = !self.query.is_empty(),
+                                "history loaded"
+                            );
+                        }
                         if append {
                             self.rows.extend(rows);
                         } else {
@@ -346,7 +354,16 @@ impl Studio {
                     return;
                 }
                 self.detail = match detail {
-                    Ok(Some(d)) => Detail::Loaded(d),
+                    Ok(Some(d)) => {
+                        tracing::info!(
+                            %take,
+                            versions = d.versions.len(),
+                            outcome = %crate::present::outcome_line(&d),
+                            marks = crate::present::coverage_lines(&d.summary).len(),
+                            "take detail loaded"
+                        );
+                        Detail::Loaded(d)
+                    }
                     Ok(None) => Detail::Failed("this take is gone".into()),
                     Err(e) => Detail::Failed(e),
                 };
