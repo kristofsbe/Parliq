@@ -212,6 +212,8 @@ pub enum RepairClass {
     DayPart,
     Term,
     Version,
+    /// The S4 negation-difference shape ("can, sorry, can't"); always emitted held.
+    NegationDiff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

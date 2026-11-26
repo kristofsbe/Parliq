@@ -1,0 +1,89 @@
+# Fixture vocabulary (07 §6.9.2). Every case compiles these terms plus its own `rules`.
+
+[[term]]
+id = 1
+canonical = "Omarchy"
+typed = "omarchy"
+sounds_like = ["oh marky", "o marchy"]
+
+[[term]]
+id = 2
+canonical = "Glaido"
+typed = "glaido"
+sounds_like = ["glido", "glade o"]
+
+[[term]]
+id = 3
+canonical = "Superwhisper"
+typed = "superwhisper"
+sounds_like = ["super whisper"]
+
+[[term]]
+id = 4
+canonical = "Inlay"
+typed = "inlay"
+sounds_like = ["in lay"]
+
+[[term]]
+id = 5
+canonical = "T3 Code"
+typed = "t3code"
+sounds_like = ["t three code", "tea three code"]
+
+[[term]]
+id = 6
+canonical = "GPUI"
+typed = "gpui"
+sounds_like = ["gpu i"]
+
+[[term]]
+id = 7
+canonical = "Rune"
+typed = "rune"
+sounds_like = ["ruin"]
+
+[[term]]
+id = 8
+canonical = "Sol 6.2 high"
+typed = "sol 6.2 high"
+sounds_like = ["sole six point two high", "soul six point two high"]
+
+[[term]]
+id = 9
+canonical = "Opus 5.5 high"
+typed = "opus 5.5 high"
+sounds_like = ["opus five point five high"]
+
+[[term]]
+id = 10
+canonical = "Gemini Neon high"
+typed = "gemini neon high"
+sounds_like = ["gemini neo high"]
+
+[[term]]
+id = 11
+canonical = "mbp-m1"
+typed = "mbp-m1"
+sounds_like = ["MBP M1", "m b p m one"]
+keep_case = true
+
+[[term]]
+id = 12
+canonical = "Nora Vance"
+typed = "nora vance"
+
+[[term]]
+id = 13
+canonical = "Granola"
+typed = "granola"
+
+[[term]]
+id = 14
+canonical = "Hex"
+typed = "hex"
+
+[[term]]
+id = 15
+canonical = "Nodex"
+typed = "nodex"
+sounds_like = ["no decks"]

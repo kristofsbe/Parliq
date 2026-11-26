@@ -1,0 +1,1 @@
+We should keep the release path short, because every extra step adds a few milliseconds and the bubble starts to feel slow to the user. The editor can wait until next week, and the bench can run late tonight.

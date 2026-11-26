@@ -1,0 +1,582 @@
+//! Per-take source analysis (S0 steps 5–7): tokens, word timings, protection map.
+
+use parliq_core::text::ProtectedKind;
+use parliq_core::{Transcript, WordToken};
+use std::ops::Range;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::itn;
+use crate::normalize::OffsetMap;
+use crate::rules::{EntryKind, Rules, fold_with_map};
+use crate::tokenize::{TokFlags, TokKind, Token, fold_word, tokenize};
+use crate::wordlists::{MONTHS, YEAR_CUES, has};
+
+#[derive(Clone, Debug)]
+pub(crate) struct WordTiming {
+    pub samples: Option<Range<u64>>,
+    pub confidence: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Protected {
+    pub span: Range<u32>,
+    pub kind: ProtectedKind,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TermSpan {
+    pub span: Range<u32>,
+    pub term: u32,
+}
+
+/// One item of a token sequence, for grammar runs over source, `src′` or `out`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Item<'a> {
+    pub text: &'a str,
+    pub kind: TokKind,
+    /// Separated from the previous item by spaces only (no punctuation, no newline).
+    pub joined: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NumSeg {
+    /// Item indices.
+    pub items: Range<usize>,
+    pub value: String,
+    pub percent: bool,
+}
+
+pub(crate) struct Doc<'s> {
+    pub src: &'s str,
+    pub toks: Vec<Token>,
+    pub timings: Vec<WordTiming>,
+    pub prot: Vec<Protected>,
+    pub terms: Vec<TermSpan>,
+    pub quotes: Vec<Range<u32>>,
+    /// Source has any of `. , ; : ! ?`.
+    pub punctuated: bool,
+    pub folded: String,
+    pub fmap: Vec<u32>,
+    /// Word-boundary key matches in source coordinates: (entry, span).
+    pub matches: Vec<(usize, Range<u32>)>,
+    pub byte_range_fallback: u32,
+    pub unaligned: u32,
+}
+
+fn is_boundary_char(c: Option<char>) -> bool {
+    match c {
+        None => true,
+        Some(c) => !(c.is_alphanumeric() || c == '_' || c == '\u{200d}'),
+    }
+}
+
+/// True when `src[span]` starts and ends on word boundaries (07 §S5 filtering).
+pub(crate) fn on_word_boundaries(src: &str, span: &Range<u32>) -> bool {
+    let (a, b) = (span.start as usize, span.end as usize);
+    let before = src[..a].chars().next_back();
+    let after = src[b..].chars().next();
+    is_boundary_char(before) && is_boundary_char(after)
+}
+
+const PEEL_OPEN: &[char] = &['(', '[', '{', '"', '“', '‘', '\''];
+const PEEL_CLOSE: &[char] = &[
+    '.', ',', ';', ':', '!', '?', '…', ')', ']', '}', '"', '”', '’', '\'',
+];
+
+fn strip_peel(s: &str) -> &str {
+    s.trim_start_matches(PEEL_OPEN).trim_end_matches(PEEL_CLOSE)
+}
+
+impl<'s> Doc<'s> {
+    pub fn build(
+        src: &'s str,
+        map: &OffsetMap,
+        tr: &Transcript,
+        rules: &Rules,
+        low_conf: f32,
+    ) -> Self {
+        let mut toks = Vec::with_capacity(src.len() / 4 + 4);
+        tokenize(src, &mut toks);
+        let mut d = Doc {
+            src,
+            toks,
+            timings: Vec::new(),
+            prot: Vec::new(),
+            terms: Vec::new(),
+            quotes: Vec::new(),
+            punctuated: false,
+            folded: String::new(),
+            fmap: Vec::new(),
+            matches: Vec::new(),
+            byte_range_fallback: 0,
+            unaligned: 0,
+        };
+        d.punctuated = d.toks.iter().any(|t| {
+            t.kind == TokKind::Punct && matches!(t.text(src), "." | "," | ";" | ":" | "!" | "?")
+        });
+        d.align_words(map, &tr.words, low_conf);
+        for t in &mut d.toks {
+            if t.kind == TokKind::Word && rules.common.contains(&fold_word(t.text(src))) {
+                t.flags |= TokFlags::COMMON;
+            }
+        }
+        fold_with_map(src, &mut d.folded, &mut d.fmap);
+        d.find_matches(rules);
+        d.find_quotes();
+        d.build_protection(rules);
+        d
+    }
+
+    fn align_words(&mut self, map: &OffsetMap, words: &[WordToken], low_conf: f32) {
+        let src = self.src;
+        let mut cursor = 0u32;
+        let mut tcur = 0usize;
+        for w in words {
+            let stripped_word = strip_peel(w.text.trim());
+            let mut found: Option<Range<u32>> = None;
+            if let Some(r) = &w.byte_range {
+                let raw_ok = r.start <= r.end
+                    && (r.end as usize) <= map.segs.last().map_or(0, |s| s.raw.end as usize);
+                if raw_ok {
+                    let a = map.map_start(r.start);
+                    let b = map.map_end(r.end);
+                    if a >= cursor
+                        && a <= b
+                        && (b as usize) <= src.len()
+                        && src.is_char_boundary(a as usize)
+                        && src.is_char_boundary(b as usize)
+                    {
+                        let got = strip_peel(&src[a as usize..b as usize]);
+                        if got.nfc().eq(stripped_word.nfc()) {
+                            found = Some(a..b);
+                        }
+                    }
+                }
+                if found.is_none() {
+                    self.byte_range_fallback += 1;
+                }
+            }
+            if found.is_none() && !stripped_word.is_empty() {
+                found = search_forward(src, cursor as usize, stripped_word);
+            }
+            match found {
+                Some(r) => {
+                    cursor = r.end;
+                    let idx = self.timings.len() as u16;
+                    self.timings.push(WordTiming {
+                        samples: w.samples.as_ref().map(|s| s.start.0..s.end.0),
+                        confidence: w.confidence,
+                    });
+                    while tcur < self.toks.len() && self.toks[tcur].span.end <= r.start {
+                        tcur += 1;
+                    }
+                    let mut k = tcur;
+                    while k < self.toks.len() && self.toks[k].span.start < r.end {
+                        let t = &mut self.toks[k];
+                        k += 1;
+                        if t.word.is_none() && !t.is_ws() {
+                            t.word = Some(idx);
+                            if t.is_content() && w.confidence.is_some_and(|c| c < low_conf) {
+                                t.flags |= TokFlags::LOW_CONF;
+                            }
+                        }
+                    }
+                }
+                None => self.unaligned += 1,
+            }
+        }
+    }
+
+    fn find_matches(&mut self, rules: &Rules) {
+        let mut raw = Vec::new();
+        rules.find_all(&self.folded, &mut raw);
+        let flen = self.folded.len();
+        for (e, r) in raw {
+            let a = self.fmap[r.start];
+            let b = if r.end >= flen {
+                self.src.len() as u32
+            } else {
+                self.fmap[r.end]
+            };
+            let span = a..b;
+            if a < b && on_word_boundaries(self.src, &span) {
+                self.matches.push((e, span));
+            }
+        }
+        self.matches
+            .sort_by_key(|(e, s)| (s.start, std::cmp::Reverse(s.end), *e));
+    }
+
+    fn find_quotes(&mut self) {
+        let s = self.src;
+        let chars: Vec<(usize, char)> = s.char_indices().collect();
+        let mut k = 0;
+        while k < chars.len() {
+            let (i, c) = chars[k];
+            let close = match c {
+                '"' => '"',
+                '“' => '”',
+                '`' => '`',
+                _ => {
+                    k += 1;
+                    continue;
+                }
+            };
+            let prev = if k == 0 { None } else { Some(chars[k - 1].1) };
+            let word_start = prev.is_none_or(|p| p.is_whitespace() || PEEL_OPEN.contains(&p))
+                && chars.get(k + 1).is_some_and(|n| !n.1.is_whitespace());
+            if !word_start {
+                k += 1;
+                continue;
+            }
+            let mut m = k + 1;
+            let mut found = None;
+            while m < chars.len() {
+                let (j, d) = chars[m];
+                if d == close && m > k + 1 && !chars[m - 1].1.is_whitespace() {
+                    let next = chars.get(m + 1).map(|x| x.1);
+                    if next.is_none_or(|n| n.is_whitespace() || PEEL_CLOSE.contains(&n)) {
+                        found = Some(j + d.len_utf8());
+                        break;
+                    }
+                }
+                m += 1;
+            }
+            match found {
+                Some(end) => {
+                    self.quotes.push(i as u32..end as u32);
+                    k = m + 1;
+                }
+                None => k += 1,
+            }
+        }
+        for q in &self.quotes {
+            for t in &mut self.toks {
+                if t.span.start >= q.start && t.span.end <= q.end {
+                    t.flags |= TokFlags::IN_QUOTE;
+                }
+            }
+        }
+    }
+
+    fn build_protection(&mut self, rules: &Rules) {
+        // Terms: leftmost-longest exact protection-entry matches.
+        let mut last_end = 0u32;
+        for (e, span) in &self.matches {
+            if let EntryKind::Protect { term } = rules.entries[*e].kind
+                && span.start >= last_end
+            {
+                self.terms.push(TermSpan {
+                    span: span.clone(),
+                    term,
+                });
+                last_end = span.end;
+            }
+        }
+        let src = self.src;
+        let mut prot = Vec::new();
+        for q in &self.quotes {
+            prot.push(Protected {
+                span: q.clone(),
+                kind: ProtectedKind::Quote,
+            });
+        }
+        for t in &self.terms {
+            prot.push(Protected {
+                span: t.span.clone(),
+                kind: ProtectedKind::Term,
+            });
+        }
+        let in_term = |sp: &Range<u32>| {
+            self.terms
+                .iter()
+                .any(|t| t.span.start <= sp.start && sp.end <= t.span.end)
+        };
+        for (i, t) in self.toks.iter().enumerate() {
+            match t.kind {
+                TokKind::Code => prot.push(Protected {
+                    span: t.span.clone(),
+                    kind: ProtectedKind::Code,
+                }),
+                TokKind::Number => prot.push(Protected {
+                    span: t.span.clone(),
+                    kind: ProtectedKind::Number,
+                }),
+                TokKind::Word => {
+                    if t.has(TokFlags::NEGATION) {
+                        let mut span = t.span.clone();
+                        // The bigram `no one`.
+                        if fold_word(t.text(src)) == "no"
+                            && let Some(n) = self.next_content(i)
+                            && fold_word(self.toks[n].text(src)) == "one"
+                        {
+                            span.end = self.toks[n].span.end;
+                        }
+                        prot.push(Protected {
+                            span,
+                            kind: ProtectedKind::Negation,
+                        });
+                    }
+                    if t.has(TokFlags::QUANTIFIER) {
+                        prot.push(Protected {
+                            span: t.span.clone(),
+                            kind: ProtectedKind::Quantifier,
+                        });
+                    }
+                    let low = fold_word(t.text(src));
+                    let is_i = low == "i" || low.starts_with("i'");
+                    if t.has(TokFlags::ASR_CAPITAL)
+                        && !t.has(TokFlags::SENTENCE_START)
+                        && !t.has(TokFlags::ACRONYM)
+                        && !t.has(TokFlags::FILLER_FORM)
+                        && !is_i
+                        && !in_term(&t.span)
+                    {
+                        prot.push(Protected {
+                            span: t.span.clone(),
+                            kind: ProtectedKind::AsrProperNoun,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Number-word runs the S7 grammar parses (any value).
+        let items: Vec<Item> = self.items_all();
+        let content_idx: Vec<usize> = self
+            .toks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.is_ws())
+            .map(|(i, _)| i)
+            .collect();
+        for seg in number_segments(&items) {
+            let first = &self.toks[content_idx[seg.items.start]];
+            if first.kind == TokKind::Number {
+                continue;
+            }
+            let last = &self.toks[content_idx[seg.items.end - 1]];
+            prot.push(Protected {
+                span: first.span.start..last.span.end,
+                kind: ProtectedKind::Number,
+            });
+        }
+        self.prot = prot;
+    }
+
+    /// All non-whitespace tokens as grammar items.
+    pub fn items_all(&self) -> Vec<Item<'s>> {
+        items_of(self.src, &self.toks, |_| true)
+    }
+
+    pub fn next_content(&self, i: usize) -> Option<usize> {
+        (i + 1..self.toks.len()).find(|&j| !self.toks[j].is_ws())
+    }
+
+    pub fn prev_content(&self, i: usize) -> Option<usize> {
+        (0..i).rev().find(|&j| !self.toks[j].is_ws())
+    }
+
+    /// Token index whose span starts at `byte`.
+    pub fn tok_starting_at(&self, byte: u32) -> Option<usize> {
+        self.toks.binary_search_by_key(&byte, |t| t.span.start).ok()
+    }
+
+    pub fn samples(&self, i: usize) -> Option<&Range<u64>> {
+        self.toks[i]
+            .word
+            .and_then(|w| self.timings.get(w as usize))
+            .and_then(|t| t.samples.as_ref())
+    }
+
+    /// Pause in samples between the previous content word's end and token `i`'s start.
+    pub fn pause_before(&self, i: usize) -> Option<u64> {
+        let cur = self.samples(i)?;
+        let mut j = i;
+        while let Some(p) = self.prev_content(j) {
+            if self.toks[p].word.is_some() && self.toks[p].word != self.toks[i].word {
+                let prev = self.samples(p)?;
+                return Some(cur.start.saturating_sub(prev.end));
+            }
+            j = p;
+        }
+        None
+    }
+
+    /// Pause in samples between token `i`'s end and the next content word's start.
+    pub fn pause_after(&self, i: usize) -> Option<u64> {
+        let cur = self.samples(i)?;
+        let mut j = i;
+        while let Some(n) = self.next_content(j) {
+            if self.toks[n].word.is_some() && self.toks[n].word != self.toks[i].word {
+                let next = self.samples(n)?;
+                return Some(next.start.saturating_sub(cur.end));
+            }
+            j = n;
+        }
+        None
+    }
+
+    pub fn text(&self, i: usize) -> &'s str {
+        self.toks[i].text(self.src)
+    }
+
+    pub fn low(&self, i: usize) -> String {
+        fold_word(self.text(i))
+    }
+
+    pub fn protected_in(&self, span: &Range<u32>) -> impl Iterator<Item = &Protected> {
+        let span = span.clone();
+        self.prot.iter().filter(move |p| intersects(&span, &p.span))
+    }
+}
+
+/// Builds grammar items from the tokens that pass `keep` (whitespace is never an item).
+pub(crate) fn items_of<'a>(
+    src: &'a str,
+    toks: &[Token],
+    keep: impl Fn(usize) -> bool,
+) -> Vec<Item<'a>> {
+    let mut items = Vec::new();
+    let mut joined = false;
+    for (i, t) in toks.iter().enumerate() {
+        match t.kind {
+            TokKind::Space => continue,
+            TokKind::Newline => {
+                joined = false;
+                continue;
+            }
+            _ => {}
+        }
+        if !keep(i) {
+            continue;
+        }
+        let space_before = i > 0 && toks[i - 1].kind == TokKind::Space;
+        items.push(Item {
+            text: t.text(src),
+            kind: t.kind,
+            joined: joined && space_before,
+        });
+        joined = t.kind != TokKind::Punct;
+    }
+    items
+}
+
+/// Patch span vs protected span intersection (an insertion intersects only strictly inside).
+pub(crate) fn intersects(patch: &Range<u32>, p: &Range<u32>) -> bool {
+    if patch.start == patch.end {
+        p.start < patch.start && patch.start < p.end
+    } else {
+        patch.start < p.end && p.start < patch.end
+    }
+}
+
+fn search_forward(src: &str, from: usize, needle: &str) -> Option<Range<u32>> {
+    if needle.is_empty() || from > src.len() {
+        return None;
+    }
+    let hay = &src[from..];
+    let mut pos = 0usize;
+    // Skip whitespace and punctuation only before the match.
+    let skip: String = hay
+        .chars()
+        .take_while(|c| c.is_whitespace() || (!c.is_alphanumeric() && !needle.starts_with(*c)))
+        .collect();
+    pos += skip.len();
+    if hay[pos..].starts_with(needle) {
+        let a = from + pos;
+        return Some(a as u32..(a + needle.len()) as u32);
+    }
+    None
+}
+
+/// Lowercase words of a token for the number grammar (hyphens split).
+fn grammar_words(text: &str) -> Vec<String> {
+    fold_word(text).split('-').map(str::to_string).collect()
+}
+
+/// Greedy one-value segmentation of number-word runs (07 §6.5 number extraction,
+/// §6.2.4 `Number` detection). Digit tokens are not included.
+pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
+    let mut out = Vec::new();
+    let n = items.len();
+    let mut i = 0;
+    while i < n {
+        if items[i].kind != TokKind::Word
+            || !grammar_words(items[i].text)
+                .iter()
+                .all(|w| itn::in_lexicon(w))
+        {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < n
+            && items[j].joined
+            && items[j].kind == TokKind::Word
+            && grammar_words(items[j].text)
+                .iter()
+                .all(|w| itn::in_lexicon(w))
+        {
+            j += 1;
+        }
+        // Run [i, j): segment greedily.
+        let mut p = i;
+        while p < j {
+            let cue = p > 0 && items[p].joined && items[p - 1].kind == TokKind::Word && {
+                let w = fold_word(items[p - 1].text);
+                has(YEAR_CUES, &w) || has(MONTHS, &w)
+            };
+            let mut best: Option<(usize, itn::Parsed)> = None;
+            for q in (p + 1..=j).rev() {
+                let words: Vec<String> = items[p..q]
+                    .iter()
+                    .flat_map(|it| grammar_words(it.text))
+                    .collect();
+                let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+                if let Some(parsed) = itn::parse(&refs, cue) {
+                    best = Some((q, parsed));
+                    break;
+                }
+            }
+            match best {
+                Some((q, parsed)) => {
+                    out.push(NumSeg {
+                        items: p..q,
+                        value: parsed.value,
+                        percent: parsed.percent,
+                    });
+                    p = q;
+                }
+                None => p += 1,
+            }
+        }
+        i = j;
+    }
+    out
+}
+
+/// Value of a written `Number` token: sign, currency, groups, decimals, `%`.
+pub(crate) fn written_value(s: &str) -> (String, bool) {
+    let mut t = s;
+    let neg = t.starts_with('-');
+    t = t.strip_prefix(['+', '-']).unwrap_or(t);
+    let cur = t.chars().next().filter(|c| matches!(c, '$' | '€' | '£'));
+    if let Some(c) = cur {
+        t = &t[c.len_utf8()..];
+    }
+    match itn::reparse_written(t) {
+        Some((v, pct)) => {
+            let mut s = String::new();
+            if neg {
+                s.push('-');
+            }
+            if let Some(c) = cur {
+                s.push(c);
+            }
+            s.push_str(&v);
+            (s, pct)
+        }
+        None => (s.to_string(), false),
+    }
+}
