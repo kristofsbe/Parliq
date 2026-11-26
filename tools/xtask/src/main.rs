@@ -8,6 +8,7 @@ mod deliver;
 mod doctor;
 mod e2e;
 mod lint;
+mod model;
 mod perf;
 mod s10;
 mod s8;
@@ -44,6 +45,8 @@ usage: cargo xtask <command>
   perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
+  model <status|fetch|verify|import> [<id>|<dir>] [--dev] [--adapter <id>] [--root <dir>]
+                                 model registry (04 §6): pinned HTTPS fetch, verify, import
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
   mini-sh <shell command…>       rsync this tree to mini-m4 and run a shell command in the repo
 ";
@@ -135,6 +138,7 @@ fn run() -> Result<()> {
             ),
         },
         "perf" => perf::perf(&perf::PerfOpts::parse(rest)?),
+        "model" => model::model(rest),
         "mini" => sh::mini(rest),
         "mini-sh" => sh::mini_sh(rest),
         "-h" | "--help" | "help" => {
