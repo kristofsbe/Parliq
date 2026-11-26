@@ -5,6 +5,8 @@
 
 // Used by the macOS agent today; the Linux and Windows agents arrive in M7/M8.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod cleanup;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod coordinator;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
@@ -189,6 +191,13 @@ impl coordinator::OutputSink for MacSink {
 
     fn forget(&mut self, gesture: parliq_core::GestureId) {
         self.prepared.remove(&gesture);
+    }
+
+    fn target_bundle(&self, gesture: parliq_core::GestureId) -> Option<String> {
+        self.prepared
+            .get(&gesture)
+            .and_then(|p| p.target_bundle())
+            .map(str::to_owned)
     }
 
     fn deliver(

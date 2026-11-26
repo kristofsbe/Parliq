@@ -41,6 +41,7 @@ pub fn spawn(hud: Arc<dyn HudSurface>) {
                     words: 132,
                     partial: generation == 2,
                     onset: generation == 3,
+                    held: if generation == 4 { 2 } else { 0 },
                 },
                 generation,
             );

@@ -16,6 +16,7 @@ s8-cpal = ["parliq-macos/cpal"]
 parliq-core.workspace = true
 parliq-platform.workspace = true
 parliq-audio.workspace = true
+parliq-clean.workspace = true
 parliq-deliver.workspace = true
 parliq-engine.workspace = true
 parliq-store.workspace = true

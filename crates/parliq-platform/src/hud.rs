@@ -35,6 +35,20 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
                 .trim_start()
                 .to_owned()
         }
+        // `done_held` (13 §2.6): after `done` or `sent` only; `start may be cut` wins the slot.
+        HudPhase::Outcome {
+            kind: kind @ (HudOutcome::Pasted | HudOutcome::Sent),
+            words,
+            held: held @ 1..,
+            ..
+        } => {
+            let glyph = if kind == HudOutcome::Pasted {
+                '✓'
+            } else {
+                '→'
+            };
+            format!("{glyph} {words} w   ◆ {held} kept as said   ⌃⌥H")
+        }
         HudPhase::Outcome { kind, words, .. } => match kind {
             HudOutcome::Pasted => format!("✓ pasted · {words} w"),
             HudOutcome::Sent => format!("→ sent · {words} w"),
@@ -69,6 +83,11 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
             ..
         }
         | HudPhase::Outcome { onset: true, .. } => ms(4_000),
+        HudPhase::Outcome {
+            kind: HudOutcome::Pasted | HudOutcome::Sent,
+            held: 1..,
+            ..
+        } => ms(4_000),
         _ => ms(900),
     }
 }
@@ -165,6 +184,53 @@ fn run(level: &MeterLevel, ctl: &TickerCtl, on_change: &dyn Fn(u64, Heights, u64
                 (shown, secs) = (heights, now_secs);
                 on_change(generation, heights, now_secs);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn out(kind: HudOutcome, onset: bool, held: u8) -> HudPhase {
+        HudPhase::Outcome {
+            kind,
+            words: 12,
+            partial: false,
+            onset,
+            held,
+        }
+    }
+
+    // Protects 13 §3.1.2 marker priority (R2c) and §2.6 `done_held`: one `◆` item,
+    // `start may be cut` › `◆ N kept as said`, held only after done or sent, shown 4 s.
+    #[test]
+    fn held_badge_priority() {
+        for (phase, text, hold) in [
+            (
+                out(HudOutcome::Pasted, false, 2),
+                "✓ 12 w   ◆ 2 kept as said   ⌃⌥H",
+                4_000,
+            ),
+            (
+                out(HudOutcome::Sent, false, 1),
+                "→ 12 w   ◆ 1 kept as said   ⌃⌥H",
+                4_000,
+            ),
+            (
+                out(HudOutcome::Pasted, true, 2),
+                "✓ 12 w   ◆ start may be cut",
+                4_000,
+            ),
+            (
+                out(HudOutcome::Draft, false, 2),
+                "⌁ kept as draft · ⌃⌥V",
+                900,
+            ),
+            (out(HudOutcome::Pasted, false, 0), "✓ pasted · 12 w", 900),
+        ] {
+            assert_eq!(status_text(phase, false), text);
+            assert_eq!(outcome_hold(phase), ms(hold), "{text}");
         }
     }
 }
