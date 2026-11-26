@@ -110,12 +110,14 @@ impl RecoveryJob {
         let recovered = match &row {
             Some(_) => unresolved.contains(&r.take),
             None => {
-                // Its `TakeAccepted` never committed: create the row, then mark it.
+                // Its `TakeAccepted` never committed: create the row, then mark it. The row
+                // keeps the take's own time (its ULID is minted at the press), so History
+                // orders it where it happened, not at the recovery.
                 self.post(StoreCmd::TakeAccepted(Box::new(NewTake {
                     take: r.take,
                     dump: r.meta.dump.unwrap_or_default(),
                     audio_artifact: parliq_core::AudioArtifactId::new(),
-                    accepted_at_ms: at_ms,
+                    accepted_at_ms: r.take.0.timestamp_ms() as i64,
                     key_down_host_ns: r.meta.press_host_ns,
                     settings_revision: None,
                     rules_revision: None,
