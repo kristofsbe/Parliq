@@ -1,10 +1,13 @@
 //! The capture owner through the real `MicDriver` boundary, with a synthetic 48 kHz device
-//! that delivers 10 ms blocks of a ramp (value = seconds since the epoch began).
+//! that delivers 10 ms blocks of a signal (by default a ramp: value = seconds since the
+//! epoch began).
 #![allow(clippy::expect_used, clippy::unwrap_used)] // test harness
 
 use parliq_audio::capture::{CaptureCmd, CaptureConfig, CaptureHandle, CaptureOutput, StartReport};
+use parliq_audio::spool::{self, SpoolConfig, SpoolNotice, SpoolOutput, SpoolReader, SpoolWriter};
 use parliq_core::{
-    CaptureStart, CoverageCause, GestureId, ReleaseFence, SampleIndex, StartCoverage,
+    CaptureStart, CoverageCause, GestureId, OnsetEvidence, ReleaseFence, SampleIndex,
+    StartCoverage, TakeId,
 };
 use parliq_platform::{
     DeviceGeometry, DriverFormat, FrozenCapture, MicDriver, RawBlockMeta, RawBlockSinkHandle,
@@ -24,12 +27,42 @@ fn clock() -> u64 {
     1_000_000_000 + BASE.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
-#[derive(Default)]
+/// Device signal by epoch-local device sample index.
+type Signal = fn(u64) -> f32;
+
+fn ramp(i: u64) -> f32 {
+    i as f32 / RATE as f32
+}
+
+/// Deterministic room noise, band RMS well under the gate floor.
+fn room(i: u64) -> f32 {
+    let h = (i as u32).wrapping_mul(2_654_435_761) >> 8;
+    0.000_4 * ((h & 0xFFFF) as f32 / 65_536.0 - 0.5)
+}
+
+/// Continuous speech-level tone: speaking from before the press to after the release.
+fn talking(i: u64) -> f32 {
+    0.05 * (2.0 * std::f32::consts::PI * 600.0 * i as f32 / RATE as f32).sin() + room(i)
+}
+
 struct FakeDriver {
     sink: Arc<Mutex<Option<RawBlockSinkHandle>>>,
     run: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     epoch: u64,
+    signal: Signal,
+}
+
+impl FakeDriver {
+    fn new(signal: Signal) -> Self {
+        Self {
+            sink: Arc::default(),
+            run: Arc::default(),
+            worker: None,
+            epoch: 0,
+            signal,
+        }
+    }
 }
 
 impl MicDriver for FakeDriver {
@@ -58,7 +91,7 @@ impl MicDriver for FakeDriver {
     }
     fn start(&mut self) -> Result<SourceEpoch, SourceError> {
         self.run.store(true, Ordering::SeqCst);
-        let (sink, run) = (self.sink.clone(), self.run.clone());
+        let (sink, run, signal) = (self.sink.clone(), self.run.clone(), self.signal);
         self.worker = Some(thread::spawn(move || {
             // A realistic cold open: the first block arrives ~20 ms after start.
             thread::sleep(Duration::from_millis(20));
@@ -71,7 +104,7 @@ impl MicDriver for FakeDriver {
                     thread::sleep(Duration::from_micros(500));
                 }
                 for (i, s) in buf.iter_mut().enumerate() {
-                    *s = (n * u64::from(BLOCK) + i as u64) as f32 / RATE as f32;
+                    *s = signal(n * u64::from(BLOCK) + i as u64);
                 }
                 let meta = RawBlockMeta {
                     host_ns: t0 + n * u64::from(BLOCK) * 1_000_000_000 / u64::from(RATE),
@@ -109,6 +142,7 @@ struct Log {
     ready: Vec<(GestureId, StartReport)>,
     audio: Vec<(GestureId, SampleIndex, Vec<f32>)>,
     fence: Vec<(GestureId, ReleaseFence)>,
+    onset: Vec<(GestureId, OnsetEvidence)>,
     failed: Vec<String>,
     mic: Vec<bool>,
 }
@@ -124,6 +158,9 @@ impl CaptureOutput for Out {
     }
     fn fence(&mut self, g: GestureId, f: ReleaseFence) {
         self.0.lock().unwrap().fence.push((g, f));
+    }
+    fn onset_suspected(&mut self, g: GestureId, e: OnsetEvidence) {
+        self.0.lock().unwrap().onset.push((g, e));
     }
     fn failed(&mut self, _: Option<GestureId>, e: String) {
         self.0.lock().unwrap().failed.push(e);
@@ -141,15 +178,44 @@ fn wait_for(log: &Mutex<Log>, what: &str, f: impl Fn(&Log) -> bool) {
     }
 }
 
-fn spawn() -> (CaptureHandle, Arc<Mutex<Log>>) {
+fn spawn_with(signal: Signal) -> (CaptureHandle, Arc<Mutex<Log>>) {
     let log = Arc::new(Mutex::new(Log::default()));
     let h = CaptureHandle::spawn(
-        FakeDriver::default,
+        move || FakeDriver::new(signal),
         CaptureConfig::new(clock),
         Box::new(Out(log.clone())),
     )
     .unwrap();
     (h, log)
+}
+
+fn spawn() -> (CaptureHandle, Arc<Mutex<Log>>) {
+    spawn_with(ramp)
+}
+
+fn arm(h: &CaptureHandle, gesture: GestureId) -> u64 {
+    let press_ns = clock();
+    h.send(CaptureCmd::Arm {
+        gesture,
+        take: TakeId::new(),
+        press_ns,
+    });
+    press_ns
+}
+
+/// The take's audio, asserting it is contiguous from 0 and ends exactly at the fence.
+fn take_audio(l: &Log, g: GestureId, f: &ReleaseFence) -> Vec<f32> {
+    let mut all = Vec::new();
+    for (_, s, a) in l.audio.iter().filter(|(ag, _, _)| *ag == g) {
+        assert_eq!(s.0, all.len() as u64, "audio is contiguous");
+        all.extend_from_slice(a);
+    }
+    assert_eq!(
+        all.len() as u64,
+        f.fence_sample.0,
+        "audio ends exactly at the fence"
+    );
+    all
 }
 
 // Protects AC first-word (03): a cold take is marked partial with its uncovered time, its
@@ -159,10 +225,7 @@ fn spawn() -> (CaptureHandle, Arc<Mutex<Log>>) {
 fn cold_take_is_partial_and_fenced_then_warm_press_keeps_preroll() {
     let (h, log) = spawn();
     let g1 = GestureId(1);
-    h.send(CaptureCmd::Arm {
-        gesture: g1,
-        press_ns: clock(),
-    });
+    arm(&h, g1);
     wait_for(&log, "cold ready", |l| !l.ready.is_empty());
     let r = log.lock().unwrap().ready[0].1;
     assert_eq!(r.start, CaptureStart::Cold);
@@ -200,10 +263,12 @@ fn cold_take_is_partial_and_fenced_then_warm_press_keeps_preroll() {
             all.extend_from_slice(a);
         }
         assert_eq!(next, f.fence_sample.0, "audio ends exactly at the fence");
-        // The ramp resampled: each canonical step is 1/16000 s (away from the filter edge).
+        // The ramp resampled and quantized once to PCM16 (03 step 2): each canonical step is
+        // 1/16000 s within one LSB (away from the filter edge), on the exact i16 grid.
         for w in all[64..all.len() - 1].windows(2) {
+            assert_eq!(w[0] * 32_768.0, (w[0] * 32_768.0).round());
             assert!(
-                (w[1] - w[0] - 1.0 / 16_000.0).abs() < 2e-6,
+                (w[1] - w[0] - 1.0 / 16_000.0).abs() < 1.0 / 32_768.0 + 2e-6,
                 "{} -> {}",
                 w[0],
                 w[1]
@@ -215,11 +280,7 @@ fn cold_take_is_partial_and_fenced_then_warm_press_keeps_preroll() {
     // Warm press after the ring has filled: full coverage reaching 300 ms back.
     thread::sleep(Duration::from_millis(500));
     let g2 = GestureId(2);
-    let press = clock();
-    h.send(CaptureCmd::Arm {
-        gesture: g2,
-        press_ns: press,
-    });
+    arm(&h, g2);
     wait_for(&log, "warm ready", |l| l.ready.len() == 2);
     let w = log.lock().unwrap().ready[1].1;
     assert_eq!(w.start, CaptureStart::Warm);
@@ -243,13 +304,166 @@ fn cold_take_is_partial_and_fenced_then_warm_press_keeps_preroll() {
 fn abandoned_cold_press_returns_to_prepared() {
     let (h, log) = spawn();
     let g = GestureId(7);
-    h.send(CaptureCmd::Arm {
-        gesture: g,
-        press_ns: clock(),
-    });
+    arm(&h, g);
     wait_for(&log, "ready", |l| !l.ready.is_empty());
     h.send(CaptureCmd::Abandon { gesture: g });
     wait_for(&log, "mic stop", |l| l.mic == [true, false]);
     assert!(log.lock().unwrap().fence.is_empty());
     h.send(CaptureCmd::Shutdown);
+}
+
+// Protects 03 step 4 quiet shortcut on the live path: a warm take released after 120 ms of
+// quiet, with a settled noise estimate, gets a zero tail and its audio ends at the key-up.
+#[test]
+fn quiet_warm_release_has_zero_tail() {
+    let (h, log) = spawn_with(room);
+    let g1 = GestureId(1);
+    arm(&h, g1);
+    wait_for(&log, "cold ready", |l| !l.ready.is_empty());
+    h.send(CaptureCmd::Release {
+        gesture: g1,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "first fence", |l| !l.fence.is_empty());
+    thread::sleep(Duration::from_millis(400));
+    let g2 = GestureId(2);
+    arm(&h, g2);
+    wait_for(&log, "warm ready", |l| l.ready.len() == 2);
+    thread::sleep(Duration::from_millis(600));
+    h.send(CaptureCmd::Release {
+        gesture: g2,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "second fence", |l| l.fence.len() == 2);
+    let l = log.lock().unwrap();
+    let f = l.fence[1].1;
+    assert_eq!(f.fence_sample, f.key_up_sample, "zero tail: {f:?}");
+    assert!(!f.extended_for_speech);
+    take_audio(&l, g2, &f);
+    assert!(l.onset.is_empty(), "room noise is never onset evidence");
+    h.send(CaptureCmd::Shutdown);
+}
+
+// Protects 03 onset-clip detector and step 4 extension on the live path: speech already
+// under way at a cold open flags EarlyGate during the take, and speech through the release
+// extends the fence to the 200 ms cap.
+#[test]
+fn talking_through_cold_start_and_release() {
+    let (h, log) = spawn_with(talking);
+    let g = GestureId(3);
+    arm(&h, g);
+    wait_for(&log, "onset evidence", |l| !l.onset.is_empty());
+    assert!(
+        log.lock().unwrap().fence.is_empty(),
+        "reported during the take"
+    );
+    thread::sleep(Duration::from_millis(250));
+    h.send(CaptureCmd::Release {
+        gesture: g,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "fence", |l| !l.fence.is_empty());
+    let l = log.lock().unwrap();
+    assert_eq!(l.onset, [(g, OnsetEvidence::EarlyGate)]);
+    let f = l.fence[0].1;
+    assert!(f.extended_for_speech, "{f:?}");
+    assert_eq!(f.fence_sample.0, f.key_up_sample.0 + 3_200);
+    take_audio(&l, g, &f);
+    h.send(CaptureCmd::Shutdown);
+}
+
+#[derive(Clone, Default)]
+struct Notices(Arc<Mutex<Vec<SpoolNotice>>>);
+impl SpoolOutput for Notices {
+    fn notice(&mut self, n: SpoolNotice) {
+        self.0.lock().unwrap().push(n);
+    }
+}
+
+// Protects 03 acceptance 2 (live/replay equality) and the spool lifecycle through the
+// capture owner: the sealed artifact holds exactly the emitted take audio as PCM16, the
+// recorded coverage and fence; an abandoned press leaves nothing behind.
+#[test]
+fn capture_spools_exactly_the_emitted_take() {
+    let root = std::env::temp_dir().join(format!("parliq-capture-spool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let notices = Notices::default();
+    let (writer, spool_h, feed) =
+        SpoolWriter::spawn(SpoolConfig::new(&root), Box::new(notices.clone())).unwrap();
+    let log = Arc::new(Mutex::new(Log::default()));
+    let h = CaptureHandle::spawn_with_spool(
+        || FakeDriver::new(talking),
+        CaptureConfig::new(clock),
+        Box::new(Out(log.clone())),
+        Some(feed),
+    )
+    .unwrap();
+
+    let abandoned = TakeId::new();
+    h.send(CaptureCmd::Arm {
+        gesture: GestureId(1),
+        take: abandoned,
+        press_ns: clock(),
+    });
+    wait_for(&log, "ready", |l| !l.ready.is_empty());
+    h.send(CaptureCmd::Abandon {
+        gesture: GestureId(1),
+    });
+
+    let g = GestureId(2);
+    let take = TakeId::new();
+    h.send(CaptureCmd::Arm {
+        gesture: g,
+        take,
+        press_ns: clock(),
+    });
+    h.send(CaptureCmd::Accept { gesture: g });
+    thread::sleep(Duration::from_millis(400));
+    h.send(CaptureCmd::Release {
+        gesture: g,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "fence", |l| !l.fence.is_empty());
+    // The coordinator seals after the post.
+    spool_h.seal(take);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let audio = loop {
+        if let Some(a) = notices.0.lock().unwrap().iter().find_map(|n| match n {
+            SpoolNotice::Sealed { take: t, audio, .. } if *t == take => Some(*audio),
+            _ => None,
+        }) {
+            break a;
+        }
+        assert!(Instant::now() < deadline, "no seal");
+        thread::sleep(Duration::from_millis(5));
+    };
+    let l = log.lock().unwrap();
+    let f = l.fence.iter().find(|(fg, _)| *fg == g).unwrap().1;
+    let live = take_audio(&l, g, &f);
+    assert_eq!(audio.through, f.fence_sample);
+    let mut r = SpoolReader::open(&root.join(take.to_string()), Some(audio.digest)).unwrap();
+    let replay = r.range(SampleIndex(0)..f.fence_sample).unwrap();
+    assert!(
+        live.iter()
+            .zip(&replay)
+            .all(|(a, b)| *a == f32::from(*b) / 32_768.0),
+        "live audio equals the spooled PCM16 / 32768"
+    );
+    let meta = r.meta().clone();
+    assert_eq!(meta.fence, Some(f));
+    assert_eq!(meta.onset_evidence, Some(OnsetEvidence::EarlyGate));
+    // Abandoning the cold first press stopped the mic, so this press is cold too.
+    assert!(
+        meta.start
+            .is_some_and(|s| s.capture_start == CaptureStart::Cold)
+    );
+    drop(l);
+    h.send(CaptureCmd::Shutdown);
+    writer.shutdown();
+    assert!(
+        !root.join(abandoned.to_string()).exists(),
+        "abandoned take discarded"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = spool::scan(&root);
 }

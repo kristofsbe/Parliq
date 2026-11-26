@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 parliq-core.workspace = true
 parliq-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

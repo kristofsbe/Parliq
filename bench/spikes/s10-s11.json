@@ -1,0 +1,121 @@
+{
+  "spike": "S10-S11",
+  "date": "2026-11-26",
+  "s10": {
+    "status": "pending: owned by the M1 delivery slice (06); this file holds only S11 so far"
+  },
+  "s11": {
+    "spike": "S11",
+    "owner": "03 (parliq-audio spool)",
+    "host": "desk-1 (Arch/Omarchy, Linux 7.2.15, Ryzen 5 7600X); runs on tmpfs (/tmp) and on btrfs (TMPDIR=~/.cache/parliq-s11, real fsync)",
+    "command": "cargo test -p parliq-audio --test spool",
+    "procedure": "Real writer thread and startup recovery reader (crates/parliq-audio/tests/spool.rs). Kill injection re-runs the test binary as a child, which blocks inside the named write step (a FaultHook at that point), and the parent SIGKILLs it (std Child::kill). ENOSPC injection returns io::ErrorKind::StorageFull (a short write where noted) at the named step in-process. One more case gets a real ENOSPC from the kernel: audio.pcm is a symlink to /dev/full. Every case then runs spool::scan and checks the recovered prefix sample by sample against the deterministic signal.",
+    "result": "pass. Every kill and ENOSPC point recovers the longest valid accepted prefix exactly once (a second scan finds the same take), never shorter than the last reported checkpoint. Torn PCM and index suffixes are ignored. The unaccepted provisional take is removed. A take without recorded coverage recovers as partial + unknown. ENOSPC records a hard partial boundary and the take seals as Partial with the missing range, or stays recoverable unsealed when the seal step itself fails. The bounded fallback (12 §S11) is not needed.",
+    "kill_points": [
+      {
+        "point": "pcm append (torn: 1,001 of 3,200 bytes written)",
+        "recovered_through": 8000,
+        "ignored_pcm_bytes": 1001,
+        "state": "unsealed"
+      },
+      {
+        "point": "index append (torn: 7 of 16 bytes written)",
+        "recovered_through": 8000,
+        "ignored_index_bytes": 7,
+        "ignored_pcm_bytes": 3200,
+        "state": "unsealed"
+      },
+      {
+        "point": "checkpoint (third, before its syncs)",
+        "recovered_through": ">= last reported checkpoint, whole blocks",
+        "state": "unsealed"
+      },
+      {
+        "point": "mid-stream after 4 checkpoints",
+        "recovered_through": ">= last reported checkpoint, whole blocks",
+        "state": "unsealed",
+        "coverage": "as recorded (partial/cold, 31 ms)"
+      },
+      {
+        "point": "fence trim, before the index switch",
+        "recovered_through": 16000,
+        "state": "unsealed (old journal validates)"
+      },
+      {
+        "point": "fence trim, after the switch, before the PCM truncate",
+        "recovered_through": 12345,
+        "ignored_pcm_bytes": 7310,
+        "state": "unsealed (PCM suffix ignored)"
+      },
+      {
+        "point": "seal sidecar rename",
+        "recovered_through": 16000,
+        "state": "unsealed (temp sidecar ignored)"
+      }
+    ],
+    "enospc_points": [
+      {
+        "point": "pcm append (4th block)",
+        "partial_notice": "through 4800, disk_full",
+        "seal": "partial, through 4800, missing [4800, 16000)"
+      },
+      {
+        "point": "pcm append, short write",
+        "partial_notice": "through 4800, disk_full",
+        "seal": "partial, through 4800 (torn PCM truncated)"
+      },
+      {
+        "point": "index append, short write",
+        "partial_notice": "through 4800, disk_full",
+        "seal": "partial, through 4800 (torn record ignored)"
+      },
+      {
+        "point": "checkpoint sync",
+        "partial_notice": "through the last checkpoint, disk_full",
+        "seal": "partial, whole blocks"
+      },
+      {
+        "point": "acceptance marker (persistent)",
+        "partial_notice": "through 0, disk_full",
+        "seal": "fails; startup removes the take (no durable acceptance)"
+      },
+      {
+        "point": "fence trim index write",
+        "partial_notice": "none",
+        "seal": "fails; recovers unsealed through 16000"
+      },
+      {
+        "point": "seal sidecar write (short)",
+        "partial_notice": "none",
+        "seal": "fails; recovers unsealed through 12345"
+      },
+      {
+        "point": "seal sidecar rename",
+        "partial_notice": "none",
+        "seal": "fails; recovers unsealed through 12345"
+      },
+      {
+        "point": "real ENOSPC (/dev/full)",
+        "partial_notice": "through 0, disk_full",
+        "seal": "fails; recovers unsealed through 0"
+      },
+      {
+        "point": "writer stalled (queue budget exceeded)",
+        "partial_notice": "through the boundary, writer_stalled",
+        "seal": "partial, through the boundary"
+      }
+    ],
+    "runtime_s": {
+      "tmpfs": 1.95,
+      "btrfs": 2.13
+    },
+    "not_covered": [
+      "hard power loss: process kills only prove crash durability; tmpfs makes syncs no-ops, and btrfs syncs ran without cutting power. 03 step 1's F_FULLFSYNC question stays open.",
+      "macOS: not run on mini-m4 yet. std maps sync_data to F_FULLFSYNC on Darwin, so checkpoint cost there needs a measurement (S11 on mini-m4, or xtask perf)."
+    ],
+    "design_notes": [
+      "A trim (final correction) must reopen the index handle after the atomic switch, or the final sync lands on the unlinked old journal.",
+      "A writer stall is a hard boundary: samples queued before the overflow are flushed and the take seals Partial with the missing range, never Complete."
+    ]
+  }
+}
