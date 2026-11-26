@@ -114,12 +114,35 @@ impl Session {
     }
 }
 
+/// BlackHole's index in ffmpeg's AudioToolbox device list. It is 0 only while no other
+/// device sorts first; a Bluetooth headset that connects to mini-m4 takes 0 and 1.
+fn blackhole_index() -> String {
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-f", "lavfi", "-i", "anullsrc", "-t", "0.01"])
+        .args(["-f", "audiotoolbox", "-list_devices", "true", "-"])
+        .stdin(Stdio::null())
+        .output();
+    let text = out
+        .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+        .unwrap_or_default();
+    text.lines()
+        .filter(|l| l.contains("BlackHole"))
+        .find_map(|l| {
+            let open = l.rfind('[')?;
+            let close = open + l[open..].find(']')?;
+            let idx = &l[open + 1..close];
+            idx.parse::<u32>().ok().map(|i| i.to_string())
+        })
+        .unwrap_or_else(|| "0".into())
+}
+
 /// Plays a fixture into BlackHole (the default input) at real time.
 pub(crate) fn play(wav: &Path) -> Result<Child> {
+    let index = blackhole_index();
     Command::new("ffmpeg")
         .args(["-loglevel", "error", "-re", "-i"])
         .arg(wav)
-        .args(["-f", "audiotoolbox", "-audio_device_index", "0", "-"])
+        .args(["-f", "audiotoolbox", "-audio_device_index", &index, "-"])
         .stdin(Stdio::null())
         .spawn()
         .context("ffmpeg playback")
