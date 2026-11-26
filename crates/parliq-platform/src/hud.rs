@@ -17,27 +17,25 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
     match phase {
         HudPhase::Arming if slow_arming => "mic starting…".into(),
         HudPhase::Processing => "finishing".into(),
-        HudPhase::Outcome {
-            kind,
-            words,
-            partial,
-        } => {
-            let line = match kind {
-                HudOutcome::Pasted => format!("✓ pasted · {words} w"),
-                HudOutcome::Sent => format!("→ sent · {words} w"),
-                HudOutcome::SentUnverified => "→ sent · couldn't verify · ⌃⌥V".into(),
-                HudOutcome::Draft => "⌁ kept as draft · ⌃⌥V".into(),
-                HudOutcome::TooShort => "too short · discarded".into(),
-                HudOutcome::HeardNothing => "heard nothing".into(),
-                HudOutcome::Error => "! couldn't transcribe".into(),
-            };
-            if partial {
-                format!("{line}  ✂?")
-            } else {
-                line
-            }
-        }
+        HudPhase::Outcome { kind, words, .. } => match kind {
+            HudOutcome::Pasted => format!("✓ pasted · {words} w"),
+            HudOutcome::Sent => format!("→ sent · {words} w"),
+            HudOutcome::SentUnverified => "→ sent · couldn't verify · ⌃⌥V".into(),
+            HudOutcome::Draft => "⌁ kept as draft · ⌃⌥V".into(),
+            HudOutcome::TooShort => "too short · discarded".into(),
+            HudOutcome::HeardNothing => "heard nothing".into(),
+            HudOutcome::Error => "! couldn't transcribe".into(),
+        },
         _ => String::new(),
+    }
+}
+
+/// The ash coverage glyph in its fixed right-edge slot whenever start coverage is partial
+/// (13 §3.1.2 marker priority: never displaced by a `◆` item).
+pub fn coverage_mark(phase: HudPhase) -> &'static str {
+    match phase {
+        HudPhase::Outcome { partial: true, .. } => "✂?",
+        _ => "",
     }
 }
 

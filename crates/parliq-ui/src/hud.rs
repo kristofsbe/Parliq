@@ -19,7 +19,7 @@
 use crate::tokens::{self, MONO_11};
 use parliq_core::design::{Appearance, hud as dims, roles};
 use parliq_platform::hud::{
-    Heights, MIN_HEIGHTS, MeterTicker, phase_timer, status_text, timer_text,
+    Heights, MIN_HEIGHTS, MeterTicker, coverage_mark, phase_timer, status_text, timer_text,
 };
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use rune::compose::{Compositor, Frame};
@@ -191,6 +191,10 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
                     .color(if arming { ash } else { paper }),
             )
             .child(el().grow(1.0));
+        let mark = coverage_mark(s.phase);
+        if !mark.is_empty() {
+            content = content.child(text(mark).key("coverage").font(MONO_11).color(ash));
+        }
     }
 
     let bubble = el()

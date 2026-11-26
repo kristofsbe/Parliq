@@ -33,7 +33,7 @@ use objc2_quartz_core::{
 };
 use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
 use parliq_platform::hud::{
-    Heights, MIN_HEIGHTS, MeterTicker, phase_timer, status_text, timer_text,
+    Heights, MIN_HEIGHTS, MeterTicker, coverage_mark, phase_timer, status_text, timer_text,
 };
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use std::cell::RefCell;
@@ -218,6 +218,8 @@ struct HudView {
     bars: Vec<Retained<CALayer>>,
     status: Retained<CATextLayer>,
     timer: Retained<CATextLayer>,
+    /// The ash `✂?` slot at the right edge (13 §3.1.2).
+    mark: Retained<CATextLayer>,
     colors: Colors,
     phase: HudPhase,
     generation: u64,
@@ -345,6 +347,14 @@ impl HudView {
         timer.setAlignmentMode(unsafe { kCAAlignmentRight });
         timer.setForegroundColor(Some(&colors.paper_dim));
         bubble.addSublayer(&timer);
+        let mark = text_layer(
+            scale,
+            rect(w - PAD - TIMER_W, (h - LINE_H) / 2.0, TIMER_W, LINE_H),
+        );
+        mark.setAlignmentMode(unsafe { kCAAlignmentRight });
+        mark.setForegroundColor(Some(&colors.ash));
+        mark.setHidden(true);
+        bubble.addSublayer(&mark);
 
         // Ordered in once and never out: a hidden root draws nothing, and the
         // reveal is a layer change instead of a window ordering (S-UI2).
@@ -360,6 +370,7 @@ impl HudView {
             bars,
             status,
             timer,
+            mark,
             colors,
             phase: HudPhase::Hidden,
             generation: 0,
@@ -470,6 +481,9 @@ impl HudView {
         };
         self.status.setForegroundColor(Some(color));
         self.set_text(&self.status, &status_text(phase, self.slow_arming));
+        let mark = coverage_mark(phase);
+        self.mark.setHidden(mark.is_empty());
+        self.set_text(&self.mark, mark);
     }
 
     fn apply_bars(&self) {
