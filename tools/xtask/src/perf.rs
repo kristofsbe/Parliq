@@ -22,8 +22,10 @@
 //!   sample; the first published M1 numbers.
 //!
 //! Harness edges are stamped on arrival at the agent, so these numbers are functional
-//! and never pass a 10 budget: budgets are measured on the M1 Pro with physical keys
-//! (`budget_eligible` is always false here).
+//! and never pass a 10 budget: budgets are measured on the M1 Pro with physical keys.
+//! `long-take --physical` is that run: no harness edges and no playback; the owner holds
+//! Right Option and reads each script aloud into the default mic, and the same signposts
+//! give the intervals (`budget_eligible` only then, and only on an M1 Pro).
 
 use crate::bundle::{BundleOpts, TARGET, bundle, installed_path};
 use crate::e2e::{Session, held_take, launch, quit_agent, say_fixture, wer, words};
@@ -48,6 +50,8 @@ pub struct PerfOpts {
     pub record: bool,
     /// S4 gate 4: run `gpu_load` (Core ML encoder on the GPU) during the scenario.
     pub gpu_load: bool,
+    /// `long-take` with the owner's own key presses and voice (M1 Pro gate run).
+    pub physical: bool,
 }
 
 impl PerfOpts {
@@ -81,6 +85,7 @@ impl PerfOpts {
             no_bundle: rest.iter().any(|a| a == "--no-bundle"),
             record: rest.iter().any(|a| a == "--record"),
             gpu_load: rest.iter().any(|a| a == "--gpu-load"),
+            physical: rest.iter().any(|a| a == "--physical"),
         })
     }
 }
@@ -666,9 +671,25 @@ fn drive(
         let _ = cmd("screencapture", &["-x", &shot.to_string_lossy()]).status();
         let a = sample(pid);
         // Interleaved, so drift on the host hits every length alike.
-        for _ in 0..o.takes {
-            for f in long {
-                let mut t = held_take(s, &f.wav, true, 0)?;
+        if o.physical {
+            s.set_read_timeout(Duration::from_secs(600))?;
+        }
+        let total = o.takes * long.len();
+        for round in 0..o.takes {
+            for (i, f) in long.iter().enumerate() {
+                let mut t = if o.physical {
+                    println!(
+                        "\nTake {} of {total}: click nothing. Hold Right Option, wait for `listening`, \
+                         read this aloud at your normal pace, then release:\n\n{}\n",
+                        round * long.len() + i + 1,
+                        f.text
+                    );
+                    let t = s.take()?;
+                    s.hud("hidden")?;
+                    t
+                } else {
+                    held_take(s, &f.wav, true, 0)?
+                };
                 t["length"] = json!(f.label);
                 r.takes.push(t);
                 // Let the outcome line clear and the target settle.
@@ -771,7 +792,13 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "run on mini-m4 (or the MBP): `cargo xtask mini perf {}`",
         o.scenario
     );
-    crate::e2e::route_input_to_blackhole()?;
+    ensure!(
+        !o.physical || o.scenario == "long-take",
+        "--physical runs with long-take only"
+    );
+    if !o.physical {
+        crate::e2e::route_input_to_blackhole()?;
+    }
     ensure!(
         ["m1", "ready-cue", "end-to-end-target", "long-take"].contains(&o.scenario.as_str()),
         "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, long-take)",
@@ -954,8 +981,10 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         let take_wer = length
             .and_then(|l| long.iter().find(|f| f.label == l))
             .map(|f| wer(&f.text, text));
+        // A person reading aloud slips more than TTS does.
+        let max_wer = if o.physical { 0.15 } else { LONG_MAX_WER };
         let text_ok = match take_wer {
-            Some(e) => e <= LONG_MAX_WER,
+            Some(e) => e <= max_wer,
             None => words(text) == ["hello", "world"],
         };
         if !text_ok {
@@ -1111,17 +1140,35 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     ));
 
     let pass = checks.iter().all(|c| c["pass"] == true);
-    let label = format!(
-        "functional/preliminary: {} ({}), harness edges; never passes a 10 budget (M1 Pro, physical keys only)",
-        host["host"].as_str().unwrap_or("?"),
-        host["chip"].as_str().unwrap_or("?")
-    );
+    let eligible = o.physical && host["budget_baseline_host"] == true;
+    let label = if o.physical {
+        format!(
+            "physical keys and voice: {} ({}){}",
+            host["host"].as_str().unwrap_or("?"),
+            host["chip"].as_str().unwrap_or("?"),
+            if eligible {
+                ""
+            } else {
+                "; not the M1 Pro, so never a 10 budget"
+            }
+        )
+    } else {
+        format!(
+            "functional/preliminary: {} ({}), harness edges; never passes a 10 budget (M1 Pro, physical keys only)",
+            host["host"].as_str().unwrap_or("?"),
+            host["chip"].as_str().unwrap_or("?")
+        )
+    };
     let report = json!({
         "schema": "parliq.perf.v1",
         "scenario": o.scenario,
         "label": label,
-        "budget_eligible": false,
-        "edges": "harness (stamped on arrival at the agent; not physical key timing)",
+        "budget_eligible": eligible,
+        "edges": if o.physical {
+            "physical (the owner's Right Option, CGEvent timestamps)"
+        } else {
+            "harness (stamped on arrival at the agent; not physical key timing)"
+        },
         "clock": "Mach host ns from os_signpost payloads (t_ns), agent and target on one clock",
         "commit": git_rev(),
         "started_unix": ts,
@@ -1131,7 +1178,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "fixture": if long.is_empty() { json!("fixtures/e2e/hello.wav") } else {
                 json!(long.iter().map(|f| json!({"label": f.label, "wav": f.wav, "sha256": f.sha256})).collect::<Vec<_>>())
             },
-            "input": "BlackHole 2ch (default input)",
+            "input": if o.physical { "default input: the owner's voice" } else { "BlackHole 2ch (default input)" },
             "load_avg_start": load_avg_start,
             "load_avg": output(&mut cmd("sysctl", &["-n", "vm.loadavg"])).unwrap_or_default(),
             "hud": "core-animation (ADR-040)",

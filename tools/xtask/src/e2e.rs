@@ -159,6 +159,13 @@ impl Session {
         }
     }
 
+    /// How long a read may block (the default suits harness takes; a person reading a
+    /// two-minute script needs longer).
+    pub(crate) fn set_read_timeout(&self, d: Duration) -> Result<()> {
+        self.reader.get_ref().set_read_timeout(Some(d))?;
+        Ok(())
+    }
+
     pub(crate) fn hud(&mut self, phase: &str) -> Result<Value> {
         self.until(&format!("hud {phase}"), |v| v["hud"] == phase)
     }
