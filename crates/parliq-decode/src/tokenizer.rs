@@ -273,7 +273,8 @@ mod tests {
             chunk_frames: 14,
         };
         // (lead-in frames, pieces as (id, frame), text, first word's range)
-        let cases: [(u64, &[(u32, u32)], &str, Option<(u64, u64)>); 4] = [
+        type Case<'a> = (u64, &'a [(u32, u32)], &'a str, Option<(u64, u64)>);
+        let cases: [Case; 4] = [
             // 160 ms lead-in: "hel lo" on frame 1, inside chunk 0 with the take.
             (2, &[(1, 1), (2, 1), (3, 4)], "hello world", Some((0, 1280))),
             // 1280 ms lead-in: chunk 1 (frames 14..28) holds the take from frame 16.
