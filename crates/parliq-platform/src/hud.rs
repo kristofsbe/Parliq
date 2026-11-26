@@ -17,6 +17,24 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
     match phase {
         HudPhase::Arming if slow_arming => "mic starting…".into(),
         HudPhase::Processing => "finishing".into(),
+        HudPhase::Outcome {
+            kind,
+            words,
+            onset: true,
+            ..
+        } => {
+            let glyph = match kind {
+                HudOutcome::Pasted => format!("✓ {words} w"),
+                HudOutcome::Sent | HudOutcome::SentUnverified => format!("→ {words} w"),
+                HudOutcome::Draft => "⌁ draft".into(),
+                HudOutcome::TooShort | HudOutcome::HeardNothing | HudOutcome::Error => {
+                    String::new()
+                }
+            };
+            format!("{glyph}   ◆ start may be cut")
+                .trim_start()
+                .to_owned()
+        }
         HudPhase::Outcome { kind, words, .. } => match kind {
             HudOutcome::Pasted => format!("✓ pasted · {words} w"),
             HudOutcome::Sent => format!("→ sent · {words} w"),
@@ -40,13 +58,23 @@ pub fn coverage_mark(phase: HudPhase) -> &'static str {
 }
 
 /// How long an outcome line stays before the bubble fades (13 §2.5 and edge states).
-pub fn outcome_hold(kind: HudOutcome) -> Duration {
-    match kind {
-        HudOutcome::TooShort => ms(600),
-        HudOutcome::Error => ms(4_000),
+pub fn outcome_hold(phase: HudPhase) -> Duration {
+    match phase {
+        HudPhase::Outcome {
+            kind: HudOutcome::TooShort,
+            ..
+        } => ms(600),
+        HudPhase::Outcome {
+            kind: HudOutcome::Error,
+            ..
+        }
+        | HudPhase::Outcome { onset: true, .. } => ms(4_000),
         _ => ms(900),
     }
 }
+
+/// How long the in-take `start may be cut` warning shows (13: 2 s).
+pub const ONSET_WARNING: Duration = Duration::from_secs(2);
 
 /// The listening timer, `m:ss`.
 pub fn timer_text(secs: u64) -> String {

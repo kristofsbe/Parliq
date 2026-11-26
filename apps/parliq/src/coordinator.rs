@@ -8,17 +8,18 @@
 //! the full delivery transaction plug in behind `OutputSink` and the capture output.
 
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
+use parliq_audio::spool::{SealKind, SpoolHandle, SpoolNotice, SpoolOutput};
 use parliq_core::{
-    AudioArtifactId, DraftId, DumpId, GestureId, OnsetReport, ReleaseFence, SampleIndex, TakeId,
-    Transcript, TranscriptVersionId,
+    AudioArtifactId, DraftId, DumpId, GestureId, OnsetEvidence, OnsetReport, ReleaseFence,
+    SampleIndex, TakeId, Transcript, TranscriptVersionId,
 };
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
 use parliq_platform::hud::outcome_hold;
 use parliq_platform::{Edge, EdgeMailbox, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel};
 use parliq_store::{
-    ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle, StoreReader,
-    TakeEnd, TargetApp, TranscriptPurpose,
+    AudioEnd, ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle,
+    StoreReader, TakeEnd, TargetApp, TranscriptPurpose,
 };
 
 /// What the talk-key source should consume right now (06: Esc only during a gesture,
@@ -52,6 +53,12 @@ pub enum Event {
         gesture: Option<GestureId>,
         error: String,
     },
+    /// 03's acoustic onset evidence, usually during the take.
+    Onset {
+        gesture: GestureId,
+        evidence: OnsetEvidence,
+    },
+    Spool(SpoolNotice),
     Mic(bool),
     Transcript {
         gesture: GestureId,
@@ -95,6 +102,7 @@ pub struct TakeReport {
     pub key_up_ns: Option<u64>,
     pub transcript_at_ns: Option<u64>,
     pub audio_samples: u64,
+    pub onset: Option<OnsetEvidence>,
     pub error: Option<String>,
 }
 
@@ -120,6 +128,15 @@ impl EdgeMailbox for Mailbox {
         // `try_send` on a bounded std channel uses its preallocated slots: no allocation
         // and no blocking, so it is safe from the tap callback.
         self.post(Event::Edge(edge))
+    }
+}
+
+/// The spool writer's notices go to the coordinator.
+pub struct SpoolBridge(pub Mailbox);
+
+impl SpoolOutput for SpoolBridge {
+    fn notice(&mut self, notice: SpoolNotice) {
+        self.0.post(Event::Spool(notice));
     }
 }
 
@@ -170,6 +187,10 @@ impl CaptureOutput for CaptureBridge {
         self.mailbox.post(Event::CaptureFailed { gesture, error });
     }
 
+    fn onset_suspected(&mut self, gesture: GestureId, evidence: OnsetEvidence) {
+        self.mailbox.post(Event::Onset { gesture, evidence });
+    }
+
     fn mic(&mut self, live: bool) {
         self.mailbox.post(Event::Mic(live));
     }
@@ -203,6 +224,7 @@ pub struct Coordinator {
     /// History writes, never waited on (AGENTS.md: no SQLite wait before the paste).
     store: Option<StoreHandle>,
     reader: Option<StoreReader>,
+    spool: Option<SpoolHandle>,
     model: Option<ModelRef>,
     routes: Routes,
     samples: Arc<Mutex<HashMap<GestureId, u64>>>,
@@ -234,6 +256,7 @@ impl Coordinator {
             observer: None,
             store: None,
             reader: None,
+            spool: None,
             model: None,
             routes: Arc::default(),
             samples: Arc::default(),
@@ -319,6 +342,39 @@ impl Coordinator {
             routes: self.routes.clone(),
             meter: self.hud.meter(),
             samples: self.samples.clone(),
+        }
+    }
+
+    pub fn set_spool(&mut self, spool: SpoolHandle) {
+        self.spool = Some(spool);
+    }
+
+    fn seal(&self, take: TakeId) {
+        if let Some(sp) = &self.spool {
+            sp.seal(take);
+        }
+    }
+
+    /// Records onset evidence once: History, the spool sidecar and (during the take) the HUD.
+    fn note_onset(&mut self, gesture: GestureId, evidence: OnsetEvidence) {
+        let Some(t) = self.takes.get_mut(&gesture) else {
+            return;
+        };
+        if t.report.onset.is_some() {
+            return;
+        }
+        t.report.onset = Some(evidence);
+        let (id, stored, released, start) = (t.id, t.stored, t.released, t.report.start);
+        if let Some(sp) = &self.spool {
+            sp.onset(id, evidence);
+        }
+        if stored && let Some(start) = start {
+            let mut o = onset(&start, None);
+            o.clip_suspected = Some(evidence);
+            self.post(StoreCmd::OnsetReported { take: id, onset: o });
+        }
+        if !released {
+            self.hud.onset_warning(gesture.0);
         }
     }
 
@@ -487,6 +543,8 @@ impl Coordinator {
                 }
             }
             Event::Mic(live) => tracing::debug!(live, "mic"),
+            Event::Onset { gesture, evidence } => self.note_onset(gesture, evidence),
+            Event::Spool(n) => self.spool_notice(n),
             Event::Transcript { gesture, result } => self.finish(gesture, result),
             Event::Quit => {}
         }
@@ -563,7 +621,11 @@ impl Coordinator {
                     },
                 );
                 self.hide_at = None;
-                self.send(CaptureCmd::Arm { gesture, press_ns });
+                self.send(CaptureCmd::Arm {
+                    gesture,
+                    take: id,
+                    press_ns,
+                });
                 self.set_phase(gesture, HudPhase::Arming);
             }
             HoldAction::Accept { gesture } => {
@@ -601,7 +663,7 @@ impl Coordinator {
                 self.forget(gesture);
                 // 13: once `listening` was visible, a short press is discarded visibly.
                 if shown && matches!(action, HoldAction::Abandon { .. }) {
-                    self.show_outcome(gesture, HudOutcome::TooShort, 0, false);
+                    self.show_outcome(gesture, HudOutcome::TooShort, 0, false, false);
                 } else {
                     self.hide_at = None;
                     self.set_phase(gesture, HudPhase::Hidden);
@@ -654,6 +716,20 @@ impl Coordinator {
                 take: t.id,
                 onset: onset(&start, Some(cue_us)),
             });
+        }
+        // 03's engine-side onset rule: a first word within 160 ms of a cold take's start.
+        if let (Ok(tr), Some(start)) = (&result, t.report.start)
+            && t.report.onset.is_none()
+            && let Some(first) = tr.words.first().and_then(|w| w.samples.as_ref())
+            && let Some(ev) =
+                parliq_audio::onset::early_first_word(start.start, SampleIndex(0), first.start)
+        {
+            self.takes.insert(gesture, t);
+            self.note_onset(gesture, ev);
+            let Some(back) = self.takes.remove(&gesture) else {
+                return;
+            };
+            t = back;
         }
         let outcome = match result {
             Ok(tr) => {
@@ -717,6 +793,9 @@ impl Coordinator {
             text = %t.report.text,
             "take finished"
         );
+        // The post (or the settled no-post decision) is done: the audio may be sealed now,
+        // never before (03: no disk sync between key-up and the paste).
+        self.seal(t.id);
         if !t.report.text.is_empty() && self.store.is_some() {
             self.paste_last_eligible = true;
             self.publish_tap_flags();
@@ -732,6 +811,7 @@ impl Coordinator {
                 .report
                 .start
                 .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
+            let onset = t.report.onset.is_some();
             let kind = match t.report.outcome.as_ref() {
                 Some(Outcome::Inserted) => HudOutcome::Pasted,
                 Some(Outcome::Unconfirmed) => HudOutcome::Sent,
@@ -741,21 +821,59 @@ impl Coordinator {
                 Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
                 Some(Outcome::Failed(_)) | None => HudOutcome::Error,
             };
-            self.show_outcome(gesture, kind, words, partial);
+            self.show_outcome(gesture, kind, words, partial, onset);
         }
     }
 
-    fn show_outcome(&mut self, gesture: GestureId, kind: HudOutcome, words: u32, partial: bool) {
+    fn spool_notice(&mut self, n: SpoolNotice) {
+        let at_ms = parliq_store::now_ms();
+        let cmd = match n {
+            SpoolNotice::Sealed { take, kind, audio } => {
+                let audio = match kind {
+                    SealKind::Complete => AudioEnd::Sealed {
+                        samples: audio.through.0,
+                        sha256: audio.digest,
+                    },
+                    SealKind::Partial | SealKind::Cancelled => AudioEnd::Partial {
+                        samples: audio.through.0,
+                    },
+                };
+                Some(StoreCmd::AudioClosed { take, audio, at_ms })
+            }
+            SpoolNotice::Partial {
+                through, reason, ..
+            } => {
+                tracing::warn!(?reason, through = through.0, "spool partial");
+                None
+            }
+            SpoolNotice::Failed { take, error } => {
+                tracing::error!(%error, %take, "spool failed");
+                None
+            }
+            SpoolNotice::AcceptedCheckpoint { .. } | SpoolNotice::Discarded { .. } => None,
+        };
+        if let Some(cmd) = cmd {
+            self.post(cmd);
+        }
+    }
+
+    fn show_outcome(
+        &mut self,
+        gesture: GestureId,
+        kind: HudOutcome,
+        words: u32,
+        partial: bool,
+        onset: bool,
+    ) {
         let now = (self.clock)();
-        self.set_phase(
-            gesture,
-            HudPhase::Outcome {
-                kind,
-                words,
-                partial,
-            },
-        );
-        self.hide_at = Some((gesture, now + outcome_hold(kind).as_nanos() as u64));
+        let phase = HudPhase::Outcome {
+            kind,
+            words,
+            partial,
+            onset,
+        };
+        self.set_phase(gesture, phase);
+        self.hide_at = Some((gesture, now + outcome_hold(phase).as_nanos() as u64));
     }
 }
 

@@ -40,6 +40,7 @@ pub fn spawn(hud: Arc<dyn HudSurface>) {
                     kind: parliq_platform::HudOutcome::Pasted,
                     words: 132,
                     partial: generation == 2,
+                    onset: generation == 3,
                 },
                 generation,
             );

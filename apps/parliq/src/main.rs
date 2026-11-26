@@ -149,6 +149,7 @@ impl coordinator::OutputSink for LogSink {
 #[cfg(target_os = "macos")]
 struct Agent {
     _tap: std::sync::Arc<parliq_macos::hotkey::TapHotkey>,
+    _spool: Option<parliq_audio::spool::SpoolWriter>,
     _store: Option<parliq_store::Store>,
     _lock: Option<std::fs::File>,
 }
@@ -184,17 +185,23 @@ fn model_ref(
     Ok((model, manifest))
 }
 
+/// The profile's private data directory (History, the take spool, the instance lock).
+#[cfg(target_os = "macos")]
+fn data_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    parliq_store::data_dir(
+        parliq_macos::agent::running_profile(),
+        &home.join("Library/Application Support"),
+    )
+}
+
 /// Opens History under the profile's instance lock (02b). Another running agent holds
 /// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
 fn open_store() -> anyhow::Result<Option<(parliq_store::Store, std::fs::File)>> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let dir = parliq_store::data_dir(
-        parliq_macos::agent::running_profile(),
-        &home.join("Library/Application Support"),
-    );
+    let dir = data_dir();
     std::fs::create_dir_all(&dir)?;
     let lock = std::fs::File::create(dir.join("agent.lock"))?;
     if lock.try_lock().is_err() {
@@ -277,10 +284,35 @@ fn start_dictation(
             (None, None)
         }
     };
-    let capture = CaptureHandle::spawn(
+    // The take spool (03): only with History, since both live under the instance lock.
+    let mut spool_writer = None;
+    let mut spool_feed = None;
+    if store.is_some() {
+        let root = data_dir().join("takes");
+        match parliq_audio::spool::scan(&root) {
+            Ok(found) if !found.is_empty() => {
+                tracing::info!(takes = found.len(), "spool: takes found at startup")
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "spool scan failed"),
+        }
+        match parliq_audio::spool::SpoolWriter::spawn(
+            parliq_audio::spool::SpoolConfig::new(root),
+            Box::new(coordinator::SpoolBridge(coord.mailbox())),
+        ) {
+            Ok((writer, handle, feed)) => {
+                coord.set_spool(handle);
+                spool_writer = Some(writer);
+                spool_feed = Some(feed);
+            }
+            Err(e) => tracing::error!(error = %e, "spool unavailable"),
+        }
+    }
+    let capture = CaptureHandle::spawn_with_spool(
         parliq_macos::audio::AuhalDriver::new,
         CaptureConfig::new(now_ns),
         Box::new(coord.capture_bridge()),
+        spool_feed,
     )?;
     coord.set_capture(capture);
     if let Err(e) = tap.start(Box::new(coord.mailbox())) {
@@ -303,6 +335,7 @@ fn start_dictation(
         })?;
     Ok(Agent {
         _tap: tap,
+        _spool: spool_writer,
         _store: store,
         _lock: lock,
     })

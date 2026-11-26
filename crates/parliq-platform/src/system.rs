@@ -75,6 +75,8 @@ pub enum HudPhase {
         words: u32,
         /// Partial start coverage: the ash `✂?` glyph (03, 13 §3.1.2).
         partial: bool,
+        /// Onset evidence: `◆ start may be cut` (13 marker priority: it wins the `◆` slot).
+        onset: bool,
     },
 }
 
@@ -123,6 +125,9 @@ pub trait HudSurface: Send + Sync {
     /// When the first frame showing `listening` for `generation` was drawn, if it
     /// has been: the source of `ready_cue_us`.
     fn listening_presented(&self, generation: u64) -> Option<std::time::Instant>;
+    /// Onset evidence during the take (03): an ember `◆` replaces the ready dot and the
+    /// status reads `start may be cut` for 2 s (13 §2 edge states).
+    fn onset_warning(&self, _generation: u64) {}
 }
 
 /// Authenticated local IPC transport (Unix socket + peer credentials, named pipe
