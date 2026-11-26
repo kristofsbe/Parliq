@@ -15,6 +15,9 @@
 //!   into BlackHole with the target app frontmost: `I0`, `I1`, key-up → transcript, and
 //!   `I2`/`I3`/key-up → text observed once delivery posts ⌘V (reported unavailable,
 //!   never estimated, until then).
+//! - `long-take` (M2, 05 exit criterion): held takes of 5, 30 and 120 s scripts spoken by
+//!   `say` (`fixtures/e2e/long/`), interleaved, into the target app. Key-up → transcript
+//!   and → text observed per length; release time must stay flat with take length.
 //! - `m1` (default): idle sample, cold cue trials, takes, warm cue trials, warm-window
 //!   sample; the first published M1 numbers.
 //!
@@ -23,7 +26,7 @@
 //! (`budget_eligible` is always false here).
 
 use crate::bundle::{BundleOpts, TARGET, bundle, installed_path};
-use crate::e2e::{Session, held_take, launch, quit_agent, words};
+use crate::e2e::{Session, held_take, launch, quit_agent, say_fixture, wer, words};
 use crate::sh::{cmd, git_rev, output, output_any, run};
 use anyhow::{Context, Result, bail, ensure};
 use parliq_core::Profile;
@@ -43,6 +46,8 @@ pub struct PerfOpts {
     pub idle_secs: u64,
     pub no_bundle: bool,
     pub record: bool,
+    /// S4 gate 4: run `gpu_load` (Core ML encoder on the GPU) during the scenario.
+    pub gpu_load: bool,
 }
 
 impl PerfOpts {
@@ -67,13 +72,15 @@ impl PerfOpts {
                 scenario = Some(a.clone());
             }
         }
+        let long = scenario.as_deref() == Some("long-take");
         Ok(Self {
             scenario: scenario.unwrap_or_else(|| "m1".into()),
-            takes: num("--takes", 20)? as usize,
+            takes: num("--takes", if long { 3 } else { 20 })? as usize,
             trials: num("--trials", 20)? as usize,
             idle_secs: num("--idle-secs", 20)?,
             no_bundle: rest.iter().any(|a| a == "--no-bundle"),
             record: rest.iter().any(|a| a == "--record"),
+            gpu_load: rest.iter().any(|a| a == "--gpu-load"),
         })
     }
 }
@@ -604,11 +611,28 @@ struct Run {
     windows: Vec<Value>,
 }
 
+/// A `long-take` fixture: label, WAV, script, WAV SHA-256.
+pub(crate) struct LongFixture {
+    label: String,
+    wav: PathBuf,
+    text: String,
+    sha256: String,
+}
+
+/// Lengths of the `long-take` scenario, shortest first.
+const LONG_TAKES: [&str; 3] = ["5s", "30s", "120s"];
+/// Flatness bound for `long-take`: the 120 s p50 may exceed the 5 s p50 by at most this
+/// many ms, or 25% of the 5 s p50, whichever is larger (ADR on M2 incremental decoding).
+const FLAT_SLACK_MS: f64 = 25.0;
+/// TTS speech through BlackHole transcribes cleanly; more than this is a broken take.
+const LONG_MAX_WER: f64 = 0.08;
+
 fn drive(
     s: &mut Session,
     o: &PerfOpts,
     pid: i32,
     wav: &Path,
+    long: &[LongFixture],
     target: &Path,
     shot: &Path,
 ) -> Result<Run> {
@@ -636,6 +660,28 @@ fn drive(
         for _ in 0..o.trials {
             r.cue.push((cue_trial(s)?, Cohort::Cold));
         }
+    }
+    if sc == "long-take" {
+        focus_target(target);
+        let _ = cmd("screencapture", &["-x", &shot.to_string_lossy()]).status();
+        let a = sample(pid);
+        // Interleaved, so drift on the host hits every length alike.
+        for _ in 0..o.takes {
+            for f in long {
+                let mut t = held_take(s, &f.wav, true, 0)?;
+                t["length"] = json!(f.label);
+                r.takes.push(t);
+                // Let the outcome line clear and the target settle.
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+        let b = sample_end(pid);
+        r.windows.push(window(
+            "takes_phase",
+            &a,
+            &b,
+            "whole long-take loop incl. playback and outcome holds",
+        ));
     }
     if all || sc == "end-to-end-target" {
         focus_target(target);
@@ -676,6 +722,41 @@ fn drive(
     Ok(r)
 }
 
+/// Builds and starts the GPU load generator; its log gets one utilization line a second.
+fn start_gpu_load(root: &Path, log: &Path) -> Result<std::process::Child> {
+    run(cmd(
+        "cargo",
+        &[
+            "build",
+            "--release",
+            "-p",
+            "parliq-coreml",
+            "--example",
+            "gpu_load",
+        ],
+    )
+    .current_dir(root))?;
+    let child = std::process::Command::new(root.join("target/release/examples/gpu_load"))
+        .args(["--threads", "2"])
+        .stdout(std::fs::File::create(log)?)
+        .spawn()
+        .context("gpu_load")?;
+    // Let both encoders load and the GPU reach steady state before the first take.
+    std::thread::sleep(Duration::from_secs(15));
+    Ok(child)
+}
+
+/// Stops the generator and returns its utilization samples.
+fn stop_gpu_load(mut child: std::process::Child, log: &Path) -> Vec<f64> {
+    let _ = child.kill();
+    let _ = child.wait();
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix("gpu_util_pct ")?.trim().parse().ok())
+        .collect()
+}
+
 fn check(name: &str, pass: bool, detail: impl Into<String>) -> Value {
     json!({ "name": name, "pass": pass, "detail": detail.into() })
 }
@@ -692,13 +773,25 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     );
     crate::e2e::route_input_to_blackhole()?;
     ensure!(
-        ["m1", "ready-cue", "end-to-end-target"].contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target)",
+        ["m1", "ready-cue", "end-to-end-target", "long-take"].contains(&o.scenario.as_str()),
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, long-take)",
         o.scenario
     );
     let profile = Profile::Dev;
     let root = crate::root();
     let wav = root.join("fixtures/e2e/hello.wav");
+    let mut long = Vec::new();
+    if o.scenario == "long-take" {
+        for label in LONG_TAKES {
+            let (wav, text, sha256) = say_fixture(&root, label)?;
+            long.push(LongFixture {
+                label: label.into(),
+                wav,
+                text,
+                sha256,
+            });
+        }
+    }
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir = root.join(format!("results/perf/{ts}-{}", o.scenario));
     std::fs::create_dir_all(&dir)?;
@@ -715,6 +808,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let target_app = build_target_app(&root)?;
     let app = installed_path(profile)?;
     let host = host_stamp();
+    let load_avg_start = output(&mut cmd("sysctl", &["-n", "vm.loadavg"])).unwrap_or_default();
 
     quit_agent();
     quit_target();
@@ -725,9 +819,23 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let launched = sample(pid);
     let target_log = dir.join("target.jsonl");
     launch_target(&target_app, &target_log)?;
+    let gpu = if o.gpu_load {
+        Some(start_gpu_load(&root, &dir.join("gpu_load.log"))?)
+    } else {
+        None
+    };
 
-    let result = drive(&mut s, o, pid, &wav, &target_app, &dir.join("target.png"));
+    let result = drive(
+        &mut s,
+        o,
+        pid,
+        &wav,
+        &long,
+        &target_app,
+        &dir.join("target.png"),
+    );
     let last = sample_end(pid);
+    let gpu_util = gpu.map(|g| stop_gpu_load(g, &dir.join("gpu_load.log")));
     quit_agent();
     quit_target();
     let r = result?;
@@ -821,6 +929,8 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let mut mismatched = 0;
     let mut wrong_text = 0;
     let mut outcomes: BTreeMap<String, usize> = BTreeMap::new();
+    // long-take: [key-up→transcript, I1, key-up→observed, audio seconds] per length.
+    let mut by_length: BTreeMap<String, [Vec<f64>; 4]> = BTreeMap::new();
     for t in &r.takes {
         let g = t["gesture"].as_u64().unwrap_or(0);
         let m = marks.get(&g);
@@ -840,7 +950,15 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             mismatched += 1;
         }
         let text = t["text"].as_str().unwrap_or_default();
-        if words(text) != ["hello", "world"] {
+        let length = t["length"].as_str();
+        let take_wer = length
+            .and_then(|l| long.iter().find(|f| f.label == l))
+            .map(|f| wer(&f.text, text));
+        let text_ok = match take_wer {
+            Some(e) => e <= LONG_MAX_WER,
+            None => words(text) == ["hello", "world"],
+        };
+        if !text_ok {
             wrong_text += 1;
         }
         let outcome = t["outcome"].as_str().unwrap_or("none").to_owned();
@@ -855,8 +973,17 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         up_tr.extend(key_tr);
         i2.extend(tr_post);
         observed.extend(seen_ms);
+        if let Some(l) = length {
+            let e = by_length.entry(l.to_owned()).or_default();
+            e[0].extend(key_tr);
+            e[1].extend(fence_tr);
+            e[2].extend(seen_ms);
+            e[3].extend(t["audio_samples"].as_f64().map(|n| n / 16_000.0));
+        }
         take_rows.push(json!({
             "gesture": g,
+            "length": length,
+            "wer": take_wer.map(round3),
             "text": text,
             "outcome": outcome,
             "capture_start": t["start"]["capture_start"],
@@ -900,7 +1027,11 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         checks.push(check(
             "take_text",
             wrong_text == 0,
-            format!("{wrong_text} of {n_takes} takes not \"hello world\""),
+            if long.is_empty() {
+                format!("{wrong_text} of {n_takes} takes not \"hello world\"")
+            } else {
+                format!("{wrong_text} of {n_takes} takes above {LONG_MAX_WER} WER vs the script")
+            },
         ));
         if delivered > 0 {
             checks.push(check(
@@ -923,7 +1054,44 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             stats(v)
         }
     };
+    let mut lengths = Map::new();
+    for f in &long {
+        let v = by_length.get(&f.label).cloned().unwrap_or_default();
+        lengths.insert(
+            f.label.clone(),
+            json!({
+                "audio_s": stats(&v[3]),
+                "key_up_to_transcript_ms": stats(&v[0]),
+                "fence_ready_to_transcript_ms_I1": stats(&v[1]),
+                "key_up_to_text_observed_ms_I0_I3": stats(&v[2]),
+                "fixture_sha256": f.sha256,
+            }),
+        );
+    }
+    if let (Some(short), Some(longest)) = (long.first(), long.last()) {
+        let p50 = |l: &str| {
+            by_length.get(l).and_then(|v| {
+                let mut x = v[0].clone();
+                x.sort_by(f64::total_cmp);
+                (!x.is_empty()).then(|| nearest_rank(&x, 0.5))
+            })
+        };
+        let (a, b) = (p50(&short.label), p50(&longest.label));
+        let slack = a.map_or(FLAT_SLACK_MS, |a| FLAT_SLACK_MS.max(0.25 * a));
+        checks.push(check(
+            "release_time_flat",
+            matches!((a, b), (Some(a), Some(b)) if b <= a + slack),
+            format!(
+                "key-up→transcript p50: {} {:?} ms, {} {:?} ms (allowed +{slack:.1} ms)",
+                short.label,
+                a.map(round3),
+                longest.label,
+                b.map(round3)
+            ),
+        ));
+    }
     let metrics = json!({
+        "by_length": lengths,
         "press_to_ready_cue_ms": cohort_stats(0),
         "press_to_hud_first_frame_ms": cohort_stats(1),
         "press_to_sample_ready_ms": cohort_stats(2),
@@ -960,11 +1128,20 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "host": host,
         "config": {
             "takes": o.takes, "trials_per_cohort": o.trials, "idle_secs": o.idle_secs,
-            "fixture": "fixtures/e2e/hello.wav", "input": "BlackHole 2ch (default input)",
+            "fixture": if long.is_empty() { json!("fixtures/e2e/hello.wav") } else {
+                json!(long.iter().map(|f| json!({"label": f.label, "wav": f.wav, "sha256": f.sha256})).collect::<Vec<_>>())
+            },
+            "input": "BlackHole 2ch (default input)",
+            "load_avg_start": load_avg_start,
+            "load_avg": output(&mut cmd("sysctl", &["-n", "vm.loadavg"])).unwrap_or_default(),
             "hud": "core-animation (ADR-040)",
         },
         "pass": pass,
         "checks": checks,
+        "gpu_load": gpu_util.map_or(Value::Null, |u| json!({
+            "generator": "parliq-coreml example gpu_load: Nemotron encoder, CPUAndGPU, 2 threads",
+            "device_utilization_pct": stats(&u),
+        })),
         "metrics": metrics,
         "process": windows,
         "target": {
@@ -1057,6 +1234,31 @@ fn markdown(r: &Value) -> String {
         "key_up_to_text_observed_ms_I0_I3",
     ] {
         row(&mut s, key, "takes", &m[key]);
+    }
+    if let Some(o) = m["by_length"].as_object().filter(|o| !o.is_empty()) {
+        s.push_str("\n| Take length | n | audio s | key-up → transcript p50 / p95 / max ms | I1 p50 / p95 ms | key-up → text observed p50 / p95 ms |\n|---|---|---|---|---|---|\n");
+        for (label, v) in o {
+            let k = &v["key_up_to_transcript_ms"];
+            let i1 = &v["fence_ready_to_transcript_ms_I1"];
+            let seen = &v["key_up_to_text_observed_ms_I0_I3"];
+            s.push_str(&format!(
+                "| {label} | {} | {} | {} / {} / {} | {} / {} | {} / {} |\n",
+                k["n"],
+                f(&v["audio_s"]["p50"]),
+                f(&k["p50"]),
+                f(&k["p95"]),
+                f(&k["max"]),
+                f(&i1["p50"]),
+                f(&i1["p95"]),
+                f(&seen["p50"]),
+                f(&seen["p95"]),
+            ));
+        }
+        s.push_str(&format!(
+            "\nLoad average: start {}, end {}\n",
+            r["config"]["load_avg_start"].as_str().unwrap_or("?"),
+            r["config"]["load_avg"].as_str().unwrap_or("?")
+        ));
     }
     s.push_str("\n| Process window | secs | CPU % (1 core) | wakeups/s | phys_footprint MiB | ANE share MiB | own (phys − ANE) MiB | lifetime max MiB |\n|---|---|---|---|---|---|---|---|\n");
     for w in r["process"].as_array().into_iter().flatten() {

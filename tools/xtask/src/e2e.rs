@@ -44,6 +44,60 @@ pub(crate) fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Long-take fixtures (M2): `fixtures/e2e/long/<name>.txt` spoken by `say` into a 16 kHz
+/// mono WAV under `results/fixtures/`, regenerated on every run so the audio always matches
+/// the script. Returns the WAV, the script and the WAV's SHA-256 (recorded in reports, so a
+/// changed system voice shows up).
+pub(crate) fn say_fixture(root: &Path, name: &str) -> Result<(PathBuf, String, String)> {
+    let script = root.join(format!("fixtures/e2e/long/{name}.txt"));
+    let text = std::fs::read_to_string(&script)
+        .with_context(|| format!("{}", script.display()))?
+        .trim()
+        .to_owned();
+    let dir = root.join("results/fixtures");
+    std::fs::create_dir_all(&dir)?;
+    let wav = dir.join(format!("say-{name}.wav"));
+    run(&mut cmd(
+        "say",
+        &[
+            "-v",
+            "Samantha",
+            "-r",
+            "150",
+            "-f",
+            &script.to_string_lossy(),
+            "--file-format=WAVE",
+            "--data-format=LEI16@16000",
+            "-o",
+            &wav.to_string_lossy(),
+        ],
+    ))?;
+    let sha = crate::sh::output(&mut cmd("shasum", &["-a", "256", &wav.to_string_lossy()]))?
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    Ok((wav, text, sha))
+}
+
+/// Word error rate of `hyp` against `reference`, on [`words`].
+pub(crate) fn wer(reference: &str, hyp: &str) -> f64 {
+    let (r, h) = (words(reference), words(hyp));
+    let mut d: Vec<usize> = (0..=h.len()).collect();
+    for i in 1..=r.len() {
+        let mut prev = d[0];
+        d[0] = i;
+        for j in 1..=h.len() {
+            let cur = d[j];
+            d[j] = (prev + usize::from(r[i - 1] != h[j - 1]))
+                .min(d[j] + 1)
+                .min(d[j - 1] + 1);
+            prev = cur;
+        }
+    }
+    d[h.len()] as f64 / r.len().max(1) as f64
+}
+
 pub(crate) struct Session {
     stream: UnixStream,
     reader: BufReader<UnixStream>,
@@ -427,6 +481,36 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 ));
                 takes.push(t);
             }
+            "long-take" => {
+                // M2: a ~2 minute take is pasted whole, and release-to-text stays short
+                // because only the last chunk is left to decode at key-up.
+                let (wav, script, sha) = say_fixture(&root, "120s")?;
+                let t = held_take(&mut s, &wav, true, 0)?;
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                let e = wer(&script, text);
+                checks.push(check(
+                    "text_matches_script",
+                    e <= 0.08,
+                    format!("WER {e:.3} vs fixtures/e2e/long/120s.txt (wav sha256 {sha})"),
+                ));
+                let secs = t["audio_samples"].as_f64().unwrap_or(0.0) / 16_000.0;
+                checks.push(check(
+                    "take_is_long",
+                    secs >= 60.0,
+                    format!("{secs:.1} s of take audio"),
+                ));
+                checks.push(check(
+                    "audio_ends_at_fence",
+                    t["audio_samples"] == t["fence_sample"],
+                    format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
+                ));
+                takes.push(t);
+            }
             "draft-secure-field" => {
                 // 06/M1: a take into a secure field is kept as a draft with nothing posted,
                 // and ⌃⌥V later pastes it into a normal field.
@@ -456,7 +540,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 takes.push(t);
             }
             other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
+                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, long-take, draft-secure-field)"
             ),
         }
         std::thread::sleep(Duration::from_millis(800));
