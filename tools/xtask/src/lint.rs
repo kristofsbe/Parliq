@@ -18,6 +18,11 @@ pub const PORTABLE: &[&str] = &[
     "parliq-ipc",
 ];
 
+/// Also `cargo check`ed for Windows and Linux, without the portable-graph audit: the
+/// M7/M8 daily engine (`parliq-ort`, whose `ort-sys` build script fetches a pinned,
+/// hash-checked runtime) and the Labs client the agent and Studio will link.
+pub const PORT_CHECKED: &[&str] = &["parliq-ort", "parliq-labs"];
+
 /// First-party crates allowed to name the OS and bind native APIs.
 const NATIVE_CRATES: &[&str] = &[
     "parliq-macos",
@@ -81,10 +86,13 @@ const HTTP_CLIENTS: &[&str] = &[
 ];
 const HTTP_ALLOWED: &[&str] = &["parliq-store", "xtask"];
 
-/// Optional inference runtimes the macOS agent must never link.
+/// Optional inference runtimes the macOS agent must never link (04 §5: on macOS they
+/// belong to `parliq-worker` only, behind cargo features).
 const AGENT_BANNED_MACOS: &[&str] = &[
     "ort",
     "ort-sys",
+    "parliq-ort",
+    "parliq-backends",
     "transcribe-cpp",
     "transcribe-rs",
     "whisper-rs",
@@ -211,26 +219,26 @@ fn scan_dir(dir: &Path, krate: &str, problems: &mut Vec<String>) -> Result<()> {
 }
 
 fn tree(root: &Path, package: &str, target: &str) -> Result<Vec<String>> {
-    let out = output(
-        cmd(
-            "cargo",
-            &[
-                "tree",
-                "--locked",
-                "-p",
-                package,
-                "--target",
-                target,
-                "-e",
-                "normal,build",
-                "--prefix",
-                "none",
-                "-f",
-                "{p}",
-            ],
-        )
-        .current_dir(root),
-    )?;
+    tree_with(root, package, target, &[])
+}
+
+fn tree_with(root: &Path, package: &str, target: &str, extra: &[&str]) -> Result<Vec<String>> {
+    let mut args = vec![
+        "tree",
+        "--locked",
+        "-p",
+        package,
+        "--target",
+        target,
+        "-e",
+        "normal,build",
+        "--prefix",
+        "none",
+        "-f",
+        "{p}",
+    ];
+    args.extend_from_slice(extra);
+    let out = output(cmd("cargo", &args).current_dir(root))?;
     let mut names: Vec<String> = out
         .lines()
         .filter_map(|l| l.split_whitespace().next().map(str::to_string))
@@ -281,6 +289,23 @@ fn check_agent_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
             }
         }
     }
+    // Canary for the check above: the macOS worker graph must show `ort` with its default
+    // `backend-ort` feature (so the query really sees ORT when it is linked) and must not
+    // without it (so the runtime stays behind the feature).
+    let mac = "aarch64-apple-darwin";
+    if !tree(root, "parliq-worker", mac)?.iter().any(|d| d == "ort") {
+        problems.push(format!(
+            "worker ({mac}): `ort` missing with backend-ort; the agent ORT check would be vacuous"
+        ));
+    }
+    if tree_with(root, "parliq-worker", mac, &["--no-default-features"])?
+        .iter()
+        .any(|d| d == "ort" || d == "parliq-ort")
+    {
+        problems.push(format!(
+            "worker ({mac}): ORT linked without the backend-ort feature"
+        ));
+    }
     Ok(())
 }
 
@@ -289,14 +314,15 @@ pub fn check_portable() -> Result<()> {
     for target in ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"] {
         println!("== cargo check --target {target}");
         let mut c = cmd("cargo", &["check", "--locked", "--target", target]);
-        for k in PORTABLE {
+        for k in PORTABLE.iter().chain(PORT_CHECKED) {
             c.args(["-p", k]);
         }
         run(c.current_dir(&root))?;
     }
     println!(
-        "check-portable passed ({} crates × 2 targets)",
-        PORTABLE.len()
+        "check-portable passed ({} portable + {} port-checked crates × 2 targets)",
+        PORTABLE.len(),
+        PORT_CHECKED.len()
     );
     Ok(())
 }

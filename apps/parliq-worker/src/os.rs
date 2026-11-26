@@ -8,6 +8,12 @@ use parliq_ipc::worker::Footprint;
 pub fn set_job_qos(interactive: bool) -> &'static str {
     #[cfg(target_os = "macos")]
     {
+        // 08 §QoS: an explicit timing run clears an inherited background process policy;
+        // a normal Labs run keeps it.
+        if interactive {
+            let p = parliq_macos::residency::clear_background_policy();
+            tracing::info!(?p, "process policy for the timing run");
+        }
         parliq_macos::residency::worker_thread_qos(interactive);
         if interactive {
             "user_interactive"
