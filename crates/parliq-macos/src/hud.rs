@@ -33,7 +33,8 @@ use objc2_quartz_core::{
 };
 use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
 use parliq_platform::hud::{
-    Heights, MIN_HEIGHTS, MeterTicker, coverage_mark, phase_timer, status_text, timer_text,
+    Heights, MIN_HEIGHTS, MeterTicker, ONSET_WARNING, coverage_mark, phase_timer, status_text,
+    timer_text,
 };
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use std::cell::RefCell;
@@ -143,6 +144,19 @@ impl HudSurface for CaHud {
         }
         self.shared.cue_at.lock().ok().and_then(|at| *at)
     }
+
+    fn onset_warning(&self, generation: u64) {
+        let s = self.shared.clone();
+        DispatchQueue::main().exec_async(move || {
+            with_view(|v| v.set_onset(generation, true, &s));
+        });
+        let s = self.shared.clone();
+        if let Ok(when) = DispatchTime::try_from(ONSET_WARNING) {
+            let _ = DispatchQueue::main().after(when, move || {
+                with_view(|v| v.set_onset(generation, false, &s));
+            });
+        }
+    }
 }
 
 thread_local! {
@@ -220,6 +234,10 @@ struct HudView {
     timer: Retained<CATextLayer>,
     /// The ash `✂?` slot at the right edge (13 §3.1.2).
     mark: Retained<CATextLayer>,
+    /// Onset evidence during the take: an ember `◆` in the dot's place and the warning text.
+    diamond: Retained<CATextLayer>,
+    warn: Retained<CATextLayer>,
+    onset: bool,
     colors: Colors,
     phase: HudPhase,
     generation: u64,
@@ -355,6 +373,20 @@ impl HudView {
         mark.setForegroundColor(Some(&colors.ash));
         mark.setHidden(true);
         bubble.addSublayer(&mark);
+        let diamond = text_layer(scale, rect(PAD - 2.0, (h - LINE_H) / 2.0, 12.0, LINE_H));
+        diamond.setForegroundColor(Some(&colors.ember));
+        diamond.setHidden(true);
+        bubble.addSublayer(&diamond);
+        let warn_x =
+            BARS_X + f64::from(dims::BARS as u32 * (dims::BAR_W + dims::BAR_GAP) as u32) + 6.0;
+        let warn = text_layer(
+            scale,
+            rect(warn_x, (h - LINE_H) / 2.0, w - PAD - warn_x, LINE_H),
+        );
+        warn.setAlignmentMode(unsafe { kCAAlignmentRight });
+        warn.setForegroundColor(Some(&colors.paper));
+        warn.setHidden(true);
+        bubble.addSublayer(&warn);
 
         // Ordered in once and never out: a hidden root draws nothing, and the
         // reveal is a layer change instead of a window ordering (S-UI2).
@@ -371,6 +403,9 @@ impl HudView {
             status,
             timer,
             mark,
+            diamond,
+            warn,
+            onset: false,
             colors,
             phase: HudPhase::Hidden,
             generation: 0,
@@ -395,10 +430,19 @@ impl HudView {
         self.heights = MIN_HEIGHTS;
         self.secs = 0;
         self.cue_pending = phase == HudPhase::Listening;
+        self.onset = false;
         self.commit(shared, |v| {
             v.apply_phase();
             v.apply_bars();
         });
+    }
+
+    fn set_onset(&mut self, generation: u64, on: bool, shared: &Shared) {
+        if self.phase != HudPhase::Listening || self.generation != generation || self.onset == on {
+            return;
+        }
+        self.onset = on;
+        self.commit(shared, Self::apply_phase);
     }
 
     fn timer(&mut self, phase: HudPhase, generation: u64, shared: &Shared) {
@@ -465,11 +509,18 @@ impl HudView {
         };
         self.bubble.setBorderColor(Some(border));
         // Ember means "the mic is live": nothing shows it before real samples arrive.
-        self.dot.setHidden(arming);
+        let warning = listening && self.onset;
+        self.dot.setHidden(arming || warning);
+        self.diamond.setHidden(!warning);
+        self.warn.setHidden(!warning);
+        if warning {
+            self.set_text(&self.diamond, "◆");
+            self.set_text(&self.warn, "start may be cut");
+        }
         for bar in &self.bars {
             bar.setHidden(!listening);
         }
-        self.timer.setHidden(!listening);
+        self.timer.setHidden(!listening || warning);
         if listening {
             self.set_text(&self.timer, &timer_text(self.secs));
         }

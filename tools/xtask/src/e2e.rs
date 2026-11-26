@@ -362,7 +362,36 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 ));
                 takes.push(t);
             }
-            other => bail!("unknown scenario {other:?} (hello, first-word-cold, first-word-warm)"),
+            "onset-cold" => {
+                // Speech already running when a cold press opens the mic: 03's onset
+                // detector must flag it, the HUD must say so, and the take stays partial.
+                let t = held_take(&mut s, &hello, false, 250)?;
+                checks.push(check(
+                    "onset_flagged",
+                    t["onset"] == "early_gate",
+                    t["onset"].to_string(),
+                ));
+                let status: Vec<&str> = s
+                    .events
+                    .iter()
+                    .filter(|e| e["hud"] == "done")
+                    .filter_map(|e| e["status"].as_str())
+                    .collect();
+                checks.push(check(
+                    "outcome_says_start_may_be_cut",
+                    status.iter().any(|x| x.contains("start may be cut")),
+                    format!("{status:?}"),
+                ));
+                checks.push(check(
+                    "partial_coverage_marked",
+                    t["start"]["coverage"]["kind"] == "partial",
+                    t["start"].to_string(),
+                ));
+                takes.push(t);
+            }
+            other => bail!(
+                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold)"
+            ),
         }
         Ok(())
     })();
