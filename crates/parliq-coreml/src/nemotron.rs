@@ -537,6 +537,7 @@ impl NemotronSession {
             samples_per_frame: (SUBSAMPLING * HOP) as u64,
             lead_in_samples: self.lead_in as u64,
             audio_end,
+            chunk_frames: (self.shapes.chunk_mel / SUBSAMPLING) as u32,
         }
     }
 

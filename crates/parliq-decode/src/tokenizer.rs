@@ -21,6 +21,11 @@ pub struct FrameMap {
     pub lead_in_samples: u64,
     /// Exclusive end of the take's audio; ranges are clamped to it.
     pub audio_end: SampleIndex,
+    /// Encoder frames per streaming chunk, counted from the stream's first (lead-in)
+    /// frame. Every output frame of a chunk may see input anywhere in that chunk, so a
+    /// token emitted on a lead-in frame can come from take audio later in the same chunk.
+    /// `1` for frame-local output.
+    pub chunk_frames: u32,
 }
 
 /// Detokenized output: raw `Transcript::text` and its words.
@@ -98,7 +103,10 @@ impl Tokenizer {
 
     /// Builds text and words. Words are split at `▁`, joined by one space, with exact byte
     /// ranges into the returned text and frame-derived sample ranges shifted back by the
-    /// lead-in. A word wholly inside the lead-in is dropped; one straddling it starts at 0.
+    /// lead-in. A word is dropped as lead-in only when its last frame's chunk lies wholly
+    /// inside the lead-in (that chunk saw nothing but digital zeros). Any other word that
+    /// starts in the lead-in starts at 0: cache-aware encoders emit a take's first token on a
+    /// lead-in frame of the take's first chunk, before the onset (M2 finding).
     pub fn words(&self, pieces: &[DecodedPiece], map: &FrameMap) -> Words {
         struct Acc {
             text: String,
@@ -140,16 +148,22 @@ impl Tokenizer {
         let spf = map.samples_per_frame;
         let lead = map.lead_in_samples;
         let end_cap = map.audio_end.0;
+        let chunk = u64::from(map.chunk_frames.max(1));
         let mut out = Words::default();
         for g in groups.into_iter().filter(|g| !g.text.is_empty()) {
             let s0 = u64::from(g.first) * spf;
             let s1 = u64::from(g.end) * spf;
-            if s1 <= lead {
+            let last = u64::from(g.end.max(g.first + 1)) - 1;
+            if (last / chunk + 1) * chunk * spf <= lead {
                 out.lead_in_words_dropped += 1;
                 continue;
             }
             let start = (s0.saturating_sub(lead)).min(end_cap);
-            let end = (s1 - lead).min(end_cap).max(start);
+            let mut end = s1.saturating_sub(lead).min(end_cap).max(start);
+            if s1 <= lead {
+                // Emitted ahead of the onset: give it the take's first frame.
+                end = spf.min(end_cap).max(start);
+            }
             if !out.text.is_empty() {
                 out.text.push(' ');
             }
@@ -200,6 +214,7 @@ mod tests {
         samples_per_frame: 1280,
         lead_in_samples: 2560,
         audio_end: SampleIndex(40_000),
+        chunk_frames: 1,
     };
 
     // Protects 04 §2.1 (specials stripped) and §4.3 (exact raw byte ranges for 07 S0).
@@ -243,6 +258,38 @@ mod tests {
         );
         assert_eq!(w.text, "hello");
         assert_eq!(w.words[0].samples, Some(SampleIndex(0)..SampleIndex(1280)));
+    }
+
+    // Protects the first-word rule (AGENTS.md, 07) against the M2 finding: Nemotron emits a
+    // take's first word ("Please" in fixtures/e2e/long/5s.txt) one or two frames before the
+    // onset, on a lead-in frame of a chunk that also holds take audio. It is kept, starting
+    // at 0; only words from chunks that saw nothing but lead-in zeros are dropped.
+    #[test]
+    fn chunked_lead_in_keeps_words_whose_chunk_saw_the_take() {
+        let chunked = |lead_frames: u64| FrameMap {
+            samples_per_frame: 1280,
+            lead_in_samples: lead_frames * 1280,
+            audio_end: SampleIndex(400_000),
+            chunk_frames: 14,
+        };
+        // (lead-in frames, pieces as (id, frame), text, first word's range)
+        let cases: [(u64, &[(u32, u32)], &str, Option<(u64, u64)>); 4] = [
+            // 160 ms lead-in: "hel lo" on frame 1, inside chunk 0 with the take.
+            (2, &[(1, 1), (2, 1), (3, 4)], "hello world", Some((0, 1280))),
+            // 1280 ms lead-in: chunk 1 (frames 14..28) holds the take from frame 16.
+            (16, &[(1, 14), (3, 18)], "hel world", Some((0, 1280))),
+            // Two whole chunks of lead-in: a token on frame 20 saw only zeros.
+            (28, &[(1, 20), (3, 30)], "world", Some((2560, 3840))),
+            // Straddling the lead-in end: unchanged, starts at 0.
+            (2, &[(1, 1), (2, 3)], "hello", Some((0, 2560))),
+        ];
+        for (lead, pieces, text, first) in cases {
+            let p: Vec<_> = pieces.iter().map(|&(id, f)| piece(id, f)).collect();
+            let w = tok().words(&p, &chunked(lead));
+            assert_eq!(w.text, text, "lead {lead}");
+            let r = w.words[0].samples.clone().unwrap();
+            assert_eq!(Some((r.start.0, r.end.0)), first, "lead {lead}");
+        }
     }
 
     #[test]
