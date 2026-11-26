@@ -74,7 +74,7 @@ If the code and the spec disagree, fix one of them in the same change. Record ne
   - A failing guard holds back only the offending patch.
   - Every edit is a typed patch with span, stage, rule id and reason.
 - **Agent stays light.**
-  - The resident `parliq` agent links Rune (through `parliq-ui`, trimmed features) for the HUD and editor, and no other GPU UI toolkit.
+  - The resident `parliq` agent links Rune (through `parliq-ui`, trimmed features) for the editor, and no other GPU UI toolkit. The HUD is a Core Animation panel on macOS (`parliq_macos::hud`, ADR-040: Rune's per-frame cost failed S-UI2) and the Rune overlay on Windows/Linux; both share `parliq_platform::hud`.
   - The HUD presents nothing while hidden (prewarmed, no frame callbacks). The editor releases its GPU surface when hidden. Studio is a separate process that quits on close.
   - On macOS the agent links no optional inference runtime: `transcribe-cpp`, `whisper-rs` and `ort` belong to `parliq-worker` only, behind cargo features. On Windows/Linux (M7/M8) `parliq-ort` is the agent's daily engine.
   - `xtask lint` enforces these boundaries with `cargo tree`.
@@ -84,7 +84,7 @@ If the code and the spec disagree, fix one of them in the same change. Record ne
   - There's no Swift. Native macOS calls are Rust through objc2.
 - **Platform.**
   - Only the agent requests TCC permissions: Microphone, Accessibility, Input Monitoring.
-  - The agent is a windowless Rune app: HUD and editor overlay specs are registered with `App::overlay` before `try_run`, and other threads feed them owned messages through overlay handles.
+  - The agent is a windowless Rune app: Rune overlay specs (the editor; the HUD on Windows/Linux) are registered with `App::overlay` before `try_run`, and other threads feed them owned messages through overlay handles. The macOS HUD's panel and layers live on main and are fed through the main dispatch queue.
   - Only main-thread-only native objects (the `NSStatusItem` and its retained targets) live on main. AX work stays on the AX worker. Native inference objects (`Retained<MLModel>`) stay on the engine thread; other threads hold a `Send` command handle. APIs say so.
 - **Text and numbers.**
   - Dictated text, transcripts and trusted numbers are never animated or scrambled.
@@ -96,7 +96,7 @@ crates/  parliq-core  parliq-audio  parliq-engine  parliq-coreml  parliq-decode 
          parliq-deliver  parliq-store  parliq-labs  parliq-ipc  parliq-platform  parliq-ui
          parliq-macos  parliq-ort  parliq-backends
          [parliq-windows: M7]  [parliq-linux: M8]
-apps/    parliq (agent, Rune HUD + editor)  parliq-studio (Rune)  parliq-worker  [parliq-cli: v2]
+apps/    parliq (agent: HUD + Rune editor)  parliq-studio (Rune)  parliq-worker  [parliq-cli: v2]
 tools/   xtask  convert/ (dev-time Python, coremltools)
 assets/  fonts, piq sprite grids, dither scenes
 fixtures/ audio fixtures, personal corpus (gitignored), cleanup cases

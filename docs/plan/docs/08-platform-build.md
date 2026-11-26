@@ -187,7 +187,7 @@ bindr = , Control_R, exec, parliq ctl up
 
 ## R2 changes
 
-- The agent links Rune: Rune HUD overlay and Rune floating editor; `NSStatusItem` stays objc2. GPUI is the fallback for every Rune surface; AppKit HUD only if S-UI2 trips.
+- The agent links Rune: Rune floating editor (and the Rune HUD overlay on Windows/Linux, or with `--rune-hud` for comparison runs); `NSStatusItem` stays objc2. S-UI2 tripped on the M1 Pro, so the macOS HUD is the Core Animation panel in `parliq-macos` (ADR-040). GPUI is the fallback for every other Rune surface.
 - `xtask lint` agent rule rewritten per target; it also bans native crates and `cfg(target_os)` in portable crates.
 - New `xtask check-portable` for Windows and Linux targets from M0.
 - New Rune feature table for the agent and Studio builds.

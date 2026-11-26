@@ -130,8 +130,105 @@
     "A compositor (draw_ui + stamp) records the first drawn listening frame per generation for ready_cue_us; poll runs at update time and is not a frame time."
   ],
   "open": [
-    "Metering CPU fails on the M1 Pro: the macOS HUD moves to the AppKit/CALayer implementation behind HudSurface (12 S-UI2 bounded fallback, ADR-040). Windows and Linux keep the Rune HUD; the editor and Studio stay Rune.",
+    "Metering CPU failed on the M1 Pro with Rune: the macOS HUD is now the Core Animation panel (ADR-040). On mini-m4 it meters at 0.49% vs Rune's 2.93%; re-run `cargo xtask sui2` (and `--rune-hud`) on the M1 Pro to close the gate.",
     "mini-m4 still shows 75-115 MiB of GPU allocations while the Rune HUD draws (M4 only; the M1 Pro is 21 MiB). Not a gate; recorded in case it appears on other GPUs at M7/M8.",
     "Screen-capture validation of ready_cue_us, physical-press reveal and tap health wait for the M1 hotkey thread."
-  ]
+  ],
+  "core_animation_vs_rune_mini_m4": {
+    "note": "ADR-040: the Core Animation HUD and the Rune overlay through the same harness on mini-m4 (preliminary; the M1 Pro re-run decides the gate)",
+    "core_animation": {
+      "after_hide_10s": {
+        "cpu_pct_one_core": 0.004917961567725992,
+        "phys_footprint_mib": 16.65716552734375,
+        "presents": 1,
+        "presents_per_s": 0.09989948156123092,
+        "seconds": 10.010061958,
+        "surface": "Parliq HUD (Core Animation): 934 committed changes since launch",
+        "wakeups_per_s": 0.8990953340510782
+      },
+      "build_id": "1795712108-dbba7ff-dirty",
+      "hidden_10s": {
+        "cpu_pct_one_core": 0.027564322727013896,
+        "phys_footprint_mib": 13.70404052734375,
+        "presents": 0,
+        "presents_per_s": 0.0,
+        "seconds": 10.01007,
+        "surface": "Parliq HUD (Core Animation): 0 committed changes since launch",
+        "wakeups_per_s": 0.8990946117259918
+      },
+      "hud_renderer": "core-animation",
+      "listening_silence_10s": {
+        "cpu_pct_one_core": 0.11770881090869224,
+        "phys_footprint_mib": 16.64154052734375,
+        "presents": 11,
+        "presents_per_s": 1.0996619134533225,
+        "seconds": 10.003074459,
+        "surface": "Parliq HUD (Core Animation): 411 committed changes since launch",
+        "wakeups_per_s": 27.491547836333066
+      },
+      "metering_30s": {
+        "cpu_pct_one_core": 0.4897791046828524,
+        "phys_footprint_mib": 16.65716552734375,
+        "presents": 522,
+        "presents_per_s": 17.39458670778667,
+        "seconds": 30.009336167,
+        "surface": "Parliq HUD (Core Animation): 933 committed changes since launch",
+        "wakeups_per_s": 117.5300906482061
+      },
+      "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (Rune compositor) or first committed listening transaction (Core Animation), not WindowServer ordering",
+      "reveal_ms": {
+        "p50": 0.110333,
+        "p95": 0.206,
+        "trials": 100
+      },
+      "spike": "S-UI2 (machine half)"
+    },
+    "rune": {
+      "after_hide_10s": {
+        "cpu_pct_one_core": 0.02349966779205573,
+        "phys_footprint_mib": 26.62591552734375,
+        "presents": 1,
+        "presents_per_s": 0.09989940961613737,
+        "seconds": 10.010069167,
+        "surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1041 presents, 0 failed, 1 skipped; pacing: idle",
+        "wakeups_per_s": 1.1987929153936485
+      },
+      "build_id": "1795712108-dbba7ff-dirty",
+      "hidden_10s": {
+        "cpu_pct_one_core": 0.02548850679243316,
+        "phys_footprint_mib": 16.28216552734375,
+        "presents": 0,
+        "presents_per_s": 0.0,
+        "seconds": 10.010068541,
+        "surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1 presents, 0 failed, 1 skipped; pacing: idle",
+        "wakeups_per_s": 0.7991953269084013
+      },
+      "hud_renderer": "rune",
+      "listening_silence_10s": {
+        "cpu_pct_one_core": 0.36064342355325996,
+        "phys_footprint_mib": 114.70404052734375,
+        "presents": 13,
+        "presents_per_s": 1.299404326029338,
+        "seconds": 10.004584208,
+        "surface": "Parliq HUD: 1 redraws/s (0 unpaced), 1 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 1 loop turns/s (0 wakes); totals 518 presents, 0 failed, 1 skipped; pacing: idle",
+        "wakeups_per_s": 27.687307562317436
+      },
+      "metering_30s": {
+        "cpu_pct_one_core": 2.9253246953029537,
+        "phys_footprint_mib": 74.70404052734375,
+        "presents": 522,
+        "presents_per_s": 17.397577169909376,
+        "seconds": 30.004177875,
+        "surface": "Parliq HUD: 18 redraws/s (0 unpaced), 18 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 18 loop turns/s (0 wakes); totals 1040 presents, 0 failed, 1 skipped; pacing: idle",
+        "wakeups_per_s": 117.95024062128215
+      },
+      "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (Rune compositor) or first committed listening transaction (Core Animation), not WindowServer ordering",
+      "reveal_ms": {
+        "p50": 0.503209,
+        "p95": 0.9291250000000001,
+        "trials": 100
+      },
+      "spike": "S-UI2 (machine half)"
+    }
+  }
 }

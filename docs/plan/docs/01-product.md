@@ -188,7 +188,7 @@ Built in M6b, after the M6a proof milestone ([14](14-milestones.md), ADR-032). U
 - **AC-10.2** First frame within 10's "HUD first frame on key-down" budget, measured from the physical key-down timestamp to WindowServer ordering of the panel.
 - **AC-10.3** It never takes focus; clicks on its chips don't change the frontmost app.
 - **AC-10.4** All states in [13-ui-design.md](13-ui-design.md) §3.1.2 are implemented, including `sent` and `done_held` with the `◆ N kept as said` badge.
-- **AC-10.5** Visible cost within 10's HUD rows (visible delta and animating CPU): a prewarmed Rune overlay behind the `HudSurface` trait, presenting only when the meter changes. If S-UI2 misses its gates, macOS falls back to an AppKit/CALayer HUD behind the same trait ([13-ui-design.md](13-ui-design.md) §3.1).
+- **AC-10.5** Visible cost within 10's HUD rows (visible delta and animating CPU): a prewarmed Rune overlay behind the `HudSurface` trait, presenting only when the meter changes. If S-UI2 misses its gates, macOS falls back to an AppKit/CALayer HUD behind the same trait ([13-ui-design.md](13-ui-design.md) §3.1). It did (6.6% metering CPU on the M1 Pro), so macOS uses the Core Animation HUD (ADR-040).
 - **AC-10.6** States include **arming** and **listening** (F1a), `mic starting…`, `too short · discarded`, the ember `start may be cut` marker and the ash `✂?` coverage glyph, with the F1a marker priority.
 
 ### F11 · Non-AI cleanup with meaning guards
