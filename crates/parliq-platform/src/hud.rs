@@ -1,0 +1,117 @@
+//! Portable HUD logic shared by every `HudSurface` renderer (13 §3.1): the
+//! Rune overlay (Windows, Linux) and the Core Animation panel (macOS, ADR-040).
+//! Renderers only draw; what the bubble shows and when it changes lives here.
+
+use crate::{HudPhase, MeterLevel};
+use parliq_core::design::{hud as dims, motion};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// Bar heights in whole points, oldest first.
+pub type Heights = [u8; dims::BARS];
+pub const MIN_HEIGHTS: Heights = [dims::BAR_MIN_H as u8; dims::BARS];
+
+/// The centred status copy for a phase (13 §3.1.2). Listening shows bars and a
+/// timer instead.
+pub fn status_text(phase: HudPhase, slow_arming: bool) -> &'static str {
+    match phase {
+        HudPhase::Arming if slow_arming => "mic starting…",
+        HudPhase::Processing => "finishing",
+        HudPhase::Done => "✓ pasted",
+        _ => "",
+    }
+}
+
+/// The listening timer, `m:ss`.
+pub fn timer_text(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+pub fn ms(v: u32) -> Duration {
+    Duration::from_millis(u64::from(v))
+}
+
+/// When the one-shot timer of a phase fires: the slow-arming copy after
+/// `ARMING_SLOW_MS`, the end of the ember border flash after `LISTEN_FLASH_MS`.
+pub fn phase_timer(phase: HudPhase) -> Option<Duration> {
+    match phase {
+        HudPhase::Arming => Some(ms(motion::ARMING_SLOW_MS)),
+        HudPhase::Listening => Some(ms(motion::LISTEN_FLASH_MS)),
+        _ => None,
+    }
+}
+
+struct TickerCtl {
+    listening: AtomicBool,
+    generation: AtomicU64,
+}
+
+/// The meter thread: parked unless listening; then ticks at `BAR_HZ`, keeps the
+/// 15-slot level history and calls `on_change(generation, heights, secs)` only
+/// when a quantised bar or the shown second changes. Silence costs a wake per
+/// tick and nothing else.
+pub struct MeterTicker {
+    ctl: Arc<TickerCtl>,
+    thread: std::thread::Thread,
+}
+
+impl MeterTicker {
+    pub fn spawn<F>(level: Arc<MeterLevel>, on_change: F) -> std::io::Result<Self>
+    where
+        F: Fn(u64, Heights, u64) + Send + 'static,
+    {
+        let ctl = Arc::new(TickerCtl {
+            listening: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+        });
+        let c = ctl.clone();
+        let join = std::thread::Builder::new()
+            .name("parliq-hud-meter".into())
+            .spawn(move || run(&level, &c, &on_change))?;
+        Ok(Self {
+            ctl,
+            thread: join.thread().clone(),
+        })
+    }
+
+    /// Follows the HUD phase: ticking only while `Listening`.
+    pub fn set(&self, phase: HudPhase, generation: u64) {
+        let listening = phase == HudPhase::Listening;
+        self.ctl.generation.store(generation, Ordering::Release);
+        self.ctl.listening.store(listening, Ordering::Release);
+        if listening {
+            self.thread.unpark();
+        }
+    }
+}
+
+fn run(level: &MeterLevel, ctl: &TickerCtl, on_change: &dyn Fn(u64, Heights, u64)) {
+    let tick = Duration::from_millis(1000 / u64::from(motion::BAR_HZ));
+    loop {
+        if !ctl.listening.load(Ordering::Acquire) {
+            std::thread::park();
+            continue;
+        }
+        let generation = ctl.generation.load(Ordering::Acquire);
+        let start = Instant::now();
+        let mut history = [-120.0f32; dims::BARS];
+        let (mut head, mut shown, mut secs) = (0usize, MIN_HEIGHTS, 0u64);
+        while ctl.listening.load(Ordering::Acquire)
+            && ctl.generation.load(Ordering::Acquire) == generation
+        {
+            std::thread::sleep(tick);
+            history[head] = level.load();
+            head = (head + 1) % dims::BARS;
+            let mut heights = MIN_HEIGHTS;
+            for (i, h) in heights.iter_mut().enumerate() {
+                *h = dims::bar_height(history[(head + i) % dims::BARS]);
+            }
+            let now_secs = start.elapsed().as_secs();
+            if heights != shown || now_secs != secs {
+                (shown, secs) = (heights, now_secs);
+                on_change(generation, heights, now_secs);
+            }
+        }
+    }
+}

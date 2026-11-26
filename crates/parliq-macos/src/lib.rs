@@ -7,5 +7,6 @@
 
 pub mod agent;
 pub mod audio;
+pub mod hud;
 pub mod probes;
 pub mod procstats;

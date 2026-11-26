@@ -1,7 +1,7 @@
 //! The agent's windowless Rune app (02 · Process and thread ownership): Rune
-//! (winit) owns the main thread; the HUD overlay is registered before `try_run`.
+//! (winit) owns the main thread; overlays (the Rune HUD on Windows and Linux, and
+//! as a comparison build on macOS, ADR-040) are registered before `try_run`.
 
-use crate::hud::RuneHud;
 use parliq_core::design::fonts;
 use rune::{App, AppSpec, Cx, El, el};
 use std::path::Path;
@@ -34,14 +34,13 @@ fn load_fonts(dir: Option<&Path>) -> &'static [&'static [u8]] {
     Box::leak(loaded.into_boxed_slice())
 }
 
-/// Builds the windowless accessory app with the prewarmed HUD registered.
-pub fn build(fonts_dir: Option<&Path>) -> (App<AgentUi>, RuneHud) {
+/// Builds the windowless accessory app. Register overlays (`RuneHud::install`)
+/// on it before `try_run`.
+pub fn build(fonts_dir: Option<&Path>) -> App<AgentUi> {
     let spec = AppSpec {
         fonts: load_fonts(fonts_dir),
         families: (fonts::SANS, fonts::MONO),
         ..AppSpec::new("Parliq", (1.0, 1.0), init, view)
     };
-    let mut app = App::new(spec).windowless().accessory();
-    let hud = RuneHud::install(&mut app);
-    (app, hud)
+    App::new(spec).windowless().accessory()
 }

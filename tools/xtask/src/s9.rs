@@ -55,7 +55,8 @@ pub fn s9(request: bool, physical_wait: Option<u64>, profile: Profile) -> Result
 
 /// `sui2`: the machine half of S-UI2 from the installed dev agent. Results land in
 /// `results/sui2/`. On mini-m4 the numbers are preliminary; gates are measured on the MBP.
-pub fn sui2(profile: Profile) -> Result<()> {
+/// `rune_hud`: measure the Rune overlay instead of the default Core Animation HUD (ADR-040).
+pub fn sui2(profile: Profile, rune_hud: bool) -> Result<()> {
     ensure!(
         cfg!(target_os = "macos"),
         "run on a Mac: `cargo xtask mini sui2`"
@@ -69,13 +70,15 @@ pub fn sui2(profile: Profile) -> Result<()> {
     let dir = crate::root().join("results/sui2");
     std::fs::create_dir_all(&dir)?;
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let out = dir.join(format!("{ts}.json"));
+    let renderer = if rune_hud { "rune" } else { "ca" };
+    let out = dir.join(format!("{ts}-{renderer}.json"));
     let (app_s, out_s) = (app.to_string_lossy(), out.to_string_lossy());
-    println!("running S-UI2 measurements (~75 s); the HUD will flash on screen");
-    let _ = run(&mut cmd(
-        "open",
-        &["-n", "-W", &app_s, "--args", "--sui2", &out_s],
-    ));
+    println!("running S-UI2 measurements (~55 s); the HUD will flash on screen");
+    let mut args = vec!["-n", "-W", &*app_s, "--args", "--sui2", &*out_s];
+    if rune_hud {
+        args.push("--rune-hud");
+    }
+    let _ = run(&mut cmd("open", &args));
     let text = std::fs::read_to_string(&out).with_context(|| format!("no report at {out_s}"))?;
     println!("{text}\nwrote {out_s}");
     Ok(())

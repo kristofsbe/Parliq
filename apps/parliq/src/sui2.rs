@@ -5,7 +5,7 @@
 
 use parliq_macos::procstats::{ProcStats, self_stats};
 use parliq_platform::{HudPhase, HudSurface};
-use parliq_ui::hud::RuneHud;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,43 @@ fn percentile(v: &mut [f64], p: f64) -> f64 {
 
 /// Samples the process over `secs`. `drive` feeds the meter every 10 ms; without it the
 /// measuring thread sleeps, so its own wakeups don't count against the idle numbers.
-fn window(hud: &RuneHud, secs: u64, mut drive: Option<&mut dyn FnMut(f32)>) -> serde_json::Value {
+/// A HUD whose presents S-UI2 can count: the Core Animation HUD (default on
+/// macOS, ADR-040) or the Rune overlay (`--rune-hud`).
+pub trait MeasuredHud: HudSurface {
+    fn renderer(&self) -> &'static str;
+    fn presents(&self) -> u64;
+    fn surface_summary(&self) -> String;
+}
+
+impl MeasuredHud for parliq_ui::hud::RuneHud {
+    fn renderer(&self) -> &'static str {
+        "rune"
+    }
+    fn presents(&self) -> u64 {
+        Self::presents(self)
+    }
+    fn surface_summary(&self) -> String {
+        Self::surface_summary(self)
+    }
+}
+
+impl MeasuredHud for parliq_macos::hud::CaHud {
+    fn renderer(&self) -> &'static str {
+        "core-animation"
+    }
+    fn presents(&self) -> u64 {
+        Self::presents(self)
+    }
+    fn surface_summary(&self) -> String {
+        Self::surface_summary(self)
+    }
+}
+
+fn window(
+    hud: &dyn MeasuredHud,
+    secs: u64,
+    mut drive: Option<&mut dyn FnMut(f32)>,
+) -> serde_json::Value {
     let (s0, p0, t0) = (stats(), hud.presents(), Instant::now());
     while t0.elapsed() < Duration::from_secs(secs) {
         match drive.as_mut() {
@@ -46,23 +82,21 @@ fn window(hud: &RuneHud, secs: u64, mut drive: Option<&mut dyn FnMut(f32)>) -> s
         "presents": p1 - p0,
         "presents_per_s": (p1 - p0) as f64 / wall,
         "phys_footprint_mib": s1.phys_footprint as f64 / MIB,
-        "rune_surface": surface,
+        "surface": surface,
     })
 }
 
 pub fn spawn(
-    hud: RuneHud,
-    app: rune::AppHandle<parliq_ui::agent::AgentUi>,
+    hud: Arc<dyn MeasuredHud>,
+    quit: impl FnOnce() + Send + 'static,
     out: String,
     build: &'static str,
 ) {
     std::thread::spawn(move || {
         sleep(Duration::from_secs(3)); // launch settles; the HUD is prewarmed and hidden
         let meter = hud.meter();
-        let hidden = window(&hud, 10, None);
+        let hidden = window(&*hud, 10, None);
 
-        // Reveal: hidden → listening, time to the overlay's next present (submit side;
-        // WindowServer ordering is S-UI2's primary metric and needs the screen-capture rig).
         // Reveal: hidden → listening, time to the first drawn `listening` frame (the
         // compositor stamp; WindowServer ordering is the screen-capture rig's job).
         let mut reveal = Vec::new();
@@ -83,18 +117,19 @@ pub fn spawn(
 
         hud.set_phase(HudPhase::Listening, 1000);
         meter.publish(-120.0);
-        let silent = window(&hud, 10, None);
+        let silent = window(&*hud, 10, None);
         let mut synth =
             |t: f32| meter.publish(-45.0 + 30.0 * (t * 5.0).sin().abs() * (t * 1.3).cos().abs());
-        let metering = window(&hud, 30, Some(&mut synth));
+        let metering = window(&*hud, 30, Some(&mut synth));
         hud.set_phase(HudPhase::Hidden, 1000);
-        let after_hide = window(&hud, 10, None);
+        let after_hide = window(&*hud, 10, None);
 
         let n = reveal.len();
         let report = serde_json::json!({
             "spike": "S-UI2 (machine half)",
             "build_id": build,
-            "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (compositor), not WindowServer ordering",
+            "hud_renderer": hud.renderer(),
+            "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (Rune compositor) or first committed listening transaction (Core Animation), not WindowServer ordering",
             "hidden_10s": hidden,
             "reveal_ms": {
                 "trials": n,
@@ -109,6 +144,6 @@ pub fn spawn(
             &out,
             serde_json::to_string_pretty(&report).unwrap_or_default(),
         );
-        app.quit();
+        quit();
     });
 }

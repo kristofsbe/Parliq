@@ -26,7 +26,7 @@ usage: cargo xtask <command>
   check-portable                 cargo check of portable crates for Windows and Linux
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
-  sui2                           S-UI2 machine measurements from the installed dev agent (macOS)
+  sui2 [--rune-hud]              S-UI2 machine measurements from the installed dev agent (macOS)
   s8 [--bundle] [--label <host>] [--trials N] [--warm-secs S] [--baseline-secs S]
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
      [--tone] [--out <file>]
@@ -90,11 +90,14 @@ fn run() -> Result<()> {
                 Profile::Dev
             },
         ),
-        "sui2" => s9::sui2(if flag("--normal") {
-            Profile::Normal
-        } else {
-            Profile::Dev
-        }),
+        "sui2" => s9::sui2(
+            if flag("--normal") {
+                Profile::Normal
+            } else {
+                Profile::Dev
+            },
+            flag("--rune-hud"),
+        ),
         "s8" => s8::s8(rest),
         "mini" => sh::mini(rest),
         "-h" | "--help" | "help" => {

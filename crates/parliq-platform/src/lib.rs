@@ -1,4 +1,5 @@
-//! Platform traits (02 · Workspace and public API). Traits only, no native code.
+//! Platform traits (02 · Workspace and public API), plus the small portable
+//! helpers every implementation shares (`hud`). No native code.
 //!
 //! `parliq-macos` (and later `parliq-windows`, `parliq-linux`) implement these;
 //! executables pick the implementation at their composition root. Every trait
@@ -8,6 +9,7 @@
 
 pub mod audio;
 pub mod deliver;
+pub mod hud;
 pub mod input;
 pub mod system;
 

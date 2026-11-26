@@ -53,16 +53,25 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         std::process::exit(parliq_macos::audio::s8::run(args, BUILD_ID));
     }
 
-    let (app, hud) = parliq_ui::agent::build(bundled_fonts_dir().as_deref());
+    let fonts_dir = bundled_fonts_dir();
+    let mut app = parliq_ui::agent::build(fonts_dir.as_deref());
     app.handle().update(|_, _| {
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID) {
             tracing::error!(%error, "could not install the status item");
         }
     });
+    // ADR-040: the macOS HUD is Core Animation; `--rune-hud` keeps the Rune overlay
+    // for S-UI2 comparison runs.
+    let hud: std::sync::Arc<dyn sui2::MeasuredHud> = if args.iter().any(|a| a == "--rune-hud") {
+        std::sync::Arc::new(parliq_ui::hud::RuneHud::install(&mut app))
+    } else {
+        std::sync::Arc::new(parliq_macos::hud::CaHud::install(fonts_dir.as_deref()))
+    };
     if args.iter().any(|a| a == "--hud-demo") {
-        demo::spawn(std::sync::Arc::new(hud));
+        demo::spawn(hud);
     } else if let Some(out) = arg_value(args, "--sui2") {
-        sui2::spawn(hud, app.handle(), out, BUILD_ID);
+        let app_handle = app.handle();
+        sui2::spawn(hud, move || app_handle.quit(), out, BUILD_ID);
     }
     app.try_run()
         .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))

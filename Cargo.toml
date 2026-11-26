@@ -58,6 +58,9 @@ objc2-core-ml = { version = "0.3", default-features = false }
 objc2-audio-toolbox = { version = "0.3", default-features = false }
 objc2-core-audio = { version = "0.3", default-features = false }
 objc2-core-audio-types = { version = "0.3", default-features = false }
+objc2-quartz-core = { version = "0.3", default-features = false }
+objc2-core-text = { version = "0.3", default-features = false }
+dispatch2 = { version = "0.3", default-features = false }
 cpal = { version = "0.18", default-features = false }
 block2 = "0.6"
 

@@ -17,16 +17,19 @@
 //!   `ready_cue_us` source.
 
 use crate::tokens::{self, MONO_11};
-use parliq_core::design::{Appearance, hud as dims, motion, roles};
+use parliq_core::design::{Appearance, hud as dims, roles};
+use parliq_platform::hud::{
+    Heights, MIN_HEIGHTS, MeterTicker, phase_timer, status_text, timer_text,
+};
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use rune::compose::{Compositor, Frame};
 use rune::{
     Align, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, el,
     row, text,
 };
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// The first drawn `listening` frame per generation.
 #[derive(Default)]
@@ -34,9 +37,6 @@ struct ReadyCue {
     generation: AtomicU64,
     at: Mutex<Option<Instant>>,
 }
-
-type Heights = [u8; dims::BARS];
-const MIN_HEIGHTS: Heights = [dims::BAR_MIN_H as u8; dims::BARS];
 
 pub struct HudState {
     phase: HudPhase,
@@ -81,26 +81,23 @@ impl HudState {
         self.heights = MIN_HEIGHTS;
         self.flash = phase == HudPhase::Listening;
         self.cue_pending = phase == HudPhase::Listening;
-        match phase {
-            HudPhase::Arming => tx.wake_after(ms(motion::ARMING_SLOW_MS)),
-            HudPhase::Listening => tx.wake_after(ms(motion::LISTEN_FLASH_MS)),
-            _ => {}
+        if let Some(due) = phase_timer(phase) {
+            tx.wake_after(due);
         }
         true
     }
 }
 
-fn ms(v: u32) -> Duration {
-    Duration::from_millis(u64::from(v))
-}
-
 /// One-shot timers only: the slow-arming copy and the end of the ember flash.
 fn poll(s: &mut HudState, _t: f64, tx: &mut Tx) -> bool {
     let elapsed = s.since.elapsed();
-    let (due, flag) = match s.phase {
-        HudPhase::Arming if !s.slow_arming => (ms(motion::ARMING_SLOW_MS), &mut s.slow_arming),
-        HudPhase::Listening if s.flash => (ms(motion::LISTEN_FLASH_MS), &mut s.flash),
+    let flag = match s.phase {
+        HudPhase::Arming if !s.slow_arming => &mut s.slow_arming,
+        HudPhase::Listening if s.flash => &mut s.flash,
         _ => return false,
+    };
+    let Some(due) = phase_timer(s.phase) else {
+        return false;
     };
     if elapsed < due {
         tx.wake_after(due - elapsed);
@@ -151,13 +148,7 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
     );
     let arming = s.phase == HudPhase::Arming;
 
-    let status = match s.phase {
-        HudPhase::Arming if s.slow_arming => "mic starting…",
-        HudPhase::Arming => "",
-        HudPhase::Processing => "finishing",
-        HudPhase::Done => "✓ pasted",
-        _ => "",
-    };
+    let status = status_text(s.phase, s.slow_arming);
 
     let mut content = row()
         .key("content")
@@ -183,7 +174,7 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
                     .fill(paper),
             );
         }
-        let timer = format!("{}:{:02}", s.shown_secs / 60, s.shown_secs % 60);
+        let timer = timer_text(s.shown_secs);
         content = content.child(bars).child(el().grow(1.0)).child(
             text(timer)
                 .key("timer")
@@ -237,60 +228,13 @@ const BAR_KEYS: [&str; dims::BARS] = [
     "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "b10", "b11", "b12", "b13", "b14",
 ];
 
-/// Shared between the surface and the meter thread.
-struct MeterCtl {
-    listening: AtomicBool,
-    generation: AtomicU64,
-}
-
-/// The meter thread: parked unless listening; then ticks at `BAR_HZ`, keeps the
-/// 15-slot level history and sends an update only when the picture changes.
-fn meter_loop(handle: OverlayHandle<HudState>, level: Arc<MeterLevel>, ctl: Arc<MeterCtl>) {
-    let tick = Duration::from_millis(1000 / u64::from(motion::BAR_HZ));
-    loop {
-        if !ctl.listening.load(Ordering::Acquire) {
-            std::thread::park();
-            continue;
-        }
-        let generation = ctl.generation.load(Ordering::Acquire);
-        let start = Instant::now();
-        let mut history = [-120.0f32; dims::BARS];
-        let (mut head, mut shown, mut secs) = (0usize, MIN_HEIGHTS, 0u64);
-        while ctl.listening.load(Ordering::Acquire)
-            && ctl.generation.load(Ordering::Acquire) == generation
-        {
-            std::thread::sleep(tick);
-            history[head] = level.load();
-            head = (head + 1) % dims::BARS;
-            let mut heights = MIN_HEIGHTS;
-            for (i, h) in heights.iter_mut().enumerate() {
-                *h = dims::bar_height(history[(head + i) % dims::BARS]);
-            }
-            let now_secs = start.elapsed().as_secs();
-            if heights != shown || now_secs != secs {
-                (shown, secs) = (heights, now_secs);
-                handle.update_if(move |s, tx| {
-                    if s.phase != HudPhase::Listening || s.generation != generation {
-                        return false; // stale tick for an older take
-                    }
-                    s.heights = heights;
-                    s.shown_secs = now_secs;
-                    tx.instant();
-                    true
-                });
-            }
-        }
-    }
-}
-
 /// The Rune HUD, registered on the agent's app before `try_run`.
 #[derive(Clone)]
 pub struct RuneHud {
     handle: OverlayHandle<HudState>,
     meter: Arc<MeterLevel>,
     cue: Arc<ReadyCue>,
-    ctl: Arc<MeterCtl>,
-    meter_thread: std::thread::Thread,
+    ticker: Arc<Option<MeterTicker>>,
 }
 
 impl RuneHud {
@@ -299,10 +243,6 @@ impl RuneHud {
     pub fn install<S: 'static>(app: &mut rune::App<S>) -> Self {
         let meter = Arc::new(MeterLevel::default());
         let cue = Arc::new(ReadyCue::default());
-        let ctl = Arc::new(MeterCtl {
-            listening: AtomicBool::new(false),
-            generation: AtomicU64::new(0),
-        });
         let spec = OverlaySpec {
             edge: ScreenEdge::Bottom,
             margin: dims::DOCK_GAP,
@@ -323,18 +263,25 @@ impl RuneHud {
             .compositor(CueStamp);
         let handle = app.overlay(configured, HudState::new(cue.clone()));
         handle.show();
-        let (h, m, c) = (handle.clone(), meter.clone(), ctl.clone());
-        let meter_thread = std::thread::Builder::new()
-            .name("parliq-hud-meter".into())
-            .spawn(move || meter_loop(h, m, c))
-            .map(|j| j.thread().clone())
-            .unwrap_or_else(|_| std::thread::current());
+        let h = handle.clone();
+        let ticker = MeterTicker::spawn(meter.clone(), move |generation, heights, secs| {
+            h.update_if(move |s, tx| {
+                if s.phase != HudPhase::Listening || s.generation != generation {
+                    return false; // stale tick for an older take
+                }
+                s.heights = heights;
+                s.shown_secs = secs;
+                tx.instant();
+                true
+            });
+        })
+        .map_err(|error| tracing::error!(%error, "HUD meter thread did not start"))
+        .ok();
         Self {
             handle,
             meter,
             cue,
-            ctl,
-            meter_thread,
+            ticker: Arc::new(ticker),
         }
     }
 
@@ -353,11 +300,8 @@ impl HudSurface for RuneHud {
     fn set_phase(&self, phase: HudPhase, generation: u64) {
         self.handle
             .update_if(move |s, tx| s.enter(phase, generation, tx));
-        let listening = phase == HudPhase::Listening;
-        self.ctl.generation.store(generation, Ordering::Release);
-        self.ctl.listening.store(listening, Ordering::Release);
-        if listening {
-            self.meter_thread.unpark();
+        if let Some(ticker) = self.ticker.as_ref() {
+            ticker.set(phase, generation);
         }
     }
 
