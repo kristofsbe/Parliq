@@ -1,0 +1,46 @@
+{
+  "after_hide_10s": {
+    "cpu_pct_one_core": 0.06051863273748682,
+    "phys_footprint_mib": 17.875938415527344,
+    "presents": 2,
+    "presents_per_s": 0.19996105342565546,
+    "rune_surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1073 presents, 0 failed, 1 skipped; pacing: idle",
+    "seconds": 10.001947708,
+    "wakeups_per_s": 1.099785793841105
+  },
+  "build_id": "1795709518-3194706",
+  "hidden_10s": {
+    "cpu_pct_one_core": 0.06146761943928707,
+    "phys_footprint_mib": 17.204063415527344,
+    "presents": 0,
+    "presents_per_s": 0.0,
+    "rune_surface": "Parliq HUD: 0 redraws/s (0 unpaced), 0 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 0 loop turns/s (0 wakes); totals 1 presents, 0 failed, 1 skipped; pacing: idle",
+    "seconds": 10.005132875,
+    "wakeups_per_s": 0.9994869758288943
+  },
+  "listening_silence_10s": {
+    "cpu_pct_one_core": 0.7324814503810818,
+    "phys_footprint_mib": 21.266563415527344,
+    "presents": 12,
+    "presents_per_s": 1.1998215216293895,
+    "rune_surface": "Parliq HUD: 1 redraws/s (0 unpaced), 1 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 1 loop turns/s (0 wakes); totals 513 presents, 0 failed, 1 skipped; pacing: idle",
+    "seconds": 10.001487541,
+    "wakeups_per_s": 21.096861755316766
+  },
+  "metering_30s": {
+    "cpu_pct_one_core": 6.644537241199279,
+    "phys_footprint_mib": 21.250938415527344,
+    "presents": 558,
+    "presents_per_s": 18.599091098996205,
+    "rune_surface": "Parliq HUD: 19 redraws/s (0 unpaced), 19 presents/s, 0 failed acquires/s (occluded 0, timeout 0, outdated 0), 0 skipped/s, 19 loop turns/s (0 wakes); totals 1071 presents, 0 failed, 1 skipped; pacing: idle",
+    "seconds": 30.001466041,
+    "wakeups_per_s": 108.89467853121971
+  },
+  "note": "preliminary unless run on the MBP M1 Pro; reveal is set_phase → first drawn listening frame (compositor), not WindowServer ordering",
+  "reveal_ms": {
+    "p50": 1.964292,
+    "p95": 2.229666,
+    "trials": 100
+  },
+  "spike": "S-UI2 (machine half)"
+}

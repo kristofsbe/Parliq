@@ -1,0 +1,25 @@
+[parakeet-unified:70_2_2] compute plans
+[parakeet-unified:70_2_2] loading
+[parakeet-unified:70_2_2] transcribing
+[parakeet-unified:70_2_2] 100 encoder iterations
+[parakeet-unified:70_2_2] cpu-only comparison
+[parakeet-unified:70_7_1] compute plans
+[parakeet-unified:70_7_1] loading
+[parakeet-unified:70_7_1] transcribing
+[parakeet-unified:70_7_1] 100 encoder iterations
+[parakeet-unified:70_7_1] cpu-only comparison
+[parakeet-unified:70_7_7] compute plans
+[parakeet-unified:70_7_7] loading
+[parakeet-unified:70_7_7] transcribing
+[parakeet-unified:70_7_7] 100 encoder iterations
+[parakeet-unified:70_7_7] cpu-only comparison
+[parakeet-unified:70_13_13] compute plans
+[parakeet-unified:70_13_13] loading
+[parakeet-unified:70_13_13] transcribing
+[parakeet-unified:70_13_13] 100 encoder iterations
+[parakeet-unified:70_13_13] cpu-only comparison
+[parakeet-unified:offline] compute plans
+[parakeet-unified:offline] loading
+[parakeet-unified:offline] transcribing
+[parakeet-unified:offline] 100 encoder iterations
+[parakeet-unified:offline] cpu-only comparison

@@ -1,0 +1,330 @@
+{
+  "adapter": "parakeet-ultra",
+  "compute_units": "cpuAndNeuralEngine",
+  "host": {
+    "cpu": "Apple M1 Pro",
+    "gate_host": true,
+    "label": "mbp-m1 (gate host)",
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "memory_bytes": 34359738368,
+    "model": "MacBookPro18,1"
+  },
+  "input": {
+    "language": null,
+    "lead_in_ms": 160,
+    "reference": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
+    "wav": "/Users/kristof/Code/p/Parliq/models/fixtures/s1-nl.wav"
+  },
+  "spike": "S1",
+  "variants": [
+    {
+      "chunk_ms": 15000,
+      "criteria": {
+        "c1_loads_valid_outputs": true,
+        "c2_latency_confirms_ane_speedup_ge_2x": true,
+        "c2_plan_ane_ge_90_and_0_gpu": true,
+        "c2_vmmap_0_metal_growth": true,
+        "c3_footprint_delta_lt_2mib": true,
+        "info_iosurface_resident_bytes": 3719168
+      },
+      "encoder_io": {
+        "inputs": [
+          {
+            "constraint": "enumerated [[1, 128, 1501]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "mel",
+            "shape": [
+              1,
+              128,
+              1501
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "mel_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "constraint": "enumerated [[1, 1024, 188]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "encoder",
+            "shape": [
+              1,
+              1024,
+              188
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "encoder_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "states": []
+      },
+      "encoder_latency_ms": {
+        "ane_speedup_vs_cpu": 2.64,
+        "cpu_only_iterations": 10,
+        "cpu_only_p50_ms": 110.813,
+        "iterations": 100,
+        "stats": {
+          "max": 42.521,
+          "mean": 41.978,
+          "min": 41.571,
+          "n": 100,
+          "p50": 41.991,
+          "p95": 42.157
+        }
+      },
+      "files": {
+        "decoder": "parakeet-ultra/Decoder.mlmodelc",
+        "encoder": "parakeet-ultra/Encoder.mlmodelc",
+        "joint": "parakeet-ultra/JointDecisionv3.mlmodelc",
+        "preprocessor": "parakeet-ultra/Preprocessor.mlmodelc",
+        "vocab": "parakeet-ultra/parakeet_v3_vocab.json"
+      },
+      "footprint_bytes": {
+        "after_load": 86639456,
+        "before_load": 127091504,
+        "delta_10_to_last": 0,
+        "iter_10": 91161440,
+        "iter_last": 91161440,
+        "lifetime_max_phys": 127960312,
+        "neural_iter_10": 639729664,
+        "neural_iter_last": 639729664
+      },
+      "kind": {
+        "mode": "offline",
+        "window_samples": 240000
+      },
+      "load_ms": {
+        "decoder": 55.276,
+        "encoder": 17553.921,
+        "joint": 40.534,
+        "note": "first load in this process; Core ML reuses its on-disk ANE compile cache across runs",
+        "preprocessor": 227.07
+      },
+      "placement": {
+        "decoder": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios17.add": 1,
+            "ios17.cast": 8,
+            "ios17.gather": 1,
+            "ios17.greater_equal": 1,
+            "ios17.lstm": 2,
+            "ios17.squeeze": 4,
+            "ios17.transpose": 2,
+            "select": 1,
+            "split": 2,
+            "stack": 2
+          },
+          "cpu_ops_ane_supported": 10,
+          "gpu_ops": {},
+          "ops_with_usage": 24,
+          "ops_without_usage": 43,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "encoder": {
+          "ane_cost_weighted_pct": 99.95,
+          "cpu_ops": {
+            "ios17.cast": 4,
+            "ios17.expand_dims": 1,
+            "ios17.less": 1
+          },
+          "cpu_ops_ane_supported": 0,
+          "gpu_ops": {},
+          "ops_with_usage": 1385,
+          "ops_without_usage": 2013,
+          "preferred_ane_op_pct": 99.57,
+          "preferred_cpu_op_pct": 0.43,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "joint": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios16.softmax": 1,
+            "ios17.add": 1,
+            "ios17.cast": 6,
+            "ios17.expand_dims": 3,
+            "ios17.gather_along_axis": 1,
+            "ios17.linear": 3,
+            "ios17.reduce_argmax": 2,
+            "ios17.slice_by_index": 2,
+            "ios17.squeeze": 1,
+            "ios17.topk": 1,
+            "ios17.transpose": 2
+          },
+          "cpu_ops_ane_supported": 13,
+          "gpu_ops": {},
+          "ops_with_usage": 24,
+          "ops_without_usage": 39,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "preprocessor": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.reduce_sum": 4,
+            "ios17.add": 4,
+            "ios17.cast": 5,
+            "ios17.concat": 1,
+            "ios17.conv": 2,
+            "ios17.expand_dims": 8,
+            "ios17.floor_div": 1,
+            "ios17.greater_equal": 1,
+            "ios17.less": 1,
+            "ios17.log": 1,
+            "ios17.matmul": 1,
+            "ios17.mul": 1,
+            "ios17.pow": 2,
+            "ios17.real_div": 3,
+            "ios17.reshape": 2,
+            "ios17.slice_by_index": 3,
+            "ios17.sqrt": 1,
+            "ios17.sub": 4,
+            "pad": 1,
+            "select": 3,
+            "stack": 1,
+            "tile": 1
+          },
+          "cpu_ops_ane_supported": 36,
+          "gpu_ops": {},
+          "ops_with_usage": 51,
+          "ops_without_usage": 68,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        }
+      },
+      "prompt_id": null,
+      "transcription_pass": {
+        "audio_s": 10.331,
+        "decoder_call_us": {
+          "max": 2440.792,
+          "mean": 478.18,
+          "min": 373.625,
+          "n": 123,
+          "p50": 454.292,
+          "p95": 557.458
+        },
+        "encoder_ms": {
+          "max": 82.931,
+          "mean": 82.931,
+          "min": 82.931,
+          "n": 1,
+          "p50": 82.931,
+          "p95": 82.931
+        },
+        "preprocessor_ms": {
+          "max": 6.412,
+          "mean": 6.412,
+          "min": 6.412,
+          "n": 1,
+          "p50": 6.412,
+          "p95": 6.412
+        },
+        "rtfx": 69.09,
+        "wall_ms": 149.532
+      },
+      "valid_output": {
+        "encoder_calls": 1,
+        "encoder_frames_decoded": 130,
+        "encoder_nonfinite": 0,
+        "encoder_out_shape": [
+          1,
+          1024,
+          188
+        ],
+        "logits_nonfinite": 0,
+        "tokens": 58,
+        "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
+        "wer_vs_ref": 0.0
+      },
+      "variant": "offline",
+      "verdict": "pass",
+      "vmmap": {
+        "after_iterations": {
+          "iosurface_dirty_bytes": 3719168,
+          "iosurface_resident_bytes": 3719168,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 81920,
+          "physical_footprint": "86.9M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)            64K      16K      16K       0K       0K      16K       0K        1",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 16384
+            },
+            {
+              "dirty_bytes": 3719168,
+              "line": "IOSurface                         3792K    3632K    3632K       0K       0K    3632K       0K       18",
+              "region": "IOSurface",
+              "resident_bytes": 3719168
+            }
+          ]
+        },
+        "before_load": {
+          "iosurface_dirty_bytes": 0,
+          "iosurface_resident_bytes": 0,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 81920,
+          "physical_footprint": "121.2M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)            64K      16K      16K       0K       0K      16K       0K        1",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 16384
+            },
+            {
+              "dirty_bytes": 0,
+              "line": "IOSurface                           16K       0K       0K       0K       0K       0K       0K        1",
+              "region": "IOSurface",
+              "resident_bytes": 0
+            }
+          ]
+        },
+        "metal_growth_bytes": 0
+      }
+    }
+  ]
+}

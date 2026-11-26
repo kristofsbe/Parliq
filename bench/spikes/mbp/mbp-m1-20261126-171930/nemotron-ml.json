@@ -1,0 +1,1171 @@
+{
+  "adapter": "nemotron-ml",
+  "compute_units": "cpuAndNeuralEngine",
+  "host": {
+    "cpu": "Apple M1 Pro",
+    "gate_host": true,
+    "label": "mbp-m1 (gate host)",
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "memory_bytes": 34359738368,
+    "model": "MacBookPro18,1"
+  },
+  "input": {
+    "language": "nl-NL",
+    "lead_in_ms": 160,
+    "reference": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal.",
+    "wav": "/Users/kristof/Code/p/Parliq/models/fixtures/s1-nl.wav"
+  },
+  "spike": "S1",
+  "variants": [
+    {
+      "chunk_ms": 1120,
+      "criteria": {
+        "c1_loads_valid_outputs": true,
+        "c2_latency_confirms_ane_speedup_ge_2x": false,
+        "c2_plan_ane_ge_90_and_0_gpu": false,
+        "c2_vmmap_0_metal_growth": true,
+        "c3_footprint_delta_lt_2mib": true,
+        "info_iosurface_resident_bytes": 98304
+      },
+      "encoder_io": {
+        "inputs": [
+          {
+            "constraint": "enumerated [[1, 24, 42, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel",
+            "shape": [
+              1,
+              24,
+              42,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 128, 121]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "mel",
+            "shape": [
+              1,
+              128,
+              121
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "mel_length",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "prompt_id",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "constraint": "enumerated [[1, 24, 42, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel_out",
+            "shape": [
+              1,
+              24,
+              42,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len_out",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time_out",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 1024, 14]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "encoded",
+            "shape": [
+              1,
+              1024,
+              14
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "encoded_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "states": []
+      },
+      "encoder_latency_ms": {
+        "ane_speedup_vs_cpu": 0.18,
+        "cpu_only_iterations": 10,
+        "cpu_only_p50_ms": 34.087,
+        "iterations": 100,
+        "stats": {
+          "max": 201.022,
+          "mean": 190.919,
+          "min": 190.304,
+          "n": 100,
+          "p50": 190.794,
+          "p95": 191.259
+        }
+      },
+      "files": {
+        "decoder": "nemotron-ml/latin/1120ms/decoder_joint.mlmodelc",
+        "encoder": "nemotron-ml/encoder-v2/1120ms/encoder_v2.mlmodelc",
+        "joint": null,
+        "preprocessor": "nemotron-ml/latin/1120ms/preprocessor.mlmodelc",
+        "vocab": "nemotron-ml/latin/1120ms/tokenizer.json"
+      },
+      "footprint_bytes": {
+        "after_load": 1416907632,
+        "before_load": 35980608,
+        "delta_10_to_last": -131072,
+        "iter_10": 1422560160,
+        "iter_last": 1422429088,
+        "lifetime_max_phys": 3311210648,
+        "neural_iter_10": 0,
+        "neural_iter_last": 0
+      },
+      "kind": {
+        "chunk_mel_frames": 112,
+        "mode": "cache-aware",
+        "pre_encode_cache": 9
+      },
+      "load_ms": {
+        "decoder": 62.989,
+        "encoder": 16998.784,
+        "joint": null,
+        "note": "first load in this process; Core ML reuses its on-disk ANE compile cache across runs",
+        "preprocessor": 71.967
+      },
+      "placement": {
+        "decoder": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios17.add": 1,
+            "ios17.cast": 7,
+            "ios17.expand_dims": 2,
+            "ios17.gather": 1,
+            "ios17.linear": 3,
+            "ios17.lstm": 2,
+            "ios17.squeeze": 4,
+            "ios17.transpose": 3,
+            "split": 2,
+            "stack": 2
+          },
+          "cpu_ops_ane_supported": 18,
+          "gpu_ops": {},
+          "ops_with_usage": 28,
+          "ops_without_usage": 49,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "encoder": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "ios16.relu": 3,
+            "ios16.sigmoid": 24,
+            "ios16.silu": 72,
+            "ios16.softmax": 24,
+            "ios17.add": 180,
+            "ios17.cast": 17,
+            "ios17.clip": 2,
+            "ios17.concat": 73,
+            "ios17.conv": 77,
+            "ios17.expand_dims": 19,
+            "ios17.floor_div": 3,
+            "ios17.gather": 1,
+            "ios17.greater_equal": 1,
+            "ios17.layer_norm": 144,
+            "ios17.less": 5,
+            "ios17.linear": 195,
+            "ios17.logical_and": 3,
+            "ios17.logical_not": 2,
+            "ios17.matmul": 72,
+            "ios17.mul": 106,
+            "ios17.reshape": 145,
+            "ios17.slice_by_index": 147,
+            "ios17.sub": 4,
+            "ios17.transpose": 224,
+            "pad": 24,
+            "select": 72,
+            "split": 24,
+            "stack": 2,
+            "tile": 9
+          },
+          "cpu_ops_ane_supported": 1593,
+          "gpu_ops": {},
+          "ops_with_usage": 1674,
+          "ops_without_usage": 2781,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "joint": null,
+        "preprocessor": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "identity": 1,
+            "ios16.reduce_sum": 1,
+            "ios17.add": 2,
+            "ios17.cast": 6,
+            "ios17.concat": 1,
+            "ios17.conv": 2,
+            "ios17.equal": 1,
+            "ios17.expand_dims": 7,
+            "ios17.floor_div": 1,
+            "ios17.gather": 2,
+            "ios17.greater_equal": 1,
+            "ios17.less": 1,
+            "ios17.log": 1,
+            "ios17.logical_not": 1,
+            "ios17.matmul": 1,
+            "ios17.mul": 1,
+            "ios17.pow": 1,
+            "ios17.reshape": 2,
+            "ios17.slice_by_index": 3,
+            "ios17.sub": 2,
+            "pad": 1,
+            "range_1d": 2,
+            "select": 3,
+            "shape": 2,
+            "stack": 1
+          },
+          "cpu_ops_ane_supported": 30,
+          "gpu_ops": {},
+          "ops_with_usage": 47,
+          "ops_without_usage": 69,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        }
+      },
+      "prompt_id": 16,
+      "transcription_pass": {
+        "audio_s": 10.331,
+        "decoder_call_us": {
+          "max": 3948.958,
+          "mean": 661.632,
+          "min": 514.625,
+          "n": 222,
+          "p50": 636.875,
+          "p95": 774.625
+        },
+        "encoder_ms": {
+          "max": 295.617,
+          "mean": 203.596,
+          "min": 191.048,
+          "n": 10,
+          "p50": 192.451,
+          "p95": 295.617
+        },
+        "preprocessor_ms": {
+          "max": 18.427,
+          "mean": 3.229,
+          "min": 1.333,
+          "n": 10,
+          "p50": 1.565,
+          "p95": 18.427
+        },
+        "rtfx": 4.65,
+        "wall_ms": 2221.088
+      },
+      "valid_output": {
+        "encoder_calls": 10,
+        "encoder_frames_decoded": 140,
+        "encoder_nonfinite": 0,
+        "encoder_out_shape": [
+          1,
+          1024,
+          14
+        ],
+        "logits_nonfinite": 0,
+        "tokens": 82,
+        "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+        "wer_vs_ref": 0.0
+      },
+      "variant": "latin-1120ms",
+      "verdict": "fail",
+      "vmmap": {
+        "after_iterations": {
+          "iosurface_dirty_bytes": 98304,
+          "iosurface_resident_bytes": 98304,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 131072,
+          "physical_footprint": "1.3G",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)           384K      64K      16K      48K       0K      64K       0K        4",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 98304,
+              "line": "IOSurface                          256K      96K      96K       0K       0K      96K       0K        7",
+              "region": "IOSurface",
+              "resident_bytes": 98304
+            }
+          ]
+        },
+        "before_load": {
+          "iosurface_dirty_bytes": 0,
+          "iosurface_resident_bytes": 0,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 131072,
+          "physical_footprint": "34.3M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                        64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)            384K      64K      16K      48K       0K      64K       0K        4",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 0,
+              "line": "IOSurface                            16K       0K       0K       0K       0K       0K       0K        1",
+              "region": "IOSurface",
+              "resident_bytes": 0
+            }
+          ]
+        },
+        "metal_growth_bytes": 0
+      }
+    },
+    {
+      "chunk_ms": 1120,
+      "criteria": {
+        "c1_loads_valid_outputs": true,
+        "c2_latency_confirms_ane_speedup_ge_2x": false,
+        "c2_plan_ane_ge_90_and_0_gpu": false,
+        "c2_vmmap_0_metal_growth": true,
+        "c3_footprint_delta_lt_2mib": true,
+        "info_iosurface_resident_bytes": 147456
+      },
+      "encoder_io": {
+        "inputs": [
+          {
+            "constraint": "enumerated [[1, 24, 42, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel",
+            "shape": [
+              1,
+              24,
+              42,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 128, 121]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "mel",
+            "shape": [
+              1,
+              128,
+              121
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "mel_length",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "prompt_id",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "constraint": "enumerated [[1, 24, 42, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel_out",
+            "shape": [
+              1,
+              24,
+              42,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len_out",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time_out",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 1024, 14]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "encoded",
+            "shape": [
+              1,
+              1024,
+              14
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "encoded_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "states": []
+      },
+      "encoder_latency_ms": {
+        "ane_speedup_vs_cpu": 0.18,
+        "cpu_only_iterations": 10,
+        "cpu_only_p50_ms": 34.014,
+        "iterations": 100,
+        "stats": {
+          "max": 196.16,
+          "mean": 192.589,
+          "min": 191.454,
+          "n": 100,
+          "p50": 192.41,
+          "p95": 194.161
+        }
+      },
+      "files": {
+        "decoder": "nemotron-ml/multilingual/1120ms/decoder_joint.mlmodelc",
+        "encoder": "nemotron-ml/encoder-v2/1120ms/encoder_v2.mlmodelc",
+        "joint": null,
+        "preprocessor": "nemotron-ml/multilingual/1120ms/preprocessor.mlmodelc",
+        "vocab": "nemotron-ml/multilingual/1120ms/tokenizer.json"
+      },
+      "footprint_bytes": {
+        "after_load": 1688144800,
+        "before_load": 848332864,
+        "delta_10_to_last": -98304,
+        "iter_10": 1691732920,
+        "iter_last": 1691634616,
+        "lifetime_max_phys": 3311210648,
+        "neural_iter_10": 0,
+        "neural_iter_last": 0
+      },
+      "kind": {
+        "chunk_mel_frames": 112,
+        "mode": "cache-aware",
+        "pre_encode_cache": 9
+      },
+      "load_ms": {
+        "decoder": 79.029,
+        "encoder": 16991.016,
+        "joint": null,
+        "note": "first load in this process; Core ML reuses its on-disk ANE compile cache across runs",
+        "preprocessor": 71.763
+      },
+      "placement": {
+        "decoder": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios17.add": 1,
+            "ios17.cast": 7,
+            "ios17.expand_dims": 2,
+            "ios17.gather": 1,
+            "ios17.linear": 3,
+            "ios17.lstm": 2,
+            "ios17.squeeze": 4,
+            "ios17.transpose": 3,
+            "split": 2,
+            "stack": 2
+          },
+          "cpu_ops_ane_supported": 18,
+          "gpu_ops": {},
+          "ops_with_usage": 28,
+          "ops_without_usage": 49,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "encoder": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "ios16.relu": 3,
+            "ios16.sigmoid": 24,
+            "ios16.silu": 72,
+            "ios16.softmax": 24,
+            "ios17.add": 180,
+            "ios17.cast": 17,
+            "ios17.clip": 2,
+            "ios17.concat": 73,
+            "ios17.conv": 77,
+            "ios17.expand_dims": 19,
+            "ios17.floor_div": 3,
+            "ios17.gather": 1,
+            "ios17.greater_equal": 1,
+            "ios17.layer_norm": 144,
+            "ios17.less": 5,
+            "ios17.linear": 195,
+            "ios17.logical_and": 3,
+            "ios17.logical_not": 2,
+            "ios17.matmul": 72,
+            "ios17.mul": 106,
+            "ios17.reshape": 145,
+            "ios17.slice_by_index": 147,
+            "ios17.sub": 4,
+            "ios17.transpose": 224,
+            "pad": 24,
+            "select": 72,
+            "split": 24,
+            "stack": 2,
+            "tile": 9
+          },
+          "cpu_ops_ane_supported": 1593,
+          "gpu_ops": {},
+          "ops_with_usage": 1674,
+          "ops_without_usage": 2781,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "joint": null,
+        "preprocessor": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "identity": 1,
+            "ios16.reduce_sum": 1,
+            "ios17.add": 2,
+            "ios17.cast": 6,
+            "ios17.concat": 1,
+            "ios17.conv": 2,
+            "ios17.equal": 1,
+            "ios17.expand_dims": 7,
+            "ios17.floor_div": 1,
+            "ios17.gather": 2,
+            "ios17.greater_equal": 1,
+            "ios17.less": 1,
+            "ios17.log": 1,
+            "ios17.logical_not": 1,
+            "ios17.matmul": 1,
+            "ios17.mul": 1,
+            "ios17.pow": 1,
+            "ios17.reshape": 2,
+            "ios17.slice_by_index": 3,
+            "ios17.sub": 2,
+            "pad": 1,
+            "range_1d": 2,
+            "select": 3,
+            "shape": 2,
+            "stack": 1
+          },
+          "cpu_ops_ane_supported": 30,
+          "gpu_ops": {},
+          "ops_with_usage": 47,
+          "ops_without_usage": 69,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        }
+      },
+      "prompt_id": 16,
+      "transcription_pass": {
+        "audio_s": 10.331,
+        "decoder_call_us": {
+          "max": 3077.292,
+          "mean": 870.794,
+          "min": 743.334,
+          "n": 220,
+          "p50": 842.541,
+          "p95": 1006.0
+        },
+        "encoder_ms": {
+          "max": 298.745,
+          "mean": 203.731,
+          "min": 192.412,
+          "n": 10,
+          "p50": 192.87,
+          "p95": 298.745
+        },
+        "preprocessor_ms": {
+          "max": 18.336,
+          "mean": 3.206,
+          "min": 1.337,
+          "n": 10,
+          "p50": 1.551,
+          "p95": 18.336
+        },
+        "rtfx": 4.53,
+        "wall_ms": 2278.124
+      },
+      "valid_output": {
+        "encoder_calls": 10,
+        "encoder_frames_decoded": 140,
+        "encoder_nonfinite": 0,
+        "encoder_out_shape": [
+          1,
+          1024,
+          14
+        ],
+        "logits_nonfinite": 0,
+        "tokens": 80,
+        "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+        "wer_vs_ref": 0.0
+      },
+      "variant": "multilingual-1120ms",
+      "verdict": "fail",
+      "vmmap": {
+        "after_iterations": {
+          "iosurface_dirty_bytes": 147456,
+          "iosurface_resident_bytes": 147456,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 131072,
+          "physical_footprint": "1.6G",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)           384K      64K      16K      48K       0K      64K       0K        4",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 147456,
+              "line": "IOSurface                          576K     144K     144K       0K       0K     144K       0K        7",
+              "region": "IOSurface",
+              "resident_bytes": 147456
+            }
+          ]
+        },
+        "before_load": {
+          "iosurface_dirty_bytes": 0,
+          "iosurface_resident_bytes": 0,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 131072,
+          "physical_footprint": "809.0M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)           384K      64K      16K      48K       0K      64K       0K        4",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 0,
+              "line": "IOSurface                           16K       0K       0K       0K       0K       0K       0K        1",
+              "region": "IOSurface",
+              "resident_bytes": 0
+            }
+          ]
+        },
+        "metal_growth_bytes": 0
+      }
+    },
+    {
+      "chunk_ms": 2240,
+      "criteria": {
+        "c1_loads_valid_outputs": true,
+        "c2_latency_confirms_ane_speedup_ge_2x": true,
+        "c2_plan_ane_ge_90_and_0_gpu": true,
+        "c2_vmmap_0_metal_growth": true,
+        "c3_footprint_delta_lt_2mib": true,
+        "info_iosurface_resident_bytes": 22544384
+      },
+      "encoder_io": {
+        "inputs": [
+          {
+            "constraint": "enumerated [[1, 24, 42, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel",
+            "shape": [
+              1,
+              24,
+              42,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 128, 233]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "mel",
+            "shape": [
+              1,
+              128,
+              233
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "mel_length",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "prompt_id",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "constraint": "enumerated [[1, 24, 42, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel_out",
+            "shape": [
+              1,
+              24,
+              42,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len_out",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time_out",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 1024, 28]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "encoded",
+            "shape": [
+              1,
+              1024,
+              28
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "encoded_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "states": []
+      },
+      "encoder_latency_ms": {
+        "ane_speedup_vs_cpu": 2.17,
+        "cpu_only_iterations": 10,
+        "cpu_only_p50_ms": 40.504,
+        "iterations": 100,
+        "stats": {
+          "max": 19.153,
+          "mean": 18.663,
+          "min": 18.427,
+          "n": 100,
+          "p50": 18.658,
+          "p95": 18.85
+        }
+      },
+      "files": {
+        "decoder": "nemotron-ml/multilingual/2240ms/decoder_joint.mlmodelc",
+        "encoder": "nemotron-ml/encoder-v2/2240ms/encoder_v2.mlmodelc",
+        "joint": null,
+        "preprocessor": "nemotron-ml/multilingual/2240ms/preprocessor.mlmodelc",
+        "vocab": "nemotron-ml/multilingual/2240ms/tokenizer.json"
+      },
+      "footprint_bytes": {
+        "after_load": 45794696,
+        "before_load": 293226248,
+        "delta_10_to_last": 98304,
+        "iter_10": 68371872,
+        "iter_last": 68470176,
+        "lifetime_max_phys": 3311210648,
+        "neural_iter_10": 577011712,
+        "neural_iter_last": 577011712
+      },
+      "kind": {
+        "chunk_mel_frames": 224,
+        "mode": "cache-aware",
+        "pre_encode_cache": 9
+      },
+      "load_ms": {
+        "decoder": 79.135,
+        "encoder": 17406.981,
+        "joint": null,
+        "note": "first load in this process; Core ML reuses its on-disk ANE compile cache across runs",
+        "preprocessor": 74.711
+      },
+      "placement": {
+        "decoder": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios17.add": 1,
+            "ios17.cast": 7,
+            "ios17.expand_dims": 2,
+            "ios17.gather": 1,
+            "ios17.linear": 3,
+            "ios17.lstm": 2,
+            "ios17.squeeze": 4,
+            "ios17.transpose": 3,
+            "split": 2,
+            "stack": 2
+          },
+          "cpu_ops_ane_supported": 18,
+          "gpu_ops": {},
+          "ops_with_usage": 28,
+          "ops_without_usage": 49,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "encoder": {
+          "ane_cost_weighted_pct": 99.66,
+          "cpu_ops": {
+            "ios17.add": 6,
+            "ios17.cast": 15,
+            "ios17.clip": 2,
+            "ios17.expand_dims": 7,
+            "ios17.floor_div": 1,
+            "ios17.gather": 1,
+            "ios17.greater_equal": 1,
+            "ios17.less": 5,
+            "ios17.mul": 1,
+            "ios17.sub": 2,
+            "ios17.transpose": 2
+          },
+          "cpu_ops_ane_supported": 13,
+          "gpu_ops": {},
+          "ops_with_usage": 1680,
+          "ops_without_usage": 2775,
+          "preferred_ane_op_pct": 97.44,
+          "preferred_cpu_op_pct": 2.56,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "joint": null,
+        "preprocessor": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "identity": 1,
+            "ios16.reduce_sum": 1,
+            "ios17.add": 2,
+            "ios17.cast": 6,
+            "ios17.concat": 1,
+            "ios17.conv": 2,
+            "ios17.equal": 1,
+            "ios17.expand_dims": 7,
+            "ios17.floor_div": 1,
+            "ios17.gather": 2,
+            "ios17.greater_equal": 1,
+            "ios17.less": 1,
+            "ios17.log": 1,
+            "ios17.logical_not": 1,
+            "ios17.matmul": 1,
+            "ios17.mul": 1,
+            "ios17.pow": 1,
+            "ios17.reshape": 2,
+            "ios17.slice_by_index": 3,
+            "ios17.sub": 2,
+            "pad": 1,
+            "range_1d": 2,
+            "select": 3,
+            "shape": 2,
+            "stack": 1
+          },
+          "cpu_ops_ane_supported": 30,
+          "gpu_ops": {},
+          "ops_with_usage": 47,
+          "ops_without_usage": 69,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        }
+      },
+      "prompt_id": 16,
+      "transcription_pass": {
+        "audio_s": 10.331,
+        "decoder_call_us": {
+          "max": 3402.917,
+          "mean": 855.36,
+          "min": 726.875,
+          "n": 222,
+          "p50": 835.917,
+          "p95": 941.042
+        },
+        "encoder_ms": {
+          "max": 61.112,
+          "mean": 27.785,
+          "min": 19.023,
+          "n": 5,
+          "p50": 19.489,
+          "p95": 61.112
+        },
+        "preprocessor_ms": {
+          "max": 19.811,
+          "mean": 6.213,
+          "min": 2.612,
+          "n": 5,
+          "p50": 2.884,
+          "p95": 19.811
+        },
+        "rtfx": 27.38,
+        "wall_ms": 377.347
+      },
+      "valid_output": {
+        "encoder_calls": 5,
+        "encoder_frames_decoded": 140,
+        "encoder_nonfinite": 0,
+        "encoder_out_shape": [
+          1,
+          1024,
+          28
+        ],
+        "logits_nonfinite": 0,
+        "tokens": 82,
+        "transcript": "Hallo, dit is een korte test van de Belgische spraakherkenning. We willen weten of het model de eerste woorden goed hoort en de zinnen juist opschrijft. Alles draait lokaal",
+        "wer_vs_ref": 0.0
+      },
+      "variant": "multilingual-2240ms",
+      "verdict": "pass",
+      "vmmap": {
+        "after_iterations": {
+          "iosurface_dirty_bytes": 22544384,
+          "iosurface_resident_bytes": 22544384,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 131072,
+          "physical_footprint": "65.3M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)           384K      64K      16K      48K       0K      64K       0K        4",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 22544384,
+              "line": "IOSurface                         22.1M    21.5M    21.5M       0K       0K    21.5M       0K       18",
+              "region": "IOSurface",
+              "resident_bytes": 22544384
+            }
+          ]
+        },
+        "before_load": {
+          "iosurface_dirty_bytes": 0,
+          "iosurface_resident_bytes": 0,
+          "metal_dirty_bytes": 81920,
+          "metal_resident_bytes": 131072,
+          "physical_footprint": "279.6M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 16384,
+              "line": "IOAccelerator (graphics)           384K      64K      16K      48K       0K      64K       0K        4",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 0,
+              "line": "IOSurface                           16K       0K       0K       0K       0K       0K       0K        1",
+              "region": "IOSurface",
+              "resident_bytes": 0
+            }
+          ]
+        },
+        "metal_growth_bytes": 0
+      }
+    }
+  ]
+}

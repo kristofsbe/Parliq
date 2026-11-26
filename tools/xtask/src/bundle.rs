@@ -11,8 +11,10 @@ pub const TARGET: &str = "aarch64-apple-darwin";
 pub const MIN_MACOS: &str = "26.0";
 pub const IDENTITY_NAME: &str = "Parliq Local Signing";
 /// Pinned per-Mac identities (SHA-1 of the self-signed certificate). Each Mac has its own.
-pub const KNOWN_IDENTITIES: &[(&str, &str)] =
-    &[("5840BF96DF3135AB226A93C6E9400E14B7564CBC", "mini-m4")];
+pub const KNOWN_IDENTITIES: &[(&str, &str)] = &[
+    ("5840BF96DF3135AB226A93C6E9400E14B7564CBC", "mini-m4"),
+    ("6FAD193A405E057F2EFC608A740E9ED698903991", "mbp-m1"),
+];
 const SIGNING_KEYCHAIN: &str = "Library/Keychains/parliq-signing.keychain-db";
 const KEYCHAIN_PASS: &str = ".config/parliq-signing/keychain-pass";
 const MIC_USAGE: &str = "Parliq records your microphone while you dictate.";

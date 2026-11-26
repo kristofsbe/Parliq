@@ -1,0 +1,15 @@
+[nemotron-ml:latin-1120ms] compute plans
+[nemotron-ml:latin-1120ms] loading
+[nemotron-ml:latin-1120ms] transcribing
+[nemotron-ml:latin-1120ms] 100 encoder iterations
+[nemotron-ml:latin-1120ms] cpu-only comparison
+[nemotron-ml:multilingual-1120ms] compute plans
+[nemotron-ml:multilingual-1120ms] loading
+[nemotron-ml:multilingual-1120ms] transcribing
+[nemotron-ml:multilingual-1120ms] 100 encoder iterations
+[nemotron-ml:multilingual-1120ms] cpu-only comparison
+[nemotron-ml:multilingual-2240ms] compute plans
+[nemotron-ml:multilingual-2240ms] loading
+[nemotron-ml:multilingual-2240ms] transcribing
+[nemotron-ml:multilingual-2240ms] 100 encoder iterations
+[nemotron-ml:multilingual-2240ms] cpu-only comparison
