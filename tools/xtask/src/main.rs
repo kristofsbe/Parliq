@@ -6,6 +6,7 @@
 mod bundle;
 mod doctor;
 mod lint;
+mod s9;
 mod sh;
 
 use anyhow::{Result, bail};
@@ -22,6 +23,8 @@ usage: cargo xtask <command>
   verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
   lint                           fmt, clippy, dependency-boundary checks
   check-portable                 cargo check of portable crates for Windows and Linux
+  s9 [--request] [--physical-wait <s>] [--normal]
+                                 S9 TCC probes from the installed dev agent (macOS)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
 ";
 
@@ -68,6 +71,18 @@ fn run() -> Result<()> {
         },
         "lint" => lint::lint(),
         "check-portable" => lint::check_portable(),
+        "s9" => s9::s9(
+            flag("--request"),
+            rest.iter()
+                .position(|a| a == "--physical-wait")
+                .and_then(|i| rest.get(i + 1))
+                .and_then(|s| s.parse().ok()),
+            if flag("--normal") {
+                Profile::Normal
+            } else {
+                Profile::Dev
+            },
+        ),
         "mini" => sh::mini(rest),
         "-h" | "--help" | "help" => {
             print!("{USAGE}");

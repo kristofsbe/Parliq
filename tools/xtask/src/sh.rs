@@ -59,11 +59,23 @@ pub fn mini(args: &[String]) -> Result<()> {
     sync_to_mini()?;
     let quoted: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
     let remote = format!(
-        "cd ~/{MINI_DIR} && PARLIQ_GIT_REV={} cargo xtask {}",
+        "cd ~/{MINI_DIR} && mkdir -p results && PARLIQ_GIT_REV={} cargo xtask {}",
         shell_quote(&git_rev()),
         quoted.join(" ")
     );
-    run(&mut cmd("ssh", &[MINI_HOST, &remote]))
+    let result = run(&mut cmd("ssh", &[MINI_HOST, &remote]));
+    // Bring proof back (results/ is never synced the other way or committed).
+    let local = crate::root().join("results");
+    std::fs::create_dir_all(&local)?;
+    let _ = run(&mut cmd(
+        "rsync",
+        &[
+            "-az",
+            &format!("{MINI_HOST}:{MINI_DIR}/results/"),
+            &format!("{}/", local.display()),
+        ],
+    ));
+    result
 }
 
 pub fn sync_to_mini() -> Result<()> {
