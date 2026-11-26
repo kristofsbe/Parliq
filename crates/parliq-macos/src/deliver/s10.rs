@@ -405,21 +405,13 @@ fn open_target(
             open(&["-F", "-a", app.path]);
             let pid = front(mtm, 15)?;
             pump(mtm, Duration::from_millis(2000));
-            post_key(pid, 45, true); // ⌘N (US key code for n): a new note
+            // Escape cancels the first-launch iCloud prompt (Return would open System
+            // Settings); then ⌘N (US key code for n) makes a new note with the caret
+            // in its body. An empty body has no AX value yet, so it reads as "".
+            post_key(pid, 53, false);
+            pump(mtm, Duration::from_millis(800));
+            post_key(pid, 45, true);
             pump(mtm, Duration::from_millis(1500));
-            if d.read_focused_value(pid).is_none() {
-                // A first launch shows the welcome sheet: Return presses Continue.
-                post_key(pid, 36, false);
-                pump(mtm, Duration::from_millis(2000));
-                post_key(pid, 45, true);
-                pump(mtm, Duration::from_millis(1500));
-            }
-            if d.read_focused_value(pid).is_none() {
-                return Err(format!(
-                    "⌘N did not focus a readable note body (window {:?})",
-                    d.read_window_title(pid)
-                ));
-            }
             Ok(session(pid, Readback::Ax))
         }
         Kind::Terminal | Kind::Ghostty => {
@@ -583,10 +575,10 @@ enum Before {
 impl Session {
     fn before(&self, d: &Deliverer) -> Result<Before, String> {
         match &self.read {
-            Readback::Ax => d
-                .read_focused_value(self.pid)
-                .map(Before::Text)
-                .ok_or_else(|| "focused value unreadable before the paste".into()),
+            // An empty text area may have no AX value at all (Notes): read it as "".
+            Readback::Ax => Ok(Before::Text(
+                d.read_focused_value(self.pid).unwrap_or_default(),
+            )),
             Readback::File { path, .. } => Ok(Before::Bytes(
                 std::fs::read(path).map(|b| b.len()).unwrap_or(0),
             )),
@@ -1296,7 +1288,20 @@ pub fn run(out: &Path, fixtures: &Path, build_id: &str) -> i32 {
     let mut g = 1000u64;
     let mut attempts = Vec::new();
     let mut targets = Vec::new();
+    // `--s10-only <name>` narrows the run to matching targets (iteration aid).
+    let only: Option<String> = {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter()
+            .position(|a| a == "--s10-only")
+            .and_then(|i| args.get(i + 1).cloned())
+    };
     for &kind in TARGETS {
+        if only
+            .as_ref()
+            .is_some_and(|o| !kind.name().contains(o.as_str()))
+        {
+            continue;
+        }
         targets.push(run_target(
             mtm,
             &d,
@@ -1307,7 +1312,11 @@ pub fn run(out: &Path, fixtures: &Path, build_id: &str) -> i32 {
             &mut attempts,
         ));
     }
-    let layouts = layouts(mtm, &d, &mut ctx, &sentinel, &mut g);
+    let layouts = if only.is_none() {
+        layouts(mtm, &d, &mut ctx, &sentinel, &mut g)
+    } else {
+        Value::Null
+    };
     cleanup(mtm, &mut ctx);
     let held = held_modifier(mtm, &d, &window);
     let stall = stalled_provider(mtm, &d, &window);

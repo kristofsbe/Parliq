@@ -31,7 +31,8 @@ usage: cargo xtask <command>
                                  S9 TCC probes from the installed dev agent (macOS)
   deliver [--bundle] [--normal]  delivery probe (paste, 100 cycles, secure field, TextEdit)
                                  from the installed dev agent (macOS)
-  s10 [--bundle]                 S10 paste route × app fixtures from the installed dev agent (macOS)
+  s10 [--bundle] [--only <target>]
+                                 S10 paste route × app fixtures from the installed dev agent (macOS)
   sui2 [--rune-hud]              S-UI2 machine measurements from the installed dev agent (macOS)
   s8 [--bundle] [--label <host>] [--trials N] [--warm-secs S] [--baseline-secs S]
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
@@ -107,7 +108,13 @@ fn run() -> Result<()> {
             },
             flag("--bundle"),
         ),
-        "s10" => s10::s10(flag("--bundle")),
+        "s10" => s10::s10(
+            flag("--bundle"),
+            rest.iter()
+                .position(|a| a == "--only")
+                .and_then(|i| rest.get(i + 1))
+                .map(String::as_str),
+        ),
         "sui2" => s9::sui2(
             if flag("--normal") {
                 Profile::Normal

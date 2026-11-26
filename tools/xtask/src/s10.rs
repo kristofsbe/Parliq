@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const RUN_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// `bundle_first`: rebuild and install the dev bundle inside the same mini-wide lock.
-pub fn s10(bundle_first: bool) -> Result<()> {
+pub fn s10(bundle_first: bool, only: Option<&str>) -> Result<()> {
     ensure!(
         cfg!(target_os = "macos"),
         "run on mini-m4: `cargo xtask mini s10 --bundle`"
@@ -47,20 +47,20 @@ pub fn s10(bundle_first: bool) -> Result<()> {
     );
     println!("running S10 (~6 min): TextEdit, Notes, Terminal, Ghostty, Safari, Chrome, VS Code");
     let rec = record(&mp4).ok();
-    let mut child = cmd(
-        "open",
-        &[
-            "-n",
-            "-W",
-            &app_s,
-            "--args",
-            "--s10",
-            &out_s,
-            "--fixtures",
-            &fix_s,
-        ],
-    )
-    .spawn()?;
+    let mut args = vec![
+        "-n",
+        "-W",
+        &app_s,
+        "--args",
+        "--s10",
+        &out_s,
+        "--fixtures",
+        &fix_s,
+    ];
+    if let Some(o) = only {
+        args.extend(["--s10-only", o]);
+    }
+    let mut child = cmd("open", &args).spawn()?;
     let t = Instant::now();
     let mut timed_out = false;
     while child.try_wait()?.is_none() {
