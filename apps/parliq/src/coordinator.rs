@@ -4,9 +4,10 @@
 //! HUD follows. Portable: only `parliq-platform` traits and portable crates, so the
 //! Windows and Linux ports reuse it.
 //!
-//! M1 slice: hold-to-talk → capture → engine → output sink. The store, spool, cleanup and
-//! the full delivery transaction plug in behind `OutputSink` and the capture output.
+//! M1 slice: hold-to-talk → capture → engine → cleanup (07) → output sink. The store,
+//! spool and the full delivery transaction plug in behind `OutputSink` and the capture output.
 
+use crate::cleanup::{CleanSummary, Cleaner, StyleTable, TakeCleanup};
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
 use parliq_audio::spool::{SealKind, SpoolHandle, SpoolNotice, SpoolOutput};
 use parliq_core::{
@@ -130,6 +131,10 @@ pub trait OutputSink: Send {
     fn prepare(&mut self, _gesture: GestureId) {}
     /// The gesture was discarded: drop what `prepare` froze.
     fn forget(&mut self, _gesture: GestureId) {}
+    /// The bundle id of the target `prepare` froze, for the per-app style (07 §6.7).
+    fn target_bundle(&self, _gesture: GestureId) -> Option<String> {
+        None
+    }
     /// Never blocks. `draft_only`: interrupted or recovered takes are never auto-pasted (06).
     /// `done` runs once, on any thread.
     fn deliver(
@@ -154,7 +159,12 @@ pub trait Observer: Send {
 /// What one finished take looked like.
 #[derive(Clone, Debug, Default)]
 pub struct TakeReport {
+    /// The delivered (cleaned) text.
     pub text: String,
+    /// The engine's text, before cleanup.
+    pub raw_text: String,
+    /// What cleanup did (07); `None` when cleanup didn't run.
+    pub clean: Option<CleanSummary>,
     pub outcome: Option<Outcome>,
     pub start: Option<StartReport>,
     pub fence: Option<ReleaseFence>,
@@ -302,6 +312,8 @@ struct Take {
     released: bool,
     /// When `processing` should show if the transcript isn't back yet.
     processing_at: Option<u64>,
+    /// Output style and lists, resolved from the frozen target at key-down (07 §6.7).
+    cleanup: Option<TakeCleanup>,
 }
 
 pub struct Coordinator {
@@ -333,6 +345,8 @@ pub struct Coordinator {
     timings: Option<crate::timings::TimingLog>,
     /// The source of the edge being reduced (a press or release takes it).
     edge_source: Option<EdgeSource>,
+    /// `parliq-clean` between the transcript and delivery; `None` if its rules failed.
+    cleaner: Option<Cleaner>,
     clock: fn() -> u64,
     /// Gestures between key-up and their settled outcome, with the key-up time. While any
     /// is open, History writes and spool seals wait in `deferred`.
@@ -378,6 +392,7 @@ impl Coordinator {
             model_loading: Box::new(|| false),
             timings: None,
             edge_source: None,
+            cleaner: Cleaner::new(StyleTable::defaults(), &[]),
             clock,
             window: HashMap::new(),
             deferred: RefCell::new(Vec::new()),
@@ -411,6 +426,15 @@ impl Coordinator {
     /// Records every finished take's timings to the physical-take log (10 §1.2).
     pub fn set_timings(&mut self, log: crate::timings::TimingLog) {
         self.timings = Some(log);
+    }
+
+    /// User replacement rules for cleanup (07 §6.2.3). Only the dev harness sets them
+    /// until Settings › Vocabulary exists.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
+    pub fn set_user_rules(&mut self, rules: &[parliq_clean::UserRuleSpec]) {
+        if let Some(c) = self.cleaner.as_mut() {
+            c.set_user_rules(rules);
+        }
     }
 
     pub fn mailbox(&self) -> Mailbox {
@@ -532,10 +556,18 @@ impl Coordinator {
             accepted_at_ms: parliq_store::now_ms(),
             key_down_host_ns: t.report.press_ns,
             settings_revision: None,
+            // A `rule_revisions` row id (02b), not the compiled rules hash: the current
+            // pointer until Vocabulary writes revisions. The hash is in the resolved settings.
             rules_revision: None,
-            resolved_settings: serde_json::json!({}),
+            resolved_settings: t.cleanup.as_ref().map_or_else(
+                || serde_json::json!({}),
+                |c| c.to_json(self.cleaner.as_ref().map(Cleaner::rules_revision)),
+            ),
             model: self.model.clone(),
-            target: TargetApp::default(),
+            target: TargetApp {
+                bundle_id: t.cleanup.as_ref().and_then(|c| c.bundle.clone()),
+                display_name: None,
+            },
         }));
         let onset = t.report.start.map(|s| (t.id, onset(&s, None)));
         self.post(cmd);
@@ -928,10 +960,19 @@ impl Coordinator {
                         draft_only: false,
                         released: false,
                         processing_at: None,
+                        cleanup: None,
                     },
                 );
                 self.hide_at = None;
                 self.sink.prepare(gesture);
+                // The per-app style is read at key-down, from the target frozen just now.
+                let cleanup = self
+                    .cleaner
+                    .as_ref()
+                    .map(|c| c.resolve(self.sink.target_bundle(gesture).as_deref()));
+                if let Some(t) = self.takes.get_mut(&gesture) {
+                    t.cleanup = cleanup;
+                }
                 self.send(CaptureCmd::Arm {
                     gesture,
                     take: id,
@@ -983,9 +1024,9 @@ impl Coordinator {
                 // 13: once `listening` was visible, a short press is discarded visibly; Esc
                 // on an accepted take says `cancelled` for 2 s (13 §2.5).
                 if shown && matches!(action, HoldAction::Abandon { .. }) {
-                    self.show_outcome(gesture, HudOutcome::TooShort, 0, false, false);
+                    self.show_outcome(gesture, HudOutcome::TooShort, 0, false, false, 0);
                 } else if matches!(action, HoldAction::Cancel { .. }) {
-                    self.show_outcome(gesture, HudOutcome::Cancelled, 0, false, false);
+                    self.show_outcome(gesture, HudOutcome::Cancelled, 0, false, false, 0);
                 } else {
                     self.hide_at = None;
                     self.set_phase(gesture, HudPhase::Hidden);
@@ -1062,7 +1103,19 @@ impl Coordinator {
         }
         match result {
             Ok(tr) => {
-                let text = tr.text.trim().to_owned();
+                t.report.raw_text = tr.text.trim().to_owned();
+                // 07: only a verified candidate comes back; held patches stay as said.
+                let cleaned = match (self.cleaner.as_mut(), t.cleanup.as_ref()) {
+                    (Some(c), Some(style)) => Some(c.run(&tr, style, gesture.0)),
+                    _ => None,
+                };
+                let (text, clean) = match cleaned {
+                    Some(c) => {
+                        t.report.clean = Some(c.summary);
+                        (c.text, Some(c.record))
+                    }
+                    None => (t.report.raw_text.clone(), None),
+                };
                 t.report.text = text.clone();
                 if t.stored
                     && let Some(model) = self.model.clone()
@@ -1077,10 +1130,11 @@ impl Coordinator {
                         created_at_ms: parliq_store::now_ms(),
                         model,
                         transcript: tr.clone(),
-                        clean: None,
                         timing: serde_json::json!({
                             "key_up_to_transcript_ns": t.report.key_up_ns.map(|k| now.saturating_sub(k)),
+                            "clean_us": t.report.clean.as_ref().map(|c| c.micros),
                         }),
+                        clean,
                     })));
                 }
                 if text.is_empty() {
@@ -1227,6 +1281,11 @@ impl Coordinator {
                 .start
                 .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
             let onset = t.report.onset.is_some();
+            // 13 §2.6 `done_held`; the record keeps held edits even with the badge off.
+            let held = match (&t.report.clean, &t.cleanup) {
+                (Some(c), Some(s)) if s.show_held_badge => c.held.len().min(99) as u8,
+                _ => 0,
+            };
             let kind = match t.report.outcome.as_ref() {
                 Some(Outcome::Inserted) => HudOutcome::Pasted,
                 Some(Outcome::Unconfirmed) => HudOutcome::Sent,
@@ -1236,7 +1295,7 @@ impl Coordinator {
                 Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
                 Some(Outcome::Failed(_)) | None => HudOutcome::Error,
             };
-            self.show_outcome(gesture, kind, words, partial, onset);
+            self.show_outcome(gesture, kind, words, partial, onset, held);
         }
     }
 
@@ -1279,6 +1338,7 @@ impl Coordinator {
         words: u32,
         partial: bool,
         onset: bool,
+        held: u8,
     ) {
         let now = (self.clock)();
         let phase = HudPhase::Outcome {
@@ -1286,6 +1346,7 @@ impl Coordinator {
             words,
             partial,
             onset,
+            held,
         };
         self.set_phase(gesture, phase);
         self.hide_at = Some((gesture, now + outcome_hold(phase).as_nanos() as u64));

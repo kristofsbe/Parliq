@@ -986,3 +986,14 @@ input = "bullet points: sol, gemini, or opus"
 expect = "Bullet points: sol, gemini, or opus"
 held = [["list.explicit.bullets", "Refusal"]]
 lists_out = 0
+
+# M3 integration bug: a saved explicit `cleanup.lists` must not format lists in Verbatim
+# (07 §6.7 "Lists: never"; S5L is never in Verbatim).
+[[case]]
+id = "C138"
+style = "verbatim"
+lists = "labels+commands"
+input = "bullet points: rune for studio, gpui as the fallback"
+expect = "bullet points: rune for studio, gpui as the fallback"
+path = "identity"
+lists_out = 0

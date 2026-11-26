@@ -5,6 +5,8 @@
 
 // Used by the macOS agent today; the Linux and Windows agents arrive in M7/M8.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod cleanup;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod coordinator;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
@@ -239,6 +241,13 @@ impl coordinator::OutputSink for MacSink {
 
     fn forget(&mut self, gesture: parliq_core::GestureId) {
         self.prepared.remove(&gesture);
+    }
+
+    fn target_bundle(&self, gesture: parliq_core::GestureId) -> Option<String> {
+        self.prepared
+            .get(&gesture)
+            .and_then(|p| p.target_bundle())
+            .map(str::to_owned)
     }
 
     fn deliver(
@@ -526,6 +535,21 @@ fn start_dictation(
             Box::new(move || quit_drained(d.clone())),
         )?;
         coord.set_observer(Box::new(obs));
+        // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
+        let rules: Vec<parliq_clean::UserRuleSpec> = args
+            .windows(2)
+            .filter(|w| w[0] == "--user-rule")
+            .filter_map(|w| w[1].split_once('='))
+            .zip(1u32..)
+            .map(|((from, to), id)| parliq_clean::UserRuleSpec {
+                id: parliq_core::UserRuleId(id),
+                from: from.to_owned(),
+                to: to.to_owned(),
+            })
+            .collect();
+        if !rules.is_empty() {
+            coord.set_user_rules(&rules);
+        }
     }
     // Residency changes: the App Nap bracket (04 §7.3 rule 2), the `engine.load` signpost
     // (10 §2.4; id = load count) and the coordinator's observers.

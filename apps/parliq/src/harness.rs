@@ -110,12 +110,27 @@ impl Observer for HarnessObserver {
                 "sample_ready_us": s.sample_ready_us,
             })
         });
+        let clean = r.clean.as_ref().map(|c| {
+            json!({
+                "style": c.style,
+                "path": serde_json::to_value(c.path).unwrap_or_default(),
+                "applied": c.applied,
+                "verified": c.verified,
+                "micros": c.micros,
+                "held": c.held.iter().map(|h| json!({
+                    "rule": h.rule, "by": h.by, "detail": h.detail,
+                    "kept": h.kept, "proposed": h.proposed,
+                })).collect::<Vec<_>>(),
+            })
+        });
         broadcast(
             &self.clients,
             &json!({
                 "take": {
                     "gesture": gesture.0,
                     "text": r.text,
+                    "raw_text": r.raw_text,
+                    "clean": clean,
                     "outcome": outcome,
                     "start": start,
                     "fence_sample": r.fence.map(|f| f.fence_sample.0),

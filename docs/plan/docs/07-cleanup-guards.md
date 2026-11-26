@@ -1331,6 +1331,7 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 | C135 | L | `the the the bubble is slow` | — | `The bubble is slow.` | `dup.the` ×2 deletes the **later** copies (R2c); the surviving `The` has source offset 0, which is also the protected first content origin; `style.sentence_case`, `style.final_period` |
 | C136 | AIT | `i i think the hud is fine` | — | `i think the hud is fine` | `dup.i` deletes the second `i`; the survivor has source offset 0; AIT keeps lowercase; G0 first-word ✓ |
 | C137 | L | `bullet points: sol, gemini, or opus` | — | `Bullet points: sol, gemini, or opus` | comma-mode final item opens with `or`, so the items are alternatives, not a list; the whole list is held `[list.explicit.bullets, Refusal]` by `Refusal(list.alternatives)` and the text stays as said (+ `◆1`); S8 sentence case only (no final period: the take ends inside a list candidate) |
+| C138 | V | `bullet points: rune for studio, gpui as the fallback` with `cleanup.lists = labels+commands` | — | `bullet points: rune for studio, gpui as the fallback` | **no list in Verbatim** (M3 integration bug): a saved explicit `cleanup.lists` never formats Verbatim takes (§6.7); identity path |
 
 **Re-verification record (round E).** Every case C01–C77 was re-run by hand against the corrected rules in §6.3–§6.5. Corrections: C20 (records its near-miss suggestion), C25 (fires list), C55 (target name, G5 checks), C70, C72, C74, C75 (held entry and `◆1` made explicit), C73 (injection class, so the G5(b) policy is what catches it), C76 (three injections, culprits found from unaligned words), C77 (fixture sentence length, so G5(c) holds). Rule fixes that changed a case's *reasoning* but not its expected text: C04 (current-view sentence starts), C22 and C26 (G3 ledger), C37 (QUANT `percent` consumed by S7), C48 (S4 outcome order), C53 and C55 (validated command spans leave `src′`), C66 (`dont` is NEG on both sides). No case's expected text contradicts its own guards any more.
 
@@ -1340,7 +1341,7 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 
 **R2c record.** C90 drops the comma-mode joiner `and` (a final `or` holds the list); C123's note records that the command's `.` is consumed. C129–C136 are new (punctuated ≥ 3-label span, a firing `LeadIn`, `end list` and `new paragraph` terminators, labels followed by `.`, the pinned `bullet points. a, b, c.` case, and stutter survivor offsets).
 
-**Live totals (the one place they're stated; other docs refer here):** 134 live cases (C01–C137 minus C52, C86, C88), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
+**Live totals (the one place they're stated; other docs refer here):** 135 live cases (C01–C138 minus C52, C86, C88), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
 - **`cleanup-full`**: every live case. It runs in `cargo test -p parliq-clean` and gates every change to the crate.
 - **`cleanup-fast`**: C01–C40 plus C46, C48, C53, C67, C69, C78, C81, C82, C90, C96, C105, C110, C121, C127 and C135, so the quick Labs A/B gate also covers repair, commands, a user-rule hold, G7, the hold-back ladder, one list, one non-list enumeration, an agent instruction that must stay prose, a list followed by prose, the first-word guard and the stutter first-origin rule. (This replaces the round-C name `cleanup-40`.)
 
@@ -1414,3 +1415,15 @@ Found while building `parliq-clean` against this spec and its property tests (AD
 - **Protection:** decorator case-only edits are allowed on `Number`, `Term` and `AsrProperNoun` spans (C117); fillers and the pronoun `I` are never `AsrProperNoun`.
 - **Lists:** an S2 `new paragraph` that ends a list removes the last item's `.` (C132, whose input now has the pause its S2 right boundary needs); a held list candidate that ends the take gets no final period (C137, `Refusal(list.alternatives)`).
 - **Types:** `RepairClass::NegationDiff`, `Reason::Injected` (fault injection), `CleanInput::lists`, `Target::Caret(CaretView)`, AIT protection-entry patches use `dict.typed`.
+
+## M3 integration (2026-11-26)
+
+Wiring `parliq-clean` into the agent (ADR-056). Nothing in §6.0–§6.10 changes.
+- **Where it runs:** on the coordinator thread, on the finalized `Transcript`, before delivery. Only `CleanResult::text` is delivered, and it is always a verified candidate. The `clean.pipeline` signpost wraps the call.
+- **Style at key-down:** the delivery owner freezes the frontmost app at the physical press (06). The coordinator resolves the style from that bundle id through 02b's `per_app_style` table (exact match, else `default_style`), and `cleanup.lists` falls back to the style default (§6.7). Until Settings exist, the agent uses 02b's revision-1 defaults.
+- **Target:** `Target::Standalone { single_line: false }` until 06's prepared delivery passes a `CaretContext`. Without caret context there is no S9 leading space, and no guessed single-line refusal for S2/S5L.
+- **Rules:** `Rules::compile(&[], &[])` until Vocabulary lands. The compiled rules hash is stored in the take's resolved settings and in `CleanRecord.rules_revision`; `takes.rule_revision_id` stays a `rule_revisions` row id.
+- **Persistence:** the `CleanRecord` goes into `transcript_versions.clean_record_json` and `clean_text`, and the resolved style goes into `takes.resolved_settings_json`, all through the never-blocking store queue.
+- **Verbatim never lists:** S5L and its validation are skipped in Verbatim even when `cleanup.lists` is set explicitly (C138). Before this, a saved `labels+commands` would have formatted Verbatim takes.
+- **Bench:** `light_320w` p95 is ≈ 0.55 ms on desk-1 (Ryzen 5 7600X) and ≈ 0.47 ms on mini-m4 (M4, loaded host). The M1 Pro gate (`cleanup-microbench`) is still to run. The Myers trace keeps only the diagonals each step can read, so G2(b), G5(c) and G8's alignment is O(D²) in memory.
+

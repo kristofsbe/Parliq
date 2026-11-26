@@ -78,6 +78,8 @@ pub enum HudPhase {
         partial: bool,
         /// Onset evidence: `◆ start may be cut` (13 marker priority: it wins the `◆` slot).
         onset: bool,
+        /// Held-back cleanup edits: `◆ N kept as said` (07 §6.6, 13 §2.6 `done_held`).
+        held: u8,
     },
 }
 

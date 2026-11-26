@@ -340,6 +340,51 @@ fn open_textedit(dir: &Path) -> Result<PathBuf> {
     Ok(doc)
 }
 
+/// The newest `n` transcript versions in the dev profile's History: clean text, the
+/// take's resolved style, applied patch count and the guard verdict.
+fn history_cleanup_rows(n: u32) -> Vec<Value> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let db = format!("{home}/Library/Application Support/Parliq Dev/parliq.db");
+    let q = format!(
+        "SELECT v.clean_text AS clean_text, \
+           json_extract(t.resolved_settings_json, '$.cleanup.style') AS style, \
+           json_array_length(json_extract(v.clean_record_json, '$.record.applied')) AS applied, \
+           json_extract(v.clean_record_json, '$.record.report.verified') AS verified \
+         FROM transcript_versions v JOIN takes t ON t.id = v.take_id \
+         ORDER BY v.created_at_ms DESC LIMIT {n}"
+    );
+    Command::new("sqlite3")
+        .args(["-readonly", "-json", &db, &q])
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_default()
+}
+
+/// The fixture rule `friday → 5` is the take's one held edit (G1, 07 §6.6 detail), and
+/// the take's outcome line says so.
+fn held_checks(checks: &mut Vec<Check>, events: &[Value], t: &Value, line: &str) {
+    let held = &t["clean"]["held"];
+    checks.push(check(
+        "rule_held_by_g1",
+        held.as_array().is_some_and(|h| h.len() == 1)
+            && held[0]["rule"] == "dict.user_rule"
+            && held[0]["by"] == "guard:G1Numbers"
+            && held[0]["detail"] == "would add a number",
+        held.to_string(),
+    ));
+    let status: Vec<&str> = events
+        .iter()
+        .filter(|e| e["hud"] == "done" && e["gesture"] == t["gesture"])
+        .filter_map(|e| e["status"].as_str())
+        .collect();
+    checks.push(check(
+        "hud_kept_as_said",
+        status == [line],
+        format!("{status:?}"),
+    ));
+}
+
 fn close_textedit() {
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
 }
@@ -394,7 +439,7 @@ pub(crate) fn held_take(
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
+pub const SCENARIOS: &str = "hello, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -409,6 +454,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     );
     let root = crate::root();
     let hello = root.join("fixtures/e2e/hello.wav");
+    let fillers = root.join("fixtures/e2e/fillers.wav");
     route_input_to_blackhole()?;
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let suffix = if rune_hud { "-rune" } else { "" };
@@ -447,6 +493,10 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     if warming {
         extra.extend(["--harness-load-delay-ms", "6000"]);
     }
+    // cleanup-fillers: a fixture user rule that G1 must hold ("would add a number").
+    if scenario == "cleanup-fillers" {
+        extra.extend(["--user-rule", "friday=5"]);
+    }
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     // The agent launches Parked (04 §7.1); the first press loads the model while its audio
@@ -484,6 +534,98 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                     format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
                 ));
                 takes.push(t);
+            }
+            "cleanup-fillers" => {
+                // 07/M3: "um so I think we should uh ship it on Friday" into TextEdit
+                // (Light): the fillers go and every other word stays in order. The
+                // launch's fixture user rule `friday → 5` must be held by G1 and shown as
+                // `◆ 1 kept as said`. "inserted" is the agent's AX exact-text evidence;
+                // reading the document back by AppleScript needs an Automation grant the
+                // harness doesn't have, so the MP4 frames show the pasted text.
+                let t = held_take(&mut s, &fillers, true, 0)?;
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                let raw = words(t["raw_text"].as_str().unwrap_or_default());
+                checks.push(check(
+                    "raw_has_fillers",
+                    raw.iter().any(|w| w == "um" || w == "uh"),
+                    format!("{:?}", t["raw_text"]),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "fillers_removed",
+                    words(text)
+                        == [
+                            "so", "i", "think", "we", "should", "ship", "it", "on", "friday",
+                        ],
+                    format!("{text:?}"),
+                ));
+                checks.push(check(
+                    "sentence_case",
+                    text.starts_with("So "),
+                    format!("{text:?}"),
+                ));
+                let c = &t["clean"];
+                checks.push(check(
+                    "light_verified",
+                    c["style"] == "light" && c["verified"] == true,
+                    c.to_string(),
+                ));
+                held_checks(&mut checks, &s.events, &t, "✓ 9 w  ◆ 1 kept as said");
+                takes.push(t);
+
+                // Styles switch per bundle id at key-down (14 M3): the same words into
+                // Terminal (com.apple.Terminal → As I type) stay lowercase, no final period.
+                let _ = Command::new("pkill").args(["-x", "Terminal"]).status();
+                std::thread::sleep(Duration::from_millis(500));
+                run(&mut cmd("open", &["-a", "Terminal"]))?;
+                std::thread::sleep(Duration::from_millis(2500));
+                let t = held_take(&mut s, &fillers, true, 0)?;
+                checks.push(check(
+                    "terminal_sent",
+                    t["outcome"] == "inserted" || t["outcome"] == "unconfirmed",
+                    t["outcome"].to_string(),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "as_i_type_in_terminal",
+                    t["clean"]["style"] == "as_i_type"
+                        && text.starts_with("so ")
+                        && !text.ends_with('.')
+                        && words(text)
+                            == [
+                                "so", "i", "think", "we", "should", "ship", "it", "on", "friday",
+                            ],
+                    format!("{text:?} {}", t["clean"]),
+                ));
+                held_checks(&mut checks, &s.events, &t, "→ 9 w  ◆ 1 kept as said");
+                // History holds both takes' CleanRecords and resolved styles (02b, 07 §6.10).
+                std::thread::sleep(Duration::from_millis(1000));
+                let rows = history_cleanup_rows(2);
+                let expect = [
+                    (text.to_owned(), "as_i_type"),
+                    (
+                        takes[0]["text"].as_str().unwrap_or_default().to_owned(),
+                        "light",
+                    ),
+                ];
+                let ok = rows.len() == 2
+                    && rows.iter().zip(expect.iter()).all(|(r, (txt, style))| {
+                        r["clean_text"] == txt.as_str()
+                            && r["style"] == *style
+                            && r["applied"].as_u64().unwrap_or(0) > 0
+                            && r["verified"] == 1
+                    });
+                checks.push(check(
+                    "history_clean_records",
+                    ok,
+                    serde_json::to_string(&rows).unwrap_or_default(),
+                ));
+                takes.push(t);
+                let _ = Command::new("pkill").args(["-x", "Terminal"]).status();
             }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.

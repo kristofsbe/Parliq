@@ -37,6 +37,21 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
                 .trim_start()
                 .to_owned()
         }
+        // `done_held` (13 §2.6): after `done` or `sent` only; `start may be cut` wins the slot.
+        // The `⌃⌥H` hint joins the line when the popover exists (M4, ADR-056).
+        HudPhase::Outcome {
+            kind: kind @ (HudOutcome::Pasted | HudOutcome::Sent),
+            words,
+            held: held @ 1..,
+            ..
+        } => {
+            let glyph = if kind == HudOutcome::Pasted {
+                '✓'
+            } else {
+                '→'
+            };
+            format!("{glyph} {words} w  ◆ {held} kept as said")
+        }
         HudPhase::Outcome { kind, words, .. } => match kind {
             HudOutcome::Pasted => format!("✓ pasted · {words} w"),
             HudOutcome::Sent => format!("→ sent · {words} w"),
@@ -78,6 +93,11 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
             ..
         }
         | HudPhase::Outcome { onset: true, .. } => ms(4_000),
+        HudPhase::Outcome {
+            kind: HudOutcome::Pasted | HudOutcome::Sent,
+            held: 1..,
+            ..
+        } => ms(4_000),
         _ => ms(900),
     }
 }
@@ -153,14 +173,17 @@ pub fn glyph_inventory() -> Vec<String> {
         Cancelled,
     ] {
         for (partial, onset) in [(false, false), (true, false), (false, true), (true, true)] {
-            let phase = HudPhase::Outcome {
-                kind,
-                words: 132,
-                partial,
-                onset,
-            };
-            out.push(status_text(phase, false));
-            out.push(coverage_mark(phase).to_owned());
+            for held in [0, 3] {
+                let phase = HudPhase::Outcome {
+                    kind,
+                    words: 132,
+                    partial,
+                    onset,
+                    held,
+                };
+                out.push(status_text(phase, false));
+                out.push(coverage_mark(phase).to_owned());
+            }
         }
     }
     out.retain(|s| !s.is_empty());
@@ -275,6 +298,7 @@ mod tests {
             words: 0,
             partial: true,
             onset: true,
+            held: 0,
         };
         assert_eq!(status_text(cancelled, false), "cancelled");
         assert_eq!(outcome_hold(cancelled), ms(2_000));
@@ -298,5 +322,47 @@ mod tests {
         }
         assert_eq!(w.remaining(7, t0 + ms(500)), Some(ms(1_500)));
         assert_eq!(w.remaining(7, t0 + ms(2_000)), None);
+    }
+
+    fn out(kind: HudOutcome, onset: bool, held: u8) -> HudPhase {
+        HudPhase::Outcome {
+            kind,
+            words: 12,
+            partial: false,
+            onset,
+            held,
+        }
+    }
+
+    // Protects 13 §3.1.2 marker priority (R2c) and §2.6 `done_held`: one `◆` item,
+    // `start may be cut` › `◆ N kept as said`, held only after done or sent, shown 4 s.
+    #[test]
+    fn held_badge_priority() {
+        for (phase, text, hold) in [
+            (
+                out(HudOutcome::Pasted, false, 2),
+                "✓ 12 w  ◆ 2 kept as said",
+                4_000,
+            ),
+            (
+                out(HudOutcome::Sent, false, 1),
+                "→ 12 w  ◆ 1 kept as said",
+                4_000,
+            ),
+            (
+                out(HudOutcome::Pasted, true, 2),
+                "✓ 12 w   ◆ start may be cut",
+                4_000,
+            ),
+            (
+                out(HudOutcome::Draft, false, 2),
+                "⌁ kept as draft · ⌃⌥V",
+                900,
+            ),
+            (out(HudOutcome::Pasted, false, 0), "✓ pasted · 12 w", 900),
+        ] {
+            assert_eq!(status_text(phase, false), text);
+            assert_eq!(outcome_hold(phase), ms(hold), "{text}");
+        }
     }
 }
