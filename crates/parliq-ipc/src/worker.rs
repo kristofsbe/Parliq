@@ -1,0 +1,471 @@
+//! The worker protocol (02b §Worker protocol): typed commands and replies over the
+//! [`frame`](crate::frame) format on two inherited pipes, plus the PCM and result codecs.
+//!
+//! Startup is one [`WorkerInit`] from the client and one [`WorkerReady`] back; after that
+//! every client frame is a [`WorkerCmd`] and every worker frame a [`WorkerResp`]. Stdout
+//! carries frames only; diagnostics go to stderr.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use parliq_core::{
+    AudioArtifactId, BenchAttemptId, JobId, LeaseId, ModelId, ReleaseFence, SampleIndex, Sha256,
+    TakeId, Transcript,
+};
+use serde::{Deserialize, Serialize};
+use sha2::Digest;
+use std::path::PathBuf;
+
+pub const PROTOCOL_MAJOR: u16 = 1;
+pub const PROTOCOL_MINOR: u16 = 0;
+
+/// Most PCM frames in one `Samples` (64 KiB of s16 before encoding, 02b chunk limit).
+pub const MAX_SAMPLES_FRAMES: u32 = 32_768;
+/// Most UTF-8 bytes in one `ResultChunk` / `TextInputChunk`.
+pub const MAX_TEXT_CHUNK: usize = 64 * 1024;
+/// Largest staged result (02b: 32 MiB).
+pub const MAX_RESULT_BYTES: u32 = 32 * 1024 * 1024;
+/// Schema of [`WorkerResult`].
+pub const RESULT_SCHEMA: u16 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerRole {
+    Bench,
+    /// The S5-gated out-of-process daily engine; not built.
+    Daily,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerInit {
+    pub protocol_major: u16,
+    pub protocol_minor: u16,
+    pub nonce: String,
+    pub role: WorkerRole,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerReady {
+    pub protocol_major: u16,
+    pub protocol_minor: u16,
+    /// Echo of the client's nonce.
+    pub nonce: String,
+    /// Adapter ids this build can load (feature-dependent).
+    pub capabilities: Vec<String>,
+    pub pid: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkUnit {
+    pub job: JobId,
+    pub attempt: Option<BenchAttemptId>,
+    pub snapshot_ordinal: u32,
+    pub pass: u16,
+    pub generation: u64,
+    pub lease: LeaseId,
+}
+
+/// An agent-resolved, verified model root. The worker gets no authority to name other
+/// paths; it checks the root's `manifest.json` against `root_sha256` and `adapter_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedModelInput {
+    pub model: ModelId,
+    pub root_sha256: Sha256,
+    pub adapter_id: String,
+    pub root: PathBuf,
+}
+
+/// 09 §1 rule 4: normal Labs runs are background; explicit isolated timing is interactive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimingMode {
+    #[default]
+    Background,
+    Interactive,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerConfig {
+    pub schema_version: u16,
+    pub timing_mode: TimingMode,
+    /// Encoder intra-op threads; `None` lets the backend choose.
+    pub engine_threads: Option<u16>,
+    /// Run one silent chunk through the engine after load (never scored).
+    pub prewarm: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayMode {
+    Offline,
+    PacedStream,
+    CleanupAb,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InputSource {
+    Take {
+        take: TakeId,
+        artifact: AudioArtifactId,
+    },
+    /// A clip outside History (a fixture, `term-free-guard`).
+    External { asset_id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkInput {
+    pub source: InputSource,
+    /// Canonical 16 kHz sample count and the SHA-256 of its s16le bytes.
+    pub audio_samples: u64,
+    pub audio_sha256: Sha256,
+    /// Offset of the (recorded or synthetic) key-up from the clip start.
+    pub key_up_offset_ms: Option<f64>,
+    pub replay_mode: ReplayMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum WorkerCmd {
+    Prepare {
+        job: JobId,
+        model: VerifiedModelInput,
+        config: WorkerConfig,
+    },
+    Start {
+        unit: WorkUnit,
+        input: WorkInput,
+    },
+    Samples {
+        unit: WorkUnit,
+        start: SampleIndex,
+        frames: u32,
+        pcm_s16le_base64: String,
+    },
+    TextInputChunk {
+        unit: WorkUnit,
+        offset: u32,
+        utf8: String,
+    },
+    EndTextInput {
+        unit: WorkUnit,
+        length: u32,
+        digest: Sha256,
+    },
+    EndInput {
+        unit: WorkUnit,
+        fence: ReleaseFence,
+    },
+    Pause {
+        job: JobId,
+        generation: u64,
+    },
+    Resume {
+        job: JobId,
+        generation: u64,
+    },
+    Cancel {
+        job: JobId,
+        generation: u64,
+    },
+    ResultCommitted {
+        unit: WorkUnit,
+    },
+    Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerError {
+    Unsupported,
+    Protocol,
+    InvalidInput,
+    ModelLoad,
+    Runtime,
+    Resource,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum WorkerResp {
+    Prepared {
+        job: JobId,
+        load_us: u64,
+    },
+    Credit {
+        unit: WorkUnit,
+        frames: u32,
+    },
+    Progress {
+        unit: WorkUnit,
+        through: SampleIndex,
+    },
+    Paused {
+        job: JobId,
+        generation: u64,
+        through: Option<SampleIndex>,
+    },
+    ResultBegin {
+        unit: WorkUnit,
+        length: u32,
+        digest: Sha256,
+    },
+    ResultChunk {
+        unit: WorkUnit,
+        offset: u32,
+        utf8: String,
+    },
+    ResultEnd {
+        unit: WorkUnit,
+    },
+    Cancelled {
+        job: JobId,
+        generation: u64,
+    },
+    Failed {
+        job: JobId,
+        unit: Option<WorkUnit>,
+        code: WorkerError,
+        detail: String,
+    },
+    Exiting,
+}
+
+/// Process footprint sampled by the worker after a unit, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Footprint {
+    /// macOS `phys_footprint`; resident set size elsewhere.
+    pub current: Option<u64>,
+    /// Lifetime peak of the same measure, where the OS reports one.
+    pub peak: Option<u64>,
+}
+
+/// Where a unit's time went, measured inside the worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UnitTiming {
+    pub audio_samples: u64,
+    /// Wall time inside backend calls (`push_lead_in`, every `push`, `finalize`).
+    pub compute_us: u64,
+    /// `EndInput` received → transcript ready: the simulated key-up → text.
+    pub keyup_to_text_us: u64,
+    /// `compute_us / audio duration`.
+    pub rtf: f64,
+}
+
+/// The versioned value a unit returns, staged as hashed UTF-8 chunks (02b).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkerResult {
+    pub schema_version: u16,
+    pub transcript: Transcript,
+    pub timing: UnitTiming,
+    pub footprint: Footprint,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum CodecError {
+    #[error("PCM payload is not valid base64")]
+    Base64,
+    #[error("PCM payload holds {got} frames, header says {want}")]
+    FrameCount { got: usize, want: u32 },
+    #[error("{0} PCM frames exceed the {MAX_SAMPLES_FRAMES}-frame limit")]
+    TooManyFrames(usize),
+    #[error("result of {0} bytes exceeds the staging limit")]
+    ResultTooLarge(usize),
+    #[error("result chunk at {got}, expected offset {want}")]
+    ResultGap { got: u32, want: u32 },
+    #[error("result length or digest mismatch")]
+    ResultDigest,
+    #[error("result body: {0}")]
+    ResultJson(String),
+}
+
+/// Canonical PCM (`i16`) as padded base64 of little-endian bytes.
+pub fn encode_pcm(samples: &[i16]) -> Result<String, CodecError> {
+    if samples.len() > MAX_SAMPLES_FRAMES as usize {
+        return Err(CodecError::TooManyFrames(samples.len()));
+    }
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    Ok(B64.encode(bytes))
+}
+
+/// Decodes a `Samples` payload, checking it holds exactly `frames` samples.
+pub fn decode_pcm(b64: &str, frames: u32) -> Result<Vec<i16>, CodecError> {
+    if frames > MAX_SAMPLES_FRAMES {
+        return Err(CodecError::TooManyFrames(frames as usize));
+    }
+    let bytes = B64.decode(b64).map_err(|_| CodecError::Base64)?;
+    if bytes.len() != frames as usize * 2 {
+        return Err(CodecError::FrameCount {
+            got: bytes.len() / 2,
+            want: frames,
+        });
+    }
+    Ok(bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
+        .collect())
+}
+
+/// SHA-256 of canonical s16le PCM, as in `WorkInput::audio_sha256`.
+pub fn pcm_sha256(samples: &[i16]) -> Sha256 {
+    let mut h = sha2::Sha256::new();
+    for s in samples {
+        h.update(s.to_le_bytes());
+    }
+    Sha256(h.finalize().into())
+}
+
+fn sha256(bytes: &[u8]) -> Sha256 {
+    Sha256(sha2::Sha256::digest(bytes).into())
+}
+
+/// Splits a result into `ResultBegin`, chunks on UTF-8 boundaries, and `ResultEnd`.
+pub fn result_frames(unit: WorkUnit, result: &WorkerResult) -> Result<Vec<WorkerResp>, CodecError> {
+    let json = serde_json::to_string(result).map_err(|e| CodecError::ResultJson(e.to_string()))?;
+    if json.len() > MAX_RESULT_BYTES as usize {
+        return Err(CodecError::ResultTooLarge(json.len()));
+    }
+    let mut out = vec![WorkerResp::ResultBegin {
+        unit,
+        length: json.len() as u32,
+        digest: sha256(json.as_bytes()),
+    }];
+    let mut at = 0;
+    while at < json.len() {
+        let mut end = (at + MAX_TEXT_CHUNK).min(json.len());
+        while !json.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push(WorkerResp::ResultChunk {
+            unit,
+            offset: at as u32,
+            utf8: json[at..end].to_owned(),
+        });
+        at = end;
+    }
+    out.push(WorkerResp::ResultEnd { unit });
+    Ok(out)
+}
+
+/// Client-side staging of one result: contiguous chunks, then length and digest checks.
+#[derive(Debug)]
+pub struct ResultAssembler {
+    length: u32,
+    digest: Sha256,
+    buf: String,
+}
+
+impl ResultAssembler {
+    pub fn begin(length: u32, digest: Sha256) -> Result<Self, CodecError> {
+        if length > MAX_RESULT_BYTES {
+            return Err(CodecError::ResultTooLarge(length as usize));
+        }
+        Ok(Self {
+            length,
+            digest,
+            buf: String::new(),
+        })
+    }
+
+    pub fn chunk(&mut self, offset: u32, utf8: &str) -> Result<(), CodecError> {
+        if offset as usize != self.buf.len() {
+            return Err(CodecError::ResultGap {
+                got: offset,
+                want: self.buf.len() as u32,
+            });
+        }
+        if self.buf.len() + utf8.len() > self.length as usize {
+            return Err(CodecError::ResultDigest);
+        }
+        self.buf.push_str(utf8);
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<WorkerResult, CodecError> {
+        if self.buf.len() != self.length as usize || sha256(self.buf.as_bytes()) != self.digest {
+            return Err(CodecError::ResultDigest);
+        }
+        serde_json::from_str(&self.buf).map_err(|e| CodecError::ResultJson(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn unit() -> WorkUnit {
+        WorkUnit {
+            job: JobId::new(),
+            attempt: None,
+            snapshot_ordinal: 0,
+            pass: 0,
+            generation: 1,
+            lease: LeaseId::new(),
+        }
+    }
+
+    // 02b staging: a result split across chunks reassembles only when contiguous and its
+    // length and digest match; a gap or a tampered chunk fails closed.
+    #[test]
+    fn result_staging_fails_closed() {
+        let text = "é".repeat(MAX_TEXT_CHUNK); // multi-byte, so chunk ends need care
+        let result = WorkerResult {
+            schema_version: RESULT_SCHEMA,
+            transcript: Transcript {
+                text,
+                words: Vec::new(),
+                language: Some("en".into()),
+                audio_end: SampleIndex(16_000),
+                fallback_reason: None,
+                stats: Default::default(),
+            },
+            timing: UnitTiming::default(),
+            footprint: Footprint::default(),
+        };
+        let frames = result_frames(unit(), &result).unwrap();
+        assert!(frames.len() > 3);
+        let assemble = |frames: &[WorkerResp]| -> Result<WorkerResult, CodecError> {
+            let mut a = None;
+            for f in frames {
+                match f {
+                    WorkerResp::ResultBegin { length, digest, .. } => {
+                        a = Some(ResultAssembler::begin(*length, *digest)?)
+                    }
+                    WorkerResp::ResultChunk { offset, utf8, .. } => {
+                        a.as_mut().unwrap().chunk(*offset, utf8)?
+                    }
+                    _ => {}
+                }
+            }
+            a.unwrap().finish()
+        };
+        assert_eq!(assemble(&frames).unwrap(), result);
+
+        let mut gap = frames.clone();
+        gap.remove(2);
+        assert!(matches!(assemble(&gap), Err(CodecError::ResultGap { .. })));
+
+        let mut tampered = frames.clone();
+        if let WorkerResp::ResultChunk { utf8, .. } = &mut tampered[1] {
+            *utf8 = utf8.replacen('é', "e!", 1);
+        }
+        assert_eq!(assemble(&tampered), Err(CodecError::ResultDigest));
+    }
+
+    // 02b Samples codec: the header frame count must match the payload exactly.
+    #[test]
+    fn pcm_payload_matches_header() {
+        let pcm = [0i16, 1, -1, i16::MAX, i16::MIN];
+        let b64 = encode_pcm(&pcm).unwrap();
+        assert_eq!(decode_pcm(&b64, 5).unwrap(), pcm);
+        assert!(matches!(
+            decode_pcm(&b64, 4),
+            Err(CodecError::FrameCount { .. })
+        ));
+        assert_eq!(decode_pcm("%%%", 1), Err(CodecError::Base64));
+        assert!(encode_pcm(&vec![0; MAX_SAMPLES_FRAMES as usize + 1]).is_err());
+    }
+}
