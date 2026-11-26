@@ -1,0 +1,15 @@
+[package]
+name = "parliq-coreml"
+description = "Core ML engine backend (macOS, 04)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parliq-core.workspace = true
+parliq-engine.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

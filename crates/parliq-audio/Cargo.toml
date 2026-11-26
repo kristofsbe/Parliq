@@ -1,0 +1,15 @@
+[package]
+name = "parliq-audio"
+description = "Portable capture pipeline: ring, timeline, fence, gate, mel, spool (03)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parliq-core.workspace = true
+parliq-platform.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "tools/xtask"]
+default-members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# first-party
+parliq-core = { path = "crates/parliq-core" }
+parliq-platform = { path = "crates/parliq-platform" }
+parliq-audio = { path = "crates/parliq-audio" }
+parliq-engine = { path = "crates/parliq-engine" }
+parliq-coreml = { path = "crates/parliq-coreml" }
+parliq-decode = { path = "crates/parliq-decode" }
+parliq-clean = { path = "crates/parliq-clean" }
+parliq-deliver = { path = "crates/parliq-deliver" }
+parliq-store = { path = "crates/parliq-store" }
+parliq-labs = { path = "crates/parliq-labs" }
+parliq-ipc = { path = "crates/parliq-ipc" }
+parliq-ui = { path = "crates/parliq-ui" }
+parliq-macos = { path = "crates/parliq-macos" }
+parliq-ort = { path = "crates/parliq-ort" }
+parliq-backends = { path = "crates/parliq-backends" }
+
+# third-party (pure Rust unless noted)
+anyhow = "1"
+bitflags = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smallvec = { version = "1", features = ["serde", "union", "const_generics"] }
+thiserror = "2"
+tracing = "0.1"
+ulid = { version = "3", features = ["serde"] }
+
+# native (platform and engine-backend crates only; enforced by `xtask lint`)
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false }
+objc2-app-kit = { version = "0.3", default-features = false }
+objc2-core-foundation = { version = "0.3", default-features = false }
+objc2-core-graphics = { version = "0.3", default-features = false }
+objc2-av-foundation = { version = "0.3", default-features = false }
+objc2-core-ml = { version = "0.3", default-features = false }
+block2 = "0.6"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+strip = "debuginfo"
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[workspace.lints.cargo]
+# Shells declare the full crate graph up front; milestones wire them in.
+unused_workspace_dependencies = "allow"
+unused_dependencies = "allow"

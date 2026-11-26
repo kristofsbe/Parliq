@@ -1,0 +1,13 @@
+[package]
+name = "parliq-ui"
+description = "Rune surfaces shared by the agent and Studio (13)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parliq-core.workspace = true
+
+[lints]
+workspace = true

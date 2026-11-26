@@ -1,0 +1,23 @@
+[package]
+name = "parliq"
+description = "Parliq resident agent."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Harness control edges for `xtask e2e`; only ever enabled in dev bundles (08).
+dev-harness = []
+
+[dependencies]
+parliq-core.workspace = true
+parliq-platform.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+parliq-macos.workspace = true
+
+[lints]
+workspace = true

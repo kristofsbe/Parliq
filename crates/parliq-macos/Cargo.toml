@@ -1,0 +1,24 @@
+[package]
+name = "parliq-macos"
+description = "macOS implementations of the parliq-platform traits (objc2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parliq-core.workspace = true
+parliq-platform.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+block2.workspace = true
+objc2-foundation = { workspace = true, features = ["std", "NSString", "NSThread", "NSRunLoop", "NSDate", "NSBundle", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSAttributedString", "NSRange"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSWindow", "NSTextField", "NSTextView", "NSText", "NSPasteboard", "NSGraphics", "NSEvent", "objc2-core-foundation"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFRunLoop", "CFMachPort", "CFString", "CFBase", "CFDictionary", "CFNumber", "CFDate"] }
+objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation"] }
+
+[lints]
+workspace = true

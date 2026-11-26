@@ -1,0 +1,8 @@
+//! macOS implementations of the `parliq-platform` traits.
+//!
+//! Everything native lives behind `cfg(target_os = "macos")`; on other targets
+//! this crate is empty, so the workspace still builds on desk-1.
+
+#![cfg(target_os = "macos")]
+
+pub mod agent;

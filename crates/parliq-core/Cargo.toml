@@ -1,0 +1,20 @@
+[package]
+name = "parliq-core"
+description = "Shared, transport-neutral Parliq types (02 Core types). No native imports."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bitflags.workspace = true
+serde.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
