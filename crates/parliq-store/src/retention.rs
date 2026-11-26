@@ -91,7 +91,10 @@ impl RetentionPolicy {
     pub fn from_settings(settings: &serde_json::Value) -> Self {
         let mut p = Self::default();
         let r = &settings["retention"];
-        for (key, slot) in [("audio", &mut p.audio), ("pinned_audio", &mut p.pinned_audio)] {
+        for (key, slot) in [
+            ("audio", &mut p.audio),
+            ("pinned_audio", &mut p.pinned_audio),
+        ] {
             match Keep::from_json(&r[key]) {
                 Some(k) => *slot = k,
                 None => tracing::warn!(key, "retention setting unreadable; using the default"),

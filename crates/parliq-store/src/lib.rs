@@ -28,10 +28,10 @@ pub use codes::{
 };
 pub use lease::{AudioLease, AudioLeases, LeaseHolder, MAX_LEASE_TTL};
 pub use read::{AudioMeta, DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};
+pub use recover::{RecoveredTake, RecoveryReport};
 pub use retention::{
     Keep, MarkReport, PassReport, PurgeKey, PurgeKind, RetentionJob, RetentionPolicy, Schedule,
 };
-pub use recover::{RecoveredTake, RecoveryReport};
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
 
 use parliq_core::{DeliveryAttemptId, DraftId, DumpId, Profile, TakeId};

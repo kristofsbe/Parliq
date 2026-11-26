@@ -258,7 +258,13 @@ impl World {
             fence: Some(fence()),
             at_ms: at + 1_000,
         });
-        self.post(transcript(take, version, TranscriptPurpose::Original, "hello world", at + 1_050));
+        self.post(transcript(
+            take,
+            version,
+            TranscriptPurpose::Original,
+            "hello world",
+            at + 1_050,
+        ));
         self.post(StoreCmd::DeliveryRecorded(Box::new(NewAttempt {
             id: DeliveryAttemptId::new(),
             source: AttemptSource::Automatic,
@@ -334,7 +340,9 @@ impl World {
     fn texts(&self, take: TakeId) -> Vec<String> {
         let db = self.db();
         let mut stmt = db
-            .prepare("SELECT clean_text FROM transcript_versions WHERE take_id = ?1 ORDER BY ordinal")
+            .prepare(
+                "SELECT clean_text FROM transcript_versions WHERE take_id = ?1 ORDER BY ordinal",
+            )
             .unwrap();
         stmt.query_map([take.to_string()], |r| r.get(0))
             .unwrap()
@@ -491,11 +499,17 @@ fn audio_expires_at_30_days_text_is_kept_forever() {
     assert_eq!(w.audio_state(aged.take), Some(AudioRowState::Gone));
     assert_eq!(w.texts(aged.take), ["hello world"], "text kept forever");
     assert_eq!(
-        w.count("SELECT count(*) FROM history_search_rows WHERE take_id = ?1", aged.take),
+        w.count(
+            "SELECT count(*) FROM history_search_rows WHERE take_id = ?1",
+            aged.take
+        ),
         1
     );
     assert_eq!(
-        w.count("SELECT count(*) FROM delivery_attempts WHERE take_id = ?1", aged.take),
+        w.count(
+            "SELECT count(*) FROM delivery_attempts WHERE take_id = ?1",
+            aged.take
+        ),
         1
     );
     assert_eq!(w.keys(aged.take), [("audio".to_owned(), true)]);
@@ -537,7 +551,10 @@ fn deadlines_follow_the_current_settings_revision() {
     let r = w.pass();
     assert_eq!(r.mark.audio_expired, vec![pinned_100.take]);
     assert!(exists(&w.dir_of(sixty.take)), "inside the 90-day window");
-    assert!(exists(&w.dir_of(pinned_80.take)), "inside the pinned interval");
+    assert!(
+        exists(&w.dir_of(pinned_80.take)),
+        "inside the pinned interval"
+    );
 
     // Audio forever: nothing expires, however old.
     w.set_retention(serde_json::json!({
@@ -566,8 +583,11 @@ fn unrecovered_cancelled_takes_are_deleted_after_24_hours() {
     assert!(exists(&w.dir_of(young.take)));
     assert!(exists(&w.dir_of(recovered.take)));
     assert_eq!(
-        w.count("SELECT count(*) FROM drafts d JOIN draft_sources s ON s.draft_id = d.id
-                 WHERE s.take_id = ?1", recovered.take),
+        w.count(
+            "SELECT count(*) FROM drafts d JOIN draft_sources s ON s.draft_id = d.id
+                 WHERE s.take_id = ?1",
+            recovered.take
+        ),
         1
     );
 }
@@ -577,7 +597,9 @@ fn unrecovered_cancelled_takes_are_deleted_after_24_hours() {
 #[test]
 fn passes_are_bounded_and_yield_to_dictation() {
     let mut w = World::new();
-    let takes: Vec<_> = (0..5).map(|i| w.seed((31 + i) * DAY_MS, Kind::Delivered)).collect();
+    let takes: Vec<_> = (0..5)
+        .map(|i| w.seed((31 + i) * DAY_MS, Kind::Delivered))
+        .collect();
 
     let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let b = busy.clone();
@@ -627,7 +649,13 @@ const RACES: &[Race] = &[
         run: |w| {
             let t = w.seed(31 * DAY_MS, Kind::Delivered);
             let kept = TranscriptVersionId::new();
-            w.post(transcript(t.take, kept, TranscriptPurpose::Kept, "hello, world", w.now));
+            w.post(transcript(
+                t.take,
+                kept,
+                TranscriptPurpose::Kept,
+                "hello, world",
+                w.now,
+            ));
             w.flush();
             let r = w.pass();
             assert_eq!(r.mark.audio_expired, vec![t.take]);
@@ -819,7 +847,12 @@ const RACES: &[Race] = &[
             assert_eq!(w.pass().mark.audio_expired, vec![t.take]);
             assert!(!exists(&w.dir_of(t.take)));
             assert!(matches!(
-                leases.lease_audio(&reader, t.take, LeaseHolder::Playback, Duration::from_secs(5)),
+                leases.lease_audio(
+                    &reader,
+                    t.take,
+                    LeaseHolder::Playback,
+                    Duration::from_secs(5)
+                ),
                 Err(StoreError::AudioExpired)
             ));
         },
@@ -850,7 +883,8 @@ const RACES: &[Race] = &[
             let r = w.pass();
             assert_eq!(r.mark.audio_expired, vec![other.take]);
             assert!(exists(&w.dir_of(t.take)));
-            db.execute("UPDATE bench_runs SET status = 'completed'", []).unwrap();
+            db.execute("UPDATE bench_runs SET status = 'completed'", [])
+                .unwrap();
             assert_eq!(w.pass().mark.audio_expired, vec![t.take]);
             assert!(!exists(&w.dir_of(t.take)));
         },
@@ -892,7 +926,12 @@ const RACES: &[Race] = &[
             let leases = w.store().leases();
             let reader = w.store().reader().unwrap();
             let lease = leases
-                .lease_audio(&reader, t.take, LeaseHolder::Playback, Duration::from_millis(20))
+                .lease_audio(
+                    &reader,
+                    t.take,
+                    LeaseHolder::Playback,
+                    Duration::from_millis(20),
+                )
                 .unwrap();
             std::thread::sleep(Duration::from_millis(60));
             assert_eq!(w.pass().mark.audio_expired, vec![t.take]);
@@ -909,10 +948,7 @@ const RACES: &[Race] = &[
             let lease = leases
                 .lease_audio(&reader, t.take, LeaseHolder::Bench, Duration::from_secs(30))
                 .unwrap();
-            let r = w
-                .job(Hook::default())
-                .pass(w.now + 3_650 * DAY_MS)
-                .unwrap();
+            let r = w.job(Hook::default()).pass(w.now + 3_650 * DAY_MS).unwrap();
             assert_eq!(r.mark.held_by_lease, vec![t.take]);
             assert!(exists(&w.dir_of(t.take)));
             assert!(leases.check(lease.id).is_ok());
@@ -926,14 +962,22 @@ const RACES: &[Race] = &[
             let leases = w.store().leases();
             let reader = w.store().reader().unwrap();
             let lease = leases
-                .lease_audio(&reader, t.take, LeaseHolder::Playback, Duration::from_secs(30))
+                .lease_audio(
+                    &reader,
+                    t.take,
+                    LeaseHolder::Playback,
+                    Duration::from_secs(30),
+                )
                 .unwrap();
             w.post(StoreCmd::DeleteTake {
                 take: t.take,
                 at_ms: w.now,
             });
             w.flush();
-            assert!(matches!(leases.check(lease.id), Err(StoreError::LeaseRevoked)));
+            assert!(matches!(
+                leases.check(lease.id),
+                Err(StoreError::LeaseRevoked)
+            ));
             assert!(matches!(
                 leases.renew(lease.id, Duration::from_secs(30)),
                 Err(StoreError::LeaseRevoked)
@@ -941,7 +985,12 @@ const RACES: &[Race] = &[
             assert_eq!(w.pass().unlinked.len(), 1);
             assert!(!exists(&w.dir_of(t.take)));
             assert!(matches!(
-                leases.lease_audio(&reader, t.take, LeaseHolder::Playback, Duration::from_secs(5)),
+                leases.lease_audio(
+                    &reader,
+                    t.take,
+                    LeaseHolder::Playback,
+                    Duration::from_secs(5)
+                ),
                 Err(StoreError::Gone(_))
             ));
         },
@@ -1039,7 +1088,13 @@ fn assert_no_resurrection(w: &World, take: TakeId) {
         target: TargetApp::default(),
     })));
     w.post(StoreCmd::TakeRecovered { take, at_ms: at });
-    w.post(transcript(take, TranscriptVersionId::new(), TranscriptPurpose::Rerun, "late", at));
+    w.post(transcript(
+        take,
+        TranscriptVersionId::new(),
+        TranscriptPurpose::Rerun,
+        "late",
+        at,
+    ));
     w.post(StoreCmd::SetPin {
         take,
         pinned: true,
@@ -1055,9 +1110,27 @@ fn assert_no_resurrection(w: &World, take: TakeId) {
         assert!(w.failed(kind, take).is_some(), "{kind} must fail");
     }
     assert_eq!(w.audio_state(take), None);
-    assert_eq!(w.count("SELECT count(*) FROM transcript_versions WHERE take_id = ?1", take), 0);
-    assert_eq!(w.count("SELECT count(*) FROM history_search_rows WHERE take_id = ?1", take), 0);
-    assert_eq!(w.count("SELECT count(*) FROM delivery_attempts WHERE take_id = ?1", take), 0);
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM transcript_versions WHERE take_id = ?1",
+            take
+        ),
+        0
+    );
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM history_search_rows WHERE take_id = ?1",
+            take
+        ),
+        0
+    );
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM delivery_attempts WHERE take_id = ?1",
+            take
+        ),
+        0
+    );
     assert!(w.store().reader().unwrap().tombstoned(take).unwrap());
 }
 
@@ -1110,7 +1183,11 @@ fn delete_removes_derived_copies() {
     ))
     .unwrap();
     let dump: String = db
-        .query_row("SELECT dump_id FROM takes WHERE id = ?1", [t.take.to_string()], |r| r.get(0))
+        .query_row(
+            "SELECT dump_id FROM takes WHERE id = ?1",
+            [t.take.to_string()],
+            |r| r.get(0),
+        )
         .unwrap();
     w.post(StoreCmd::DeleteTake {
         take: t.take,
@@ -1119,11 +1196,20 @@ fn delete_removes_derived_copies() {
     w.flush();
     let n = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(n("SELECT count(*) FROM bench_runs"), 0, "whole run dropped");
-    assert_eq!(n("SELECT count(*) FROM bench_corpus_snapshots"), 0, "snapshot invalidated");
-    assert_eq!(n("SELECT count(*) FROM entity_revisions"), 0);
-    assert_eq!(n("SELECT count(*) FROM drafts"), 0, "mixed-source draft removed");
     assert_eq!(
-        db.query_row("SELECT count(*) FROM dumps WHERE id = ?1", [dump], |r| r.get::<_, i64>(0))
+        n("SELECT count(*) FROM bench_corpus_snapshots"),
+        0,
+        "snapshot invalidated"
+    );
+    assert_eq!(n("SELECT count(*) FROM entity_revisions"), 0);
+    assert_eq!(
+        n("SELECT count(*) FROM drafts"),
+        0,
+        "mixed-source draft removed"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM dumps WHERE id = ?1", [dump], |r| r
+            .get::<_, i64>(0))
             .unwrap(),
         0,
         "empty Dump dropped"
