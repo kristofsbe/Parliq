@@ -1219,7 +1219,13 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         let out = root.join("bench/perf").join(host_dir);
         std::fs::create_dir_all(&out)?;
         let date = output(&mut cmd("date", &["+%Y-%m-%d"]))?;
-        let base = out.join(format!("{date}-{}", o.scenario));
+        let arm = match (o.physical, o.gpu_load) {
+            (true, true) => "-physical-gpu-load",
+            (true, false) => "-physical",
+            (false, true) => "-gpu-load",
+            (false, false) => "",
+        };
+        let base = out.join(format!("{date}-{}{arm}", o.scenario));
         std::fs::write(
             base.with_extension("json"),
             serde_json::to_string_pretty(&report)?,
