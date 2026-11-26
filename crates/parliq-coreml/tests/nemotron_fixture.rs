@@ -81,7 +81,9 @@ fn fixture_transcribes_and_push_size_does_not_change_output() {
     let e = wer(REFERENCE, &batch.text);
     assert!(e <= 0.06, "WER {e:.3}: {}", batch.text);
 
-    // The decoders over decoder.parliq-bin give the same transcript, word timings included.
+    // The decoders over decoder.parliq-bin give the same transcript; a word may land up to
+    // two encoder frames apart where Core ML's FP16 joint has a near-tie between blank and
+    // the token (s2b_decoder_parity_and_speed checks the tie).
     for kind in [DecoderKind::Accelerate, DecoderKind::Cpu] {
         let other = NemotronEngine::load_with(&root.join("nemotron-en"), 160, kind)
             .unwrap()
@@ -93,7 +95,13 @@ fn fixture_transcribes_and_push_size_does_not_change_output() {
             )
             .unwrap();
         assert_eq!(other.text, batch.text, "{kind:?}");
-        assert_eq!(other.words, batch.words, "{kind:?}");
+        for (a, b) in other.words.iter().zip(&batch.words) {
+            let (a, b) = (a.samples.clone().unwrap(), b.samples.clone().unwrap());
+            assert!(
+                a.start.0.abs_diff(b.start.0) <= 2 * 1280 && a.end.0.abs_diff(b.end.0) <= 2 * 1280,
+                "{kind:?}: {a:?} vs {b:?}"
+            );
+        }
     }
 
     // 10 ms pushes, like live ingress.
@@ -221,6 +229,36 @@ fn pct(v: &[f64], p: f64) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(f64::total_cmp);
     s[((s.len() - 1) as f64 * p).round() as usize]
+}
+
+fn argmax(l: &[f32]) -> usize {
+    l.iter()
+        .enumerate()
+        .max_by(|p, q| p.1.total_cmp(q.1))
+        .map_or(0, |m| m.0)
+}
+
+/// Joint calls the two paths made on identical inputs: up to and including the first call
+/// where their decisions differ (after it, the paths step through different frames).
+fn comparable(a: &[Vec<f32>], b: &[Vec<f32>]) -> usize {
+    a.iter()
+        .zip(b)
+        .position(|(x, y)| argmax(x) != argmax(y))
+        .map_or(a.len().min(b.len()), |i| i + 1)
+}
+
+/// Top-2 gap of one joint call's logits.
+fn margin(l: &[f32]) -> f32 {
+    let (mut a, mut b) = (f32::MIN, f32::MIN);
+    for &x in l {
+        if x > a {
+            b = a;
+            a = x;
+        } else if x > b {
+            b = x;
+        }
+    }
+    a - b
 }
 
 fn max_abs(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
@@ -386,11 +424,24 @@ fn s2b_decoder_parity_and_speed() {
         "accelerate tokens differ from Core ML"
     );
     assert_eq!(ids(&cpu.1), ids(&core.1), "cpu tokens differ from Core ML");
-    assert_eq!(acc.2.len(), core.2.len());
+    // Logits are compared on identical inputs only. A path split is allowed only on an FP16
+    // near-tie of Core ML's joint (the token then lands a frame or two apart, same ids).
+    let n_ac = comparable(&acc.2, &core.2);
+    let n_cc = comparable(&cpu.2, &core.2);
+    let split = |n: usize, other: &[Vec<f32>]| {
+        (argmax(&other[n - 1]) != argmax(&core.2[n - 1])).then(|| margin(&core.2[n - 1]))
+    };
+    let (split_ac, split_cc) = (split(n_ac, &acc.2), split(n_cc, &cpu.2));
+    for m in [split_ac, split_cc].into_iter().flatten() {
+        assert!(
+            m < WINNER_TOL_FP16,
+            "paths split where Core ML's margin is {m}"
+        );
+    }
     let acc_cpu = max_abs(&acc.2, &cpu.2);
-    let acc_core = max_abs(&acc.2, &core.2);
-    let cpu_core = max_abs(&cpu.2, &core.2);
-    let acc_core_win = max_abs_on_winner(&acc.2, &core.2);
+    let acc_core = max_abs(&acc.2[..n_ac], &core.2[..n_ac]);
+    let cpu_core = max_abs(&cpu.2[..n_cc], &core.2[..n_cc]);
+    let acc_core_win = max_abs_on_winner(&acc.2[..n_ac], &core.2[..n_ac]);
     let (margin_core, margin_acc) = (min_margin(&core.2), min_margin(&acc.2));
     eprintln!(
         "max |Δlogit|: accelerate-cpu {acc_cpu:e}, accelerate-coreml {acc_core:e}, \
@@ -424,6 +475,8 @@ fn s2b_decoder_parity_and_speed() {
             "accelerate_vs_coreml_step_on_winning_logit": acc_core_win,
         },
         "min_top2_margin": {"coreml_step": margin_core, "accelerate": margin_acc},
+        "joint_calls_compared": {"accelerate_vs_coreml_step": n_ac, "cpu_vs_coreml_step": n_cc},
+        "path_split_at_coreml_margin": {"accelerate": split_ac, "cpu": split_cc},
         "rounds": RUNS,
         "probe_rounds": PROBE_ROUNDS,
         "timing": timing,

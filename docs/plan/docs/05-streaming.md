@@ -41,6 +41,7 @@ The portable STFT/Mel front end is pure Rust in `parliq-audio` (it passes `check
 1. **Exact sample-to-frame alignment:** Every Mel frame `m` within a contiguous speech segment maps deterministically to `segment_origin + SampleIndex(m * 160)` (10 ms hop at 16 kHz) with zero implicit padding drift across chunk boundaries.
 2. **Exact group-delay separation:** Resampler filter group delay is accounted for as input wait time in `parliq-audio` ([03-audio.md](03-audio.md)); `fence.fence_sample` is already in compensated canonical PCM coordinates.
 3. **Zero extra Core ML dispatch:** Computing 112 Mel frames (Rust kernel, or the `vDSP` kernel on macOS) runs in **< 0.4 ms** on one M1 Pro P-core `[unverified on M1 Pro]` without allocating a `Preprocessor.mlmodelc` wrapper per hop (FluidInference's `Preprocessor.mlmodelc` is used only as the Day-1 parity reference in Spike S1).
+4. **As built (M2):** `parliq_audio::mel::StatefulMel` is the front end on every Nemotron path (live, batch, replay, Labs). It computes in `f64` (real FFT through a half-length complex FFT, sparse Slaney filters) and rounds once to `f32`; its frames are bit-identical whatever the push sizes. Measured: 2.2–2.5 µs a frame on desk-1 (~0.25 ms per 112 frames); 0.21–0.43 ms per 1120 ms chunk inside the engine on a loaded mini-m4 (`bench/spikes/s4.md`). The M1 Pro run decides 0.4 ms. The `vDSP` `MelKernel` isn't built: it would only matter if the M1 Pro misses 0.4 ms (ADR on the M2 front end). The FP16 preprocessor differs from it by 0.005 mean / 0.22 max in log-mel on interior frames, and S1 ran it per chunk with zero padding at every chunk edge.
 
 ### 2.2 Exact Framing & Subsampling Math (FastConformer)
 
@@ -173,6 +174,8 @@ When `finalize(fence)` runs:
 
 *(On Day-1 FluidInference `encoder-v2`, which ships only `7` and `14` encoder-frame exports: qualify the export's actual length/mask interface and reference parity in S1, and use a padded terminal path only after that check. If the export can't finalize that extent with parity, use one fenced replay or fail that adapter's streaming qualification. S3 may later deliver buckets `1` and `2`.)*
 
+**As built (M2, Day-1 `encoder-v2` 1120 ms only):** the engine loads the 14-frame encoder alone, so the terminal path appends at least `TRAILING_SILENCE_MS = 320` of digital silence through the same stateful mel and pads with digital silence (not masked frames) to the chunk boundary; `mel_length` is always the full 121. The tail is one encoder call when `tail + 320 ms ≤ 1120 ms` and two otherwise (35 of 50 mid-speech cuts needed one on the say fixtures). Live and batch run the identical terminal, so they agree word for word. On 50 releases cut mid-speech with no fence tail, 320 ms leaves out the word the cut went through in 2 cases against a full extra chunk of silence, and 640 ms doesn't do better (`bench/spikes/s4.md`); the real gate is S4's 20 rapid-release clips on the M1 Pro.
+
 All emitted `WordToken.samples` endpoints are clamped to `min(token_end, fence.fence_sample)`.
 
 ---
@@ -206,7 +209,7 @@ pub struct NemotronStreamSession {
 **On `push_lead_in()` (once, before the first `push`; R2 first-word rule, deterministic since R2b):**
 1. Generate `lead_in_samples = lead_in_ms × 16` digital zeros (**initial** 160 ms = 2,560 samples, from the frozen manifest; 04 §2.2) and feed them through `mel_fe` and the normal chunk path, at the current cadence. Real pre-roll is never used here: it's already inside the Take from `SampleIndex(0)`. Live, batch, recovery, re-run, worker and Labs sessions therefore see identical input (03 acceptance test 6c). Encoder caches and the pre-encode mel tail are primed, so the first Take sample is never the first frame the encoder sees.
 2. Set the timeline origin so that `frame_time_map` entries for lead-in frames are **negative offsets** relative to `SampleIndex(0)`. Internally that's the signed `i64` map of §4.2, converted to `SampleIndex` only once, on output. The `frame_time_map` formula above is unchanged, with `chunk_start_sample = -lead_in_samples` for the first chunk.
-3. On output (`finalize` step 4 and previews), drop pieces whose word ends at or before 0 (`lead_in_words_dropped` trace counter), and clamp a straddling first word's start to 0. DTX never engages inside the lead-in.
+3. On output (`finalize` step 4 and previews), drop a word only when its last frame's chunk saw nothing but lead-in zeros (`lead_in_words_dropped` trace counter); a straddling word starts at 0, and a word emitted wholly on lead-in frames of a chunk that holds take audio is kept with no sample range (04 §2.2: the encoder emits the first token before the onset). DTX never engages inside the lead-in.
 4. **First-word timing (R2b).** As soon as the first non-dropped word's start is stable on the Take timeline, `first_word_start()` returns it; the engine owner forwards it once as `FirstWordTiming` to the coordinator. 03's onset-clip rule uses it (first word ≤ 160 ms after the first valid sample on a cold start). It's usually known within the first chunk or two, so the HUD can show `start may be cut` during the take. Batch sessions report nothing separately: `finalize` consumes the session, so the coordinator derives the timing from the returned `Transcript`'s first non-dropped word. A daily worker sends it as the generation-tagged `FirstWordTiming` message (02b worker protocol), independent of any preview subscription.
 
 **On `push(frame: AudioFrame<'_>)`:**
@@ -243,7 +246,7 @@ On Windows and Linux the session above runs with `parliq-ort` instead of Core ML
 
 Because canonical PCM (`takes/<id>/audio.pcm` + `blocks.idx`) is spooled continuously ([03-audio.md](03-audio.md)), streaming is fail-safe. **The `InferenceScheduler` owns fallback replay**, enforcing three hard invariants:
 1. **Bounded attempts:** At most **1 fallback replay attempt per Take** (no retry loops).
-2. **Exact fenced extent:** Replay reads exactly `[0, fence.fence_sample)` using 03's live prefix reader and retained pooled blocks, or the sealed reader when available, and replaces the stream output with one full `transcribe_batch` pass (never splicing an unverified tail). If the exact range can't be read, defer the Take.
+2. **Exact fenced extent:** Replay reads exactly `[0, fence.fence_sample)` using 03's live prefix reader and retained pooled blocks, or the sealed reader when available, and replaces the stream output with one full `transcribe_batch` pass (never splicing an unverified tail). If the exact range can't be read, defer the Take. *As built (M2):* the engine thread keeps the live take's samples as canonical `i16` (exact, 1.9 MiB a minute, freed at `finalize`/`cancel`) and replays from that copy, because the spool stops checkpointing at key-up and its tail isn't on disk when the fence arrives. A session refuses its result with `EngineError::Replay(reason)`; a backend error during the take maps to `BackendRecovery`. A take whose copy isn't contiguous isn't replayed.
 3. **Ordered-output deadline wins:** The coordinator closes automatic dispatch eligibility at the deadline measured from logical `FenceReady` (02 "Initial tunables"). A late result becomes a `Draft` only if no post started. Persistence and a stuck backend call can't extend eligibility.
 
 | `FallbackReason` ([02-architecture.md](02-architecture.md) §"Core types") | Exact Condition | Scheduler Action |
@@ -281,6 +284,12 @@ When full token log-probabilities $l_v = \log p_v$ over $V$ tokens + blank are a
 - New `push_lead_in` step: 160 ms initial lead-in primes the encoder, uses a signed timeline offset, drops lead-in-only words and clamps a straddling first word.
 - The timeline diagram and notes now describe the 120 s warm window instead of opt-in linger.
 - §6.3: the ORT streaming path at M7/M8 shares `EngineSession`. Batch fallback until spike P1 passes.
+
+## M2 changes (as built)
+- §2.1: the portable stateful mel replaces the FP16 Core ML preprocessor on every Nemotron path; no `vDSP` kernel unless the M1 Pro misses 0.4 ms.
+- §5.2: Day-1 terminal is at least 320 ms of digital silence padded with silence to the 14-frame chunk.
+- §6.1 step 3: the lead-in drop rule is chunk-aware; a first word emitted on a lead-in frame is kept.
+- §7: the one fenced replay runs on the engine thread from its `i16` copy of the take.
 
 ## R2c changes
 

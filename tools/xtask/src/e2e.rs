@@ -44,6 +44,60 @@ pub(crate) fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Long-take fixtures (M2): `fixtures/e2e/long/<name>.txt` spoken by `say` into a 16 kHz
+/// mono WAV under `results/fixtures/`, regenerated on every run so the audio always matches
+/// the script. Returns the WAV, the script and the WAV's SHA-256 (recorded in reports, so a
+/// changed system voice shows up).
+pub(crate) fn say_fixture(root: &Path, name: &str) -> Result<(PathBuf, String, String)> {
+    let script = root.join(format!("fixtures/e2e/long/{name}.txt"));
+    let text = std::fs::read_to_string(&script)
+        .with_context(|| format!("{}", script.display()))?
+        .trim()
+        .to_owned();
+    let dir = root.join("results/fixtures");
+    std::fs::create_dir_all(&dir)?;
+    let wav = dir.join(format!("say-{name}.wav"));
+    run(&mut cmd(
+        "say",
+        &[
+            "-v",
+            "Samantha",
+            "-r",
+            "150",
+            "-f",
+            &script.to_string_lossy(),
+            "--file-format=WAVE",
+            "--data-format=LEI16@16000",
+            "-o",
+            &wav.to_string_lossy(),
+        ],
+    ))?;
+    let sha = crate::sh::output(&mut cmd("shasum", &["-a", "256", &wav.to_string_lossy()]))?
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    Ok((wav, text, sha))
+}
+
+/// Word error rate of `hyp` against `reference`, on [`words`].
+pub(crate) fn wer(reference: &str, hyp: &str) -> f64 {
+    let (r, h) = (words(reference), words(hyp));
+    let mut d: Vec<usize> = (0..=h.len()).collect();
+    for i in 1..=r.len() {
+        let mut prev = d[0];
+        d[0] = i;
+        for j in 1..=h.len() {
+            let cur = d[j];
+            d[j] = (prev + usize::from(r[i - 1] != h[j - 1]))
+                .min(d[j] + 1)
+                .min(d[j - 1] + 1);
+            prev = cur;
+        }
+    }
+    d[h.len()] as f64 / r.len().max(1) as f64
+}
+
 pub(crate) struct Session {
     stream: UnixStream,
     reader: BufReader<UnixStream>,
@@ -103,6 +157,13 @@ impl Session {
                 return Ok(v);
             }
         }
+    }
+
+    /// How long a read may block (the default suits harness takes; a person reading a
+    /// two-minute script needs longer).
+    pub(crate) fn set_read_timeout(&self, d: Duration) -> Result<()> {
+        self.reader.get_ref().set_read_timeout(Some(d))?;
+        Ok(())
     }
 
     pub(crate) fn hud(&mut self, phase: &str) -> Result<Value> {
@@ -439,7 +500,7 @@ pub(crate) fn held_take(
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
+pub const SCENARIOS: &str = "hello, long-take, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -704,6 +765,36 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                     "partial_coverage_marked",
                     t["start"]["coverage"]["kind"] == "partial",
                     t["start"].to_string(),
+                ));
+                takes.push(t);
+            }
+            "long-take" => {
+                // M2: a ~2 minute take is pasted whole, and release-to-text stays short
+                // because only the last chunk is left to decode at key-up.
+                let (wav, script, sha) = say_fixture(&root, "120s")?;
+                let t = held_take(&mut s, &wav, true, 0)?;
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                let e = wer(&script, text);
+                checks.push(check(
+                    "text_matches_script",
+                    e <= 0.08,
+                    format!("WER {e:.3} vs fixtures/e2e/long/120s.txt (wav sha256 {sha})"),
+                ));
+                let secs = t["audio_samples"].as_f64().unwrap_or(0.0) / 16_000.0;
+                checks.push(check(
+                    "take_is_long",
+                    secs >= 60.0,
+                    format!("{secs:.1} s of take audio"),
+                ));
+                checks.push(check(
+                    "audio_ends_at_fence",
+                    t["audio_samples"] == t["fence_sample"],
+                    format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
                 ));
                 takes.push(t);
             }

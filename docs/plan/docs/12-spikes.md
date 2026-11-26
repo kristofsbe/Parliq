@@ -160,6 +160,8 @@ flowchart LR
 
 ### S4 · Sample-Clock `ReleaseFence`, Stateful `vDSP` Mel, DTX, End-to-End Speed & GPU Contention
 
+- **Status (2026-11-26): preliminary on mini-m4, M1 Pro pending.** Results and per-gate status in [`bench/spikes/s4.md`](../../../bench/spikes/s4.md); the M1 Pro run is [`bench/mbp-session-m2.md`](../../../bench/mbp-session-m2.md). The mel is the portable Rust kernel (no `vDSP` unless the M1 Pro misses 0.4 ms); DTX isn't built and contiguous streaming ships (the fallback below).
+
 - **Objective:** Prove end-to-end release-to-observed-text latency, exact fence behavior (03's 200 ms cap), DTX timeline integrity, and zero Metal GPU contention on the winning adapter (Unified or Nemotron).
 - **Timebox:** 2 days.
 - **What to build & measure:**

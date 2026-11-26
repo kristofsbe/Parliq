@@ -1,0 +1,525 @@
+{
+  "budget_eligible": false,
+  "checks": [
+    {
+      "detail": "0 of 15 takes released while the target was not key and active",
+      "name": "target_frontmost_at_key_up",
+      "pass": true
+    },
+    {
+      "detail": "0 of 15 takes where signpost key-up→transcript is missing or differs from the harness report",
+      "name": "signposts_match_harness",
+      "pass": true
+    },
+    {
+      "detail": "0 of 15 takes above 0.08 WER vs the script",
+      "name": "take_text",
+      "pass": true
+    },
+    {
+      "detail": "15 of 15 delivered takes observed in the target",
+      "name": "text_observed_in_target",
+      "pass": true
+    },
+    {
+      "detail": "key-up→transcript p50: 5s Some(61.363) ms, 120s Some(58.157) ms (allowed +25.0 ms)",
+      "name": "release_time_flat",
+      "pass": true
+    }
+  ],
+  "clock": "Mach host ns from os_signpost payloads (t_ns), agent and target on one clock",
+  "commit": "f68e538",
+  "config": {
+    "fixture": [
+      {
+        "label": "5s",
+        "sha256": "51286884674106fda7b316722a309600913da76883632287385288a6b119898e",
+        "wav": "/Users/kristof/Code/t/m2-streaming/results/fixtures/say-5s.wav"
+      },
+      {
+        "label": "30s",
+        "sha256": "85d4b1a86aa5271579b098c77b7b57490486a435e9043b67b5efea8f444742e9",
+        "wav": "/Users/kristof/Code/t/m2-streaming/results/fixtures/say-30s.wav"
+      },
+      {
+        "label": "120s",
+        "sha256": "c482472af7e9416db357ba78005ba5f220250d3d0ed16821fb57bff714621816",
+        "wav": "/Users/kristof/Code/t/m2-streaming/results/fixtures/say-120s.wav"
+      }
+    ],
+    "hud": "core-animation (ADR-040)",
+    "idle_secs": 20,
+    "input": "BlackHole 2ch (default input)",
+    "load_avg": "{ 1.31 2.47 3.17 }",
+    "load_avg_start": "{ 5.28 5.04 4.61 }",
+    "takes": 5,
+    "trials_per_cohort": 20
+  },
+  "cue_trials": [],
+  "edges": "harness (stamped on arrival at the agent; not physical key timing)",
+  "gpu_load": null,
+  "host": {
+    "budget_baseline_host": false,
+    "chip": "Apple M4",
+    "host": "mini-m4",
+    "input_device": "BlackHole 2ch",
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "Mac16,10",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "label": "functional/preliminary: mini-m4 (Apple M4), harness edges; never passes a 10 budget (M1 Pro, physical keys only)",
+  "metrics": {
+    "by_length": {
+      "120s": {
+        "audio_s": {
+          "max": 116.758,
+          "mean": 116.745,
+          "min": 116.72,
+          "n": 5,
+          "p50": 116.75,
+          "p95": 116.758
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 36.26,
+          "mean": 35.455,
+          "min": 34.529,
+          "n": 5,
+          "p50": 35.663,
+          "p95": 36.26
+        },
+        "fixture_sha256": "c482472af7e9416db357ba78005ba5f220250d3d0ed16821fb57bff714621816",
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 71.653,
+          "mean": 68.723,
+          "min": 66.55,
+          "n": 5,
+          "p50": 67.855,
+          "p95": 71.653
+        },
+        "key_up_to_transcript_ms": {
+          "max": 61.088,
+          "mean": 58.89,
+          "min": 57.062,
+          "n": 5,
+          "p50": 58.157,
+          "p95": 61.088
+        }
+      },
+      "30s": {
+        "audio_s": {
+          "max": 29.647,
+          "mean": 29.64,
+          "min": 29.633,
+          "n": 5,
+          "p50": 29.64,
+          "p95": 29.647
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 40.903,
+          "mean": 35.289,
+          "min": 21.852,
+          "n": 5,
+          "p50": 36.882,
+          "p95": 40.903
+        },
+        "fixture_sha256": "85d4b1a86aa5271579b098c77b7b57490486a435e9043b67b5efea8f444742e9",
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 75.907,
+          "mean": 67.678,
+          "min": 52.379,
+          "n": 5,
+          "p50": 70.785,
+          "p95": 75.907
+        },
+        "key_up_to_transcript_ms": {
+          "max": 64.931,
+          "mean": 57.693,
+          "min": 43.914,
+          "n": 5,
+          "p50": 58.312,
+          "p95": 64.931
+        }
+      },
+      "5s": {
+        "audio_s": {
+          "max": 5.585,
+          "mean": 5.513,
+          "min": 5.243,
+          "n": 5,
+          "p50": 5.579,
+          "p95": 5.585
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 68.703,
+          "mean": 42.301,
+          "min": 34.103,
+          "n": 5,
+          "p50": 35.952,
+          "p95": 68.703
+        },
+        "fixture_sha256": "51286884674106fda7b316722a309600913da76883632287385288a6b119898e",
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 123.72,
+          "mean": 80.83,
+          "min": 67.401,
+          "n": 5,
+          "p50": 70.937,
+          "p95": 123.72
+        },
+        "key_up_to_transcript_ms": {
+          "max": 93.904,
+          "mean": 66.606,
+          "min": 56.571,
+          "n": 5,
+          "p50": 61.363,
+          "p95": 93.904
+        }
+      }
+    },
+    "fence_ready_to_transcript_ms_I1": {
+      "max": 68.703,
+      "mean": 37.682,
+      "min": 21.852,
+      "n": 15,
+      "p50": 35.952,
+      "p95": 68.703
+    },
+    "key_up_to_fence_ready_ms_I0": {
+      "max": 25.526,
+      "mean": 23.377,
+      "min": 20.853,
+      "n": 15,
+      "p50": 23.219,
+      "p95": 25.526
+    },
+    "key_up_to_text_observed_ms_I0_I3": {
+      "max": 123.72,
+      "mean": 72.411,
+      "min": 52.379,
+      "n": 15,
+      "p50": 70.785,
+      "p95": 123.72
+    },
+    "key_up_to_transcript_ms": {
+      "max": 93.904,
+      "mean": 61.063,
+      "min": 43.914,
+      "n": 15,
+      "p50": 59.039,
+      "p95": 93.904
+    },
+    "press_to_hud_first_frame_ms": {},
+    "press_to_ready_cue_ms": {},
+    "press_to_sample_ready_ms": {},
+    "transcript_to_paste_dispatched_ms_I2": {
+      "max": 7.351,
+      "mean": 3.948,
+      "min": 2.794,
+      "n": 15,
+      "p50": 3.564,
+      "p95": 7.351
+    }
+  },
+  "pass": true,
+  "paths": {
+    "dir": "/Users/kristof/Code/t/m2-streaming/results/perf/1795732293-long-take",
+    "events": "/Users/kristof/Code/t/m2-streaming/results/perf/1795732293-long-take/events.jsonl",
+    "signposts": "/Users/kristof/Code/t/m2-streaming/results/perf/1795732293-long-take/signposts.ndjson",
+    "target": "/Users/kristof/Code/t/m2-streaming/results/perf/1795732293-long-take/target.jsonl"
+  },
+  "process": [
+    {
+      "ane_share_mib": 572.0,
+      "cpu_pct_one_core": 4.848,
+      "lifetime_max_phys_footprint_mib": 694.813,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 572.0,
+      "note": "whole long-take loop incl. playback and outcome holds",
+      "own_footprint_mib": 100.142,
+      "phys_footprint_mib": 672.142,
+      "secs": 803.278,
+      "wakeups_per_s": 91.49,
+      "window": "takes_phase"
+    },
+    {
+      "ane_share_mib": 572.0,
+      "cpu_pct_one_core": 4.808,
+      "lifetime_max_phys_footprint_mib": 694.813,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 572.0,
+      "note": "launch (after the control socket came up) to the end of the run",
+      "own_footprint_mib": 100.142,
+      "phys_footprint_mib": 672.142,
+      "secs": 814.588,
+      "wakeups_per_s": 90.357,
+      "window": "whole_run"
+    }
+  ],
+  "scenario": "long-take",
+  "schema": "parliq.perf.v1",
+  "started_unix": 1795732293,
+  "takes": [
+    {
+      "capture_start": "cold",
+      "coverage": "partial",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 68.703,
+      "gesture": 1,
+      "key_up_to_fence_ready_ms": 25.196,
+      "key_up_to_text_observed_ms": 123.72,
+      "key_up_to_transcript_ms": 93.904,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": 17640,
+      "target_focused_at_key_up": true,
+      "text": "Please send the final draft to the whole team before lunch tomorrow. Thanks",
+      "transcript_to_paste_dispatched_ms": 5.432,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 40.903,
+      "gesture": 2,
+      "key_up_to_fence_ready_ms": 23.219,
+      "key_up_to_text_observed_ms": 75.907,
+      "key_up_to_transcript_ms": 64.124,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300012,
+      "target_focused_at_key_up": true,
+      "text": "I spent the morning going through the release notes and most of them read well. The section about the new export button still needs a screenshot and the paragraph on keyboard shortcuts repeats itself. Could you tighten that part, add the missing picture, and check the version numbers in the table at the end, then send it back to me before the meeting on Thursday afternoon so we have time to read it together if anything is unclear, call me I will be at my desk all day",
+      "transcript_to_paste_dispatched_ms": 3.588,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 35.832,
+      "gesture": 3,
+      "key_up_to_fence_ready_ms": 22.318,
+      "key_up_to_text_observed_ms": 66.55,
+      "key_up_to_transcript_ms": 58.157,
+      "length": "120s",
+      "outcome": "inserted",
+      "sample_ready_us": -300008,
+      "target_focused_at_key_up": true,
+      "text": "Here is where things stand with the kitchen renovation, the cabinets arrived on Monday two days early, which was a nice surprise, but one of the tall pantry units came with a cracked side panel. The supplier has agreed to replace it and the new panel should be here by the end of next week. In the meantime, the fitters will install everything else and leave a gap for the pantry the electrician came on Tuesday and moved the sockets above the counter. He also added a separate circuit for the oven because the old one could not handle the load that work past inspection on Wednesday morning, so we are clear to close up the walls. The plumber is the tricky part. The sink is moving about a meter to the left under the window and the drain has to run along the back wall to reach the old stack. He thinks it will take a full day, maybe a day and a half, and he cannot start until the base cabinets are fixed in place so the order is cabinets first, then plumbing, then the worktop template the worktop itself is a six week lead time from the template date. That means we will be using a temporary board on top of the cabinets for about a month and a half. It is not ideal, but it is better than waiting with no kitchen at all for the budget we are still within the plan. The cracked panel costs us nothing. The extra circuit added about four hundred euros and the tiles came in slightly under what we expected. I have put the updated numbers in the shared sheet. Two decisions are waiting on you first. Do you want the handles in brushed steel or in black? Second, should the open shelf go to the left of the window or to the right? If you can let me know by Friday I will pass it on to the fitters before they finish. One last thing the skip for the old units is booked for Saturday morning, so please keep the driveway clear. The driver says he needs about twenty minutes and he will ring the bell when he arrives",
+      "transcript_to_paste_dispatched_ms": 3.41,
+      "wer": 0.005
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 34.103,
+      "gesture": 4,
+      "key_up_to_fence_ready_ms": 22.463,
+      "key_up_to_text_observed_ms": 67.401,
+      "key_up_to_transcript_ms": 56.571,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": -300016,
+      "target_focused_at_key_up": true,
+      "text": "Please send the final draft to the whole team before lunch tomorrow. Thanks",
+      "transcript_to_paste_dispatched_ms": 5.56,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 36.882,
+      "gesture": 5,
+      "key_up_to_fence_ready_ms": 21.427,
+      "key_up_to_text_observed_ms": 70.785,
+      "key_up_to_transcript_ms": 58.312,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300008,
+      "target_focused_at_key_up": true,
+      "text": "I spent the morning going through the release notes and most of them read well. The section about the new export button still needs a screenshot and the paragraph on keyboard shortcuts repeats itself. Could you tighten that part, add the missing picture, and check the version numbers in the table at the end, then send it back to me before the meeting on Thursday afternoon so we have time to read it together if anything is unclear, call me I will be at my desk all day",
+      "transcript_to_paste_dispatched_ms": 7.351,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 36.26,
+      "gesture": 6,
+      "key_up_to_fence_ready_ms": 21.822,
+      "key_up_to_text_observed_ms": 67.855,
+      "key_up_to_transcript_ms": 58.084,
+      "length": "120s",
+      "outcome": "inserted",
+      "sample_ready_us": -300012,
+      "target_focused_at_key_up": true,
+      "text": "Here is where things stand with the kitchen renovation, the cabinets arrived on Monday two days early, which was a nice surprise, but one of the tall pantry units came with a cracked side panel. The supplier has agreed to replace it and the new panel should be here by the end of next week. In the meantime, the fitters will install everything else and leave a gap for the pantry, the electrician came on Tuesday and moved the sockets above the counter. He also added a separate circuit for the oven because the old one could not handle the load that work past inspection on Wednesday morning, so we are clear to close up the walls. The plumber is the tricky part. The sink is moving about a meter to the left under the window and the drain has to run along the back wall to reach the old stack. He thinks it will take a full day, maybe a day and a half, and he cannot start until the base cabinets are fixed in place so the order is cabinets first, then plumbing, then the worktop template the worktop itself is a six week lead time from the template date. That means we will be using a temporary board on top of the cabinets for about a month and a half. It is not ideal, but it is better than waiting with no kitchen at all for the budget we are still within the plan. The cracked panel costs us nothing. The extra circuit added about four hundred euros and the tiles came in slightly under what we expected. I have put the updated numbers in the shared sheet. Two decisions are waiting on you first. Do you want the handles in brushed steel or in black? Second, should the open shelf go to the left of the window or to the right? If you can let me know by Friday, I will pass it on to the fitters before they finish. One last thing the skip for the old units is booked for Saturday morning, so please keep the driveway clear. The driver says he needs about twenty minutes and he will ring the bell when he arrives",
+      "transcript_to_paste_dispatched_ms": 3.675,
+      "wer": 0.005
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 37.189,
+      "gesture": 7,
+      "key_up_to_fence_ready_ms": 24.963,
+      "key_up_to_text_observed_ms": 70.937,
+      "key_up_to_transcript_ms": 62.154,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": -300019,
+      "target_focused_at_key_up": true,
+      "text": "Please send the final draft to the whole team before lunch tomorrow. Thanks",
+      "transcript_to_paste_dispatched_ms": 3.629,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 40.478,
+      "gesture": 8,
+      "key_up_to_fence_ready_ms": 24.448,
+      "key_up_to_text_observed_ms": 72.72,
+      "key_up_to_transcript_ms": 64.931,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300013,
+      "target_focused_at_key_up": true,
+      "text": "I spent the morning going through the release notes and most of them read well. The section about the new export button still needs a screenshot and the paragraph on keyboard shortcuts repeats itself. Could you tighten that part, add the missing picture, and check the version numbers in the table at the end, then send it back to me before the meeting on Thursday afternoon so we have time to read it together if anything is unclear, call me I will be at my desk all day",
+      "transcript_to_paste_dispatched_ms": 2.91,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 34.989,
+      "gesture": 9,
+      "key_up_to_fence_ready_ms": 22.07,
+      "key_up_to_text_observed_ms": 66.748,
+      "key_up_to_transcript_ms": 57.062,
+      "length": "120s",
+      "outcome": "inserted",
+      "sample_ready_us": -300019,
+      "target_focused_at_key_up": true,
+      "text": "Here is where things stand with the kitchen renovation, the cabinets arrived on Monday two days early, which was a nice surprise, but one of the tall pantry units came with a cracked side panel. The supplier has agreed to replace it and the new panel should be here by the end of next week. In the meantime, the fitters will install everything else and leave a gap for the pantry, the electrician came on Tuesday and moved the sockets above the counter. He also added a separate circuit for the oven because the old one could not handle the load that worked past inspection on Wednesday morning, so we are clear to close up the walls. The plumber is the tricky part. The sink is moving about a meter to the left under the window and the drain has to run along the back wall to reach the old stack. He thinks it will take a full day, maybe a day and a half, and he cannot start until the base cabinets are fixed in place so the order is cabinets first, then plumbing, then the worktop template the worktop itself is a six week lead time from the template date. That means we will be using a temporary board on top of the cabinets for about a month and a half. It is not ideal, but it is better than waiting with no kitchen at all for the budget. We are still within the plan. The cracked panel costs us nothing. The extra circuit added about four hundred euros and the tiles came in slightly under what we expected. I have put the updated numbers in the shared sheet. Two decisions are waiting on you first. Do you want the handles in brushed steel or in black? Second, should the open shelf go to the left of the window or to the right? If you can let me know by Friday I will pass it on to the fitters before they finish. One last thing the skip for the old units is booked for Saturday morning, so please keep the driveway clear. The driver says he needs about twenty minutes and he will ring the bell when he arrives",
+      "transcript_to_paste_dispatched_ms": 3.605,
+      "wer": 0.008
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 35.559,
+      "gesture": 10,
+      "key_up_to_fence_ready_ms": 23.476,
+      "key_up_to_text_observed_ms": 70.24,
+      "key_up_to_transcript_ms": 59.039,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": -300016,
+      "target_focused_at_key_up": true,
+      "text": "Please send the final draft to the whole team before lunch tomorrow. Thanks",
+      "transcript_to_paste_dispatched_ms": 3.505,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 21.852,
+      "gesture": 11,
+      "key_up_to_fence_ready_ms": 22.04,
+      "key_up_to_text_observed_ms": 52.379,
+      "key_up_to_transcript_ms": 43.914,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300019,
+      "target_focused_at_key_up": true,
+      "text": "I spent the morning going through the release notes and most of them read well. The section about the new export button still needs a screenshot and the paragraph on keyboard shortcuts repeats itself. Could you tighten that part, add a missing picture, and check the version numbers in the table at the end then send it back to me before the meeting on Thursday afternoon so we have time to read it together if anything is unclear, call me I will be at my desk all day",
+      "transcript_to_paste_dispatched_ms": 2.794,
+      "wer": 0.011
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 35.663,
+      "gesture": 12,
+      "key_up_to_fence_ready_ms": 25.42,
+      "key_up_to_text_observed_ms": 71.653,
+      "key_up_to_transcript_ms": 61.088,
+      "length": "120s",
+      "outcome": "inserted",
+      "sample_ready_us": -300003,
+      "target_focused_at_key_up": true,
+      "text": "Here is where things stand with the kitchen renovation, the cabinets arrived on Monday two days early, which was a nice surprise, but one of the tall pantry units came with a cracked side panel. The supplier has agreed to replace it and the new panel should be here by the end of next week. In the meantime, the fitters will install everything else and leave a gap for the pantry the electrician came on Tuesday and moved the sockets above the counter. He also added a separate circuit for the oven because the old one could not handle the load that work past inspection on Wednesday morning, so we are clear to close up the walls. The plumber is the tricky part. The sink is moving about a meter to the left under the window and the drain has to run along the back wall to reach the old stack. He thinks it will take a full day, maybe a day and a half, and he cannot start until the base cabinets are fixed in place so the order is cabinets first, then plumbing, then the worktop template, the worktop itself is a six week lead time from the template date. That means we will be using a temporary board on top of the cabinets for about a month and a half. It is not ideal, but it is better than waiting with no kitchen at all for the budget we are still within the plan. The cracked panel costs us nothing. The extra circuit added about four hundred euros and the tiles came in slightly under what we expected I have put the updated numbers in the shared sheet. Two decisions are waiting on you first. Do you want the handles in brushed steel or in black? Second, should the open shelf go to the left of the window or to the right? If you can let me know by Friday I will pass it on to the fitters before they finish. One last thing the skip for the old units is booked for Saturday morning, so please keep the driveway clear. The driver says he needs about twenty minutes and he will ring the bell when he arrives",
+      "transcript_to_paste_dispatched_ms": 3.564,
+      "wer": 0.005
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 35.952,
+      "gesture": 13,
+      "key_up_to_fence_ready_ms": 25.409,
+      "key_up_to_text_observed_ms": 71.853,
+      "key_up_to_transcript_ms": 61.363,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": -300016,
+      "target_focused_at_key_up": true,
+      "text": "Please send the final draft to the whole team before lunch tomorrow. Thanks",
+      "transcript_to_paste_dispatched_ms": 3.521,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 36.33,
+      "gesture": 14,
+      "key_up_to_fence_ready_ms": 20.853,
+      "key_up_to_text_observed_ms": 66.601,
+      "key_up_to_transcript_ms": 57.186,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300016,
+      "target_focused_at_key_up": true,
+      "text": "I spent the morning going through the release notes and most of them read well. The section about the new export button still needs a screenshot and the paragraph on keyboard shortcuts repeats itself. Could you tighten that part, add the missing picture, and check the version numbers in the table at the end, then send it back to me before the meeting on Thursday afternoon so we have time to read it together if anything is unclear, call me I will be at my desk all day",
+      "transcript_to_paste_dispatched_ms": 3.214,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "coverage": "full",
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 34.529,
+      "gesture": 15,
+      "key_up_to_fence_ready_ms": 25.526,
+      "key_up_to_text_observed_ms": 70.809,
+      "key_up_to_transcript_ms": 60.057,
+      "length": "120s",
+      "outcome": "inserted",
+      "sample_ready_us": -300005,
+      "target_focused_at_key_up": true,
+      "text": "Here is where things stand with the kitchen renovation, the cabinets arrived on Monday two days early, which was a nice surprise, but one of the tall pantry units came with a cracked side panel. The supplier has agreed to replace it and the new panel should be here by the end of next week. In the meantime, the fitters will install everything else and leave a gap for the pantry the electrician came on Tuesday and moved the sockets above the counter. He also added a separate circuit for the oven because the old one could not handle the load that worked past inspection on Wednesday morning, so we are clear to close up the walls. The plumber is the tricky part. The sink is moving about a meter to the left under the window and the drain has to run along the back wall to reach the old stack. He thinks it will take a full day, maybe a day and a half, and he cannot start until the base cabinets are fixed in place so the order is cabinets first, then plumbing, then the worktop template, the worktop itself is a six week lead time from the template date. That means we will be using a temporary board on top of the cabinets for about a month and a half. It is not ideal, but it is better than waiting with no kitchen at all for the budget. We are still within the plan. The cracked panel costs us nothing. The extra circuit added about four hundred euros and the tiles came in slightly under what we expected. I have put the updated numbers in the shared sheet. Two decisions are waiting on you first. Do you want the handles in brushed steel or in black? Second, should the open shelf go to the left of the window or to the right? If you can let me know by Friday, I will pass it on to the fitters before they finish. One last thing the skip for the old units is booked for Saturday morning, so please keep the driveway clear. The driver says he needs about twenty minutes and he will ring the bell when he arrives",
+      "transcript_to_paste_dispatched_ms": 3.463,
+      "wer": 0.008
+    }
+  ],
+  "target": {
+    "changes": 15,
+    "focus_events": 2,
+    "screenshot": "/Users/kristof/Code/t/m2-streaming/results/perf/1795732293-long-take/target.png"
+  }
+}

@@ -44,9 +44,8 @@ usage: cargo xtask <command>
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
   e2e <scenario> [--rune-hud]    mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
-                                 (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field,
-                                 cancel, warming-model); --rune-hud draws the HUD with the Rune overlay
-  perf [m1|ready-cue|end-to-end-target] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
+                                 (run without a scenario for the list); --rune-hud draws the HUD with the Rune overlay
+  perf [m1|ready-cue|end-to-end-target|residency|long-take] [--gpu-load] [--physical] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
   model <status|fetch|verify|import> [<id>|<dir>] [--dev] [--adapter <id>] [--root <dir>]
