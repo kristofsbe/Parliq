@@ -100,8 +100,33 @@ pub mod motion {
 pub mod fonts {
     pub const SANS: &str = "Space Grotesk";
     pub const MONO: &str = "Departure Mono";
+    /// The declared fallback for 13 §5.6 glyphs Departure Mono lacks (`✓ ◆ ⌁ ✂ ⌃ …`): a
+    /// subset of Adwaita Mono and Noto Sans Symbols 2 (OFL), built by
+    /// `tools/convert/parliq_glyphs.py` and checked by `xtask assets --check-glyphs`.
+    pub const GLYPHS: &str = "Parliq Glyphs";
+    /// The HUD's mono family list: Departure Mono, then the glyph fallback per character.
+    pub const MONO_STACK: &str = "Departure Mono, Parliq Glyphs";
+    /// PostScript names (Core Text's descriptor lookup on macOS).
+    pub const MONO_PS: &str = "DepartureMono-Regular";
+    pub const GLYPHS_PS: &str = "ParliqGlyphs-Regular";
     /// Files staged into each bundle's `Contents/Resources/Fonts/`.
-    pub const FILES: &[&str] = &["SpaceGrotesk-Variable.ttf", "DepartureMono-Regular.otf"];
+    pub const FILES: &[&str] = &[
+        "SpaceGrotesk-Variable.ttf",
+        "DepartureMono-Regular.otf",
+        "ParliqGlyphs-Regular.ttf",
+    ];
+    /// The files behind [`MONO_STACK`], in the same order.
+    pub const MONO_FILES: &[&str] = &["DepartureMono-Regular.otf", "ParliqGlyphs-Regular.ttf"];
+}
+
+/// 13 §5.6: the glyph set. There's no icon font; every glyph comes from Departure Mono or
+/// the declared fallback ([`fonts::GLYPHS`]), except [`glyphs::SYSTEM`].
+pub mod glyphs {
+    /// Every glyph 13 §5.6 lists, plus the key glyphs the HUD hints use (`⌃ ⌥ ⌘ ↩`) and the
+    /// partial-coverage mark `✂`.
+    pub const SET: &str = "✓◆⌁→!⚑✎×▣⌫↶▶▌·:▁▂▃▄▅▆▇█░▒▓✂?⌃⌥⌘↩";
+    /// Rendered by the system emoji font, never checked against the bundled fonts.
+    pub const SYSTEM: &str = "🔒";
 }
 
 pub mod hud {

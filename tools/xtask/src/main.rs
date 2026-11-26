@@ -3,6 +3,7 @@
 //! Commands that need the macOS SDK run on mini-m4 (or the MBP). From desk-1,
 //! `cargo xtask mini <command…>` syncs the tree and runs the command there.
 
+mod assets;
 mod bundle;
 mod deliver;
 mod doctor;
@@ -28,6 +29,7 @@ usage: cargo xtask <command>
   verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
   lint                           fmt, clippy, dependency-boundary checks
   check-portable                 cargo check of portable crates for Windows and Linux
+  assets --check-glyphs          every HUD string and 13 §5.6 glyph is in Departure Mono or Parliq Glyphs
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
   deliver [--bundle] [--normal]  delivery probe (paste, 100 cycles, secure field, TextEdit)
@@ -92,6 +94,7 @@ fn run() -> Result<()> {
         },
         "lint" => lint::lint(),
         "check-portable" => lint::check_portable(),
+        "assets" => assets::assets(rest),
         "s9" => s9::s9(
             flag("--request"),
             rest.iter()

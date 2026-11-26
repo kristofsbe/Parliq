@@ -17,21 +17,23 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
     match phase {
         HudPhase::Arming if slow_arming => "mic starting…".into(),
         HudPhase::Processing => "finishing".into(),
+        HudPhase::Warming => "warming model".into(),
         HudPhase::Outcome {
             kind,
             words,
             onset: true,
             ..
-        } => {
+        } if kind != HudOutcome::Cancelled => {
             let glyph = match kind {
                 HudOutcome::Pasted => format!("✓ {words} w"),
                 HudOutcome::Sent | HudOutcome::SentUnverified => format!("→ {words} w"),
                 HudOutcome::Draft => "⌁ draft".into(),
-                HudOutcome::TooShort | HudOutcome::HeardNothing | HudOutcome::Error => {
-                    String::new()
-                }
+                HudOutcome::TooShort
+                | HudOutcome::HeardNothing
+                | HudOutcome::Error
+                | HudOutcome::Cancelled => String::new(),
             };
-            format!("{glyph}   ◆ start may be cut")
+            format!("{glyph}   {ONSET_GLYPH} {ONSET_TEXT}")
                 .trim_start()
                 .to_owned()
         }
@@ -43,6 +45,9 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             HudOutcome::TooShort => "too short · discarded".into(),
             HudOutcome::HeardNothing => "heard nothing".into(),
             HudOutcome::Error => "! couldn't transcribe".into(),
+            // 13 §2.5 reads `cancelled · ⌃⌥Z recover`; recovery arrives with the editor
+            // (M6b), and the HUD never offers a dead shortcut (ADR-0XX).
+            HudOutcome::Cancelled => "cancelled".into(),
         },
         _ => String::new(),
     }
@@ -65,6 +70,10 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
             ..
         } => ms(600),
         HudPhase::Outcome {
+            kind: HudOutcome::Cancelled,
+            ..
+        } => ms(2_000),
+        HudPhase::Outcome {
             kind: HudOutcome::Error,
             ..
         }
@@ -73,8 +82,90 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
     }
 }
 
+/// The in-take onset warning's glyph (ember, in the ready dot's place) and text.
+pub const ONSET_GLYPH: &str = "◆";
+pub const ONSET_TEXT: &str = "start may be cut";
+
 /// How long the in-take `start may be cut` warning shows (13: 2 s).
 pub const ONSET_WARNING: Duration = Duration::from_secs(2);
+
+/// The in-take onset warning (13 §2.1 edge states): an ember `◆` replaces the ready dot and
+/// the status reads `start may be cut` for [`ONSET_WARNING`], only while that take's bubble
+/// is `listening`. Renderers keep one and ask [`OnsetWarning::active`] when they draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OnsetWarning {
+    shown: Option<(u64, Instant)>,
+}
+
+impl OnsetWarning {
+    /// Onset evidence for `generation` arrived at `now`. Repeats don't extend it.
+    pub fn start(&mut self, generation: u64, now: Instant) {
+        if self.shown.is_none_or(|(g, _)| g != generation) {
+            self.shown = Some((generation, now));
+        }
+    }
+
+    /// Whether the warning shows for this bubble state at `now`.
+    pub fn active(&self, phase: HudPhase, generation: u64, now: Instant) -> bool {
+        phase == HudPhase::Listening
+            && self
+                .shown
+                .is_some_and(|(g, at)| g == generation && now.duration_since(at) < ONSET_WARNING)
+    }
+
+    /// When the warning for `generation` ends, if it is still showing at `now`.
+    pub fn remaining(&self, generation: u64, now: Instant) -> Option<Duration> {
+        let (g, at) = self.shown?;
+        let left = ONSET_WARNING.checked_sub(now.duration_since(at))?;
+        (g == generation && !left.is_zero()).then_some(left)
+    }
+}
+
+/// Every string the HUD can draw, for `xtask assets --check-glyphs` (13 §5.6): each phase
+/// and outcome with and without its markers, the timer's digits and the onset warning.
+pub fn glyph_inventory() -> Vec<String> {
+    use HudOutcome::*;
+    let mut out = vec![
+        ONSET_GLYPH.to_owned(),
+        ONSET_TEXT.to_owned(),
+        timer_text(0),
+        timer_text(3_599),
+        (0..10).map(|d| d.to_string()).collect(),
+    ];
+    for phase in [
+        HudPhase::Hidden,
+        HudPhase::Arming,
+        HudPhase::Listening,
+        HudPhase::Processing,
+        HudPhase::Warming,
+    ] {
+        out.push(status_text(phase, false));
+        out.push(status_text(phase, true));
+    }
+    for kind in [
+        Pasted,
+        Sent,
+        SentUnverified,
+        Draft,
+        TooShort,
+        HeardNothing,
+        Error,
+        Cancelled,
+    ] {
+        for (partial, onset) in [(false, false), (true, false), (false, true), (true, true)] {
+            let phase = HudPhase::Outcome {
+                kind,
+                words: 132,
+                partial,
+                onset,
+            };
+            out.push(status_text(phase, false));
+            out.push(coverage_mark(phase).to_owned());
+        }
+    }
+    out.retain(|s| !s.is_empty());
+    out
+}
 
 /// The listening timer, `m:ss`.
 pub fn timer_text(secs: u64) -> String {
@@ -166,5 +257,46 @@ fn run(level: &MeterLevel, ctl: &TickerCtl, on_change: &dyn Fn(u64, Heights, u64
                 on_change(generation, heights, now_secs);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Protects 13 §2.1 edge states and §2.5 as built (ADR-0XX): `warming model` while the
+    // model loads, `cancelled` with no recover shortcut until M6b builds it, and the in-take
+    // onset warning only on that take's `listening` bubble, for 2 s.
+    #[test]
+    fn warming_cancel_and_onset_copy() {
+        assert_eq!(status_text(HudPhase::Warming, false), "warming model");
+        let cancelled = HudPhase::Outcome {
+            kind: HudOutcome::Cancelled,
+            words: 0,
+            partial: true,
+            onset: true,
+        };
+        assert_eq!(status_text(cancelled, false), "cancelled");
+        assert_eq!(outcome_hold(cancelled), ms(2_000));
+
+        let t0 = Instant::now();
+        let mut w = OnsetWarning::default();
+        w.start(7, t0);
+        w.start(7, t0 + ms(1_500)); // a repeat doesn't extend it
+        for (phase, generation, at, want) in [
+            (HudPhase::Listening, 7, ms(0), true),
+            (HudPhase::Listening, 7, ms(1_999), true),
+            (HudPhase::Listening, 7, ms(2_000), false),
+            (HudPhase::Listening, 8, ms(10), false),
+            (HudPhase::Processing, 7, ms(10), false),
+        ] {
+            assert_eq!(
+                w.active(phase, generation, t0 + at),
+                want,
+                "{phase:?} {generation} {at:?}"
+            );
+        }
+        assert_eq!(w.remaining(7, t0 + ms(500)), Some(ms(1_500)));
+        assert_eq!(w.remaining(7, t0 + ms(2_000)), None);
     }
 }

@@ -4801,6 +4801,8 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "parliq-core",
+ "parliq-platform",
+ "read-fonts",
  "serde",
  "serde_json",
 ]

@@ -68,6 +68,9 @@ pub enum HudPhase {
     Arming,
     Listening,
     Processing,
+    /// `processing` while the model is still loading: "warming model" (13 §2.1 edge states).
+    /// The take's audio keeps flowing to the engine's queue.
+    Warming,
     /// The outcome line (13 §2.5), never more than the evidence supports.
     Outcome {
         kind: HudOutcome,
@@ -97,6 +100,9 @@ pub enum HudOutcome {
     HeardNothing,
     /// The take could not be transcribed.
     Error,
+    /// Esc during the take (13 §2.5). The recover shortcut isn't offered until M6b builds
+    /// it (ADR-0XX).
+    Cancelled,
 }
 
 /// The current input level, published by audio ingress as f32 dBFS bits and read

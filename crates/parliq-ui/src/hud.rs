@@ -15,11 +15,14 @@
 //!   changes. Silence builds no frames at all.
 //! - A compositor stamps the first drawn `listening` frame per generation: the
 //!   `ready_cue_us` source.
+//! - Onset evidence during the take swaps the ready dot for an ember `◆` and the timer
+//!   for `start may be cut` for 2 s (`parliq_platform::hud::OnsetWarning`, as on macOS).
 
 use crate::tokens::{self, MONO_11};
 use parliq_core::design::{Appearance, hud as dims, roles};
 use parliq_platform::hud::{
-    Heights, MIN_HEIGHTS, MeterTicker, coverage_mark, phase_timer, status_text, timer_text,
+    Heights, MIN_HEIGHTS, MeterTicker, ONSET_GLYPH, ONSET_TEXT, ONSET_WARNING, OnsetWarning,
+    coverage_mark, phase_timer, status_text, timer_text,
 };
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use rune::compose::{Compositor, Frame};
@@ -48,6 +51,10 @@ pub struct HudState {
     slow_arming: bool,
     cue_pending: bool,
     cue: Arc<ReadyCue>,
+    /// Onset evidence during the take (13 §2.1 edge states), shared with the CA HUD.
+    onset: OnsetWarning,
+    /// The warning is in the drawn view; `poll` clears it when it expires.
+    onset_drawn: bool,
 }
 
 impl HudState {
@@ -62,6 +69,8 @@ impl HudState {
             slow_arming: false,
             cue_pending: false,
             cue,
+            onset: OnsetWarning::default(),
+            onset_drawn: false,
         }
     }
 
@@ -81,6 +90,7 @@ impl HudState {
         self.heights = MIN_HEIGHTS;
         self.flash = phase == HudPhase::Listening;
         self.cue_pending = phase == HudPhase::Listening;
+        self.onset_drawn = false;
         if let Some(due) = phase_timer(phase) {
             tx.wake_after(due);
         }
@@ -88,8 +98,24 @@ impl HudState {
     }
 }
 
-/// One-shot timers only: the slow-arming copy and the end of the ember flash.
+/// One-shot timers only: the slow-arming copy, the end of the ember flash and the end of
+/// the onset warning.
 fn poll(s: &mut HudState, _t: f64, tx: &mut Tx) -> bool {
+    let mut redraw = false;
+    if s.onset_drawn {
+        match s.onset.remaining(s.generation, Instant::now()) {
+            Some(left) => tx.wake_after(left),
+            None => {
+                s.onset_drawn = false;
+                tx.instant();
+                redraw = true;
+            }
+        }
+    }
+    phase_poll(s, tx) || redraw
+}
+
+fn phase_poll(s: &mut HudState, tx: &mut Tx) -> bool {
     let elapsed = s.since.elapsed();
     let flag = match s.phase {
         HudPhase::Arming if !s.slow_arming => &mut s.slow_arming,
@@ -157,7 +183,11 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
         .center_y()
         .gap(8.0)
         .px(8.0);
-    if !arming {
+    let warning = s.phase == HudPhase::Listening && s.onset_drawn;
+    if warning {
+        // Onset evidence: an ember `◆` in the ready dot's place (13 §3.1.3).
+        content = content.child(text(ONSET_GLYPH).key("onset").font(MONO_11).color(ember));
+    } else if !arming {
         // Ember means "the mic is live": nothing shows it before real samples arrive.
         content = content.child(el().key("ready").size(6.0, 6.0).fill(ember));
     }
@@ -174,13 +204,18 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
                     .fill(paper),
             );
         }
-        let timer = timer_text(s.shown_secs);
-        content = content.child(bars).child(el().grow(1.0)).child(
-            text(timer)
-                .key("timer")
-                .font(MONO_11)
-                .color(paper.alpha(0.7)),
-        );
+        content = content.child(bars).child(el().grow(1.0));
+        content = if warning {
+            // `start may be cut` takes the timer's place for 2 s.
+            content.child(text(ONSET_TEXT).key("warn").font(MONO_11).color(paper))
+        } else {
+            content.child(
+                text(timer_text(s.shown_secs))
+                    .key("timer")
+                    .font(MONO_11)
+                    .color(paper.alpha(0.7)),
+            )
+        };
     } else {
         content = content
             .child(el().grow(1.0))
@@ -318,5 +353,18 @@ impl HudSurface for RuneHud {
             return None;
         }
         self.cue.at.lock().ok().and_then(|at| *at)
+    }
+
+    fn onset_warning(&self, generation: u64) {
+        self.handle.update_if(move |s, tx| {
+            if s.phase != HudPhase::Listening || s.generation != generation || s.onset_drawn {
+                return false;
+            }
+            s.onset.start(generation, Instant::now());
+            s.onset_drawn = true;
+            tx.instant();
+            tx.wake_after(ONSET_WARNING);
+            true
+        });
     }
 }
