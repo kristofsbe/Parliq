@@ -467,9 +467,17 @@ fn start_dictation(
         }),
         now_ns,
     );
+    // Filled once the spool and store exist; Quit (menu or harness) takes it.
+    let drain: std::sync::Arc<std::sync::Mutex<Option<Drain>>> = std::sync::Arc::default();
     #[cfg(feature = "dev-harness")]
     if let Some(sock) = arg_value(args, "--harness") {
-        let obs = harness::serve(std::path::Path::new(&sock), coord.mailbox(), now_ns)?;
+        let d = drain.clone();
+        let obs = harness::serve(
+            std::path::Path::new(&sock),
+            coord.mailbox(),
+            now_ns,
+            Box::new(move || quit_drained(d.clone())),
+        )?;
         coord.set_observer(Box::new(obs));
     }
     #[cfg(not(feature = "dev-harness"))]
@@ -556,13 +564,16 @@ fn start_dictation(
     {
         tracing::error!(error = %e, "recovery thread failed to start");
     }
-    Ok(Agent {
-        _tap: tap,
-        drain: std::sync::Arc::new(std::sync::Mutex::new(Some(Drain {
+    if let Ok(mut slot) = drain.lock() {
+        *slot = Some(Drain {
             mailbox: mailbox.clone(),
             spool: spool_writer,
             store,
-        }))),
+        });
+    }
+    Ok(Agent {
+        _tap: tap,
+        drain,
         mailbox,
         _lock: lock,
     })

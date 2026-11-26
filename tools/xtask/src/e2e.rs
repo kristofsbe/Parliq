@@ -330,7 +330,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let sentinel = format!("parliq-e2e-sentinel-{ts}");
     let result = (|| -> Result<()> {
         set_clipboard(&sentinel)?;
-        if !["draft-secure-field", "recover-after-kill"].contains(&scenario) {
+        if !["draft-secure-field", "recover-after-kill", "quit-drain"].contains(&scenario) {
             open_textedit(&dir)?;
         }
         match scenario {
@@ -539,8 +539,78 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 ));
                 crate::perf::quit_target();
             }
+            "quit-drain" => {
+                // 06 Quit: a take still held at Quit is kept as a draft (never pasted), the
+                // agent exits within the ~2 s bound, and the draft survives the restart.
+                let target = crate::perf::build_target_app(&root)?;
+                let log = dir.join("target.jsonl");
+                crate::perf::launch_target(&target, &log)?;
+                std::thread::sleep(Duration::from_millis(800));
+                s.edge("down")?;
+                s.hud("listening")?;
+                let player = play(&hello)?;
+                ensure!(
+                    player.wait_with_output()?.status.success(),
+                    "fixture playback failed"
+                );
+                std::thread::sleep(Duration::from_millis(300));
+                let t0 = Instant::now();
+                s.edge("quit")?;
+                let t = s.take()?;
+                let mut exited = None;
+                while t0.elapsed() < Duration::from_secs(5) {
+                    let alive = Command::new("pgrep")
+                        .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
+                        .output()
+                        .is_ok_and(|o| o.status.success());
+                    if !alive {
+                        exited = Some(t0.elapsed());
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                checks.push(check(
+                    "held_take_kept_as_draft",
+                    t["outcome"] == "draft"
+                        && words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+                    format!("{} {:?}", t["outcome"], t["text"]),
+                ));
+                checks.push(check(
+                    "exited_within_bound",
+                    exited.is_some_and(|d| d < Duration::from_millis(2_500)),
+                    format!("{exited:?} after quit"),
+                ));
+                let before = crate::perf::read_target(&log).0.len();
+                checks.push(check(
+                    "nothing_pasted_at_quit",
+                    before == 0,
+                    format!("{before} target changes"),
+                ));
+                launch(&app)?;
+                s = Session::connect(&dir.join("events-after-restart.jsonl"))?;
+                let rec = s.until("recovery result", |v| v.get("recovered").is_some())?;
+                checks.push(check(
+                    "nothing_left_to_recover",
+                    rec["recovered"]["drafts"] == 0,
+                    rec["recovered"].to_string(),
+                ));
+                crate::perf::focus_target(&target);
+                s.edge("paste_last")?;
+                let p = s.until("paste last result", |v| v.get("paste_last").is_some())?;
+                std::thread::sleep(Duration::from_millis(800));
+                let (changes, _) = crate::perf::read_target(&log);
+                let pasted: Vec<&str> = changes.iter().map(|c| c.inserted.as_str()).collect();
+                checks.push(check(
+                    "draft_pasted_after_restart",
+                    p["paste_last"]["outcome"] == "inserted"
+                        && pasted.iter().any(|x| words(x) == ["hello", "world"]),
+                    format!("{} {pasted:?}", p["paste_last"]),
+                ));
+                takes.push(t);
+                crate::perf::quit_target();
+            }
             other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, recover-after-kill)"
+                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, recover-after-kill, quit-drain)"
             ),
         }
         std::thread::sleep(Duration::from_millis(800));
@@ -562,7 +632,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
         && last.contains(&"listening")
         && last.ends_with(&["done", "hidden"]);
     // recover-after-kill never finishes its take in one agent; it checks its own states.
-    if result.is_ok() && scenario != "recover-after-kill" {
+    if result.is_ok() && !["recover-after-kill", "quit-drain"].contains(&scenario) {
         checks.push(check("hud_order", ordered, last.join(" → ")));
     }
     stop_recording(rec);

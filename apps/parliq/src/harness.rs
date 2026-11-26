@@ -2,7 +2,7 @@
 //!
 //! A Unix socket that accepts JSON lines `{"edge":"down"}` / `{"edge":"up"}` /
 //! `{"edge":"esc"}` / `{"edge":"chord"}` / `{"edge":"paste_last"}` and injects them as `EdgeSource::Harness` edges (never physical key
-//! timing), and streams the coordinator's HUD phases and finished takes back to every
+//! timing); `{"edge":"quit"}` runs the menu's Quit drain. It streams the coordinator's HUD phases and finished takes back to every
 //! connected client as JSON lines.
 
 use crate::coordinator::{Mailbox, Observer, Outcome, TakeReport};
@@ -123,11 +123,14 @@ impl Observer for HarnessObserver {
 }
 
 /// Listens on `path` and returns the observer to install on the coordinator.
+/// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
 pub fn serve(
     path: &Path,
     mailbox: Mailbox,
     clock: fn() -> u64,
+    quit: Box<dyn Fn() + Send + Sync>,
 ) -> std::io::Result<HarnessObserver> {
+    let quit: Arc<dyn Fn() + Send + Sync> = Arc::from(quit);
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     let clients: Clients = Arc::default();
@@ -150,7 +153,7 @@ pub fn serve(
                     cs.push(writer);
                 }
                 drop(lines);
-                let (mailbox, ordinal) = (mailbox.clone(), ordinal.clone());
+                let (mailbox, ordinal, quit) = (mailbox.clone(), ordinal.clone(), quit.clone());
                 std::thread::spawn(move || {
                     for line in BufReader::new(conn).lines().map_while(Result::ok) {
                         let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
@@ -160,6 +163,10 @@ pub fn serve(
                             Some("esc") => Edge::Esc,
                             Some("chord") => Edge::Chord,
                             Some("paste_last") => Edge::PasteLast,
+                            Some("quit") => {
+                                quit();
+                                continue;
+                            }
                             _ => continue,
                         };
                         mailbox.offer(KeyEdge {
