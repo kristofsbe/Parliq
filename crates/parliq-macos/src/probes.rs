@@ -11,8 +11,8 @@ use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventMask, NSPasteboard,
-    NSPasteboardTypeString, NSTextField, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventMask, NSMenu,
+    NSMenuItem, NSPasteboard, NSPasteboardTypeString, NSTextField, NSWindow, NSWindowStyleMask,
 };
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use objc2_avf_audio::{AVAudioEngine, AVAudioPCMBuffer, AVAudioTime};
@@ -34,6 +34,8 @@ use std::time::{Duration, Instant};
 
 const KEY_X: u16 = 7;
 const KEY_V: u16 = 9;
+const KEY_Y: u16 = 16;
+const KEY_COMMAND: u16 = 55;
 const KEY_RIGHT_OPTION: u16 = 61;
 /// Marks events the probe posts itself (`kCGEventSourceUserData`).
 const PROBE_MAGIC: i64 = 0x5051_5339; // "PQS9"
@@ -78,6 +80,7 @@ pub fn run(out: &std::path::Path, request: bool, physical_wait: Duration, build_
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
+    install_edit_menu(mtm);
 
     let probes = if request {
         request_all(mtm)
@@ -101,6 +104,34 @@ pub fn run(out: &std::path::Path, request: bool, physical_wait: Duration, build_
     if all_pass { 0 } else { 1 }
 }
 
+/// An accessory app has no menu bar, so ⌘V needs an Edit menu whose Paste item
+/// carries the key equivalent (as any Mac app's does).
+fn install_edit_menu(mtm: MainThreadMarker) {
+    let item = |title: &str, action, key: &str| {
+        // SAFETY: plain initializer; the selectors are standard responder actions.
+        unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                action,
+                &NSString::from_str(key),
+            )
+        }
+    };
+    let main = NSMenu::new(mtm);
+    let edit_item = item("Edit", None, "");
+    let edit = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Edit"));
+    edit.addItem(&item("Paste", Some(objc2::sel!(paste:)), "v"));
+    edit.addItem(&item("Select All", Some(objc2::sel!(selectAll:)), "a"));
+    edit_item.setSubmenu(Some(&edit));
+    main.addItem(&edit_item);
+    NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
+}
+
+static TAP_CMD_V: AtomicU64 = AtomicU64::new(0);
+static KEYDOWNS: AtomicU64 = AtomicU64::new(0);
+static CMD_KEYDOWNS: AtomicU64 = AtomicU64::new(0);
+
 /// Pumps the main run loop (AppKit events included) for `dur`.
 fn pump(mtm: MainThreadMarker, dur: Duration) {
     let app = NSApplication::sharedApplication(mtm);
@@ -117,6 +148,15 @@ fn pump(mtm: MainThreadMarker, dur: Duration) {
             )
         };
         if let Some(ev) = ev {
+            if ev.r#type() == objc2_app_kit::NSEventType::KeyDown {
+                KEYDOWNS.fetch_add(1, Ordering::Relaxed);
+                if ev
+                    .modifierFlags()
+                    .contains(objc2_app_kit::NSEventModifierFlags::Command)
+                {
+                    CMD_KEYDOWNS.fetch_add(1, Ordering::Relaxed);
+                }
+            }
             app.sendEvent(&ev);
         }
     }
@@ -288,6 +328,9 @@ unsafe extern "C-unwind" fn tap_callback(
     if magic == PROBE_MAGIC {
         if ty == CGEventType::KeyDown {
             stats.synthetic_down.fetch_add(1, Ordering::Relaxed);
+            if key == KEY_V {
+                TAP_CMD_V.fetch_add(1, Ordering::Relaxed);
+            }
         }
         if key == KEY_X && (ty == CGEventType::KeyDown || ty == CGEventType::KeyUp) {
             stats.suppressed.fetch_add(1, Ordering::Relaxed);
@@ -326,11 +369,16 @@ fn post_key(key: u16, down: bool, flags: Option<CGEventFlags>) {
     let ev = CGEvent::new_keyboard_event(None, key, down);
     if let Some(ev) = ev.as_deref() {
         CGEvent::set_integer_value_field(Some(ev), CGEventField::EventSourceUserData, PROBE_MAGIC);
-        if let Some(f) = flags {
-            CGEvent::set_flags(Some(ev), f);
+        // Always explicit: otherwise the event inherits the session's modifier state.
+        CGEvent::set_flags(Some(ev), flags.unwrap_or(CGEventFlags(0)));
+        // A real keyboard reports modifier keys as flags-changed, never key down/up.
+        if matches!(key, KEY_COMMAND | KEY_RIGHT_OPTION) {
+            CGEvent::set_type(Some(ev), CGEventType::FlagsChanged);
         }
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(ev));
     }
+    // Back-to-back posts can be coalesced; keep a keyboard-like gap (as Hex does).
+    std::thread::sleep(Duration::from_millis(15));
 }
 
 // 3 · Active tap: created on its own CFRunLoop thread; observes a posted edge,
@@ -359,7 +407,15 @@ fn probe_active_tap(
                     // SAFETY: default-mode constant from CoreFoundation.
                     CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.05, false);
                 }
+                // Teardown order matters: a tap whose loop stops while it is still
+                // enabled sits in the event path and WindowServer drops what it
+                // routes there (S9 finding). Disable, remove, invalidate, then exit.
+                CGEvent::tap_enable(tap, false);
+                // SAFETY: common-modes constant from CoreFoundation.
+                rl.remove_source(Some(&src), unsafe { kCFRunLoopCommonModes });
+                src.invalidate();
             }
+            tap.invalidate();
         }
         r.store(true, Ordering::SeqCst);
     });
@@ -386,15 +442,17 @@ fn probe_active_tap(
     post_key(KEY_RIGHT_OPTION, false, None);
     post_key(KEY_X, true, None);
     post_key(KEY_X, false, None);
+    post_key(KEY_Y, true, None);
+    post_key(KEY_Y, false, None);
     pump(mtm, Duration::from_millis(500));
     let field_after = window.text();
     let synthetic = stats.synthetic_down.load(Ordering::Relaxed);
     let suppressed = stats.suppressed.load(Ordering::Relaxed);
     out.push(probe(
         "active_tap",
-        Some(synthetic >= 1 && suppressed >= 2 && !field_after.contains('x')),
+        Some(synthetic >= 1 && suppressed >= 2 && !field_after.contains('x') && field_after.contains('y')),
         format!(
-            "posted edges seen={synthetic}, suppressed={suppressed}, field after suppressed 'x' = {field_after:?}"
+            "posted edges seen={synthetic}, suppressed={suppressed}, field after posting suppressed 'x' then 'y' = {field_after:?}"
         ),
     ));
 
@@ -483,10 +541,30 @@ fn probe_paste(mtm: MainThreadMarker, window: &TestWindow) -> Probe {
     window.set_text("");
     window.focus(mtm);
     pump(mtm, Duration::from_millis(300));
+    // The full chord, as a keyboard sends it: ⌘ down, V down, V up, ⌘ up.
+    post_key(KEY_COMMAND, true, Some(CGEventFlags::MaskCommand));
     post_key(KEY_V, true, Some(CGEventFlags::MaskCommand));
     post_key(KEY_V, false, Some(CGEventFlags::MaskCommand));
+    post_key(KEY_COMMAND, false, None);
     pump(mtm, Duration::from_millis(600));
     let got = window.text();
+    // Diagnostic only: does the responder chain paste at all without the key event?
+    let direct = if got.contains(&token) {
+        String::new()
+    } else {
+        let app = NSApplication::sharedApplication(mtm);
+        // SAFETY: standard responder action with nil target/sender on main.
+        let sent = unsafe { app.sendAction_to_from(objc2::sel!(paste:), None, None) };
+        pump(mtm, Duration::from_millis(200));
+        let menu_has_v = app.mainMenu().map(|m| m.numberOfItems()).unwrap_or(0);
+        format!(
+            ", direct paste: action sent={sent} field={:?} (main menu items {menu_has_v}; keydowns seen {} with cmd {}; tap saw cmd-v {})",
+            window.text(),
+            KEYDOWNS.load(Ordering::Relaxed),
+            CMD_KEYDOWNS.load(Ordering::Relaxed),
+            TAP_CMD_V.load(Ordering::Relaxed)
+        )
+    };
     // Restore only if nobody copied since (AGENTS.md · Clipboard).
     let restored = unsafe {
         if pb.changeCount() == staged {
@@ -502,7 +580,7 @@ fn probe_paste(mtm: MainThreadMarker, window: &TestWindow) -> Probe {
     probe(
         "post_paste",
         Some(got.contains(&token)),
-        format!("preflight={pre}, field={got:?}, clipboard restored={restored}"),
+        format!("preflight={pre}, field={got:?}, clipboard restored={restored}{direct}"),
     )
 }
 
