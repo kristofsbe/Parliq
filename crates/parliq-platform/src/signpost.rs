@@ -67,10 +67,22 @@ pub enum Name {
     DeliveryPost = 20,
     /// Exact text observed in the target.
     TextObserved = 21,
+    // Disk work (intervals under [`DISK_ID`]), so `xtask perf` can prove none of it starts
+    // between key-up and the paste (M1 exit: no disk wait on the paste path).
+    /// One SQLite writer transaction (or WAL checkpoint), begin → commit.
+    StoreCommit = 22,
+    /// A spool checkpoint's `sync_data` calls.
+    SpoolSync = 23,
+    /// A spool seal: final syncs, digest and the seal sidecar.
+    SpoolSeal = 24,
 }
 
+/// The signpost id disk intervals use. They belong to no gesture; gesture ids are small
+/// counters, so this never collides.
+pub const DISK_ID: u64 = 0xD15C_0000_0000;
+
 impl Name {
-    pub const ALL: [Name; 22] = [
+    pub const ALL: [Name; 25] = [
         Name::TakeTotal,
         Name::HudFirstFrame,
         Name::CaptureSampleReady,
@@ -93,6 +105,9 @@ impl Name {
         Name::Transcript,
         Name::DeliveryPost,
         Name::TextObserved,
+        Name::StoreCommit,
+        Name::SpoolSync,
+        Name::SpoolSeal,
     ];
 
     /// The name as it appears in Instruments and `log show --signpost`.
@@ -120,6 +135,9 @@ impl Name {
             Name::Transcript => "take.transcript",
             Name::DeliveryPost => "deliver.post",
             Name::TextObserved => "deliver.observed",
+            Name::StoreCommit => "disk.store_commit",
+            Name::SpoolSync => "disk.spool_sync",
+            Name::SpoolSeal => "disk.spool_seal",
         }
     }
 }

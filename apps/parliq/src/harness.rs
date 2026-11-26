@@ -2,7 +2,7 @@
 //!
 //! A Unix socket that accepts JSON lines `{"edge":"down"}` / `{"edge":"up"}` /
 //! `{"edge":"esc"}` / `{"edge":"chord"}` / `{"edge":"paste_last"}` and injects them as `EdgeSource::Harness` edges (never physical key
-//! timing), and streams the coordinator's HUD phases and finished takes back to every
+//! timing); `{"edge":"quit"}` runs the menu's Quit drain. It streams the coordinator's HUD phases and finished takes back to every
 //! connected client as JSON lines.
 
 use crate::coordinator::{Mailbox, Observer, Outcome, TakeReport};
@@ -16,9 +16,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Clients = Arc<Mutex<Vec<UnixStream>>>;
+/// Lines every client gets on connect, even if it connected after they happened (startup
+/// recovery can finish before the e2e driver reconnects to a relaunched agent).
+type Sticky = Arc<Mutex<Vec<String>>>;
 
 pub struct HarnessObserver {
     clients: Clients,
+    sticky: Sticky,
     clock: fn() -> u64,
 }
 
@@ -50,6 +54,17 @@ fn outcome_name(o: &Outcome) -> String {
 }
 
 impl Observer for HarnessObserver {
+    fn recovered(&mut self, texts: &[String]) {
+        let line = json!({ "recovered": { "drafts": texts.len(), "texts": texts } });
+        // Lock order sticky → clients (as in `serve`), so a connecting client gets the
+        // line exactly once.
+        let mut sticky = self.sticky.lock().ok();
+        if let Some(s) = sticky.as_mut() {
+            s.push(format!("{line}\n"));
+        }
+        broadcast(&self.clients, &line);
+        drop(sticky);
+    }
     fn paste_last(&mut self, outcome: &Outcome, chars: usize) {
         broadcast(
             &self.clients,
@@ -108,27 +123,37 @@ impl Observer for HarnessObserver {
 }
 
 /// Listens on `path` and returns the observer to install on the coordinator.
+/// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
 pub fn serve(
     path: &Path,
     mailbox: Mailbox,
     clock: fn() -> u64,
+    quit: Box<dyn Fn() + Send + Sync>,
 ) -> std::io::Result<HarnessObserver> {
+    let quit: Arc<dyn Fn() + Send + Sync> = Arc::from(quit);
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     let clients: Clients = Arc::default();
+    let sticky: Sticky = Arc::default();
     let c = clients.clone();
+    let st = sticky.clone();
     let ordinal = Arc::new(AtomicU64::new(0));
     std::thread::Builder::new()
         .name("parliq-harness".into())
         .spawn(move || {
             for conn in listener.incoming().flatten() {
-                let Ok(writer) = conn.try_clone() else {
+                let Ok(mut writer) = conn.try_clone() else {
                     continue;
                 };
+                let lines = st.lock().ok();
+                for l in lines.iter().flat_map(|g| g.iter()) {
+                    let _ = writer.write_all(l.as_bytes());
+                }
                 if let Ok(mut cs) = c.lock() {
                     cs.push(writer);
                 }
-                let (mailbox, ordinal) = (mailbox.clone(), ordinal.clone());
+                drop(lines);
+                let (mailbox, ordinal, quit) = (mailbox.clone(), ordinal.clone(), quit.clone());
                 std::thread::spawn(move || {
                     for line in BufReader::new(conn).lines().map_while(Result::ok) {
                         let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
@@ -138,6 +163,10 @@ pub fn serve(
                             Some("esc") => Edge::Esc,
                             Some("chord") => Edge::Chord,
                             Some("paste_last") => Edge::PasteLast,
+                            Some("quit") => {
+                                quit();
+                                continue;
+                            }
                             _ => continue,
                         };
                         mailbox.offer(KeyEdge {
@@ -150,5 +179,9 @@ pub fn serve(
                 });
             }
         })?;
-    Ok(HarnessObserver { clients, clock })
+    Ok(HarnessObserver {
+        clients,
+        sticky,
+        clock,
+    })
 }

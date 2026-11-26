@@ -414,8 +414,25 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **`root_sha256`:** SHA-256 of `"<sha256>  <path>\n"` lines sorted by path bytes, i.e. `sha256sum <files> | LC_ALL=C sort -k2 | sha256sum`.
 - **Not built yet:** the 2× free-space check (no portable `statvfs` without a native dependency; a full disk fails the write with a typed I/O error and keeps the partial for resume), the `MLComputePlan` placement check at install (`preferred_ane_op_pct` stays `null`; it belongs to `parliq-coreml`), `import --in-place` and `.mlpackage` compilation, and the `model_registry` download states (`downloading`/`paused`/`failed`). Only `ready` rows are written today, at startup.
 
+### ADR-050 · Crash recovery: the recovered text becomes a new draft, the take stays Unconfirmed; shown in the menu bar (Accepted, `e2e recover-after-kill` on mini-m4)
+- **No proof of no-post exists after a kill.** Store writes are asynchronous, and the spool's key-up `hold` writes nothing to the sidecar, so neither a missing `TakeClosed` nor an unsealed spool proves the paste never happened. A durable pre-post marker would put a disk wait on the release path. So every take that `Store::open` finds unresolved stays `Unconfirmed / CrashUncertain` (02b rule 1), including one killed while still held.
+- **What recovery does** (`apps/parliq/src/recovery.rs`, its own thread after dictation is up):
+  1. It seals each open spool take to its validated prefix: `spool::seal_recovered` cuts the torn suffixes, then writes a `Partial` seal with the new `EndReason::Recovered`. Then it posts `AudioClosed`.
+  2. An accepted spool take with no store row gets `TakeAccepted` + the new `StoreCmd::TakeRecovered`. A sealed take whose `AudioClosed` was lost gets it again.
+  3. It replays the sealed prefix through the same engine thread, with the same manifest zero lead-in (160 ms) and the same `pcm16_to_f32` conversion as live capture. Between chunks it yields to live takes.
+  4. It stores the result as a `rerun` transcript version and saves it as a **new draft** (reason `recovered`) linked through `draft_sources`.
+  The take's output is never rewritten, so "Unconfirmed is never converted to a draft" holds. Paste Last offers the draft with `may_duplicate` while a source take is `unconfirmed` (06: "show that posting again may duplicate"). Nothing is posted until the user presses ⌃⌥V.
+- **Indicator:** 13 and 06 say nothing about how a recovered take is shown. The HUD is per gesture, and presenting it at launch would cost a frame and could steal attention. So the lighter option wins: a static `⌁ Paste recovered take ⌃⌥V` menu item plus a `⌁` after the status glyph, set on main through the dispatch queue and cleared after the next delivered Paste Last.
+- **Quit drain (06):** the menu's Quit no longer sends `terminate:` straight to AppKit, which exited without running any Rust teardown. Instead:
+  1. the coordinator interrupts a held take (it becomes a draft) and lets a finalizing one deliver;
+  2. the spool shuts down (fenced takes seal `Complete`, the rest `Partial(shutdown)`);
+  3. the coordinator turns the seal notices into History and stops;
+  4. the store flushes and closes.
+  A main-queue timer terminates at 2 s regardless. Whatever is left stays recoverable on disk.
+- **Release path:** the coordinator now defers History writes and spool seals from key-up until the take's outcome settles. Before this change, `TakeClosed` and `TranscriptStored` were committed between key-up and the paste. A stale window expires after 10 s. `StoreHandle::set_quiet` holds the writer's idle WAL checkpoint during the window. The `disk.store_commit`, `disk.spool_sync` and `disk.spool_seal` signposts (id `DISK_ID`) let `xtask perf` fail `no_disk_wait_on_paste_path` when one starts between a pasted take's key-up and its `deliver.post`. A span already running at key-up is reported, not failed. Spool checkpoints of a newer take still being spoken are durability work for that take and aren't deferred. Perf scenarios don't overlap takes.
+
 ## Open for the user
-- **ANE share vs the Active budget (ADR-047):** in the agent, the 0.6B int8 encoder's 572 MiB ANE share counts in `phys_footprint` during a take and for 5–10 s after it, so Active dictation is ~660 MiB against a 475 MiB budget. S5 chooses between a lower-bit encoder (accuracy risk) and a separate ANE-share budget.
+- **ANE share vs the Active budget (ADR-047):** the 0.6B int8 encoder's 572 MiB ANE share counts in `phys_footprint` during a take and for 5–10 s after it, so Active dictation is ~660 MiB against a 475 MiB budget. *Owner, 2026-11-26:* fine for now; revisit later (S5 reports the ANE share as its own line).
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.
 - **Warm-window default:** 120 s (ADR-027). S8 measures its idle cost and the cold first-word numbers. You may prefer `always` (instant every time) or `off` (no orange dot, but cold starts are marked).

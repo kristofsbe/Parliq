@@ -690,7 +690,7 @@ The numbers above are illustrative, not measurements. `HELD%` is 09's `held_take
  Quit Parliq                         ⌘Q
 ```
 
-The status line reads `bench 33/50` while a bench runs and `● recording 0:12` during a take. It updates only while the menu is open, via `menuNeedsUpdate:`.
+After a crash, startup recovery adds `⌁ Paste recovered take   ⌃⌥V` above Quit, and a `⌁` after the status glyph, while a recovered draft is on offer. Both clear after the next delivered Paste Last. The HUD shows nothing at launch (ADR-050). The status line reads `bench 33/50` while a bench runs and `● recording 0:12` during a take. It updates only while the menu is open, via `menuNeedsUpdate:`.
 
 On Windows and Linux (M7/M8) the same items are a flat Rune `Tray` menu; the status line updates when the menu opens. A warm mic shows as `◌ mic warm` in the status line.
 

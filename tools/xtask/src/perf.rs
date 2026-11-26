@@ -153,8 +153,72 @@ fn parse_payload(msg: &str) -> Option<(u64, i64)> {
     Some((t?, v))
 }
 
+/// `parliq_platform::signpost::DISK_ID`: disk intervals belong to no gesture.
+const DISK_ID: u64 = 0xD15C_0000_0000;
+
+/// One disk interval (`disk.*`): an SQLite transaction, a spool sync or a spool seal.
+#[derive(Clone, Debug, PartialEq)]
+struct DiskSpan {
+    name: String,
+    begin: u64,
+    end: Option<u64>,
+}
+
+/// Pairs `disk.*` begin/end marks in time order, per name (each kind runs on one thread).
+fn disk_spans(mut raw: Vec<(String, bool, u64)>) -> Vec<DiskSpan> {
+    raw.sort_by_key(|(_, _, t)| *t);
+    let mut open: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut out: Vec<DiskSpan> = Vec::new();
+    for (name, is_begin, t) in raw {
+        if is_begin {
+            open.entry(name.clone()).or_default().push(out.len());
+            out.push(DiskSpan {
+                name,
+                begin: t,
+                end: None,
+            });
+        } else if let Some(i) = open.get_mut(&name).and_then(|v| {
+            if v.is_empty() {
+                None
+            } else {
+                Some(v.remove(0))
+            }
+        }) {
+            out[i].end = Some(t);
+        }
+    }
+    out
+}
+
+/// M1 exit "no disk wait on the paste path, as shown by signposts": disk intervals that
+/// begin between a take's key-up and its paste dispatch (violations), and those already
+/// running at key-up (carried over from before the release; reported, not failed).
+fn disk_on_paste_path(
+    spans: &[DiskSpan],
+    key_up: u64,
+    post: u64,
+) -> (Vec<DiskSpan>, Vec<DiskSpan>) {
+    let started = spans
+        .iter()
+        .filter(|s| s.begin >= key_up && s.begin < post)
+        .cloned()
+        .collect();
+    let carried = spans
+        .iter()
+        .filter(|s| s.begin < key_up && s.end.is_none_or(|e| e > key_up))
+        .cloned()
+        .collect();
+    (started, carried)
+}
+
+/// This run's signposts: gesture marks by signpost id, plus every disk interval.
+struct Signposts {
+    by_id: BTreeMap<u64, Marks>,
+    disk: Vec<DiskSpan>,
+}
+
 /// Reads this run's signposts from the unified log, grouped by signpost id (= gesture).
-fn read_signposts(since: &str, subsystem: &str, raw_out: &Path) -> Result<BTreeMap<u64, Marks>> {
+fn read_signposts(since: &str, subsystem: &str, raw_out: &Path) -> Result<Signposts> {
     // The log store takes a moment to receive the last marks.
     std::thread::sleep(Duration::from_secs(2));
     let text = output(&mut cmd(
@@ -172,6 +236,7 @@ fn read_signposts(since: &str, subsystem: &str, raw_out: &Path) -> Result<BTreeM
     ))?;
     std::fs::write(raw_out, &text)?;
     let mut by_id: BTreeMap<u64, Marks> = BTreeMap::new();
+    let mut disk = Vec::new();
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue; // the "Filtering the log data…" banner
@@ -187,6 +252,10 @@ fn read_signposts(since: &str, subsystem: &str, raw_out: &Path) -> Result<BTreeM
         let Some(mark) = parse_payload(msg) else {
             continue;
         };
+        if id == DISK_ID {
+            disk.push((name.to_owned(), kind == "begin", mark.0));
+            continue;
+        }
         let m = by_id.entry(id).or_default();
         let map = match kind {
             "begin" => &mut m.begin,
@@ -195,7 +264,10 @@ fn read_signposts(since: &str, subsystem: &str, raw_out: &Path) -> Result<BTreeM
         };
         map.entry(name.to_owned()).or_insert(mark);
     }
-    Ok(by_id)
+    Ok(Signposts {
+        by_id,
+        disk: disk_spans(disk),
+    })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -467,14 +539,14 @@ pub(crate) fn launch_target_with(app: &Path, log: &Path, extra: &[&str]) -> Resu
 }
 
 /// Brings the running target back to the front (the agent's launch can take focus).
-fn focus_target(app: &Path) {
+pub(crate) fn focus_target(app: &Path) {
     let _ = cmd("open", &[&app.to_string_lossy()]).status();
     std::thread::sleep(Duration::from_millis(500));
 }
 
 pub(crate) struct Change {
-    t_ns: u64,
-    inserted: String,
+    pub(crate) t_ns: u64,
+    pub(crate) inserted: String,
 }
 
 /// What a change inserted: the new text minus its common prefix and suffix with the old.
@@ -731,7 +803,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     quit_agent();
     quit_target();
     let r = result?;
-    let marks = read_signposts(
+    let Signposts { by_id: marks, disk } = read_signposts(
         &since,
         profile.signpost_subsystem(),
         &dir.join("signposts.ndjson"),
@@ -821,9 +893,33 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let mut mismatched = 0;
     let mut wrong_text = 0;
     let mut outcomes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut disk_violations = Vec::new();
+    let mut disk_carried = 0;
+    let mut disk_checked = 0;
     for t in &r.takes {
         let g = t["gesture"].as_u64().unwrap_or(0);
         let m = marks.get(&g);
+        let release = m.and_then(|m| {
+            Some((
+                m.event.get("take.key_up")?.0,
+                m.event.get("deliver.post")?.0,
+            ))
+        });
+        let (disk_started, carried) = match release {
+            Some((up, post)) => {
+                disk_checked += 1;
+                disk_on_paste_path(&disk, up, post)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
+        disk_carried += carried.len();
+        for d in &disk_started {
+            disk_violations.push(json!({
+                "gesture": g,
+                "span": d.name,
+                "after_key_up_ms": release.map(|(up, _)| (d.begin as f64 - up as f64) / 1e6),
+            }));
+        }
         let fence_wait = m.and_then(|m| m.interval_ms("take.fence_wait"));
         let fence_tr = m.and_then(|m| m.event_ms("take.fence_ready", "take.transcript"));
         let key_tr = m.and_then(|m| m.event_ms("take.key_up", "take.transcript"));
@@ -868,6 +964,8 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "transcript_to_paste_dispatched_ms": ms_or_null(tr_post),
             "key_up_to_text_observed_ms": ms_or_null(seen_ms),
             "exact_text_observed": seen.map(|c| c.inserted == text),
+            "disk_spans_key_up_to_paste": disk_started.len(),
+            "disk_spans_running_at_key_up": carried.len(),
             "target_focused_at_key_up": focused_at(&focus, key_up),
         }));
     }
@@ -903,6 +1001,22 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             format!("{wrong_text} of {n_takes} takes not \"hello world\""),
         ));
         if delivered > 0 {
+            // M1 exit: no spool seal, SQLite transaction or fsync starts between key-up
+            // and the paste (10 §2.4 disk.* intervals). Vacuous without disk marks, so a
+            // run that saw none fails too.
+            checks.push(check(
+                "disk_signposts_present",
+                !disk.is_empty(),
+                format!("{} disk.* intervals in the run", disk.len()),
+            ));
+            checks.push(check(
+                "no_disk_wait_on_paste_path",
+                disk_checked > 0 && disk_violations.is_empty(),
+                format!(
+                    "{disk_checked} pasted takes checked; started between key-up and paste: {}; running at key-up (not failed): {disk_carried}",
+                    serde_json::to_string(&disk_violations).unwrap_or_default()
+                ),
+            ));
             checks.push(check(
                 "text_observed_in_target",
                 observed.len() == delivered,
@@ -1110,6 +1224,32 @@ mod tests {
     }
 
     // Protects the reported p50/p95 (10 §4 compares them against the baseline).
+    // Protects the M1 exit "no disk wait on the paste path, as shown by signposts": a
+    // disk interval that starts between key-up and the paste fails; one already running
+    // at key-up is reported only; begin/end pairing is per name and in time order.
+    #[test]
+    fn disk_spans_on_the_paste_path() {
+        let raw = vec![
+            ("disk.store_commit".to_owned(), true, 100),
+            ("disk.spool_sync".to_owned(), true, 150),
+            ("disk.store_commit".to_owned(), false, 210),
+            ("disk.spool_sync".to_owned(), false, 160),
+            ("disk.store_commit".to_owned(), true, 400),
+            ("disk.store_commit".to_owned(), false, 450),
+            ("disk.spool_seal".to_owned(), true, 900),
+        ];
+        let spans = disk_spans(raw);
+        assert_eq!(spans.len(), 4);
+        assert_eq!(spans[0].end, Some(210));
+        // Key-up at 200, paste at 500: the commit at 400 is a violation; the one from 100
+        // is carried over; the seal at 900 comes after the paste.
+        let (started, carried) = disk_on_paste_path(&spans, 200, 500);
+        assert_eq!(started.iter().map(|s| s.begin).collect::<Vec<_>>(), [400]);
+        assert_eq!(carried.iter().map(|s| s.begin).collect::<Vec<_>>(), [100]);
+        let (started, _) = disk_on_paste_path(&spans, 460, 800);
+        assert!(started.is_empty());
+    }
+
     #[test]
     fn nearest_rank_percentiles() {
         let v: Vec<f64> = (1..=20).map(f64::from).collect();

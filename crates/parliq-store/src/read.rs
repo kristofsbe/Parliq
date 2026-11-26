@@ -22,7 +22,8 @@ pub struct PasteLast {
     pub text: String,
     pub sha256: Sha256,
     pub source: PasteLastSource,
-    /// The take's own output was `Unconfirmed`: posting again may duplicate text.
+    /// The take's own output was `Unconfirmed` (for a draft: a source take's, e.g. a
+    /// recovered crash-uncertain take): posting again may duplicate text.
     pub may_duplicate: bool,
     pub at_ms: i64,
 }
@@ -76,7 +77,9 @@ pub struct TakeSummary {
 ///   take finished capturing normally (`pending`/`complete`), its output settled
 ///   to a delivered or retained state, and no draft represents it;
 /// - never silent, cancelled, partial/unfinished, recovered-but-unsaved
-///   (a `recovery` attempt exists), text-purged, or empty text.
+///   (a `recovery` attempt exists), text-purged, or empty text. A recovered take
+///   becomes eligible once startup recovery saves its text as a draft; that draft is
+///   `may_duplicate` while a source take is `unconfirmed`.
 ///
 /// The newest candidate wins; ties break on the ULID.
 const PASTE_LAST_SQL: &str = "
@@ -95,7 +98,9 @@ WITH take_candidates AS (
       AND NOT EXISTS (SELECT 1 FROM draft_sources s WHERE s.take_id = t.id)
 ),
 draft_candidates AS (
-    SELECT 1, d.id, NULL, d.head_revision, r.text, d.updated_at_ms, 0
+    SELECT 1, d.id, NULL, d.head_revision, r.text, d.updated_at_ms,
+           EXISTS (SELECT 1 FROM draft_sources s JOIN takes t ON t.id = s.take_id
+                   WHERE s.draft_id = d.id AND t.output_state = 'unconfirmed')
     FROM drafts d
     JOIN draft_revisions r ON r.draft_id = d.id AND r.revision = d.head_revision
     WHERE d.discarded_at_ms IS NULL

@@ -68,6 +68,11 @@ pub enum StoreCmd {
     },
     /// Create a draft, or append the next autosaved revision to an existing one.
     DraftSaved(Box<NewDraftRevision>),
+    /// Startup spool reconciliation found an accepted spool take with no store row (its
+    /// `TakeAccepted` was lost in the crash) and re-posted `TakeAccepted` for it: mark it
+    /// as `Store::open` recovery does, possible-post and never auto-delivered. Stale if the
+    /// take's output already settled.
+    TakeRecovered { take: TakeId, at_ms: i64 },
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +183,7 @@ impl StoreCmd {
             StoreCmd::DeliveryRecorded(_) => "delivery_recorded",
             StoreCmd::DeliverySettled { .. } => "delivery_settled",
             StoreCmd::DraftSaved(_) => "draft_saved",
+            StoreCmd::TakeRecovered { .. } => "take_recovered",
         }
     }
 

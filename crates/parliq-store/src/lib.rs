@@ -30,6 +30,8 @@ pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
 
 use parliq_core::{DeliveryAttemptId, DraftId, DumpId, Profile, TakeId};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 
@@ -142,6 +144,7 @@ pub(crate) enum Msg {
 pub struct Store {
     db_path: PathBuf,
     tx: SyncSender<Msg>,
+    quiet: Arc<AtomicBool>,
     writer: Option<JoinHandle<()>>,
 }
 
@@ -149,6 +152,7 @@ pub struct Store {
 #[derive(Clone)]
 pub struct StoreHandle {
     tx: SyncSender<Msg>,
+    quiet: Arc<AtomicBool>,
 }
 
 impl Store {
@@ -162,13 +166,16 @@ impl Store {
         schema::migrate(&mut conn, &opts.seed_settings)?;
         let report = recover::recover(&mut conn, now_ms())?;
         let (tx, rx) = mpsc::sync_channel(opts.queue_capacity.max(1));
+        let quiet = Arc::new(AtomicBool::new(false));
+        let q = quiet.clone();
         let writer = std::thread::Builder::new()
             .name("parliq-store-writer".into())
-            .spawn(move || writer::run(conn, rx, opts.events))?;
+            .spawn(move || writer::run(conn, rx, opts.events, &q))?;
         Ok((
             Store {
                 db_path,
                 tx,
+                quiet,
                 writer: Some(writer),
             },
             report,
@@ -178,6 +185,7 @@ impl Store {
     pub fn handle(&self) -> StoreHandle {
         StoreHandle {
             tx: self.tx.clone(),
+            quiet: self.quiet.clone(),
         }
     }
 
@@ -219,6 +227,13 @@ impl StoreHandle {
             // Only `Msg::Cmd` was sent above.
             Err(_) => unreachable!("try_send returned a different message"),
         }
+    }
+
+    /// While set, the writer starts no idle WAL checkpoint (it retries once cleared). The
+    /// coordinator sets it from key-up until the paste (M1: no disk wait on the paste
+    /// path); queued commands are deferred by the coordinator itself.
+    pub fn set_quiet(&self, on: bool) {
+        self.quiet.store(on, Ordering::Release);
     }
 
     /// Block until every command posted before this call is committed (or

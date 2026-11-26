@@ -119,6 +119,8 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
 - `first-word-warm` / `first-word-cold` (M1/M2: rapid-start fixtures, coverage and markers);
 - `list-numbered` and `kept-as-said` (M3);
 - `draft-secure-field` (M1: secure field → draft, Paste Last);
+- `recover-after-kill` (M1: SIGKILL mid-take after a spool checkpoint, relaunch; recovery offers one draft with the fixture's words, nothing reaches the instrumented target on restart, and Paste Last then delivers exactly the recovered text);
+- `quit-drain` (M1, 06 Quit: the harness `quit` edge runs the menu's drain on a held take; it's kept as a draft, the agent exits within ~2 s, nothing is pasted, and after a relaunch nothing is left to recover and Paste Last delivers the draft);
 - one per later user-visible feature.
 
 **Limits:** harness edges are injected, so they never count as physical key timing. E2E timings are functional (M4, synthetic edges) and never pass a [10](10-performance.md) budget, which is measured on the M1 Pro.

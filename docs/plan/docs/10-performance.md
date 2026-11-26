@@ -291,6 +291,9 @@ Every latency-critical stage emits Darwin signposts under subsystem **`"app.parl
 | `deliver.paste` (`I2`) | Focus recheck + pasteboard stage | `CGEventPost` ⌘V complete |
 | `deliver.target_observed` (`I3`) | `CGEventPost` ⌘V complete | Instrumented target / AX exact text observed |
 | `take.spool_seal_ack` | Async spool seal start (off critical path) | Seal + SQLite WAL `NORMAL` commit complete |
+| `disk.store_commit` | SQLite writer transaction (or idle WAL checkpoint) begins | Committed |
+| `disk.spool_sync` | Spool checkpoint `sync_data` calls begin | Synced |
+| `disk.spool_seal` | Spool seal (final syncs, digest, seal sidecar) begins | Seal sidecar renamed |
 
 Single-stamp events (same subsystem and payload):
 
@@ -301,10 +304,12 @@ Single-stamp events (same subsystem and payload):
 | `take.fence_ready` | Ingress cut the take at the `ReleaseFence` | capture bridge (ingress thread) |
 | `engine.finalize` | Coordinator asked the engine for the final transcript | coordinator |
 | `take.transcript` | Final `Transcript` reached the coordinator (= `transcript_at_ns`) | coordinator |
-| `deliver.post` | ⌘V `CGEventPost` complete | delivery (06), **not wired yet** |
+| `deliver.post` | ⌘V `CGEventPost` complete | delivery (06) |
 | `deliver.observed` | Exact text observed (stamped by the observer) | `xtask perf` reads it from the target log instead |
 
 **M1 status:** emitted today: `take.total`, `hud.first_frame` and `capture.ready_cue` (end at the Core Animation HUD's flushed commit, the same point that stamps `ready_cue_us`), `capture.sample_ready`, `take.fence_wait`, and the events above except `deliver.*`. The `engine.*`, `clean.pipeline`, `deliver.paste` and `take.spool_seal_ack` names exist in the API for their owners to wrap with `SignpostSpan`. The Rune HUD (`--rune-hud`, Windows/Linux) doesn't emit the HUD marks yet.
+
+**No disk wait on the paste path (M1 exit, ADR-050).** The `disk.*` intervals belong to no gesture: their signpost id is `DISK_ID` (`0xD15C00000000`). For every pasted take, `xtask perf` fails `no_disk_wait_on_paste_path` if a disk interval *begins* between `take.key_up` and `deliver.post`. A run with no disk marks at all fails `disk_signposts_present`, so the check can't pass vacuously. An interval already running at key-up is counted in the report and doesn't fail. The coordinator makes this hold by deferring History writes and spool seals from key-up until the outcome settles; it also holds the store's idle WAL checkpoint (`StoreHandle::set_quiet`) during that window.
 
 ---
 
