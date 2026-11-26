@@ -259,6 +259,8 @@ pub struct WorkerResult {
     pub transcript: Transcript,
     pub timing: UnitTiming,
     pub footprint: Footprint,
+    /// The QoS the job thread actually ran at (09 §1 rule 4: recorded with each attempt).
+    pub effective_qos: String,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -315,6 +317,21 @@ pub fn pcm_sha256(samples: &[i16]) -> Sha256 {
         h.update(s.to_le_bytes());
     }
     Sha256(h.finalize().into())
+}
+
+/// Incremental [`pcm_sha256`] over `Samples` chunks as they arrive.
+#[derive(Clone, Default)]
+pub struct PcmDigest(sha2::Sha256);
+
+impl PcmDigest {
+    pub fn update(&mut self, samples: &[i16]) {
+        for s in samples {
+            self.0.update(s.to_le_bytes());
+        }
+    }
+    pub fn finish(self) -> Sha256 {
+        Sha256(self.0.finalize().into())
+    }
 }
 
 fn sha256(bytes: &[u8]) -> Sha256 {
@@ -424,6 +441,7 @@ mod tests {
             },
             timing: UnitTiming::default(),
             footprint: Footprint::default(),
+            effective_qos: "background".into(),
         };
         let frames = result_frames(unit(), &result).unwrap();
         assert!(frames.len() > 3);
