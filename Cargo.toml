@@ -49,6 +49,10 @@ objc2-core-graphics = { version = "0.3", default-features = false }
 objc2-av-foundation = { version = "0.3", default-features = false }
 objc2-avf-audio = { version = "0.3", default-features = false }
 objc2-core-ml = { version = "0.3", default-features = false }
+objc2-audio-toolbox = { version = "0.3", default-features = false }
+objc2-core-audio = { version = "0.3", default-features = false }
+objc2-core-audio-types = { version = "0.3", default-features = false }
+cpal = { version = "0.18", default-features = false }
 block2 = "0.6"
 
 # Rune's workspace patches don't reach dependents, so the same six (Hex Cargo.toml

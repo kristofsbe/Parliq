@@ -6,5 +6,6 @@
 #![cfg(target_os = "macos")]
 
 pub mod agent;
+pub mod audio;
 pub mod probes;
 pub mod procstats;
