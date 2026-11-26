@@ -9,8 +9,8 @@
 use super::format::{self, HEADER_LEN, RECORD_LEN, Record};
 use super::sha256::Hasher;
 use super::{
-    CaptureMeta, EndReason, SealKind, SealRecord, SealedAudio, SpoolError, SpoolPhase,
-    read_meta, sync_dir, write_meta,
+    CaptureMeta, EndReason, SealKind, SealRecord, SealedAudio, SpoolError, SpoolPhase, read_meta,
+    sync_dir, write_meta,
 };
 use parliq_core::{
     AudioArtifactId, CoverageCause, OnsetEvidence, SampleIndex, Sha256, StartCoverage, TakeId,

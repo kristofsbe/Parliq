@@ -7,19 +7,25 @@ use crate::{CommitIds, EventSink, Msg, StoreError, StoreEvent, sha256};
 use parliq_core::{DeliveryAttemptId, StartCoverage, TakeId};
 use parliq_platform::signpost::{DISK_ID, Name, SignpostSpan};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 /// Queue quiet this long → run a passive WAL checkpoint (02b idle policy).
 const IDLE_CHECKPOINT: Duration = Duration::from_secs(1);
 
-pub(crate) fn run(mut conn: Connection, rx: Receiver<Msg>, mut events: Option<EventSink>) {
+pub(crate) fn run(
+    mut conn: Connection,
+    rx: Receiver<Msg>,
+    mut events: Option<EventSink>,
+    quiet: &AtomicBool,
+) {
     let mut dirty = false;
     loop {
         let msg = match rx.recv_timeout(IDLE_CHECKPOINT) {
             Ok(m) => m,
             Err(RecvTimeoutError::Timeout) => {
-                if dirty {
+                if dirty && !quiet.load(Ordering::Acquire) {
                     checkpoint(&conn);
                     dirty = false;
                 }

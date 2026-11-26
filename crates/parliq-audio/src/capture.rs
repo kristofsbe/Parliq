@@ -783,6 +783,14 @@ fn quantize(s: f32, nonfinite: &mut u64) -> i16 {
     (s * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
 }
 
+/// The one conversion from canonical PCM16 to the engine's `f32` (03 step 2). Live capture
+/// and every replay of spooled audio (recovery, re-run, worker) use it, so the engine sees
+/// identical input on every path (03 6c lead-in parity).
+#[inline]
+pub fn pcm16_to_f32(q: i16) -> f32 {
+    f32::from(q) / 32_768.0
+}
+
 /// New canonical samples in `w.canon` (continuing at `w.gate.next()`): quantize, run the
 /// gate and the onset check, then emit what the fence allows. `gap_until` marks samples a
 /// device gap filled with silence.
@@ -802,7 +810,7 @@ fn process(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>, gap_until: Opti
     for &s in &w.canon {
         let q = quantize(s, &mut w.nonfinite);
         w.q.push(q);
-        w.f.push(f32::from(q) / 32_768.0);
+        w.f.push(pcm16_to_f32(q));
     }
     let mut evidence = None;
     let onset = &mut live.onset;

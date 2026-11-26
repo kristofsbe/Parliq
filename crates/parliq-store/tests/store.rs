@@ -699,12 +699,19 @@ fn recovered_take_is_offered_as_a_draft_with_duplicate_warning() -> R {
 
     let reader = second.store.reader()?;
     let ra = reader.take(a)?.ok_or("A missing")?;
-    assert_eq!(ra.output, OutputRowState::Unconfirmed, "never rewritten to draft");
+    assert_eq!(
+        ra.output,
+        OutputRowState::Unconfirmed,
+        "never rewritten to draft"
+    );
     assert_eq!(ra.audio, AudioRowState::Partial);
     let last = reader.paste_last()?.ok_or("recovered draft not offered")?;
     assert_eq!(last.text, "hello world");
     assert!(matches!(last.source, PasteLastSource::Draft { .. }));
-    assert!(last.may_duplicate, "a crash-uncertain source may already be in the app");
+    assert!(
+        last.may_duplicate,
+        "a crash-uncertain source may already be in the app"
+    );
     let ro = reader.take(orphan)?.ok_or("orphan missing")?;
     assert_eq!(
         (ro.state, ro.output),
