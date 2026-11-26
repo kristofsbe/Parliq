@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
     CGPreflightPostEventAccess,
 };
 use parliq_deliver::ProcessLaunchIdentity;
@@ -103,6 +103,13 @@ impl EventPair {
     pub fn post_to(&self, pid: i32) {
         CGEvent::post_to_pid(pid, Some(&self.down));
         CGEvent::post_to_pid(pid, Some(&self.up));
+    }
+
+    /// Posts down then up at the HID event tap (route `hid`): the event reaches
+    /// whatever app is frontmost, so the caller checks the target first.
+    pub fn post_hid(&self) {
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&self.down));
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&self.up));
     }
 }
 
