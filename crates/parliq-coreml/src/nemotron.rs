@@ -8,12 +8,21 @@
 //! runner only ties Core ML on speed and holds more memory, so Core ML stays the default
 //! (ADR-044, provisional) until the M1 Pro numbers or an FP16 kernel change that.
 //!
-//! M1 front end: the bundled preprocessor computes mel per chunk with no cross-chunk STFT
-//! overlap (as qualified in S1); the stateful vDSP mel replaces it in M2 (S4).
+//! Front end (M2, 05 §2): the portable stateful mel of `parliq-audio` over the whole stream
+//! (lead-in, take, trailing silence), so chunk boundaries see real neighbouring audio and
+//! live, batch and replay get bit-identical mel. It replaces the bundled FP16
+//! `preprocessor.mlmodelc`, which S1 ran per chunk with zero padding at every boundary.
+//!
+//! Terminal (05 §5.2): `finalize` appends at least `TRAILING_SILENCE_MS` of digital silence inside
+//! the engine and pads with silence to the chunk boundary (this export has only the 14-frame
+//! bucket), so the last word always gets right context; the fence and spool are unchanged.
+//! A session that consumed audio past the fence refuses to finalize
+//! ([`EngineError::Replay`]) and the engine thread replays `[0, fence)` once (05 §7).
 
 use crate::accelerate::accelerate_runner;
 use crate::{ComputeUnits, CoreMlError, CoreMlModel, DType, Tensor};
-use parliq_core::{InferenceStats, ReleaseFence, SampleIndex, Transcript};
+use parliq_audio::mel::{MelConfig, StatefulMel};
+use parliq_core::{FallbackReason, InferenceStats, ReleaseFence, SampleIndex, Transcript};
 use parliq_decode::{
     CpuDecoderRunner, DecodeError, DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec,
     DecoderState, DecoderWeights, FrameMap, LstmState, Tokenizer, decode_transducer_chunk,
@@ -36,6 +45,9 @@ pub const ADAPTER_ID: &str = "coreml-nemotron-en-v2";
 /// The converted predictor + joint pack, at the model root (`tools/convert/decoder_bin.py`).
 pub const DECODER_BIN: &str = "decoder.parliq-bin";
 const SHARED_DIR: &str = "nemotron_coreml_1120ms";
+/// Least synthetic trailing silence appended inside the engine at `finalize` (05 §5.2); the
+/// tail is then padded with silence to the chunk boundary, so the encoder sees more.
+pub const TRAILING_SILENCE_MS: u32 = 320;
 
 /// Which single-step network decodes (04 §4.1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -100,7 +112,6 @@ impl Shapes {
 }
 
 struct Models {
-    pre: CoreMlModel,
     enc: CoreMlModel,
 }
 
@@ -119,6 +130,8 @@ pub struct NemotronEngine {
     caps: EngineCapabilities,
     /// Load time of the four models, reported in the first transcript's stats.
     load_us: RefCell<Option<u64>>,
+    /// Least synthetic trailing silence at `finalize`, ms (05 §5.2).
+    trailing_ms: u32,
 }
 
 impl NemotronEngine {
@@ -189,9 +202,14 @@ impl NemotronEngine {
                 tokenizer.len()
             )));
         }
+        if shapes.bins != MelConfig::nemo_128().n_mels {
+            return Err(EngineError::Load(format!(
+                "{} mel bins; the front end makes 128",
+                shapes.bins
+            )));
+        }
         let ane = ComputeUnits::CpuAndNeuralEngine;
         let models = Models {
-            pre: CoreMlModel::load(&shared.join("preprocessor.mlmodelc"), ane).map_err(load_err)?,
             enc: CoreMlModel::load(&dir.join("encoder-v2/1120ms/encoder_int8_v2.mlmodelc"), ane)
                 .map_err(load_err)?,
         };
@@ -238,7 +256,15 @@ impl NemotronEngine {
             shapes,
             caps,
             load_us: RefCell::new(Some(t0.elapsed().as_micros() as u64)),
+            trailing_ms: TRAILING_SILENCE_MS,
         })
+    }
+
+    /// Least synthetic trailing silence at `finalize` (default [`TRAILING_SILENCE_MS`]).
+    /// Whether it spills the tail into a second chunk decides one or two encoder calls at
+    /// release; Labs and the S4 probe tune it.
+    pub fn set_trailing_silence_ms(&mut self, ms: u32) {
+        self.trailing_ms = ms;
     }
 
     pub fn decoder_kind(&self) -> DecoderKind {
@@ -315,7 +341,8 @@ impl NemotronEngine {
             window: vec![0.0; s.bins * s.total_mel],
             enc_t: Vec::new(),
             enc_raw: Vec::new(),
-            pending: Vec::with_capacity(s.chunk_samples() * 2),
+            mel: StatefulMel::new(MelConfig::nemo_128()),
+            pending: Vec::with_capacity(s.bins * s.chunk_mel * 2),
             lead_in: self.caps.lead_in_samples(),
             pushed: 0,
             enc_frames: 0,
@@ -327,6 +354,7 @@ impl NemotronEngine {
             first_word: None,
             keep_encoded: None,
             chunk_frames: Vec::new(),
+            trailing_ms: self.trailing_ms,
         })
     }
 }
@@ -403,7 +431,9 @@ pub struct NemotronSession {
     /// Encoder output transposed to `[frames, enc_dim]`.
     enc_t: Vec<f32>,
     enc_raw: Vec<f32>,
-    /// Samples (lead-in + take) not yet encoded.
+    /// The stream's front end (lead-in, take, trailing silence).
+    mel: StatefulMel,
+    /// Mel frames not yet encoded, frame-major (`bins` per frame).
     pending: Vec<f32>,
     lead_in: usize,
     /// Take samples received (excludes lead-in).
@@ -416,51 +446,37 @@ pub struct NemotronSession {
     /// chunk's frame count.
     keep_encoded: Option<Vec<f32>>,
     chunk_frames: Vec<usize>,
+    trailing_ms: u32,
 }
 
 impl NemotronSession {
     fn encode_ready_chunks(&mut self) -> Result<(), EngineError> {
-        let n = self.shapes.chunk_samples();
+        let n = self.shapes.chunk_mel * self.shapes.bins;
         while self.pending.len() >= n {
-            self.encode_chunk(n)?;
+            self.encode_chunk()?;
             self.pending.drain(..n);
         }
         Ok(())
     }
 
-    /// Encodes `pending[..used]` as one chunk (zero-padded to the chunk length) and decodes it.
-    fn encode_chunk(&mut self, used: usize) -> Result<(), EngineError> {
-        let s = self.shapes.clone();
-        let n = s.chunk_samples();
+    /// Encodes the first `chunk_mel` pending mel frames as one chunk and decodes it.
+    fn encode_chunk(&mut self) -> Result<(), EngineError> {
+        let s = &self.shapes;
         let t0 = Instant::now();
-        let audio = Tensor::zeros(&[1, n], DType::F32).map_err(infer_err)?;
-        let mut buf = vec![0.0f32; n];
-        buf[..used].copy_from_slice(&self.pending[..used]);
-        audio.write_f32(&buf).map_err(infer_err)?;
-        let len = scalar_i32(i32::try_from(used).map_err(load_err)?).map_err(infer_err)?;
-        let out = self
-            .models
-            .pre
-            .predict(&[("audio", &audio), ("audio_length", &len)])
-            .map_err(infer_err)?;
-        let mel_t = out.get("mel").map_err(infer_err)?;
-        let frames = mel_t.shape().last().copied().unwrap_or(0);
-        let mel = mel_t.to_f32_vec().map_err(infer_err)?;
-        let take = frames.min(s.chunk_mel);
-        // [pre_cache cached frames | this chunk's frames], zero-padded to total_mel.
-        self.window.fill(0.0);
+        // [pre_cache cached frames | this chunk's frames], bins-major.
         for b in 0..s.bins {
             let row = &mut self.window[b * s.total_mel..(b + 1) * s.total_mel];
             row[..s.pre_cache]
                 .copy_from_slice(&self.mel_cache[b * s.pre_cache..(b + 1) * s.pre_cache]);
-            row[s.pre_cache..s.pre_cache + take]
-                .copy_from_slice(&mel[b * frames..b * frames + take]);
+            for (t, v) in row[s.pre_cache..].iter_mut().enumerate() {
+                *v = self.pending[t * s.bins + b];
+            }
         }
-        // The next chunk's cache: the last `pre_cache` frames this chunk actually used.
-        if take >= s.pre_cache {
-            for b in 0..s.bins {
-                let src = &mel[b * frames + take - s.pre_cache..b * frames + take];
-                self.mel_cache[b * s.pre_cache..(b + 1) * s.pre_cache].copy_from_slice(src);
+        // The next chunk's cache: this chunk's last `pre_cache` frames.
+        for b in 0..s.bins {
+            for k in 0..s.pre_cache {
+                self.mel_cache[b * s.pre_cache + k] =
+                    self.pending[(s.chunk_mel - s.pre_cache + k) * s.bins + b];
             }
         }
         self.mel_in.write_f32(&self.window).map_err(infer_err)?;
@@ -518,18 +534,37 @@ impl NemotronSession {
         Ok(())
     }
 
-    /// Drops not-yet-encoded audio past `fence_sample` (already-encoded audio stays), encodes
-    /// the rest as the last chunk and returns the take's audio end.
+    /// Feeds take samples to the front end and encodes every completed chunk.
+    fn feed(&mut self, samples: &[f32]) -> Result<(), EngineError> {
+        let t0 = Instant::now();
+        self.mel.push(samples, &mut self.pending);
+        add(&mut self.stats.frontend_us, t0.elapsed());
+        self.encode_ready_chunks()
+    }
+
+    /// Ends the stream at `fence_sample`: appends the trailing digital silence, pads with
+    /// silence to the next chunk boundary and encodes the rest. Returns the take's audio
+    /// end. Audio past the fence that already reached the front end can't be taken back,
+    /// so that is a [`FallbackReason::FenceOvershoot`] for the scheduler's replay.
     fn flush(&mut self, fence_sample: SampleIndex) -> Result<SampleIndex, EngineError> {
-        let over = self.pushed.saturating_sub(fence_sample.0) as usize;
-        let keep = self.pending.len().saturating_sub(over);
-        self.pending.truncate(keep);
-        if !self.pending.is_empty() {
-            let used = self.pending.len();
-            self.encode_chunk(used)?;
-            self.pending.clear();
+        if self.pushed > fence_sample.0 {
+            return Err(EngineError::Replay(FallbackReason::FenceOvershoot));
         }
-        Ok(SampleIndex(self.pushed.min(fence_sample.0)))
+        let silence = self.trailing_ms as usize * parliq_core::CANONICAL_RATE_HZ as usize / 1000;
+        let chunk = self.shapes.chunk_mel;
+        let frames = (self.mel.samples() as usize + silence)
+            .div_ceil(HOP)
+            .div_ceil(chunk)
+            * chunk;
+        let need = self.mel.samples_for_frame(frames as u64 - 1);
+        let zeros = (need - self.mel.samples()) as usize;
+        let t0 = Instant::now();
+        self.mel.push_zeros(zeros, &mut self.pending);
+        add(&mut self.stats.frontend_us, t0.elapsed());
+        self.encode_ready_chunks()?;
+        debug_assert!(self.pending.is_empty());
+        self.pending.clear();
+        Ok(SampleIndex(self.pushed))
     }
 
     fn frame_map(&self, audio_end: SampleIndex) -> FrameMap {
@@ -558,7 +593,7 @@ fn add(slot: &mut Option<u64>, d: std::time::Duration) {
 
 impl EngineSession for NemotronSession {
     fn push_lead_in(&mut self) -> Result<(), EngineError> {
-        self.pending.extend(std::iter::repeat_n(0.0, self.lead_in));
+        self.mel.push_zeros(self.lead_in, &mut self.pending);
         self.encode_ready_chunks()
     }
 
@@ -572,9 +607,8 @@ impl EngineSession for NemotronSession {
                 got: frames.start.0,
             });
         }
-        self.pending.extend_from_slice(frames.samples);
         self.pushed += frames.samples.len() as u64;
-        self.encode_ready_chunks()?;
+        self.feed(frames.samples)?;
         Ok(None)
     }
 
