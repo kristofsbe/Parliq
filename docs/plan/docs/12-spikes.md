@@ -309,7 +309,7 @@ Before M1, record S1, S2a, S8, S-UI2 and S9 results or applicable bounded fallba
 - [ ] **S5** (`bench/spikes/s5.json`): In-process vs daily `parliq-worker` decision locked; `parliq` + `aned` reclaim measured; 3 min dwell tuned; pressure & QoS verified.
 - [ ] **S6** (`bench/spikes/s6.json`): Process-billed `ri_energy_nj` vs NUL-separated `powermetrics` calibrated; ANE ≤ 18 J/min net SoC.
 - [ ] **S8** (`bench/spikes/s8.json`): AUHAL vs `cpal` selected; clock calibrated; AirPods A2DP preservation verified; cold first-valid-sample distribution per device recorded; warm-window cost measured; live rapid-start presses (≥ 50 cold + ≥ 50 warm + 20 controls) with synchronized reference: warm first-word recall 100%, cold 0 silent losses and 100% partial-coverage marking, cold first-word recall published, >10% decision rule applied.
-- [ ] **S9** (`bench/spikes/s9.json`, M0): Independent TCC probes survive 2 rebuilds (`app.parliq.agent.dev`).
+- [x] **S9** (`bench/spikes/s9.json`, M0): Independent TCC probes survive 2 rebuilds (`app.parliq.agent.dev`). Passed on mini-m4 on 2026-11-26 (ADR-034); the physical-key edge is still to be observed on the MBP.
 - [ ] **S10–S11** (`bench/spikes/s10-s11.json`, M1): paste routes (incl. stalled pasteboard provider) & Spool crash/ENOSPC fixtures pass.
 - [ ] **S7** (*post-MVP optional*): Apple `SpeechAnalyzer` evaluated after daily MVP gates pass, only if a Swift-free Rust path exists; otherwise dropped.
 - [ ] **P1** (`bench/spikes/p1.json`, *before M7*): ORT streaming parity and latency on desk-1's dual-boot Windows, hook, WASAPI, paste and UIA results; M7 budgets recorded.

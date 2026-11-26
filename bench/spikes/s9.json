@@ -1,0 +1,53 @@
+{
+  "spike": "S9",
+  "date": "2026-11-26",
+  "host": "mini-m4 (macOS 27.2.1, Xcode 27.2)",
+  "bundle": "~/Applications/Parliq Dev.app",
+  "bundle_id": "app.parliq.agent.dev",
+  "identity": {
+    "name": "Parliq Local Signing",
+    "sha1": "5840BF96DF3135AB226A93C6E9400E14B7564CBC",
+    "kind": "self-signed, certificate leaf pinned in the designated requirement"
+  },
+  "designated_requirement": "designated => identifier \"app.parliq.agent.dev\" and certificate leaf = H\"5840BF96DF3135AB226A93C6E9400E14B7564CBC\"",
+  "procedure": "one human grant (Microphone, Input Monitoring, Accessibility) via Screen Sharing, then `cargo xtask mini bundle --dev --install` twice with a fresh build id each time, `cargo xtask mini s9` after each; the probe runs inside the installed bundle launched by LaunchServices",
+  "rebuilds_after_grant": [
+    {
+      "build_id": "1795703270-def8500",
+      "cdhash": "c0fd9d4ba7d0210f35c553d831c94f8d5a4a139d",
+      "agent_sha256_prefix": "b498ad16d407a067",
+      "probes": {
+        "microphone": true,
+        "listen_events": true,
+        "active_tap": true,
+        "accessibility": true,
+        "post_paste": true,
+        "physical_edge": null
+      }
+    },
+    {
+      "build_id": "1795703276-def8500",
+      "cdhash": "360e49c0ca3f5657cb9aabcb8d50776e48b717c1",
+      "agent_sha256_prefix": "69894616a04a9bdd",
+      "probes": {
+        "microphone": true,
+        "listen_events": true,
+        "active_tap": true,
+        "accessibility": true,
+        "post_paste": true,
+        "physical_edge": null
+      }
+    }
+  ],
+  "also_observed": "8 further binary-changing dev rebuilds during probe debugging kept all grants",
+  "result": "pass (machine probes); self-signed identity keeps TCC grants across binary-changing rebuilds, so the Personal Team fallback is not needed",
+  "pending": [
+    "physical_edge: a real key press through the listen-only tap, and suppression of a physical key through the active tap; needs a human at a physical keyboard (MBP M1 Pro session, `cargo xtask s9 --physical-wait 15`)"
+  ],
+  "findings": [
+    "A listen-only CGEventTapCreate succeeds even without Input Monitoring; only CGPreflightListenEventAccess (and observed events) tell the truth. Status checks must not treat a created tap as granted.",
+    "Tap teardown order matters: a tap whose CFRunLoop stops while still enabled stays in the event path and WindowServer drops the events routed to it (our posted \u2318V vanished). Disable the tap, remove and invalidate its source, invalidate the port, then stop the thread.",
+    "Synthetic chords must carry explicit flags on every event (otherwise they inherit session modifier state) and post modifiers as flags-changed with a ~15 ms gap, as Hex does.",
+    "An accessory (LSUIElement) app needs an Edit menu with a Paste key equivalent for \u2318V to reach a text field in its own windows."
+  ]
+}

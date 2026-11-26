@@ -265,6 +265,16 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **P1 order:** ORT streaming, then whole-take ORT CPU, then `transcribe.cpp` in a daily worker.
 - **S7:** runs only if SpeechAnalyzer is reachable from Rust without Swift.
 
+## Build (M0 onward)
+
+### ADR-034 · S9: the self-signed identity keeps TCC grants (Accepted, S9 on mini-m4)
+- **Decision:** keep `Parliq Local Signing` (self-signed, certificate leaf pinned in an explicit designated requirement) as the default signer. The Personal Team fallback isn't needed.
+- **Evidence:** after one grant, two binary-changing `cargo xtask bundle --dev --install` rebuilds (different CDHashes) passed all five machine probes without a prompt (`bench/spikes/s9.json`). The physical-key edge and physical suppression are still to be observed at a real keyboard on the MBP.
+- **Consequences for M1 (`parliq-macos` hotkey and paste):**
+  - A created listen-only tap is not proof of Input Monitoring; use `CGPreflightListenEventAccess` and observed events.
+  - Tear a tap down in order: disable it, remove and invalidate its run-loop source, invalidate the port, then stop the thread. A tap left enabled on a stopped loop swallows events.
+  - Post the paste chord as a keyboard would: modifiers as flags-changed, explicit flags on every event, about 15 ms between events.
+
 ## Open for the user
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.
