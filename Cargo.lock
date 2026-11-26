@@ -176,6 +176,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-ml"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "201b055e6acfa0f9f15568255d3f03ce2b54bc86d1814442dc69138e36813e18"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-encode"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -250,8 +261,14 @@ dependencies = [
 name = "parliq-coreml"
 version = "0.0.1"
 dependencies = [
+ "block2",
+ "objc2",
+ "objc2-core-ml",
+ "objc2-foundation",
  "parliq-core",
  "parliq-engine",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
