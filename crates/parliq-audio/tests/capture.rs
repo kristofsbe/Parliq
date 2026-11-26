@@ -51,6 +51,7 @@ struct FakeDriver {
     worker: Option<JoinHandle<()>>,
     epoch: u64,
     signal: Signal,
+    bluetooth: bool,
 }
 
 impl FakeDriver {
@@ -61,6 +62,7 @@ impl FakeDriver {
             worker: None,
             epoch: 0,
             signal,
+            bluetooth: false,
         }
     }
 }
@@ -72,7 +74,7 @@ impl MicDriver for FakeDriver {
             rate_hz: f64::from(RATE),
             channels: 1,
             slice_frames: BLOCK,
-            bluetooth: false,
+            bluetooth: self.bluetooth,
         })
     }
     fn prepare(
@@ -179,9 +181,16 @@ fn wait_for(log: &Mutex<Log>, what: &str, f: impl Fn(&Log) -> bool) {
 }
 
 fn spawn_with(signal: Signal) -> (CaptureHandle, Arc<Mutex<Log>>) {
+    spawn_device(signal, false)
+}
+
+fn spawn_device(signal: Signal, bluetooth: bool) -> (CaptureHandle, Arc<Mutex<Log>>) {
     let log = Arc::new(Mutex::new(Log::default()));
     let h = CaptureHandle::spawn(
-        move || FakeDriver::new(signal),
+        move || FakeDriver {
+            bluetooth,
+            ..FakeDriver::new(signal)
+        },
         CaptureConfig::new(clock),
         Box::new(Out(log.clone())),
     )
@@ -297,6 +306,57 @@ fn cold_take_is_partial_and_fenced_then_warm_press_keeps_preroll() {
     assert_eq!(log.lock().unwrap().mic, [true]);
     assert!(log.lock().unwrap().failed.is_empty());
     h.send(CaptureCmd::Shutdown);
+}
+
+/// An HFP headset's cold open (S8 session A2): 40 ms of digital zeros, then the ramp.
+fn hfp(i: u64) -> f32 {
+    if i < 1_920 { 0.0 } else { 0.25 + ramp(i) }
+}
+
+// Protects the first-word hard rule on Bluetooth input (03 · Ready cue, ADR-0XX): `Ready`
+// (the `listening` cue) waits for the first non-zero sample, the zero run counts as
+// uncovered, and the take starts at real audio. The same zeros on a wired device are
+// trusted (BlackHole silence), so its `Ready` comes ~40 ms sooner.
+#[test]
+fn bluetooth_zero_run_holds_ready_and_counts_as_uncovered() {
+    let mut uncovered = Vec::new();
+    for bluetooth in [false, true] {
+        let (h, log) = spawn_device(hfp, bluetooth);
+        let g = GestureId(1);
+        let press = arm(&h, g);
+        wait_for(&log, "ready", |l| !l.ready.is_empty());
+        let r = log.lock().unwrap().ready[0].1;
+        assert_eq!(r.start, CaptureStart::Cold);
+        assert_eq!(
+            r.coverage,
+            StartCoverage::Partial {
+                cause: CoverageCause::Cold
+            }
+        );
+        assert_eq!(r.start_uncovered_us, r.sample_ready_us, "{r:?}");
+        assert!(r.origin_host_ns > press);
+        uncovered.push(r.start_uncovered_us);
+        thread::sleep(Duration::from_millis(100));
+        h.send(CaptureCmd::Release {
+            gesture: g,
+            key_up_ns: clock(),
+        });
+        wait_for(&log, "fence", |l| !l.fence.is_empty());
+        let l = log.lock().unwrap();
+        let audio = take_audio(&l, g, &l.fence[0].1);
+        if bluetooth {
+            // Real audio from the first sample: no zeros were passed off as the take's start.
+            assert!(audio[0] > 0.1, "first sample {}", audio[0]);
+        } else {
+            assert_eq!(audio[0], 0.0);
+        }
+        drop(l);
+        h.send(CaptureCmd::Shutdown);
+    }
+    // The fake device's first block lands ≥ 20 ms after the start; on Bluetooth the take
+    // starts 40 ms of zeros later.
+    assert!(uncovered[0] >= 20_000, "{uncovered:?}");
+    assert!(uncovered[1] >= 60_000, "{uncovered:?}");
 }
 
 // Protects 03: an abandoned press never starts the warm window.

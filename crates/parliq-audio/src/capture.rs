@@ -49,6 +49,10 @@ pub struct CaptureConfig {
     pub base_tail_ms: u32,
     /// No first block this long after a start interrupts the take (03 step 5: initial 750 ms).
     pub first_block_timeout: Duration,
+    /// Bluetooth input: how long a leading exact-zero run may hold the ready cue back,
+    /// from its first block (03 · Ready cue, ADR-0XX: initial 200 ms). After it the take
+    /// starts with the next block, still `partial`.
+    pub signal_wait: Duration,
     /// Monotonic host nanoseconds in the key-event and audio clock domain.
     pub clock: fn() -> u64,
 }
@@ -67,6 +71,7 @@ impl CaptureConfig {
             lookback_ms: 300,
             base_tail_ms: 120,
             first_block_timeout: Duration::from_millis(750),
+            signal_wait: Duration::from_millis(200),
             clock,
         }
     }
@@ -374,6 +379,8 @@ impl<D: MicDriver> Owner<D> {
         let (_, format) = self.driver.prepare(&self.cfg.capture, Box::new(producer))?;
         let rate = format.native_rate_hz.round() as u32;
         let mut preroll = PreRoll::new(rate, PreRoll::samples_for_ms(rate, self.cfg.preroll_ms));
+        // An HFP link's first ~40 ms are digital zeros: not real samples (ADR-0XX).
+        preroll.set_require_signal(geometry.bluetooth);
         preroll.start_epoch(CoverageCause::Cold);
         self.prepared = Some(Prepared {
             geometry,
@@ -587,6 +594,17 @@ impl<D: MicDriver> Owner<D> {
             && matches!(t.phase, Phase::Pending)
             && let Some(p) = self.prepared.as_mut()
         {
+            // Bluetooth: the zero run held the cue back too long; trust the next block.
+            if let Some(since) = p.preroll.awaiting_signal_since()
+                && now.saturating_sub(since) > self.cfg.signal_wait.as_nanos() as u64
+            {
+                tracing::warn!(
+                    gesture = t.gesture.0,
+                    device = %p.geometry.name,
+                    "input still digital silence after the signal wait; starting the take"
+                );
+                p.preroll.end_signal_wait();
+            }
             let lookback = PreRoll::samples_for_ms(p.rate, self.cfg.lookback_ms) as u64;
             if let Coverage::Ready(dec) = p.preroll.coverage(t.press_ns, lookback) {
                 let origin_ns =
