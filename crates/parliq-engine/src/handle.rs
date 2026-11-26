@@ -72,6 +72,9 @@ pub struct ResidentOptions {
     pub dwell: Dwell,
     /// Runs first on the engine thread (the platform's QoS class, 04 §7.3).
     pub thread_init: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs on the engine thread after a park drops the model: hand freed pages back to the
+    /// OS (04 §7.1 "zero scratch ratcheting"). Never on the release path.
+    pub after_unload: Option<Box<dyn Fn() + Send>>,
 }
 
 /// What the engine thread publishes to other threads.
@@ -109,6 +112,7 @@ impl EngineHandle {
                 queue,
                 dwell: Dwell::KeepHot,
                 thread_init: None,
+                after_unload: None,
             },
         )?;
         handle.post(EngineCmd::Prewarm)?;
@@ -127,7 +131,10 @@ impl EngineHandle {
         });
         let thread_shared = shared.clone();
         let ResidentOptions {
-            dwell, thread_init, ..
+            dwell,
+            thread_init,
+            after_unload,
+            ..
         } = options;
         std::thread::Builder::new()
             .name("parliq-engine".into())
@@ -135,7 +142,9 @@ impl EngineHandle {
                 if let Some(init) = thread_init {
                     init();
                 }
-                Thread::new(loader, dwell, thread_shared).serve(&rx);
+                let mut thread = Thread::new(loader, dwell, thread_shared);
+                thread.after_unload = after_unload;
+                thread.serve(&rx);
             })
             .map_err(|e| EngineError::Load(format!("engine thread: {e}")))?;
         Ok(Self { tx, shared })
@@ -242,6 +251,7 @@ struct Thread {
     leased: HashSet<TakeId>,
     /// Why the last load failed, for the takes that asked for it.
     load_error: Option<String>,
+    after_unload: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Thread {
@@ -256,6 +266,7 @@ impl Thread {
             begin_errors: HashMap::new(),
             leased: HashSet::new(),
             load_error: None,
+            after_unload: None,
         }
     }
 
@@ -274,6 +285,9 @@ impl Thread {
             Some(ResidencyAction::Unload) => {
                 // Sessions hold the engine too, but no lease means no live session.
                 self.engine = None;
+                if let Some(relieve) = &self.after_unload {
+                    relieve();
+                }
                 tracing::info!(?event, "engine parked: model dropped");
             }
             Some(ResidencyAction::Deferred) | None => {}

@@ -104,6 +104,13 @@ fn run(args: &[String]) -> anyhow::Result<()> {
     if args.iter().any(|a| a == "--s10-stall-provider") {
         std::process::exit(parliq_macos::deliver::s10::stall_provider());
     }
+    // S5 self-check (04 §7.3 rule 1): run under `taskpolicy -b`, the inherited background
+    // policy must clear. Prints the policy as JSON and exits.
+    if args.iter().any(|a| a == "--qos-check") {
+        let policy = parliq_macos::residency::clear_background_policy();
+        println!("{}", serde_json::to_string(&policy)?);
+        std::process::exit(i32::from(policy.after != 0));
+    }
     // S8 capture measurements (12 §S8); launched by `cargo xtask s8` through LaunchServices.
     if arg_value(args, "--s8").is_some() {
         std::process::exit(parliq_macos::audio::s8::run(args, BUILD_ID));
@@ -350,6 +357,7 @@ fn start_dictation(
             queue: 8192,
             dwell: warm_dwell(args),
             thread_init: Some(Box::new(parliq_macos::residency::engine_thread_qos)),
+            after_unload: Some(Box::new(parliq_macos::residency::relieve_malloc)),
         },
     )?;
     let hud_surface: Arc<dyn HudSurface> = hud;
