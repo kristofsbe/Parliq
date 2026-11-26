@@ -8,5 +8,6 @@ pub mod auhal;
 pub mod cpal_driver;
 pub mod devices;
 pub mod ffi;
+pub mod s8;
 
 pub use auhal::{AuhalDriver, CallbackStats};
