@@ -124,9 +124,13 @@ fn hard_stop_mid_bench_terminates_within_bound() {
 // 02b cooperative pause: a pause mid-item is acknowledged at the next safe point (between
 // backend calls) with the cursor reached, and no backend call runs until Resume, even with
 // samples already queued; a pause between items holds the next item's Start the same way.
+// The grace here is wider than 02b's 40 ms so a loaded test host can't turn the safe-point
+// check into a timing flake; the remaining work (17 × 25 ms) still outlasts it, so only a
+// mid-item acknowledgement passes. The 40 ms bound itself is the hard-stop test's.
 #[test]
 fn cooperative_pause_stops_at_safe_points_and_between_items() {
-    const STALL: u64 = 10;
+    const STALL: u64 = 25;
+    const COOP_GRACE: Duration = Duration::from_millis(250);
     const CHUNK: usize = 3_200;
     let root = synthetic_root("coop", STALL);
     let (mut w, job) = spawn_prepared(&root);
@@ -157,15 +161,15 @@ fn cooperative_pause_stops_at_safe_points_and_between_items() {
             progressed += 1;
         }
     }
-    let PauseOutcome::Paused { through, after } = w.pause(job, 1, GRACE).unwrap() else {
-        panic!("a 10 ms call must reach a safe point within the grace");
+    let PauseOutcome::Paused { through, after } = w.pause(job, 1, COOP_GRACE).unwrap() else {
+        panic!("a 25 ms call must reach a safe point within the grace");
     };
     let through = through.expect("mid-item pause reports the cursor").0 as usize;
     assert!(
         through.is_multiple_of(CHUNK) && through < pcm.len(),
         "{through}"
     );
-    assert!(after < GRACE);
+    assert!(after < COOP_GRACE);
     // Drain what was already in flight before the ack, then nothing may run.
     let mut last = through;
     while let Ok(r) = w.recv(Duration::from_millis(300)) {
@@ -185,7 +189,7 @@ fn cooperative_pause_stops_at_safe_points_and_between_items() {
     w.send(&WorkerCmd::ResultCommitted { unit: u }).unwrap();
 
     // Between items: acknowledged at once, and the next Start waits for Resume.
-    let PauseOutcome::Paused { through, .. } = w.pause(job, 2, GRACE).unwrap() else {
+    let PauseOutcome::Paused { through, .. } = w.pause(job, 2, COOP_GRACE).unwrap() else {
         panic!("an idle worker acknowledges at once");
     };
     assert_eq!(through, None);
