@@ -87,14 +87,13 @@ impl RealFft {
         while len <= h {
             let half = len / 2;
             let step = h / len;
-            for start in (0..h).step_by(len) {
-                for k in 0..half {
+            for block in self.z.chunks_exact_mut(len) {
+                let (lo, hi) = block.split_at_mut(half);
+                for (k, (a, b)) in lo.iter_mut().zip(hi.iter_mut()).enumerate() {
                     let (wr, wi) = self.tw_half[k * step];
-                    let (ar, ai) = self.z[start + k];
-                    let (br, bi) = self.z[start + k + half];
-                    let (tr, ti) = (br * wr - bi * wi, br * wi + bi * wr);
-                    self.z[start + k] = (ar + tr, ai + ti);
-                    self.z[start + k + half] = (ar - tr, ai - ti);
+                    let (tr, ti) = (b.0 * wr - b.1 * wi, b.0 * wi + b.1 * wr);
+                    *b = (a.0 - tr, a.1 - ti);
+                    *a = (a.0 + tr, a.1 + ti);
                 }
             }
             len *= 2;
@@ -290,7 +289,8 @@ impl StatefulMel {
                         .zip(&self.power[fl.start..])
                         .map(|(w, p)| w * p)
                         .sum();
-                out.push((e + self.cfg.log_guard).ln() as f32);
+                // f32 ln: < 1e-6 absolute in log-mel, and cheaper than f64.
+                out.push(((e + self.cfg.log_guard) as f32).ln());
             }
             self.frames += 1;
         }
