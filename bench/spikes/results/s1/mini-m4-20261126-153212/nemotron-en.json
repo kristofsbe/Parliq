@@ -1,0 +1,755 @@
+{
+  "adapter": "nemotron-en",
+  "compute_units": "cpuAndNeuralEngine",
+  "host": {
+    "cpu": "Apple M4",
+    "gate_host": false,
+    "label": "mini-m4 (preliminary, not a gate)",
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "memory_bytes": 17179869184,
+    "model": "Mac16,10"
+  },
+  "input": {
+    "language": null,
+    "lead_in_ms": 160,
+    "reference": "Parliq listens while you hold the key and pastes the text when you let go. The first word is never lost, and every edit is checked before it reaches the screen. It all runs locally.",
+    "wav": "fixtures/s1-en.wav"
+  },
+  "spike": "S1",
+  "variants": [
+    {
+      "chunk_ms": 560,
+      "criteria": {
+        "c1_loads_valid_outputs": true,
+        "c2_latency_confirms_ane_speedup_ge_2x": true,
+        "c2_plan_ane_ge_90_and_0_gpu": true,
+        "c2_vmmap_0_metal_growth": true,
+        "c3_footprint_delta_lt_2mib": true,
+        "info_iosurface_resident_bytes": 37539020
+      },
+      "encoder_io": {
+        "inputs": [
+          {
+            "constraint": "enumerated [[1, 24, 70, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel",
+            "shape": [
+              1,
+              24,
+              70,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 128, 65]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "mel",
+            "shape": [
+              1,
+              128,
+              65
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "mel_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "constraint": "enumerated [[1, 24, 70, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel_out",
+            "shape": [
+              1,
+              24,
+              70,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len_out",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time_out",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 1024, 7]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "encoded",
+            "shape": [
+              1,
+              1024,
+              7
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "encoded_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "states": []
+      },
+      "encoder_latency_ms": {
+        "ane_speedup_vs_cpu": 2.65,
+        "cpu_only_iterations": 10,
+        "cpu_only_p50_ms": 29.937,
+        "iterations": 100,
+        "stats": {
+          "max": 11.755,
+          "mean": 11.306,
+          "min": 11.15,
+          "n": 100,
+          "p50": 11.305,
+          "p95": 11.439
+        }
+      },
+      "files": {
+        "decoder": "nemotron-en/nemotron_coreml_1120ms/decoder_joint.mlmodelc",
+        "encoder": "nemotron-en/encoder-v2/560ms/encoder_int8_v2.mlmodelc",
+        "joint": null,
+        "preprocessor": "nemotron-en/nemotron_coreml_1120ms/preprocessor.mlmodelc",
+        "vocab": "nemotron-en/nemotron_coreml_1120ms/tokenizer.json"
+      },
+      "footprint_bytes": {
+        "after_load": 20464288,
+        "before_load": 19907256,
+        "delta_10_to_last": 0,
+        "iter_10": 66421480,
+        "iter_last": 66421480,
+        "lifetime_max_phys": 67355368,
+        "neural_iter_10": 597590016,
+        "neural_iter_last": 597590016
+      },
+      "kind": {
+        "chunk_mel_frames": 56,
+        "mode": "cache-aware",
+        "pre_encode_cache": 9
+      },
+      "load_ms": {
+        "decoder": 5.761,
+        "encoder": 229.912,
+        "joint": null,
+        "note": "first load in this process; Core ML reuses its on-disk ANE compile cache across runs",
+        "preprocessor": 42.926
+      },
+      "placement": {
+        "decoder": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios17.add": 2,
+            "ios17.cast": 9,
+            "ios17.expand_dims": 2,
+            "ios17.gather": 1,
+            "ios17.greater_equal": 1,
+            "ios17.linear": 3,
+            "ios17.lstm": 2,
+            "ios17.squeeze": 4,
+            "ios17.transpose": 3,
+            "select": 1,
+            "split": 2,
+            "stack": 2
+          },
+          "cpu_ops_ane_supported": 24,
+          "gpu_ops": {},
+          "ops_with_usage": 33,
+          "ops_without_usage": 53,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "encoder": {
+          "ane_cost_weighted_pct": 99.27,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios17.add": 9,
+            "ios17.cast": 10,
+            "ios17.clip": 2,
+            "ios17.conv": 2,
+            "ios17.expand_dims": 10,
+            "ios17.floor_div": 2,
+            "ios17.greater_equal": 1,
+            "ios17.less": 5,
+            "ios17.logical_and": 1,
+            "ios17.mul": 4,
+            "ios17.sub": 3,
+            "ios17.transpose": 3,
+            "pad": 1,
+            "tile": 3
+          },
+          "cpu_ops_ane_supported": 35,
+          "gpu_ops": {},
+          "ops_with_usage": 1696,
+          "ops_without_usage": 2572,
+          "preferred_ane_op_pct": 96.64,
+          "preferred_cpu_op_pct": 3.36,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "joint": null,
+        "preprocessor": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "identity": 1,
+            "ios16.reduce_sum": 1,
+            "ios17.add": 2,
+            "ios17.cast": 6,
+            "ios17.concat": 1,
+            "ios17.conv": 2,
+            "ios17.equal": 1,
+            "ios17.expand_dims": 7,
+            "ios17.floor_div": 1,
+            "ios17.gather": 2,
+            "ios17.greater_equal": 1,
+            "ios17.less": 1,
+            "ios17.log": 1,
+            "ios17.logical_not": 1,
+            "ios17.matmul": 1,
+            "ios17.mul": 1,
+            "ios17.pow": 1,
+            "ios17.reshape": 2,
+            "ios17.slice_by_index": 3,
+            "ios17.sub": 2,
+            "pad": 1,
+            "range_1d": 2,
+            "select": 3,
+            "shape": 2,
+            "stack": 1
+          },
+          "cpu_ops_ane_supported": 32,
+          "gpu_ops": {},
+          "ops_with_usage": 47,
+          "ops_without_usage": 69,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        }
+      },
+      "prompt_id": null,
+      "transcription_pass": {
+        "audio_s": 10.098,
+        "decoder_call_us": {
+          "max": 22994.458,
+          "mean": 440.856,
+          "min": 240.292,
+          "n": 196,
+          "p50": 318.791,
+          "p95": 459.375
+        },
+        "encoder_ms": {
+          "max": 30.794,
+          "mean": 13.536,
+          "min": 11.519,
+          "n": 19,
+          "p50": 11.967,
+          "p95": 22.333
+        },
+        "preprocessor_ms": {
+          "max": 10.638,
+          "mean": 1.144,
+          "min": 0.477,
+          "n": 19,
+          "p50": 0.624,
+          "p95": 0.744
+        },
+        "rtfx": 27.45,
+        "wall_ms": 367.93
+      },
+      "valid_output": {
+        "encoder_calls": 19,
+        "encoder_frames_decoded": 133,
+        "encoder_nonfinite": 0,
+        "encoder_out_shape": [
+          1,
+          1024,
+          7
+        ],
+        "logits_nonfinite": 0,
+        "tokens": 63,
+        "transcript": "Harlick listens while you hold the key and pastes the text when you let go. The first word is never lost and every edit is checked before it reaches the screen. It all runs locally",
+        "wer_vs_ref": 0.029
+      },
+      "variant": "560ms",
+      "verdict": "preliminary-pass",
+      "vmmap": {
+        "after_iterations": {
+          "iosurface_dirty_bytes": 37539020,
+          "iosurface_resident_bytes": 37539020,
+          "metal_dirty_bytes": 147456,
+          "metal_resident_bytes": 147456,
+          "physical_footprint": "63.3M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 81920,
+              "line": "IOAccelerator (graphics)           464K      80K      80K       0K       0K      80K       0K        6",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 81920
+            },
+            {
+              "dirty_bytes": 37539020,
+              "line": "IOSurface                         36.2M    35.8M    35.8M       0K       0K    35.8M       0K       19",
+              "region": "IOSurface",
+              "resident_bytes": 37539020
+            }
+          ]
+        },
+        "before_load": {
+          "iosurface_dirty_bytes": 0,
+          "iosurface_resident_bytes": 0,
+          "metal_dirty_bytes": 147456,
+          "metal_resident_bytes": 147456,
+          "physical_footprint": "19.0M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 81920,
+              "line": "IOAccelerator (graphics)           464K      80K      80K       0K       0K      80K       0K        6",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 81920
+            },
+            {
+              "dirty_bytes": 0,
+              "line": "IOSurface                           32K       0K       0K       0K       0K       0K       0K        2",
+              "region": "IOSurface",
+              "resident_bytes": 0
+            }
+          ]
+        },
+        "metal_growth_bytes": 0
+      }
+    },
+    {
+      "chunk_ms": 1120,
+      "criteria": {
+        "c1_loads_valid_outputs": true,
+        "c2_latency_confirms_ane_speedup_ge_2x": true,
+        "c2_plan_ane_ge_90_and_0_gpu": true,
+        "c2_vmmap_0_metal_growth": true,
+        "c3_footprint_delta_lt_2mib": true,
+        "info_iosurface_resident_bytes": 37643878
+      },
+      "encoder_io": {
+        "inputs": [
+          {
+            "constraint": "enumerated [[1, 24, 70, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel",
+            "shape": [
+              1,
+              24,
+              70,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 128, 121]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "mel",
+            "shape": [
+              1,
+              128,
+              121
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "mel_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "constraint": "enumerated [[1, 24, 70, 1024]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_channel_out",
+            "shape": [
+              1,
+              24,
+              70,
+              1024
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "cache_len_out",
+            "shape": [
+              1
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 24, 1024, 8]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "cache_time_out",
+            "shape": [
+              1,
+              24,
+              1024,
+              8
+            ]
+          },
+          {
+            "constraint": "enumerated [[1, 1024, 14]]",
+            "dtype": "f32",
+            "kind": "multiArray",
+            "name": "encoded",
+            "shape": [
+              1,
+              1024,
+              14
+            ]
+          },
+          {
+            "constraint": "enumerated [[1]]",
+            "dtype": "i32",
+            "kind": "multiArray",
+            "name": "encoded_length",
+            "shape": [
+              1
+            ]
+          }
+        ],
+        "states": []
+      },
+      "encoder_latency_ms": {
+        "ane_speedup_vs_cpu": 2.22,
+        "cpu_only_iterations": 10,
+        "cpu_only_p50_ms": 25.421,
+        "iterations": 100,
+        "stats": {
+          "max": 11.811,
+          "mean": 11.476,
+          "min": 11.305,
+          "n": 100,
+          "p50": 11.467,
+          "p95": 11.602
+        }
+      },
+      "files": {
+        "decoder": "nemotron-en/nemotron_coreml_1120ms/decoder_joint.mlmodelc",
+        "encoder": "nemotron-en/encoder-v2/1120ms/encoder_int8_v2.mlmodelc",
+        "joint": null,
+        "preprocessor": "nemotron-en/nemotron_coreml_1120ms/preprocessor.mlmodelc",
+        "vocab": "nemotron-en/nemotron_coreml_1120ms/tokenizer.json"
+      },
+      "footprint_bytes": {
+        "after_load": 30245584,
+        "before_load": 29835984,
+        "delta_10_to_last": 0,
+        "iter_10": 68223720,
+        "iter_last": 68223720,
+        "lifetime_max_phys": 90113632,
+        "neural_iter_10": 599261184,
+        "neural_iter_last": 599261184
+      },
+      "kind": {
+        "chunk_mel_frames": 112,
+        "mode": "cache-aware",
+        "pre_encode_cache": 9
+      },
+      "load_ms": {
+        "decoder": 5.096,
+        "encoder": 228.247,
+        "joint": null,
+        "note": "first load in this process; Core ML reuses its on-disk ANE compile cache across runs",
+        "preprocessor": 42.333
+      },
+      "placement": {
+        "decoder": {
+          "ane_cost_weighted_pct": 0.0,
+          "cpu_ops": {
+            "ios16.relu": 1,
+            "ios17.add": 2,
+            "ios17.cast": 9,
+            "ios17.expand_dims": 2,
+            "ios17.gather": 1,
+            "ios17.greater_equal": 1,
+            "ios17.linear": 3,
+            "ios17.lstm": 2,
+            "ios17.squeeze": 4,
+            "ios17.transpose": 3,
+            "select": 1,
+            "split": 2,
+            "stack": 2
+          },
+          "cpu_ops_ane_supported": 24,
+          "gpu_ops": {},
+          "ops_with_usage": 33,
+          "ops_without_usage": 53,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "encoder": {
+          "ane_cost_weighted_pct": 99.99,
+          "cpu_ops": {
+            "ios17.add": 6,
+            "ios17.cast": 9,
+            "ios17.clip": 2,
+            "ios17.expand_dims": 8,
+            "ios17.floor_div": 1,
+            "ios17.greater_equal": 1,
+            "ios17.less": 5,
+            "ios17.logical_and": 1,
+            "ios17.mul": 1,
+            "ios17.sub": 2,
+            "ios17.transpose": 3,
+            "tile": 1
+          },
+          "cpu_ops_ane_supported": 18,
+          "gpu_ops": {},
+          "ops_with_usage": 1672,
+          "ops_without_usage": 2572,
+          "preferred_ane_op_pct": 97.61,
+          "preferred_cpu_op_pct": 2.39,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        },
+        "joint": null,
+        "preprocessor": {
+          "ane_cost_weighted_pct": null,
+          "cpu_ops": {
+            "identity": 1,
+            "ios16.reduce_sum": 1,
+            "ios17.add": 2,
+            "ios17.cast": 6,
+            "ios17.concat": 1,
+            "ios17.conv": 2,
+            "ios17.equal": 1,
+            "ios17.expand_dims": 7,
+            "ios17.floor_div": 1,
+            "ios17.gather": 2,
+            "ios17.greater_equal": 1,
+            "ios17.less": 1,
+            "ios17.log": 1,
+            "ios17.logical_not": 1,
+            "ios17.matmul": 1,
+            "ios17.mul": 1,
+            "ios17.pow": 1,
+            "ios17.reshape": 2,
+            "ios17.slice_by_index": 3,
+            "ios17.sub": 2,
+            "pad": 1,
+            "range_1d": 2,
+            "select": 3,
+            "shape": 2,
+            "stack": 1
+          },
+          "cpu_ops_ane_supported": 32,
+          "gpu_ops": {},
+          "ops_with_usage": 47,
+          "ops_without_usage": 69,
+          "preferred_ane_op_pct": 0.0,
+          "preferred_cpu_op_pct": 100.0,
+          "preferred_gpu_op_pct": 0.0,
+          "preferred_gpu_ops": 0,
+          "structure": "program"
+        }
+      },
+      "prompt_id": null,
+      "transcription_pass": {
+        "audio_s": 10.098,
+        "decoder_call_us": {
+          "max": 1090.083,
+          "mean": 254.01,
+          "min": 224.125,
+          "n": 203,
+          "p50": 240.625,
+          "p95": 327.375
+        },
+        "encoder_ms": {
+          "max": 21.389,
+          "mean": 12.558,
+          "min": 11.406,
+          "n": 10,
+          "p50": 11.546,
+          "p95": 21.389
+        },
+        "preprocessor_ms": {
+          "max": 9.668,
+          "mean": 1.832,
+          "min": 0.778,
+          "n": 10,
+          "p50": 0.983,
+          "p95": 9.668
+        },
+        "rtfx": 51.01,
+        "wall_ms": 197.972
+      },
+      "valid_output": {
+        "encoder_calls": 10,
+        "encoder_frames_decoded": 140,
+        "encoder_nonfinite": 0,
+        "encoder_out_shape": [
+          1,
+          1024,
+          14
+        ],
+        "logits_nonfinite": 0,
+        "tokens": 63,
+        "transcript": "Harleck listens while you hold the key and pastes the text when you let go. The first word is never lost and every edit is checked before it reaches the screen. It all runs locally",
+        "wer_vs_ref": 0.029
+      },
+      "variant": "1120ms",
+      "verdict": "preliminary-pass",
+      "vmmap": {
+        "after_iterations": {
+          "iosurface_dirty_bytes": 37643878,
+          "iosurface_resident_bytes": 37643878,
+          "metal_dirty_bytes": 147456,
+          "metal_resident_bytes": 147456,
+          "physical_footprint": "65.1M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 81920,
+              "line": "IOAccelerator (graphics)           464K      80K      80K       0K       0K      80K       0K        6",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 81920
+            },
+            {
+              "dirty_bytes": 37643878,
+              "line": "IOSurface                         36.1M    35.9M    35.9M       0K       0K    35.9M       0K       19",
+              "region": "IOSurface",
+              "resident_bytes": 37643878
+            }
+          ]
+        },
+        "before_load": {
+          "iosurface_dirty_bytes": 0,
+          "iosurface_resident_bytes": 0,
+          "metal_dirty_bytes": 147456,
+          "metal_resident_bytes": 147456,
+          "physical_footprint": "28.4M",
+          "regions": [
+            {
+              "dirty_bytes": 65536,
+              "line": "IOAccelerator                       64K      64K      64K       0K       0K       0K       0K        2",
+              "region": "IOAccelerator",
+              "resident_bytes": 65536
+            },
+            {
+              "dirty_bytes": 81920,
+              "line": "IOAccelerator (graphics)           464K      80K      80K       0K       0K      80K       0K        6",
+              "region": "IOAccelerator (graphics)",
+              "resident_bytes": 81920
+            },
+            {
+              "dirty_bytes": 0,
+              "line": "IOSurface                           48K       0K       0K       0K       0K       0K       0K        3",
+              "region": "IOSurface",
+              "resident_bytes": 0
+            }
+          ]
+        },
+        "metal_growth_bytes": 0
+      }
+    }
+  ]
+}
