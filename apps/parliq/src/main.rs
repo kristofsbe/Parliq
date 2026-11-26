@@ -174,11 +174,28 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
         let actions = parliq_macos::agent::MenuActions {
             quit,
             paste_recovered,
+            open_studio: Box::new(open_studio),
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
         }
     });
+}
+
+/// Menu › Open Studio… (and the harness's `{"studio":"open"}`): Studio on History, reading
+/// this profile's store. The agent keeps nothing of Studio (13 §3.3.1, AGENTS.md · Agent
+/// stays light). **Thread:** any.
+#[cfg(target_os = "macos")]
+fn open_studio() {
+    let args = [
+        "--data-dir".to_owned(),
+        data_dir().to_string_lossy().into_owned(),
+        "--tab".to_owned(),
+        "history".to_owned(),
+    ];
+    if let Err(error) = parliq_macos::studio::open(parliq_macos::agent::running_profile(), &args) {
+        tracing::warn!(%error, "could not open Studio");
+    }
 }
 
 /// 06 Quit: never hang more than ~2 s. The drain runs off main; a main-queue timer
@@ -524,6 +541,7 @@ fn start_dictation(
             coord.mailbox(),
             now_ns,
             Box::new(move || quit_drained(d.clone())),
+            Box::new(open_studio),
         )?;
         coord.set_observer(Box::new(obs));
     }

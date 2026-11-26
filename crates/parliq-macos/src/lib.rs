@@ -14,3 +14,4 @@ pub mod probes;
 pub mod procstats;
 pub mod residency;
 pub mod signpost;
+pub mod studio;
