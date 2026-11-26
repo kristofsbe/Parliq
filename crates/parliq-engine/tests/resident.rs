@@ -122,7 +122,6 @@ fn spawn(alive: &Arc<AtomicUsize>, loads: &Arc<AtomicUsize>, dwell: Dwell) -> En
             queue: 64,
             dwell,
             thread_init: None,
-            after_unload: None,
         },
     )
     .expect("engine thread")

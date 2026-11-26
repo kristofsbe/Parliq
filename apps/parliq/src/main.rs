@@ -357,7 +357,6 @@ fn start_dictation(
             queue: 8192,
             dwell: warm_dwell(args),
             thread_init: Some(Box::new(parliq_macos::residency::engine_thread_qos)),
-            after_unload: Some(Box::new(parliq_macos::residency::relieve_malloc)),
         },
     )?;
     let hud_surface: Arc<dyn HudSurface> = hud;

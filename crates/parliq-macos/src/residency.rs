@@ -111,7 +111,6 @@ impl Drop for DispatchPressure {
 // Process policy and thread QoS (04 §7.3)
 
 unsafe extern "C" {
-    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
     fn getpriority(which: c_int, who: u32) -> c_int;
     fn setpriority(which: c_int, who: u32, prio: c_int) -> c_int;
     fn __error() -> *mut c_int;
@@ -161,17 +160,6 @@ pub fn clear_background_policy() -> ProcessPolicy {
         after,
         cleared: true,
     }
-}
-
-/// Returns free malloc pages in every zone to the OS. Called on the engine thread after a
-/// park: the model's freed buffers otherwise stay dirty in `phys_footprint` (S5, mini-m4).
-pub fn relieve_malloc() {
-    // SAFETY: a null zone means every zone; goal 0 means as much as possible.
-    let freed = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
-    tracing::info!(
-        freed_mib = freed as f64 / 1048576.0,
-        "malloc pressure relief after park"
-    );
 }
 
 /// The engine thread's class (04 §7.3 rule 3: user-interactive for dictation).
