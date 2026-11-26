@@ -371,7 +371,33 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Numbers:** mini-m4 runs are labelled functional/preliminary (harness edges stamped on arrival, M4) and carry `budget_eligible: false`; `--record` writes them to `bench/perf/<host>/`. Budgets are only passed on the M1 Pro with physical keys.
 - **Alternatives:** an in-process recorder streaming marks over the harness socket (rejected: a second timing path that could disagree with Instruments; kept as the fallback if `log show` ever drops marks); emitting begins only at the real key-event time from the tap callback (rejected: the tap callback does constant-time bookkeeping only).
 
+### ADR-047 · The agent's phys_footprint carries the encoder's ANE share; gates report it as its own line (Accepted for measurement; budget open for S5, mini-m4 2026-11-26)
+- **Finding:** the ~580 MiB that the first M1 perf run saw during takes (10 §3.1b) is the Nemotron int8 encoder's ANE share: 571.5 MiB, i.e. the 562 MiB `weight.bin` plus ~10 MiB. It isn't a leak or an extra copy made by our code. How the kernel bills it depends on how the process was launched:
+  - **Process launched through LaunchServices** (the agent, an `LSUIElement` app): the share is billed *into* `phys_footprint`. `footprint <pid>` lists it as `572 MB Owned physical footprint (unmapped) (neural)`, and `ri_neural_footprint` reads 0.
+  - **Shell process, or a child spawned by an app** (S1's probe, the fixture test, a worker): the same share goes to `ri_neural_footprint`, and `phys_footprint` stays at the process's own 75–120 MiB.
+  - **The real cost is the same in every context:** system wired memory rises by ~600 MiB. Only the ledger differs.
+  - **In the agent** (`cargo xtask mini perf m1`, `bench/perf/mini-m4/2026-11-26-m1-ane-split.md`): `phys_footprint` is 661.4 MiB at the end of the take loop, a 572.0 MiB ANE share plus 89.4 MiB of the agent's own. It is 77.4 MiB idle and 89.9 MiB in the warm-mic window, with the share at 0.1 MiB.
+  - S1's "weights are billed to `ri_neural_footprint`" was a property of its shell-launched probe. Reproducer: `crates/parliq-coreml/examples/residency_contexts.sh`.
+- **The OS evicts the share:** it is resident from the first prediction until 5–10 s after the last one. Then the OS releases it: wired memory and `phys_footprint` drop back to the process's own ~75–90 MiB, and the `MLModel` stays loaded.
+  - The next prediction reloads it at ~45–50 ms extra on that encoder call. A 0.8 s take encodes in 72–78 ms after 20 s idle, against 27–28 ms warm (mini-m4).
+  - A long take hides the reload in its first mid-speech chunk. A take whose only chunk is encoded at finalize (≲ 0.96 s of speech with the 160 ms lead-in) pays it in `I1`.
+- **Ruled out** (same probe, in both contexts):
+  - the decoder variant: the share is 571.5 MiB with the Core ML split or the Accelerate pack, and Accelerate adds its +38 MiB to the process's own share, as in ADR-044;
+  - per-chunk tensors and autorelease pools: the own share stays flat across takes;
+  - the capture bridge's per-block `to_vec()`: the probe pushes the same way;
+  - IOSurface: a constant ~36 MB, as in S1 (ADR-035).
+- **Side finding for S5:** Core ML's compiled-ANE cache is per executable. The same model took 6.5–7.3 s to load the first time under a new binary path, against ~0.4 s for a binary that had loaded it before. Every new dev-bundle path pays one ANE compile.
+- **Decision:**
+  1. Footprint gates and `xtask perf` report the share whichever ledger carries it: `ane_share` = the neural-tagged memory inside `phys_footprint` (from `footprint <pid>`) + `ri_neural_footprint`, and `own` = `phys_footprint` − the neural memory inside it. 10 §1.1's rows are read against both lines. Moving the share to another ledger or process doesn't remove it.
+  2. No engine code change. Nothing in our live path inflates the share, and Core ML has no API to shrink or pin it.
+- **Consequences for 04 §7 and S5 (not built in M1):**
+  - (a) The OS already provides an "ANE-evicted Warm" state: `MLModel` loaded, own share only (77 MiB in the agent), ~50 ms reload on the next encoder call. The `Warm → Parked` dwell saves only the `MLModel` and its Core ML state, not the 572 MiB. S5 weighs `Parked → Active` reload against this ~50 ms.
+  - (b) A daily worker isn't a footprint fix. It moves the share into the worker's `ri_neural_footprint`, where a `phys_footprint` gate would miss it.
+  - (c) A 0.6B int8 encoder can't meet the Active row (≤ 475 MiB): the 572 MiB share plus ~85 MiB own is ~660 MiB. The options for S5/M2 are a lower-bit encoder (share ≈ 420 MiB at 6 bits or ≈ 290 MiB at 4 bits; S3 conversion plus the accuracy gates), or an ADR that budgets the ANE share as its own row. This ADR doesn't change any budget.
+  - (d) For short takes after an eviction, a key-down "touch" of the encoder (one dummy chunk while the user speaks) would take the ~50 ms reload off `I1`, at the price of bringing the share back for every accepted press. M2's residency machine decides.
+
 ## Open for the user
+- **ANE share vs the Active budget (ADR-047):** in the agent, the 0.6B int8 encoder's 572 MiB ANE share counts in `phys_footprint` during a take and for 5–10 s after it, so Active dictation is ~660 MiB against a 475 MiB budget. S5 chooses between a lower-bit encoder (accuracy risk) and a separate ANE-share budget.
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.
 - **Warm-window default:** 120 s (ADR-027). S8 measures its idle cost and the cold first-word numbers. You may prefer `always` (instant every time) or `off` (no orange dot, but cold starts are marked).

@@ -208,6 +208,9 @@ struct Rusage {
     phys_footprint: u64,
     lifetime_max_phys_footprint: u64,
     neural_footprint: u64,
+    /// Neural-tagged memory billed *into* `phys_footprint` (the ANE share of a
+    /// LaunchServices-launched app, ADR-047), from `footprint`; window ends only.
+    neural_in_phys: Option<u64>,
     at: Option<Instant>,
 }
 
@@ -275,6 +278,7 @@ fn rusage(pid: i32) -> Option<Rusage> {
         phys_footprint: info.phys_footprint,
         lifetime_max_phys_footprint: info.lifetime_max_phys_footprint,
         neural_footprint: info.neural_footprint,
+        neural_in_phys: None,
         at: Some(Instant::now()),
     })
 }
@@ -290,7 +294,52 @@ fn mib(b: u64) -> f64 {
     round3(b as f64 / MIB)
 }
 
-/// Footprint at `b`, plus CPU % and wakeups/s between `a` and `b`.
+/// One `footprint` size column (`572 MB`, `544 KB`, `0 B`), in bytes (binary units, as
+/// `footprint` prints them).
+fn footprint_size(num: &str, unit: &str) -> Option<u64> {
+    let n: f64 = num.parse().ok()?;
+    let k = match unit {
+        "B" => 1.0,
+        "KB" => 1024.0,
+        "MB" => MIB,
+        "GB" => MIB * 1024.0,
+        _ => return None,
+    };
+    Some((n * k) as u64)
+}
+
+/// Dirty bytes of the neural-tagged categories in `footprint <pid>`'s table, e.g.
+/// ` 572 MB  0 B  544 KB  3  Owned physical footprint (unmapped) (neural)`.
+fn neural_in_footprint(table: &str) -> u64 {
+    table
+        .lines()
+        .filter(|l| l.contains("(neural)"))
+        .filter_map(|l| {
+            let mut t = l.split_whitespace();
+            footprint_size(t.next()?, t.next()?)
+        })
+        .sum()
+}
+
+/// The ANE share billed into `phys_footprint` (10 §1.1 (2), ADR-047). `ri_neural_footprint`
+/// only counts the share when the kernel bills it outside `phys_footprint` (a shell or child
+/// process); for the agent it is 0 and the share hides inside `phys_footprint`.
+fn neural_in_phys(pid: i32) -> Option<u64> {
+    let out = output(&mut cmd("footprint", &[&pid.to_string()])).ok()?;
+    out.contains("Footprint:")
+        .then(|| neural_in_footprint(&out))
+}
+
+/// A window-end sample: rusage plus the `footprint` split (taken after the rusage read, so
+/// the tool's own work isn't billed to the window).
+fn sample_end(pid: i32) -> Rusage {
+    let mut r = sample(pid);
+    r.neural_in_phys = neural_in_phys(pid);
+    r
+}
+
+/// Footprint at `b`, plus CPU % and wakeups/s between `a` and `b`. The ANE share is
+/// reported whichever ledger it is billed to, and `own` is `phys_footprint` without it.
 fn window(label: &str, a: &Rusage, b: &Rusage, note: &str) -> Value {
     let secs = match (a.at, b.at) {
         (Some(x), Some(y)) => y.duration_since(x).as_secs_f64(),
@@ -312,6 +361,13 @@ fn window(label: &str, a: &Rusage, b: &Rusage, note: &str) -> Value {
         "phys_footprint_mib": mib(b.phys_footprint),
         "lifetime_max_phys_footprint_mib": mib(b.lifetime_max_phys_footprint),
         "neural_footprint_mib": (b.neural_footprint > 0).then(|| mib(b.neural_footprint)),
+        "neural_in_phys_mib": b.neural_in_phys.map(mib),
+        "ane_share_mib": b
+            .neural_in_phys
+            .map(|n| mib(n + b.neural_footprint)),
+        "own_footprint_mib": b
+            .neural_in_phys
+            .map(|n| mib(b.phys_footprint.saturating_sub(n))),
         "note": note,
     })
 }
@@ -568,7 +624,7 @@ fn drive(
     if all {
         let a = sample(pid);
         std::thread::sleep(Duration::from_secs(o.idle_secs));
-        let b = sample(pid);
+        let b = sample_end(pid);
         r.windows.push(window(
             "idle_before_takes",
             &a,
@@ -590,7 +646,7 @@ fn drive(
             let t = held_take(s, wav, true, 0)?;
             r.takes.push(t);
         }
-        let b = sample(pid);
+        let b = sample_end(pid);
         r.windows.push(window(
             "takes_phase",
             &a,
@@ -609,7 +665,7 @@ fn drive(
     if all {
         let a = sample(pid);
         std::thread::sleep(Duration::from_secs(o.idle_secs));
-        let b = sample(pid);
+        let b = sample_end(pid);
         r.windows.push(window(
             "warm_mic_window_after_takes",
             &a,
@@ -671,7 +727,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     launch_target(&target_app, &target_log)?;
 
     let result = drive(&mut s, o, pid, &wav, &target_app, &dir.join("target.png"));
-    let last = sample(pid);
+    let last = sample_end(pid);
     quit_agent();
     quit_target();
     let r = result?;
@@ -1002,15 +1058,17 @@ fn markdown(r: &Value) -> String {
     ] {
         row(&mut s, key, "takes", &m[key]);
     }
-    s.push_str("\n| Process window | secs | CPU % (1 core) | wakeups/s | phys_footprint MiB | lifetime max MiB |\n|---|---|---|---|---|---|\n");
+    s.push_str("\n| Process window | secs | CPU % (1 core) | wakeups/s | phys_footprint MiB | ANE share MiB | own (phys − ANE) MiB | lifetime max MiB |\n|---|---|---|---|---|---|---|---|\n");
     for w in r["process"].as_array().into_iter().flatten() {
         s.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
             w["window"].as_str().unwrap_or(""),
             f(&w["secs"]),
             w["cpu_pct_one_core"],
             w["wakeups_per_s"],
             f(&w["phys_footprint_mib"]),
+            f(&w["ane_share_mib"]),
+            f(&w["own_footprint_mib"]),
             f(&w["lifetime_max_phys_footprint_mib"])
         ));
     }
@@ -1058,5 +1116,20 @@ mod tests {
         assert_eq!(nearest_rank(&v, 0.50), 10.0);
         assert_eq!(nearest_rank(&v, 0.95), 19.0);
         assert_eq!(nearest_rank(&[7.0], 0.95), 7.0);
+    }
+
+    // Protects ADR-047's split of the agent's phys_footprint into the ANE share and its own
+    // share (table copied from `footprint <pid>` of an app-launched engine on mini-m4).
+    #[test]
+    fn neural_share_from_footprint_table() {
+        let table = "residency [91958]: 64-bit    Footprint: 653 MB (16384 bytes per page)
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+ 572 MB        0 B       544 KB          3    Owned physical footprint (unmapped) (neural)
+  36 MB        0 B          0 B         21    IOSurface
+ 544 KB        0 B          0 B          1    Owned physical footprint (neural)
+  29 MB        0 B          0 B         14    Malloc Small";
+        assert_eq!(neural_in_footprint(table), 572 * 1024 * 1024 + 544 * 1024);
+        assert_eq!(neural_in_footprint("  36 MB  0 B  0 B  21  IOSurface"), 0);
     }
 }

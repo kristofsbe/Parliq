@@ -114,7 +114,6 @@ impl Session {
     }
 }
 
-/// Plays a fixture into BlackHole (the default input) at real time.
 /// ffmpeg's audiotoolbox index of BlackHole 2ch, looked up by name: indices shift when
 /// devices come and go (AirPods auto-switching onto mini-m4 moved it from 0 to 2).
 pub(crate) fn blackhole_index() -> Result<String> {
@@ -151,6 +150,7 @@ pub(crate) fn route_input_to_blackhole() -> Result<()> {
     ))
 }
 
+/// Plays a fixture into BlackHole (the default input) at real time.
 pub(crate) fn play(wav: &Path) -> Result<Child> {
     let index = blackhole_index()?;
     Command::new("ffmpeg")
