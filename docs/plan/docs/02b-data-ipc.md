@@ -827,7 +827,7 @@ pub enum WorkerCmd {
     Shutdown,
 }
 pub enum WorkerResp {
-    Prepared { job: JobId, load_us: u64 },
+    Prepared { job: JobId, load_us: u64, runtime: String }, // runtime: backend build for the scorecard (defaulted, 1.0 minor addition)
     Credit { unit: WorkUnit, frames: u32 },
     Progress { unit: WorkUnit, through: SampleIndex },
     Paused { job: JobId, generation: u64, through: Option<SampleIndex> },
