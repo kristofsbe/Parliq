@@ -2387,6 +2387,7 @@ name = "parliq-decode"
 version = "0.0.1"
 dependencies = [
  "parliq-core",
+ "serde",
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
