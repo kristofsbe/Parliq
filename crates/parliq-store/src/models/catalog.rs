@@ -8,10 +8,15 @@ use parliq_core::ModelId;
 /// 1120 ms export, decoded with the split Core ML predictor and joint (ADR-044).
 pub const DEFAULT_MODEL: &str = "nemotron-en-v2-1120ms";
 
-const MANIFESTS: &[&str] = &[include_str!("../../catalog/nemotron-en-v2-1120ms.json")];
+const MANIFESTS: &[&str] = &[
+    include_str!("../../catalog/nemotron-en-v2-1120ms.json"),
+    // The same model through ONNX Runtime: the worker's Labs backend on macOS and the
+    // Windows/Linux daily engine candidate (M5, M7 P1).
+    include_str!("../../catalog/nemotron-en-ort-1120ms-int8.json"),
+];
 
 /// Adapters some build implements (AC-15.5): imports for other adapters are refused.
-pub const KNOWN_ADAPTERS: &[&str] = &["coreml-nemotron-en-v2"];
+pub const KNOWN_ADAPTERS: &[&str] = &["coreml-nemotron-en-v2", "ort-nemotron-en-sherpa"];
 
 /// Every compiled-in manifest. A malformed one is a build bug, caught by the tests.
 pub fn all() -> impl Iterator<Item = Manifest> {
