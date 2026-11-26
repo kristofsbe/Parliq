@@ -283,6 +283,8 @@ struct MainCtx {
     slot: Arc<DispatchSlot>,
     posts: Arc<AtomicU64>,
     t0: Instant,
+    /// Signpost id (10 §2.4: the gesture).
+    gesture: u64,
 }
 
 fn disposition(r: RestoreResult) -> ClipboardDisposition {
@@ -299,6 +301,11 @@ fn micros(t0: Instant) -> u64 {
 
 /// Main: fresh facts, validation, the slot, staging, the final checks and the post.
 fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
+    // 10: `deliver.paste` = focus recheck + stage → the ⌘V post (a subspan of `I2`).
+    let _span = parliq_platform::signpost::SignpostSpan::begin(
+        parliq_platform::signpost::Name::DeliverPaste,
+        c.gesture,
+    );
     let sender = MacPaste { mtm };
     // An input-source change since preparation rebuilds the chord (a pre-post decision).
     let chord = match c.chord {
@@ -379,6 +386,8 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
     }
     c.posts.fetch_add(1, Ordering::SeqCst);
     pair.post_to(c.target.pid);
+    // `I2` ends here: the native post returned (dispatch evidence, not acknowledgment).
+    parliq_platform::signpost::event(parliq_platform::signpost::Name::DeliveryPost, c.gesture);
     MainOutcome::Posted {
         owned,
         staged_us,
@@ -510,6 +519,7 @@ fn run_attempt(
         slot: slot.clone(),
         posts: posts.clone(),
         t0,
+        gesture: p.gesture.0,
     };
     let (rx, got) = on_main(MAIN_BUDGET, move |mtm| final_boundary(mtm, ctx));
     let outcome = match got {
