@@ -70,6 +70,22 @@ impl Content {
         Some(i)
     }
 
+    /// Removes patch `i` (an S3 filler an S7 run subsumes), keeping ids dense.
+    pub fn remove(&mut self, i: usize) {
+        self.patches.remove(i);
+        self.bypass_local.remove(i);
+        self.injected.remove(i);
+        for (k, p) in self.patches.iter_mut().enumerate() {
+            p.id = PatchId(k as u16);
+        }
+        self.pre_held.retain(|(j, _, _)| *j != i);
+        for (j, _, _) in &mut self.pre_held {
+            if *j > i {
+                *j -= 1;
+            }
+        }
+    }
+
     pub fn push_held(&mut self, p: Patch, by: HeldBy, detail: &str) -> Option<usize> {
         let i = self.push(p)?;
         self.pre_held.push((i, by, detail.into()));

@@ -30,7 +30,7 @@ fn prev_non_filler(doc: &Doc, mut i: usize) -> Option<usize> {
             continue;
         }
         if t.kind == TokKind::Punct
-            && matches!(t.text(doc.src), "," | "…" | ".")
+            && matches!(t.text(doc.src), "," | "…")
             && doc.prev_content(p).is_some_and(|q| {
                 doc.toks[q].has(TokFlags::FILLER_FORM) && doc.toks[q].span.end == t.span.start
             })
@@ -118,7 +118,11 @@ pub(crate) fn detect(doc: &Doc, single_line: bool) -> Vec<CommandSpan> {
         }
         // Span.
         let mut start = t.span.start;
-        if i >= 1 && doc.toks[i - 1].kind == TokKind::Space {
+        // A previous command already took the space before (two commands in a row).
+        let space_taken = out
+            .last()
+            .is_some_and(|c: &CommandSpan| i >= 1 && c.span.end > doc.toks[i - 1].span.start);
+        if i >= 1 && doc.toks[i - 1].kind == TokKind::Space && !space_taken {
             start = doc.toks[i - 1].span.start;
             if i >= 2 {
                 let pt = &doc.toks[i - 2];
@@ -140,10 +144,7 @@ pub(crate) fn detect(doc: &Doc, single_line: bool) -> Vec<CommandSpan> {
         if k < n && doc.toks[k].kind == TokKind::Space {
             end = doc.toks[k].span.end;
         }
-        let at_edge = start == 0 || end as usize == src.len();
-        let replacement = if at_edge {
-            ""
-        } else if single_line {
+        let replacement = if single_line {
             " "
         } else {
             match cmd {
@@ -157,6 +158,39 @@ pub(crate) fn detect(doc: &Doc, single_line: bool) -> Vec<CommandSpan> {
             cmd,
             words: i..j + 1,
         });
+    }
+    // At the very start or end of the take (nothing but whitespace, fillers with their own
+    // punctuation, or other commands before / after) the replacement is empty.
+    let gone = |t: &crate::tokenize::Token, spans: &[Range<u32>]| {
+        t.is_ws()
+            || t.has(TokFlags::FILLER_FORM)
+            || spans
+                .iter()
+                .any(|s| s.start <= t.span.start && t.span.end <= s.end)
+    };
+    let spans: Vec<Range<u32>> = out.iter().map(|c| c.span.clone()).collect();
+    for cs in &mut out {
+        let before = doc
+            .toks
+            .iter()
+            .take_while(|t| t.span.end <= cs.span.start)
+            .enumerate()
+            .all(|(k, t)| {
+                gone(t, &spans)
+                    || (t.kind == TokKind::Punct
+                        && matches!(t.text(src), "," | "…")
+                        && k > 0
+                        && doc.toks[k - 1].has(TokFlags::FILLER_FORM))
+            });
+        // Trailing punctuation alone doesn't make a line ("we, new line um." → "we.").
+        let after = doc
+            .toks
+            .iter()
+            .filter(|t| t.span.start >= cs.span.end)
+            .all(|t| gone(t, &spans) || t.kind == TokKind::Punct);
+        if before || after {
+            cs.replacement = "";
+        }
     }
     out
 }

@@ -56,7 +56,8 @@ pub(crate) fn filler_span(
     };
     if line_start {
         let mut end = filler_end;
-        if te < n && doc.toks[te].kind == TokKind::Space {
+        // The following whitespace, unless an earlier patch (an S2 command) owns it.
+        if te < n && doc.toks[te].kind == TokKind::Space && !covered_before(&doc.toks[te].span) {
             end = doc.toks[te].span.end;
         }
         return doc.toks[f].span.start..end;
@@ -77,6 +78,7 @@ pub(crate) fn filler_span(
         if let Some(ci) = comma_idx
             && doc.toks[ci].kind == TokKind::Punct
             && doc.toks[ci].text(src) == ","
+            && !covered_before(&doc.toks[ci].span)
         {
             start = doc.toks[ci].span.start;
         }
@@ -116,6 +118,24 @@ pub(crate) fn filler_span_ok(
 
 pub(super) fn run(cx: &Ctx, c: &mut Content) {
     let doc = cx.doc;
+    // (b) Function-word stutters first: the later copy plus the separator before it. The
+    // stage reads the current view, so closed-set fillers between the copies are part of
+    // the separator ("the um the" is a stutter) and fall inside the deletion.
+    for (a, b) in dup_pairs(doc) {
+        let span = doc.toks[a].span.end..doc.toks[b].span.end;
+        let rule = RuleId(Cow::Owned(format!("dup.{}", doc.low(b))));
+        c.push(mk(
+            span,
+            "",
+            Stage::S3Filler,
+            rule,
+            PatchClass::Deletion,
+            Authority::Rule,
+            Reason::Stutter,
+            None,
+        ));
+    }
+    // (a) Fillers (Hex semantics).
     for f in 0..doc.toks.len() {
         let t = &doc.toks[f];
         if t.kind != TokKind::Word || !t.has(TokFlags::FILLER_FORM) || t.has(TokFlags::IN_QUOTE) {
@@ -142,29 +162,17 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             None,
         ));
     }
-    // (b) Function-word stutters: delete the later copy plus the separator before it.
-    for (a, b) in dup_pairs(doc) {
-        let span = doc.toks[a].span.end..doc.toks[b].span.end;
-        let rule = RuleId(Cow::Owned(format!("dup.{}", doc.low(b))));
-        c.push(mk(
-            span,
-            "",
-            Stage::S3Filler,
-            rule,
-            PatchClass::Deletion,
-            Authority::Rule,
-            Reason::Stutter,
-            None,
-        ));
-    }
 }
 
-/// Re-derived stutter pairs (previous copy, later copy) per 07 §S3(b) and §6.5.
+/// Re-derived stutter pairs (previous copy, later copy) per 07 §S3(b) and §6.5: the same
+/// dup-set word, same sentence, separated only by whitespace, one `,` directly after the
+/// first copy, and closed-set filler words (with their own `,` / `…`).
 pub(crate) fn dup_pairs(doc: &Doc) -> Vec<(usize, usize)> {
     let src = doc.src;
+    let n = doc.toks.len();
     let mut out = Vec::new();
     let protected = |i: usize| doc.protected_in(&doc.toks[i].span).next().is_some();
-    for a in 0..doc.toks.len() {
+    for a in 0..n {
         if doc.toks[a].kind != TokKind::Word {
             continue;
         }
@@ -172,17 +180,32 @@ pub(crate) fn dup_pairs(doc: &Doc) -> Vec<(usize, usize)> {
         if !has(DUP_SET, &la) {
             continue;
         }
-        // Separator: whitespace, or `, ` .
         let mut k = a + 1;
-        if k < doc.toks.len() && doc.toks[k].kind == TokKind::Punct && doc.toks[k].text(src) == ","
-        {
+        if k < n && doc.toks[k].kind == TokKind::Punct && doc.toks[k].text(src) == "," {
             k += 1;
         }
-        if k >= doc.toks.len() || doc.toks[k].kind != TokKind::Space {
-            continue;
+        let mut saw_space = false;
+        while k < n {
+            let t = &doc.toks[k];
+            let filler = t.kind == TokKind::Word
+                && t.has(TokFlags::FILLER_FORM)
+                && !t.has(TokFlags::IN_QUOTE);
+            let filler_punct = t.kind == TokKind::Punct
+                && matches!(t.text(src), "," | "…")
+                && doc.toks[k - 1].has(TokFlags::FILLER_FORM);
+            if t.kind == TokKind::Space {
+                saw_space = true;
+            } else if !(filler || filler_punct) {
+                break;
+            }
+            k += 1;
         }
-        let b = k + 1;
-        if b >= doc.toks.len() || doc.toks[b].kind != TokKind::Word {
+        let b = k;
+        if !saw_space
+            || b >= n
+            || doc.toks[b].kind != TokKind::Word
+            || doc.toks[b - 1].kind != TokKind::Space
+        {
             continue;
         }
         if doc.low(b) != la || doc.toks[a].sent != doc.toks[b].sent {

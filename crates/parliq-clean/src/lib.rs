@@ -348,3 +348,179 @@ pub fn preview(
 ) {
     pipeline::preview(input, rules, cfg, scratch, out);
 }
+
+/// Internal checks for the property tests (07 §6.9.4). Test-only, never in shipped builds.
+#[cfg(any(test, feature = "fault-inject"))]
+#[doc(hidden)]
+pub mod testing {
+    use crate::doc::{Doc, items_of};
+    use crate::normalize::normalize;
+    use crate::pipeline::{Ctx, first_content_origin, validate};
+    use crate::tokenize::{TokKind, tokenize};
+    use crate::{CleanConfig, CleanInput, CleanResult, Lists, Rules, Style, canon, stages};
+    use parliq_core::text::Stage;
+
+    /// Canonical negation words of a text, in order (G2 sequence, no provenance).
+    pub fn negations(text: &str) -> Vec<String> {
+        let mut toks = Vec::new();
+        tokenize(text, &mut toks);
+        toks.iter()
+            .filter(|t| t.kind == TokKind::Word)
+            .flat_map(|t| canon::words(t.text(text), None))
+            .filter(|w| canon::is_negation(w))
+            .collect()
+    }
+
+    /// Ordered number values of a text (G1 extraction), digits and number-word runs.
+    pub fn numbers(text: &str) -> Vec<String> {
+        let mut toks = Vec::new();
+        tokenize(text, &mut toks);
+        let items = items_of(text, &toks, |i| {
+            !crate::guards::filler_or_own_punct(&toks, text, i)
+        });
+        crate::guards::extract(&items)
+            .into_iter()
+            .map(|((v, pct), _)| if pct { format!("{v}%") } else { v })
+            .collect()
+    }
+
+    /// Negations of the delivered text with provenance: `style.apostrophe_strip` only drops
+    /// apostrophes, so its source form (`can't`, not the ordinary word `cant`) is read.
+    pub fn negations_out(res: &CleanResult) -> Vec<String> {
+        let mut out = String::new();
+        let mut pos = 0usize;
+        for p in &res.applied {
+            if p.rule.as_str() == "style.apostrophe_strip" {
+                continue;
+            }
+            out.push_str(&res.source[pos..p.span.start as usize]);
+            out.push_str(&p.replacement);
+            pos = p.span.end as usize;
+        }
+        out.push_str(&res.source[pos..]);
+        negations(&out)
+    }
+
+    /// `src′` as text (07 §6.4 step 3): the source minus the validated authorised deletions
+    /// and validated S2 command spans that `res` applied.
+    pub fn src_prime(
+        input: &CleanInput,
+        rules: &Rules,
+        cfg: &CleanConfig,
+        res: &CleanResult,
+    ) -> String {
+        let norm = normalize(&input.transcript.text);
+        let doc = Doc::build(
+            &norm.source,
+            &norm.map,
+            input.transcript,
+            rules,
+            cfg.low_conf,
+        );
+        let cx = Ctx {
+            input,
+            rules,
+            cfg,
+            doc: &doc,
+            style: input.style,
+            lists: input.lists.unwrap_or(Lists::default_for(input.style)),
+            en: input
+                .transcript
+                .language
+                .as_deref()
+                .is_none_or(|l| l.starts_with("en")),
+            single_line: input.target.single_line(),
+            has_conf: input
+                .transcript
+                .words
+                .iter()
+                .any(|w| w.confidence.is_some()),
+        };
+        let content = stages::run_content(&cx);
+        let val = validate(&cx, &content);
+        let mut out = String::new();
+        let mut pos = 0usize;
+        let mut removed: Vec<&parliq_core::text::Patch> = content
+            .patches
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                val[*i]
+                    && (p.class == parliq_core::text::PatchClass::Deletion
+                        || p.rule.as_str().starts_with("cmd."))
+                    && res
+                        .applied
+                        .iter()
+                        .any(|a| a.span == p.span && a.rule == p.rule)
+            })
+            .map(|(_, p)| p)
+            .collect();
+        removed.sort_by_key(|p| p.span.start);
+        for p in removed {
+            out.push_str(&doc.src[pos..p.span.start as usize]);
+            out.push(' ');
+            pos = p.span.end as usize;
+        }
+        out.push_str(&doc.src[pos..]);
+        out
+    }
+
+    /// The take's first content origin survives in `res` (07 §6.5 G0, property 11):
+    /// no applied patch deletes it; only S5–S9 may rewrite it in place.
+    pub fn first_word_kept(
+        input: &CleanInput,
+        rules: &Rules,
+        cfg: &CleanConfig,
+        res: &CleanResult,
+    ) -> bool {
+        if res.heard_nothing || res.path == parliq_core::text::CleanPath::Verbatim {
+            return true;
+        }
+        let norm = normalize(&input.transcript.text);
+        let doc = Doc::build(
+            &norm.source,
+            &norm.map,
+            input.transcript,
+            rules,
+            cfg.low_conf,
+        );
+        let cx = Ctx {
+            input,
+            rules,
+            cfg,
+            doc: &doc,
+            style: input.style,
+            lists: input.lists.unwrap_or(Lists::default_for(input.style)),
+            en: input
+                .transcript
+                .language
+                .as_deref()
+                .is_none_or(|l| l.starts_with("en")),
+            single_line: input.target.single_line(),
+            has_conf: input
+                .transcript
+                .words
+                .iter()
+                .any(|w| w.confidence.is_some()),
+        };
+        let content = stages::run_content(&cx);
+        let val = validate(&cx, &content);
+        let Some(fco) = first_content_origin(&doc, &content.patches, &|i| val[i]) else {
+            return true;
+        };
+        let span = doc.toks[fco].span.clone();
+        let _ = Style::Light;
+        res.applied.iter().all(|p| {
+            let touches = p.span.start < span.end && span.start < p.span.end;
+            !touches
+                || (matches!(
+                    p.stage,
+                    Stage::S5Dictionary
+                        | Stage::S6Snap
+                        | Stage::S7Number
+                        | Stage::S8Style
+                        | Stage::S9Join
+                ) && !p.replacement.is_empty())
+        })
+    }
+}

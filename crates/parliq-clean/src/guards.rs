@@ -64,6 +64,8 @@ enum O {
     Ortho(usize, usize),
     Emitted(usize),
     Mixed(usize, usize),
+    /// Patch bytes glued onto a source token the patch doesn't touch (a merge).
+    Glued(usize),
     Bug,
 }
 
@@ -289,7 +291,19 @@ fn origin_of(g: &Ctxt, t: &Token, orig: &[Orig]) -> O {
             let a = srcs[0];
             let b = srcs[srcs.len() - 1];
             match containing(a) {
-                Some(st) if doc.toks[st].span.end > b => O::Mixed(pi, st),
+                Some(st) if doc.toks[st].span.end > b => {
+                    let ts = &doc.toks[st].span;
+                    let touches = if p.span.is_empty() {
+                        ts.start < p.span.start && p.span.start < ts.end
+                    } else {
+                        p.span.start < ts.end && ts.start < p.span.end
+                    };
+                    if touches {
+                        O::Mixed(pi, st)
+                    } else {
+                        O::Glued(pi)
+                    }
+                }
                 _ => O::Bug,
             }
         }
@@ -347,6 +361,16 @@ fn g0(g: &Ctxt, out: &str, otoks: &[Token], origins: &[O], v: &mut Verdict) {
                 return;
             }
             O::Copied(_) => {}
+            O::Glued(p) => {
+                fail(
+                    v,
+                    GuardId::G0Provenance,
+                    vec![],
+                    vec![],
+                    vec![p],
+                    "would merge words",
+                );
+            }
             O::Ortho(st, p) => {
                 if !same_word(text, doc.text(st)) {
                     fail(
@@ -371,6 +395,24 @@ fn g0(g: &Ctxt, out: &str, otoks: &[Token], origins: &[O], v: &mut Verdict) {
                     );
                 }
             }
+        }
+    }
+    // A whitespace patch touches whitespace only, on both sides (else the whitespace fast
+    // path would skip the guards for a word edit).
+    for (pi, cp) in g.cand.iter().enumerate() {
+        let span_text = &doc.src[cp.patch.span.start as usize..cp.patch.span.end as usize];
+        if cp.patch.class == PatchClass::Whitespace
+            && !(cp.patch.replacement.chars().all(char::is_whitespace)
+                && span_text.chars().all(char::is_whitespace))
+        {
+            fail(
+                v,
+                GuardId::G0Provenance,
+                vec![],
+                vec![],
+                vec![pi],
+                "would drop your words",
+            );
         }
     }
     // First content word survives (chunk 0).
@@ -660,7 +702,9 @@ fn g1(
         .map(|c| &c.patch.span)
         .collect();
     // Source side.
-    let keep_src = |i: usize| in_srcp[i] && !in_term_src(&doc.toks[i]);
+    let keep_src = |i: usize| {
+        in_srcp[i] && !in_term_src(&doc.toks[i]) && !filler_or_own_punct(&doc.toks, doc.src, i)
+    };
     let src_idx: Vec<usize> = (0..doc.toks.len())
         .filter(|&i| !doc.toks[i].is_ws() && keep_src(i))
         .collect();
@@ -676,9 +720,11 @@ fn g1(
         }) || o.src_tok().is_some_and(|s| in_term_src(&doc.toks[s]))
     };
     let out_idx: Vec<usize> = (0..otoks.len())
-        .filter(|&k| !otoks[k].is_ws() && !masked_out(k))
+        .filter(|&k| !otoks[k].is_ws() && !masked_out(k) && !filler_or_own_punct(otoks, out, k))
         .collect();
-    let out_items = items_of(out, otoks, |k| !masked_out(k));
+    let out_items = items_of(out, otoks, |k| {
+        !masked_out(k) && !filler_or_own_punct(otoks, out, k)
+    });
     let out_nums = extract(&out_items);
     let sv: Vec<&(String, bool)> = src_nums.iter().map(|(v, _)| v).collect();
     let ov: Vec<&(String, bool)> = out_nums.iter().map(|(v, _)| v).collect();
@@ -767,8 +813,18 @@ fn g1(
     }
 }
 
+/// A closed-set filler word or its own `,` / `…` (fillers carry no number; G1 skips them).
+pub(crate) fn filler_or_own_punct(toks: &[Token], text: &str, i: usize) -> bool {
+    let t = &toks[i];
+    t.has(TokFlags::FILLER_FORM)
+        || (t.kind == TokKind::Punct
+            && matches!(t.text(text), "," | "…")
+            && i > 0
+            && toks[i - 1].has(TokFlags::FILLER_FORM))
+}
+
 /// Ordered `(value, percent)` numbers with the item range each came from.
-fn extract(items: &[Item]) -> Vec<((String, bool), Range<usize>)> {
+pub(crate) fn extract(items: &[Item]) -> Vec<((String, bool), Range<usize>)> {
     let mut out: Vec<((String, bool), Range<usize>)> = Vec::new();
     let mut i = 0;
     while i < items.len() {

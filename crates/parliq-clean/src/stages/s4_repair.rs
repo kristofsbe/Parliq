@@ -1,8 +1,6 @@
 //! S4 · typed-class self-repair "X, sorry, Y" (07 §S4 R2). R1 removed, R3 is a Lab (off).
 
-use parliq_core::text::{
-    Authority, HeldBy, PatchClass, ProtectedKind, Reason, RepairClass, Stage, rules,
-};
+use parliq_core::text::{Authority, HeldBy, PatchClass, Reason, RepairClass, Stage, rules};
 use std::ops::Range;
 
 use super::{Content, mk};
@@ -354,6 +352,3 @@ pub(crate) fn revalidate(doc: &Doc, rules: &Rules, span: &Range<u32>) -> bool {
         _ => false,
     })
 }
-
-#[allow(dead_code)]
-fn _kinds(_: ProtectedKind) {}

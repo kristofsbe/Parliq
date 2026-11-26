@@ -102,9 +102,11 @@ pub(crate) fn validate(cx: &Ctx, content: &Content) -> Vec<bool> {
                     .patches
                     .iter()
                     .filter(|q| {
+                        // What S3 saw when it emitted this filler: S2 commands and earlier fillers.
                         q.id != p.id
-                            && q.rule.as_str().starts_with("filler.")
-                            && q.span.end <= p.span.start
+                            && (q.stage == Stage::S2Command
+                                || q.rule.as_str().starts_with("dup.")
+                                || (q.stage == Stage::S3Filler && q.span.start < p.span.start))
                     })
                     .collect();
                 let covered = |s: &std::ops::Range<u32>| {

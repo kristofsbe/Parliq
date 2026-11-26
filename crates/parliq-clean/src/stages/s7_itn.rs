@@ -15,8 +15,32 @@ fn gwords(s: &str) -> Vec<String> {
 pub(super) fn run(cx: &Ctx, c: &mut Content) {
     let doc = cx.doc;
     let n = doc.toks.len();
+    // S7 reads the current view: a token deleted by an S3 filler patch is transparent
+    // inside a run ("twenty um five" is one run). Tokens any other earlier patch owns
+    // (S4, S5, S5L) cut runs instead of blocking them.
+    let is_filler_patch = |p: &parliq_core::text::Patch| p.rule.as_str().starts_with("filler.");
+    let transparent: Vec<bool> = doc
+        .toks
+        .iter()
+        .map(|t| {
+            c.patches.iter().any(|p| {
+                is_filler_patch(p) && p.span.start <= t.span.start && t.span.end <= p.span.end
+            })
+        })
+        .collect();
+    let owned: Vec<bool> = doc
+        .toks
+        .iter()
+        .map(|t| {
+            c.patches
+                .iter()
+                .any(|p| !is_filler_patch(p) && super::overlaps(&p.span, &t.span))
+        })
+        .collect();
     let lex = |i: usize| {
-        doc.toks[i].kind == TokKind::Word && gwords(doc.text(i)).iter().all(|w| itn::in_lexicon(w))
+        doc.toks[i].kind == TokKind::Word
+            && gwords(doc.text(i)).iter().all(|w| itn::in_lexicon(w))
+            && !owned[i]
     };
     let mut i = 0;
     while i < n {
@@ -27,9 +51,19 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         // Maximal run of lexicon words separated by single spaces.
         let mut run = vec![i];
         let mut j = i;
-        while j + 2 < n && doc.toks[j + 1].kind == TokKind::Space && lex(j + 2) {
-            j += 2;
-            run.push(j);
+        loop {
+            let mut k = j + 1;
+            let mut gap = false;
+            while k < n && (doc.toks[k].kind == TokKind::Space || transparent[k]) {
+                gap = true;
+                k += 1;
+            }
+            if gap && k < n && lex(k) {
+                j = k;
+                run.push(j);
+            } else {
+                break;
+            }
         }
         i = j + 1;
         // Trim joiners off the edges.
@@ -53,7 +87,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             }
         }
         while let Some(&l) = run.last() {
-            if matches!(w(l).as_str(), "a" | "and" | "point" | "per") {
+            if matches!(w(l).as_str(), "a" | "and" | "point" | "per" | "oh") {
                 run.pop();
             } else {
                 break;
@@ -94,12 +128,24 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             continue;
         }
         let span = doc.toks[first].span.start..doc.toks[last].span.end;
+        let inner_fillers: Vec<usize> = (0..c.patches.len())
+            .filter(|&p| {
+                is_filler_patch(&c.patches[p])
+                    && span.start <= c.patches[p].span.start
+                    && c.patches[p].span.end <= span.end
+            })
+            .collect();
+        let blocked = c
+            .patches
+            .iter()
+            .enumerate()
+            .any(|(pi, p)| !inner_fillers.contains(&pi) && super::overlaps(&p.span, &span));
         if run.iter().any(|&k| doc.toks[k].has(TokFlags::IN_QUOTE))
             || doc
                 .terms
                 .iter()
                 .any(|t| t.span.start < span.end && span.start < t.span.end)
-            || c.overlaps_any(&span)
+            || blocked
         {
             continue;
         }
@@ -134,6 +180,10 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             NumKind::Magnitude => rules::ITN_MAGNITUDE,
         };
         let rendered = proof.parsed.rendered.clone();
+        // The numeric patch subsumes the filler deletions inside its run.
+        for &p in inner_fillers.iter().rev() {
+            c.remove(p);
+        }
         c.push(mk(
             span,
             rendered.clone(),
