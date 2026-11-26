@@ -1,10 +1,17 @@
 //! Hotkey boundary (06 · Hotkey).
 
-/// Which physical edge the hotkey source observed.
+/// What the hotkey source observed, reduced in constant time inside the native callback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
-    Down,
-    Up,
+    /// The configured bare talk key went down (repeats are dropped at the source).
+    TalkDown,
+    TalkUp,
+    /// Another key or modifier while the talk key is down: the press is a chord.
+    Chord,
+    /// Esc while a gesture is active (consumed by the active tap).
+    Esc,
+    /// The tap was disabled or invalidated, or secure input / lock took the keyboard.
+    Invalidated,
 }
 
 /// Where an edge came from. `Harness` edges are injected (`xtask e2e`) and never
@@ -27,7 +34,7 @@ pub struct KeyEdge {
 }
 
 /// Bounded, non-blocking outlet for edges. The callback offers and never waits.
-pub trait EdgeMailbox: Send {
+pub trait EdgeMailbox: Send + Sync {
     /// Returns `false` when full; the source then signals overload.
     fn offer(&self, edge: KeyEdge) -> bool;
 }
@@ -47,5 +54,7 @@ pub enum HotkeyError {
 /// bookkeeping and `offer`s to the mailbox.
 pub trait HotkeySource {
     fn start(&mut self, mailbox: Box<dyn EdgeMailbox>) -> Result<(), HotkeyError>;
+    /// Tells the source whether a gesture is active, so Esc is consumed only then.
+    fn set_gesture_active(&self, active: bool);
     fn stop(&mut self);
 }
