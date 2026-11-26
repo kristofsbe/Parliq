@@ -8,10 +8,16 @@
 
 use super::format::{self, HEADER_LEN, RECORD_LEN, Record};
 use super::sha256::Hasher;
-use super::{CaptureMeta, SealKind, SealedAudio, SpoolError, SpoolPhase, read_meta};
-use parliq_core::{CoverageCause, OnsetEvidence, SampleIndex, Sha256, StartCoverage, TakeId};
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use super::{
+    CaptureMeta, EndReason, SealKind, SealRecord, SealedAudio, SpoolError, SpoolPhase,
+    read_meta, sync_dir, write_meta,
+};
+use parliq_core::{
+    AudioArtifactId, CoverageCause, OnsetEvidence, SampleIndex, Sha256, StartCoverage, TakeId,
+};
+use parliq_platform::signpost::{DISK_ID, Name, SignpostSpan};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -216,6 +222,55 @@ pub fn scan(root: &Path) -> io::Result<Vec<ScanEntry>> {
         }
     }
     Ok(out)
+}
+
+/// Seals a recovered take that was left open (03 step 4, M1 "killing the agent mid-take
+/// recovers its valid checkpointed prefix"): the journal and audio are cut back to the
+/// validated prefix, synced, and the sidecar gets a `Partial` seal with reason
+/// [`EndReason::Recovered`] over exactly `[0, through)`. Startup only, never on the release
+/// path. A take that is already validly sealed is returned as is.
+pub fn seal_recovered(r: &Recovered) -> Result<SealedAudio, SpoolError> {
+    if let RecoveredState::Sealed { audio, .. } = r.state {
+        return Ok(audio);
+    }
+    let _span = SignpostSpan::begin(Name::SpoolSeal, DISK_ID);
+    let dir = &r.dir;
+    let prefix = validate_prefix(dir)?;
+    // Cut the torn suffixes: a replacement index (synced, atomically switched), then audio.
+    let tmp = dir.join("blocks.idx.tmp");
+    let mut out = format::header().to_vec();
+    for rec in &prefix.records {
+        out.extend_from_slice(&rec.encode());
+    }
+    let mut f = File::create(&tmp)?;
+    f.write_all(&out)?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(&tmp, dir.join(format::INDEX_FILE))?;
+    sync_dir(dir);
+    let pcm = OpenOptions::new()
+        .write(true)
+        .open(dir.join(format::PCM_FILE))?;
+    pcm.set_len(prefix.through * 2)?;
+    pcm.sync_data()?;
+    let mut meta = r.meta.clone();
+    let audio = SealedAudio {
+        id: AudioArtifactId::new(),
+        through: SampleIndex(prefix.through),
+        digest: prefix.digest(),
+        end_reason: EndReason::Recovered,
+    };
+    meta.phase = SpoolPhase::Sealed;
+    meta.seal = Some(SealRecord {
+        kind: SealKind::Partial,
+        reason: EndReason::Recovered,
+        end: prefix.through,
+        sha256: audio.digest,
+        artifact: audio.id,
+        missing: None,
+    });
+    write_meta(dir, &meta, None, (super::FaultPoint::SealWrite, None))?;
+    Ok(audio)
 }
 
 /// A directory name that is a `TakeId` (ULID text).

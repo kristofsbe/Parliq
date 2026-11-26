@@ -21,7 +21,8 @@ mod writer;
 
 pub use format::{INDEX_FILE, META_FILE, PCM_FILE, Record, crc32};
 pub use recover::{
-    Prefix, Recovered, RecoveredState, ScanEntry, SpoolReader, scan, validate_prefix,
+    Prefix, Recovered, RecoveredState, ScanEntry, SpoolReader, scan, seal_recovered,
+    validate_prefix,
 };
 pub use sha256::{Hasher as Sha256Hasher, digest as sha256};
 pub use writer::{SpoolConfig, SpoolFeed, SpoolHandle, SpoolWriter};
@@ -59,6 +60,9 @@ pub enum EndReason {
     Io,
     /// The agent shut down with the take open.
     Shutdown,
+    /// Startup recovery sealed the valid prefix of a take left open (crash, kill or a
+    /// failed seal).
+    Recovered,
 }
 
 /// Terminal seal kind.

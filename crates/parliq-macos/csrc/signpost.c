@@ -28,7 +28,10 @@
     X(18, "engine.finalize")            \
     X(19, "take.transcript")            \
     X(20, "deliver.post")               \
-    X(21, "deliver.observed")
+    X(21, "deliver.observed")           \
+    X(22, "disk.store_commit")          \
+    X(23, "disk.spool_sync")            \
+    X(24, "disk.spool_seal")
 
 #define PQ_FMT "t_ns=%{public}llu v=%{public}lld"
 

@@ -15,6 +15,7 @@ use super::{
 use parliq_core::{
     AudioArtifactId, DumpId, GestureId, OnsetEvidence, ReleaseFence, SampleIndex, TakeId,
 };
+use parliq_platform::signpost::{DISK_ID, Name, SignpostSpan};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -711,6 +712,7 @@ impl Writer {
         if !t.meta.accepted || t.hold || t.dead.is_some() || t.written <= t.synced {
             return;
         }
+        let _span = SignpostSpan::begin(Name::SpoolSync, DISK_ID);
         let r = (|| -> io::Result<()> {
             check(faults.as_ref(), FaultPoint::Checkpoint)?;
             if let Some(p) = t.pcm.as_ref() {
@@ -780,7 +782,10 @@ impl Writer {
             return;
         };
         let faults = self.cfg.faults.clone();
-        match seal_take(&mut t, kind, reason, faults.as_ref(), &mut self.bytes) {
+        let span = SignpostSpan::begin(Name::SpoolSeal, DISK_ID);
+        let sealed = seal_take(&mut t, kind, reason, faults.as_ref(), &mut self.bytes);
+        drop(span);
+        match sealed {
             Ok((kind, audio)) => self.notice(SpoolNotice::Sealed { take, kind, audio }),
             Err(e) => {
                 tracing::warn!(take = %take, error = %e, "spool seal failed");

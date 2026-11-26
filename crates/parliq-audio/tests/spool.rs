@@ -500,6 +500,40 @@ fn s11_kill_recovers_valid_prefix() {
             "{}",
             c.point
         );
+        // Startup reconciliation seals exactly the recovered prefix (M1: killing the agent
+        // mid-take recovers its valid checkpointed prefix), torn suffixes cut, and the
+        // sealed take reads back through the digest-checked reader.
+        let sealed = spool::seal_recovered(r).unwrap();
+        assert_eq!(sealed.through, r.through, "{}", c.point);
+        assert_eq!(sealed.end_reason, EndReason::Recovered, "{}", c.point);
+        let p = spool::validate_prefix(&r.dir).unwrap();
+        assert_eq!(
+            (p.ignored_index_bytes, p.ignored_pcm_bytes),
+            (0, 0),
+            "{}: torn suffixes cut",
+            c.point
+        );
+        let mut reader = SpoolReader::open(&r.dir, Some(sealed.digest)).unwrap();
+        assert_eq!(reader.end(), r.through, "{}", c.point);
+        assert_eq!(
+            reader.range(SampleIndex(0)..r.through).unwrap(),
+            signal(0, r.through.0),
+            "{}",
+            c.point
+        );
+        let again = recovered(&spool::scan(&root).unwrap());
+        assert!(
+            matches!(
+                again[&take].state,
+                RecoveredState::Sealed {
+                    kind: SealKind::Partial,
+                    ..
+                }
+            ),
+            "{}: sealed once, found sealed on the next start",
+            c.point
+        );
+        assert_eq!(spool::seal_recovered(&again[&take]).unwrap(), sealed);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

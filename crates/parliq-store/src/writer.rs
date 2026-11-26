@@ -5,6 +5,7 @@ use crate::codes::{AttemptSource, Code};
 use crate::delivery::DeliveryOutcome;
 use crate::{CommitIds, EventSink, Msg, StoreError, StoreEvent, sha256};
 use parliq_core::{DeliveryAttemptId, StartCoverage, TakeId};
+use parliq_platform::signpost::{DISK_ID, Name, SignpostSpan};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
@@ -30,7 +31,10 @@ pub(crate) fn run(mut conn: Connection, rx: Receiver<Msg>, mut events: Option<Ev
             Msg::Cmd(cmd) => {
                 let kind = cmd.kind();
                 let ids = ids_of(&cmd);
-                let event = match apply(&mut conn, cmd) {
+                let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
+                let applied = apply(&mut conn, cmd);
+                drop(span);
+                let event = match applied {
                     Ok(rev) => {
                         dirty = true;
                         StoreEvent::Committed {
@@ -60,6 +64,7 @@ pub(crate) fn run(mut conn: Connection, rx: Receiver<Msg>, mut events: Option<Ev
 }
 
 fn checkpoint(conn: &Connection) {
+    let _span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
     if let Err(e) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
         tracing::warn!(%e, "wal checkpoint failed");
     }
@@ -76,7 +81,8 @@ fn ids_of(cmd: &StoreCmd) -> CommitIds {
         StoreCmd::OnsetReported { take, .. }
         | StoreCmd::TakeClosed { take, .. }
         | StoreCmd::AudioClosed { take, .. }
-        | StoreCmd::OutputEmpty { take, .. } => ids.take = Some(*take),
+        | StoreCmd::OutputEmpty { take, .. }
+        | StoreCmd::TakeRecovered { take, .. } => ids.take = Some(*take),
         StoreCmd::TranscriptStored(t) => ids.take = Some(t.take),
         StoreCmd::DeliveryRecorded(a) => {
             ids.take = a.take;
@@ -146,6 +152,11 @@ pub(crate) fn apply(conn: &mut Connection, cmd: StoreCmd) -> Result<u64, StoreEr
             outcome_effects(&tx, attempt, crate::now_ms())?;
         }
         StoreCmd::DraftSaved(d) => draft_saved(&tx, &d)?,
+        StoreCmd::TakeRecovered { take, at_ms } => {
+            if !crate::recover::mark_recovered(&tx, take, None, at_ms)? {
+                return Err(StoreError::Stale("take"));
+            }
+        }
     }
     let rev = bump_commit(&tx)?;
     tx.commit()?;

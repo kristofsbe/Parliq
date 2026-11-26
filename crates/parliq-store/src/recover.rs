@@ -100,31 +100,7 @@ pub(crate) fn recover(conn: &mut Connection, now_ms: i64) -> Result<RecoveryRepo
 
     // 3. Mark each one recovered: possible-post, never auto-delivered.
     for t in &report.takes {
-        let take = t.take.to_string();
-        // Capture never closed → interrupted with whatever prefix the spool holds.
-        // Coverage never written → `partial` + `unknown` (R2c), never `full`.
-        let sql = format!(
-            "UPDATE takes SET
-                 state = CASE state WHEN 'capturing' THEN 'partial' ELSE state END,
-                 capture_reason = CASE state WHEN 'capturing' THEN ?2 ELSE capture_reason END,
-                 output_state = 'unconfirmed', revision = revision + 1, updated_at_ms = ?3,
-                 {COVERAGE_FALLBACK}
-             WHERE id = ?1"
-        );
-        tx.execute(&sql, params![take, RECOVERY_REASON, now_ms])?;
-        tx.execute(
-            "INSERT OR IGNORE INTO delivery_attempts(
-                 id, take_id, transcript_version_id, created_at_ms, source, outcome, evidence,
-                 reason)
-             VALUES (?1, ?2, ?3, ?4, 'recovery', 'unconfirmed', 'crash_uncertain', ?5)",
-            params![
-                DeliveryAttemptId::new().to_string(),
-                take,
-                t.transcript.map(|v| v.to_string()),
-                now_ms,
-                RECOVERY_REASON
-            ],
-        )?;
+        mark_recovered(&tx, t.take, t.transcript, now_ms)?;
     }
 
     if !report.takes.is_empty() || !report.settled_attempts.is_empty() {
@@ -137,6 +113,45 @@ pub(crate) fn recover(conn: &mut Connection, now_ms: i64) -> Result<RecoveryRepo
     }
     tx.commit()?;
     Ok(report)
+}
+
+/// Marks one unresolved accepted take recovered: capture never closed → `partial` with
+/// whatever prefix the spool holds; coverage never written → `partial` + `unknown` (R2c),
+/// never `full`; output `pending` → `unconfirmed` with a `recovery` attempt
+/// (`crash_uncertain`; step 2 may already have settled a dangling attempt to `unconfirmed`).
+/// Returns false if the take's output had settled otherwise.
+pub(crate) fn mark_recovered(
+    tx: &rusqlite::Transaction<'_>,
+    take: TakeId,
+    transcript: Option<TranscriptVersionId>,
+    now_ms: i64,
+) -> Result<bool, StoreError> {
+    let take = take.to_string();
+    let sql = format!(
+        "UPDATE takes SET
+             state = CASE state WHEN 'capturing' THEN 'partial' ELSE state END,
+             capture_reason = CASE state WHEN 'capturing' THEN ?2 ELSE capture_reason END,
+             output_state = 'unconfirmed', revision = revision + 1, updated_at_ms = ?3,
+             {COVERAGE_FALLBACK}
+         WHERE id = ?1 AND output_state IN ('pending', 'unconfirmed')"
+    );
+    if tx.execute(&sql, params![take, RECOVERY_REASON, now_ms])? == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO delivery_attempts(
+             id, take_id, transcript_version_id, created_at_ms, source, outcome, evidence,
+             reason)
+         VALUES (?1, ?2, ?3, ?4, 'recovery', 'unconfirmed', 'crash_uncertain', ?5)",
+        params![
+            DeliveryAttemptId::new().to_string(),
+            take,
+            transcript.map(|v| v.to_string()),
+            now_ms,
+            RECOVERY_REASON
+        ],
+    )?;
+    Ok(true)
 }
 
 /// Parse a stored ULID into its core newtype (`parse_id(s, TakeId)`).

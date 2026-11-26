@@ -637,3 +637,78 @@ fn search_rows_follow_transcript_versions() -> R {
     assert_eq!(hits("charlie")?, 1);
     Ok(())
 }
+
+// Protects the M1 exit "killing the agent mid-take recovers its valid checkpointed prefix"
+// with 06's "recovered takes are offered, never auto-pasted" and the hard rule
+// "Unconfirmed is never converted to a draft": the recovered text is a new draft that
+// Paste Last offers with a duplicate warning, while the take's output stays Unconfirmed.
+// Also an orphan spool take (its TakeAccepted lost) gets the same recovery marking.
+#[test]
+fn recovered_take_is_offered_as_a_draft_with_duplicate_warning() -> R {
+    let dir = TempDir::new();
+    let mut clock = 1_000;
+    let first = open(&dir)?;
+    let h = first.store.handle();
+    let a = run_take(&h, &mut clock, &[])?;
+    h.flush_blocking()?;
+    std::mem::forget(first.store);
+
+    let second = open(&dir)?;
+    assert_eq!(second.report.takes.len(), 1);
+    let h = second.store.handle();
+    // What spool reconciliation posts: the sealed prefix, the re-run transcript, the draft.
+    post(
+        &h,
+        StoreCmd::AudioClosed {
+            take: a,
+            audio: AudioEnd::Partial { samples: 16_000 },
+            at_ms: 2_000,
+        },
+    )?;
+    let mut rerun = match transcript(a, TranscriptVersionId::new(), "hello world", 2_001)? {
+        StoreCmd::TranscriptStored(t) => t,
+        _ => unreachable!(),
+    };
+    rerun.purpose = TranscriptPurpose::Rerun;
+    post(&h, StoreCmd::TranscriptStored(rerun))?;
+    post(
+        &h,
+        StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+            draft: DraftId::new(),
+            at_ms: 2_002,
+            reason: "recovered".into(),
+            dump: None,
+            target: TargetApp::default(),
+            text: "hello world".into(),
+            selection_utf16: None,
+            sources: vec![a],
+        })),
+    )?;
+    // An orphan: accepted in the spool, never in SQLite.
+    let orphan = TakeId::new();
+    post(&h, accept(orphan, DumpId::new(), 2_003)?)?;
+    post(
+        &h,
+        StoreCmd::TakeRecovered {
+            take: orphan,
+            at_ms: 2_004,
+        },
+    )?;
+    h.flush_blocking()?;
+    second.assert_no_failed_writes();
+
+    let reader = second.store.reader()?;
+    let ra = reader.take(a)?.ok_or("A missing")?;
+    assert_eq!(ra.output, OutputRowState::Unconfirmed, "never rewritten to draft");
+    assert_eq!(ra.audio, AudioRowState::Partial);
+    let last = reader.paste_last()?.ok_or("recovered draft not offered")?;
+    assert_eq!(last.text, "hello world");
+    assert!(matches!(last.source, PasteLastSource::Draft { .. }));
+    assert!(last.may_duplicate, "a crash-uncertain source may already be in the app");
+    let ro = reader.take(orphan)?.ok_or("orphan missing")?;
+    assert_eq!(
+        (ro.state, ro.output),
+        (TakeRowState::Partial, OutputRowState::Unconfirmed)
+    );
+    Ok(())
+}
