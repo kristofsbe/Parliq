@@ -219,10 +219,6 @@ pub(crate) fn quit_agent() {
     std::thread::sleep(Duration::from_millis(800));
 }
 
-pub(crate) fn launch(app: &Path) -> Result<()> {
-    launch_with(app, &[])
-}
-
 /// Launches the dev agent with its control socket plus `extra` agent arguments.
 pub(crate) fn launch_with(app: &Path, extra: &[&str]) -> Result<()> {
     let _ = std::fs::remove_file(SOCK);
@@ -241,6 +237,26 @@ fn engine_states(s: &Session, from: usize) -> Vec<String> {
         .iter()
         .filter_map(|e| e["engine"].as_str().map(str::to_owned))
         .collect()
+}
+
+/// `sudo memory_pressure -S -l <level>` (asks for the password on the terminal): sets the
+/// system pressure level without allocating. Gives it 5 s, then stops it if it lingers.
+fn simulate_pressure(level: &str) -> Result<()> {
+    let mut child = Command::new("sudo")
+        .args(["memory_pressure", "-S", "-l", level])
+        .stdout(Stdio::null())
+        .spawn()
+        .context("sudo memory_pressure")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "memory_pressure -S -l {level}: {status}");
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    Ok(())
 }
 
 /// Checks one take that must have started from `Parked` and still pasted the fixture.
@@ -358,6 +374,10 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let dir: PathBuf = root.join(format!("results/e2e/{ts}-{scenario}"));
     std::fs::create_dir_all(&dir)?;
 
+    if scenario == "pressure-dispatch" {
+        // Ask for the password once, up front; `sudo` keeps it for the rest of the run.
+        run(&mut cmd("sudo", &["-v"]))?;
+    }
     bundle(&BundleOpts {
         profile,
         install: true,
@@ -374,7 +394,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let extra: &[&str] = match scenario {
         "cold-after-park" => &["--warm-dwell-ms", &dwell],
         // Keep hot: only memory pressure may park.
-        "pressure-park" => &["--warm-dwell-ms", "0"],
+        "pressure-park" | "pressure-dispatch" => &["--warm-dwell-ms", "0"],
         _ => &[],
     };
     launch_with(&app, extra)?;
@@ -565,8 +585,31 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 check_cold_take(&mut checks, &s, from, &t);
                 takes.push(t);
             }
+            "pressure-dispatch" => {
+                // Human-run (needs sudo): the real `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` path.
+                // `memory_pressure -S` sets the system level; the agent's dispatch source must
+                // report it and park the Warm model.
+                let first = held_take(&mut s, &hello, true, 0)?;
+                takes.push(first);
+                std::thread::sleep(Duration::from_millis(500));
+                simulate_pressure("warn")?;
+                let p = s.until("dispatch source reports warn", |v| {
+                    v["pressure"] == "warn" || v["pressure"] == "critical"
+                })?;
+                checks.push(check("dispatch_reports_pressure", true, p.to_string()));
+                s.until("engine parked on warn", |v| v["engine"] == "parked")?;
+                simulate_pressure("normal")?;
+                s.until("dispatch source reports normal", |v| {
+                    v["pressure"] == "normal"
+                })?;
+                std::thread::sleep(Duration::from_secs(1));
+                let from = s.events.len();
+                let t = held_take(&mut s, &hello, true, 0)?;
+                check_cold_take(&mut checks, &s, from, &t);
+                takes.push(t);
+            }
             other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cold-after-park, pressure-park)"
+                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cold-after-park, pressure-park, pressure-dispatch)"
             ),
         }
         std::thread::sleep(Duration::from_millis(800));

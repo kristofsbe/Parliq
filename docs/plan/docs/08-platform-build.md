@@ -64,7 +64,7 @@ Register the Cargo alias in `.cargo/config.toml` as `xtask = "run --package xtas
 | `cargo xtask verify <bundle>` | Validate expected plists, executable architectures, bundle path and effective designated requirements. Verify each nested object, then `codesign --verify --deep --strict --verbose=2` on the outer bundle. Inspect default agent linkage as well as a feature-enabled worker build. |
 | `cargo xtask tokens [--check]` | Generate or validate the shared design-token outputs owned by [13](13-ui-design.md). |
 | `cargo xtask assets [--check-glyphs] [--report]` | Prepare deterministic raster assets and validate/report glyph coverage from packaged font sources. [Assets](13-ui-design.md) |
-| `cargo xtask perf [m1\|ready-cue\|end-to-end-target]` | Run perf scenarios and regenerate the measured README budget table. M1: harness takes on mini-m4 against the dev bundle and the instrumented target app (`tools/target-app`), signposts read back from the unified log, `results/perf/<run>/report.json`; `--record` keeps the numbers in `bench/perf/<host>/`. [Performance §3.1a](10-performance.md) |
+| `cargo xtask perf [m1\|ready-cue\|end-to-end-target\|residency]` | Run perf scenarios and regenerate the measured README budget table. M1: harness takes on mini-m4 against the dev bundle and the instrumented target app (`tools/target-app`), signposts read back from the unified log, `results/perf/<run>/report.json`; `--record` keeps the numbers in `bench/perf/<host>/`. [Performance §3.1a](10-performance.md) |
 | `cargo xtask e2e <scenario> [--keep]` | Run one end-to-end scenario against the real dev bundle on mini-m4 and write MP4 + JSON proof to `results/e2e/`. [End-to-end harness](#end-to-end-harness-cargo-xtask-e2e) |
 | `cargo xtask model import <path> --adapter <id> [--in-place]` | Developer entry point for the agent’s verified import. The adapter must support the manifest, model family and enabled worker feature. [Model imports](04-models-runtime.md) |
 | `cargo xtask bench [--export]` | Attach to agent-owned Labs runs or run isolated developer fixtures and export scorecards. [Labs](09-labs.md) |
@@ -119,6 +119,8 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
 - `first-word-warm` / `first-word-cold` (M1/M2: rapid-start fixtures, coverage and markers);
 - `list-numbered` and `kept-as-said` (M3);
 - `draft-secure-field` (M1: secure field → draft, Paste Last);
+- `cold-after-park` (M2: the agent runs with `--warm-dwell-ms 4000`; a take from launch `Parked`, the dwell parks the model, and a second take reloads it on the press and still pastes "hello world"; the take rows carry `engine_at_press`, and the event log carries the `{"engine": …}` residency changes);
+- `pressure-park` (M2: Keep hot; an injected `{"pressure":"warn"}` parks a Warm model, `normal` loads nothing, and the next press reloads and pastes);
 - one per later user-visible feature.
 
 **Limits:** harness edges are injected, so they never count as physical key timing. E2E timings are functional (M4, synthetic edges) and never pass a [10](10-performance.md) budget, which is measured on the M1 Pro.

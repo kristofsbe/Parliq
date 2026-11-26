@@ -17,13 +17,15 @@
 //!   never estimated, until then).
 //! - `m1` (default): idle sample, cold cue trials, takes, warm cue trials, warm-window
 //!   sample; the first published M1 numbers.
+//! - `residency` (S5, `residency.rs`): idle Parked → takes → Warm → dwell park → reclaim
+//!   → press-from-Parked reload cycles, with `aned` and `vm_stat` beside the agent.
 //!
 //! Harness edges are stamped on arrival at the agent, so these numbers are functional
 //! and never pass a 10 budget: budgets are measured on the M1 Pro with physical keys
 //! (`budget_eligible` is always false here).
 
 use crate::bundle::{BundleOpts, TARGET, bundle, installed_path};
-use crate::e2e::{Session, held_take, launch, quit_agent, words};
+use crate::e2e::{Session, held_take, launch_with, quit_agent, words};
 use crate::sh::{cmd, git_rev, output, output_any, run};
 use anyhow::{Context, Result, bail, ensure};
 use parliq_core::Profile;
@@ -31,6 +33,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod residency;
 
 const AGENT_PATTERN: &str = "Parliq Dev.app/Contents/MacOS/parliq";
 const TARGET_APP: &str = "Parliq Target.app";
@@ -43,6 +47,10 @@ pub struct PerfOpts {
     pub idle_secs: u64,
     pub no_bundle: bool,
     pub record: bool,
+    /// `residency`: the agent's warm dwell.
+    pub dwell_ms: u64,
+    /// `residency`: press-from-Parked reload cycles.
+    pub cycles: usize,
 }
 
 impl PerfOpts {
@@ -61,17 +69,29 @@ impl PerfOpts {
         for a in rest {
             if skip {
                 skip = false;
-            } else if ["--takes", "--trials", "--idle-secs"].contains(&a.as_str()) {
+            } else if [
+                "--takes",
+                "--trials",
+                "--idle-secs",
+                "--dwell-ms",
+                "--cycles",
+            ]
+            .contains(&a.as_str())
+            {
                 skip = true;
             } else if !a.starts_with("--") {
                 scenario = Some(a.clone());
             }
         }
+        let scenario = scenario.unwrap_or_else(|| "m1".into());
+        let residency = scenario == "residency";
         Ok(Self {
-            scenario: scenario.unwrap_or_else(|| "m1".into()),
-            takes: num("--takes", 20)? as usize,
+            takes: num("--takes", if residency { 5 } else { 20 })? as usize,
             trials: num("--trials", 20)? as usize,
             idle_secs: num("--idle-secs", 20)?,
+            dwell_ms: num("--dwell-ms", 45_000)?,
+            cycles: num("--cycles", 6)? as usize,
+            scenario,
             no_bundle: rest.iter().any(|a| a == "--no-bundle"),
             record: rest.iter().any(|a| a == "--record"),
         })
@@ -562,6 +582,7 @@ fn host_stamp() -> Value {
         "thermal": get("pmset", &["-g", "therm"]).lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("; "),
         "power": get("pmset", &["-g", "batt"]).lines().next().unwrap_or_default().to_owned(),
         "input_device": get("SwitchAudioSource", &["-c", "-t", "input"]),
+        "load_avg_start": residency::load_avg(),
         "budget_baseline_host": chip.contains("M1 Pro"),
     })
 }
@@ -602,6 +623,7 @@ struct Run {
     cue: Vec<(u64, Cohort)>,
     takes: Vec<Value>,
     windows: Vec<Value>,
+    residency: Option<Value>,
 }
 
 fn drive(
@@ -616,8 +638,17 @@ fn drive(
         cue: Vec::new(),
         takes: Vec::new(),
         windows: Vec::new(),
+        residency: None,
     };
     let sc = o.scenario.as_str();
+    if sc == "residency" {
+        let dir = shot.parent().unwrap_or(Path::new("."));
+        let res = residency::drive(s, o, pid, wav, target, dir)?;
+        r.takes = res.takes;
+        r.windows = res.windows;
+        r.residency = Some(res.report);
+        return Ok(r);
+    }
     let all = sc == "m1";
     // Engine load and first-launch work settle before anything is measured.
     std::thread::sleep(Duration::from_secs(10));
@@ -629,7 +660,7 @@ fn drive(
             "idle_before_takes",
             &a,
             &b,
-            "engine loaded at launch (M1 has no Parked state yet), mic off, HUD hidden",
+            "launched Parked (no ASR weights; the first take loads them), mic off, HUD hidden",
         ));
     }
     if all || sc == "ready-cue" {
@@ -692,8 +723,8 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     );
     crate::e2e::route_input_to_blackhole()?;
     ensure!(
-        ["m1", "ready-cue", "end-to-end-target"].contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target)",
+        ["m1", "ready-cue", "end-to-end-target", "residency"].contains(&o.scenario.as_str()),
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency)",
         o.scenario
     );
     let profile = Profile::Dev;
@@ -719,7 +750,13 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     quit_agent();
     quit_target();
     let since = output(&mut cmd("date", &["+%Y-%m-%d %H:%M:%S"]))?;
-    launch(&app)?;
+    let dwell = o.dwell_ms.to_string();
+    let extra: &[&str] = if o.scenario == "residency" {
+        &["--warm-dwell-ms", &dwell]
+    } else {
+        &[]
+    };
+    launch_with(&app, extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     let pid = agent_pid()?;
     let launched = sample(pid);
@@ -730,7 +767,12 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let last = sample_end(pid);
     quit_agent();
     quit_target();
-    let r = result?;
+    let mut r = result?;
+    if let Some(res) = r.residency.as_mut() {
+        // What the system holds once the agent is gone (wired ANE pages, `aned`).
+        std::thread::sleep(Duration::from_secs(3));
+        res["after_quit"] = residency::system_snapshot("after_quit");
+    }
     let marks = read_signposts(
         &since,
         profile.signpost_subsystem(),
@@ -738,7 +780,11 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     )?;
     let (changes, focus) = read_target(&target_log);
 
-    let mut checks = Vec::new();
+    let mut checks: Vec<Value> = r
+        .residency
+        .as_ref()
+        .and_then(|v| v["checks"].as_array().cloned())
+        .unwrap_or_default();
 
     // Cue trials.
     let mut cue_rows = Vec::new();
@@ -958,8 +1004,12 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "commit": git_rev(),
         "started_unix": ts,
         "host": host,
+        "load_avg_end": residency::load_avg(),
+        "residency": r.residency,
         "config": {
             "takes": o.takes, "trials_per_cohort": o.trials, "idle_secs": o.idle_secs,
+            "dwell_ms": (o.scenario == "residency").then_some(o.dwell_ms),
+            "cycles": (o.scenario == "residency").then_some(o.cycles),
             "fixture": "fixtures/e2e/hello.wav", "input": "BlackHole 2ch (default input)",
             "hud": "core-animation (ADR-040)",
         },
@@ -1072,6 +1122,13 @@ fn markdown(r: &Value) -> String {
             f(&w["lifetime_max_phys_footprint_mib"])
         ));
     }
+    if r["residency"].is_object() {
+        s.push_str(&residency::markdown(&r["residency"]));
+    }
+    s.push_str(&format!(
+        "\nLoad average (1/5/15 min): start {}, end {}.\n",
+        r["host"]["load_avg_start"], r["load_avg_end"]
+    ));
     s.push_str("\nChecks: ");
     let checks: Vec<String> = r["checks"]
         .as_array()
