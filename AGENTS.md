@@ -120,6 +120,8 @@ cargo xtask assets          # Piq atlases, dither scenes, glyph checks
 cargo test -p parliq-clean  # the cleanup fixture suite; must stay green
 ```
 
+**Parallel checkouts:** a worktree other than `~/Code/p/Parliq` sets `PARLIQ_MINI_DIR=Code/t/<name>` for every `cargo xtask mini …` / `mini-sh …` call, so its mini-m4 copy (and `target/`) is its own. `cargo xtask mini bundle|s8|s9|sui2|e2e|perf` takes the mini-wide lock `~/Code/t/locks/mini-app`, because there is one installed `Parliq Dev.app` and one set of TCC grants; never install or launch the dev bundle on mini-m4 any other way.
+
 **Done means:** a change counts as done only when `cargo xtask lint` (includes fmt and clippy), `cargo test` for the touched crates (always `-p parliq-clean` if cleanup changed), and `cargo xtask check-portable` pass. If the change touches a path with a budget in `10-performance.md` (capture, engine, cleanup, delivery, HUD), `cargo xtask perf <scenario>` must also pass for the matching scenario. **From M1 on, a change a user can see or feel (capture, HUD, cleanup output, delivery, settings that change behaviour) is done only when its `cargo xtask e2e` scenario passes on mini-m4 and you have checked the proof yourself** (see Testing policy).
 
 ## Testing policy

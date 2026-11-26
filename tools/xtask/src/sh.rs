@@ -49,7 +49,28 @@ pub fn cmd(program: &str, args: &[&str]) -> Command {
 }
 
 pub const MINI_HOST: &str = "mini-m4";
-pub const MINI_DIR: &str = "Code/p/Parliq";
+/// The repo copy on mini-m4, relative to its home. Parallel worktrees set
+/// `PARLIQ_MINI_DIR` (e.g. `Code/t/parliq-store`) so their syncs never overwrite
+/// each other; the main checkout uses `Code/p/Parliq`.
+pub fn mini_dir() -> String {
+    std::env::var("PARLIQ_MINI_DIR").unwrap_or_else(|_| "Code/p/Parliq".into())
+}
+
+/// Commands that install the shared `Parliq Dev.app` or drive TCC, the mic or the
+/// screen. Only one may run on mini-m4 at a time, whatever checkout it comes from.
+const EXCLUSIVE: &[&str] = &["bundle", "s8", "s9", "sui2", "e2e", "perf"];
+
+/// Wraps a remote command in a mkdir mutex at `~/Code/t/locks/mini-app`; a lock
+/// older than 30 min is treated as stale.
+fn with_mini_lock(cmd: &str) -> String {
+    format!(
+        "mkdir -p ~/Code/t/locks; L=~/Code/t/locks/mini-app; \
+         until mkdir \"$L\" 2>/dev/null; do \
+           if [ $(( $(date +%s) - $(stat -f %m \"$L\" 2>/dev/null || date +%s) )) -gt 1800 ]; then rm -rf \"$L\"; fi; \
+           echo \"waiting for mini-app lock ($(cat \"$L/owner\" 2>/dev/null))\"; sleep 10; done; \
+         echo \"$(pwd)\" > \"$L/owner\"; trap 'rm -rf \"$L\"' EXIT; {cmd}"
+    )
+}
 
 /// Syncs the working tree to mini-m4 and runs one shell command line in the repo there.
 pub fn mini_sh(args: &[String]) -> Result<()> {
@@ -59,7 +80,7 @@ pub fn mini_sh(args: &[String]) -> Result<()> {
         );
     }
     sync_to_mini()?;
-    let remote = format!("cd ~/{MINI_DIR} && {}", args.join(" "));
+    let remote = format!("cd ~/{} && {}", mini_dir(), args.join(" "));
     run(&mut cmd("ssh", &[MINI_HOST, &remote]))
 }
 
@@ -70,11 +91,17 @@ pub fn mini(args: &[String]) -> Result<()> {
     }
     sync_to_mini()?;
     let quoted: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
-    let remote = format!(
-        "cd ~/{MINI_DIR} && mkdir -p results && PARLIQ_GIT_REV={} cargo xtask {}",
+    let inner = format!(
+        "PARLIQ_GIT_REV={} cargo xtask {}",
         shell_quote(&git_rev()),
         quoted.join(" ")
     );
+    let inner = if EXCLUSIVE.contains(&args[0].as_str()) {
+        with_mini_lock(&inner)
+    } else {
+        inner
+    };
+    let remote = format!("cd ~/{} && mkdir -p results && {inner}", mini_dir());
     let result = run(&mut cmd("ssh", &[MINI_HOST, &remote]));
     // Bring proof back (results/ is never synced the other way or committed).
     let local = crate::root().join("results");
@@ -83,7 +110,7 @@ pub fn mini(args: &[String]) -> Result<()> {
         "rsync",
         &[
             "-az",
-            &format!("{MINI_HOST}:{MINI_DIR}/results/"),
+            &format!("{MINI_HOST}:{}/results/", mini_dir()),
             &format!("{}/", local.display()),
         ],
     ));
@@ -91,9 +118,13 @@ pub fn mini(args: &[String]) -> Result<()> {
 }
 
 pub fn sync_to_mini() -> Result<()> {
+    run(&mut cmd(
+        "ssh",
+        &[MINI_HOST, &format!("mkdir -p ~/{}", mini_dir())],
+    ))?;
     let root = crate::root();
     let src = format!("{}/", root.display());
-    let dst = format!("{MINI_HOST}:{MINI_DIR}/");
+    let dst = format!("{MINI_HOST}:{}/", mini_dir());
     run(&mut cmd(
         "rsync",
         &[
