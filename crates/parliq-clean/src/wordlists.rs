@@ -4,6 +4,7 @@
 //! `binary_search`; no heap, no build script.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// Membership test over a sorted static set.
 pub(crate) fn has(set: &[&str], w: &str) -> bool {
@@ -190,6 +191,7 @@ const SHIPPED_COMMON: &str = include_str!("wordlists/en_common.txt");
 #[derive(Clone, Debug)]
 pub struct CommonWords {
     words: Vec<Cow<'static, str>>,
+    set: HashSet<Cow<'static, str>>,
 }
 
 impl CommonWords {
@@ -203,7 +205,8 @@ impl CommonWords {
             .collect();
         words.sort_unstable();
         words.dedup();
-        Self { words }
+        let set = words.iter().cloned().collect();
+        Self { words, set }
     }
 
     /// Returns the list plus `extra` words (folded to lowercase).
@@ -212,6 +215,7 @@ impl CommonWords {
             .extend(extra.iter().map(|w| Cow::Owned(w.to_lowercase())));
         self.words.sort_unstable();
         self.words.dedup();
+        self.set = self.words.iter().cloned().collect();
         self
     }
 
@@ -219,13 +223,12 @@ impl CommonWords {
     pub fn without(mut self, remove: &[&str]) -> Self {
         self.words
             .retain(|w| !remove.iter().any(|r| r.eq_ignore_ascii_case(w)));
+        self.set = self.words.iter().cloned().collect();
         self
     }
 
     pub fn contains(&self, folded: &str) -> bool {
-        self.words
-            .binary_search_by(|w| w.as_ref().cmp(folded))
-            .is_ok()
+        self.set.contains(folded)
     }
 
     pub fn len(&self) -> usize {

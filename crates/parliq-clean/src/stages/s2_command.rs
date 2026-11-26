@@ -71,7 +71,7 @@ pub(crate) fn detect(doc: &Doc, single_line: bool) -> Vec<CommandSpan> {
         {
             continue;
         }
-        let cmd = match doc.low(j).as_str() {
+        let cmd = match doc.low(j) {
             "line" => Command::NewLine,
             "paragraph" => Command::NewParagraph,
             _ => continue,
@@ -112,7 +112,7 @@ pub(crate) fn detect(doc: &Doc, single_line: bool) -> Vec<CommandSpan> {
         if i >= 2
             && doc.toks[i - 1].kind == TokKind::Space
             && doc.toks[i - 2].kind == TokKind::Word
-            && has(DETERMINERS, &doc.low(i - 2))
+            && has(DETERMINERS, doc.low(i - 2))
         {
             continue;
         }

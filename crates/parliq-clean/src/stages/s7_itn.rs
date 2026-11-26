@@ -38,9 +38,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         })
         .collect();
     let lex = |i: usize| {
-        doc.toks[i].kind == TokKind::Word
-            && gwords(doc.text(i)).iter().all(|w| itn::in_lexicon(w))
-            && !owned[i]
+        doc.toks[i].kind == TokKind::Word && crate::doc::lexicon_token(doc.text(i)) && !owned[i]
     };
     let mut i = 0;
     while i < n {
@@ -70,16 +68,14 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         let w = |k: usize| doc.low(k);
         while let Some(&f) = run.first() {
             let fw = w(f);
-            let bad_lead = matches!(
-                fw.as_str(),
-                "and" | "point" | "oh" | "per" | "cent" | "percent"
-            ) || (fw == "a"
-                && run.get(1).is_none_or(|&s| {
-                    !matches!(
-                        w(s).as_str(),
-                        "hundred" | "thousand" | "million" | "billion" | "trillion"
-                    )
-                }));
+            let bad_lead = matches!(fw, "and" | "point" | "oh" | "per" | "cent" | "percent")
+                || (fw == "a"
+                    && run.get(1).is_none_or(|&s| {
+                        !matches!(
+                            w(s),
+                            "hundred" | "thousand" | "million" | "billion" | "trillion"
+                        )
+                    }));
             if bad_lead {
                 run.remove(0);
             } else {
@@ -87,7 +83,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             }
         }
         while let Some(&l) = run.last() {
-            if matches!(w(l).as_str(), "a" | "and" | "point" | "per" | "oh") {
+            if matches!(w(l), "a" | "and" | "point" | "per" | "oh") {
                 run.pop();
             } else {
                 break;
@@ -110,7 +106,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             })
         };
         if let Some(x) = next
-            && (matches!(w(x).as_str(), "or" | "to" | "through") || doc.text(x) == "-")
+            && (matches!(w(x), "or" | "to" | "through") || doc.text(x) == "-")
             && is_num_word(after_next)
         {
             continue;
@@ -118,7 +114,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         let prev = doc.prev_content(first);
         let prev2 = prev.and_then(|x| doc.prev_content(x));
         if let Some(p) = prev
-            && matches!(w(p).as_str(), "or" | "to" | "through")
+            && matches!(w(p), "or" | "to" | "through")
             && is_num_word(prev2)
         {
             continue;
@@ -161,7 +157,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         }
         let cue = prev.is_some_and(|p| {
             let pw = w(p);
-            doc.toks[p].kind == TokKind::Word && (has(YEAR_CUES, &pw) || has(MONTHS, &pw))
+            doc.toks[p].kind == TokKind::Word && (has(YEAR_CUES, pw) || has(MONTHS, pw))
         });
         let Some(proof) = itn::prove(&refs, cue) else {
             continue;

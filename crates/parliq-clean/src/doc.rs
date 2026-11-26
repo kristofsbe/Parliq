@@ -49,6 +49,12 @@ pub(crate) struct NumSeg {
 pub(crate) struct Doc<'s> {
     pub src: &'s str,
     pub toks: Vec<Token>,
+    /// Folded (lowercase, `’` → `'`) text per content/punct token; empty for whitespace.
+    pub lows: Vec<String>,
+    /// Bit `1 << kind` for every protected span intersecting the token.
+    pub tok_prot: Vec<u8>,
+    /// Canonical words per content token (07 §6.5 canonicalisation, no provenance).
+    pub canon: Vec<Vec<String>>,
     pub timings: Vec<WordTiming>,
     pub prot: Vec<Protected>,
     pub terms: Vec<TermSpan>,
@@ -97,9 +103,22 @@ impl<'s> Doc<'s> {
     ) -> Self {
         let mut toks = Vec::with_capacity(src.len() / 4 + 4);
         tokenize(src, &mut toks);
+        let lows = toks
+            .iter()
+            .map(|t| {
+                if t.is_ws() {
+                    String::new()
+                } else {
+                    fold_word(t.text(src))
+                }
+            })
+            .collect();
         let mut d = Doc {
             src,
             toks,
+            lows,
+            tok_prot: Vec::new(),
+            canon: Vec::new(),
             timings: Vec::new(),
             prot: Vec::new(),
             terms: Vec::new(),
@@ -115,11 +134,20 @@ impl<'s> Doc<'s> {
             t.kind == TokKind::Punct && matches!(t.text(src), "." | "," | ";" | ":" | "!" | "?")
         });
         d.align_words(map, &tr.words, low_conf);
-        for t in &mut d.toks {
-            if t.kind == TokKind::Word && rules.common.contains(&fold_word(t.text(src))) {
+        for (i, t) in d.toks.iter_mut().enumerate() {
+            if t.kind == TokKind::Word && rules.common.contains(&d.lows[i]) {
                 t.flags |= TokFlags::COMMON;
             }
         }
+        d.canon = d
+            .toks
+            .iter()
+            .map(|t| match t.kind {
+                TokKind::Word => crate::canon::words(t.text(src), None),
+                TokKind::Number | TokKind::Code => vec![t.text(src).to_string()],
+                _ => Vec::new(),
+            })
+            .collect();
         fold_with_map(src, &mut d.folded, &mut d.fmap);
         d.find_matches(rules);
         d.find_quotes();
@@ -147,7 +175,7 @@ impl<'s> Doc<'s> {
                         && src.is_char_boundary(b as usize)
                     {
                         let got = strip_peel(&src[a as usize..b as usize]);
-                        if got.nfc().eq(stripped_word.nfc()) {
+                        if got == stripped_word || got.nfc().eq(stripped_word.nfc()) {
                             found = Some(a..b);
                         }
                     }
@@ -361,7 +389,26 @@ impl<'s> Doc<'s> {
                 kind: ProtectedKind::Number,
             });
         }
+        let mut mask = vec![0u8; self.toks.len()];
+        for p in &prot {
+            let first = self.toks.partition_point(|t| t.span.end <= p.span.start);
+            for (k, t) in self.toks.iter().enumerate().skip(first) {
+                if t.span.start >= p.span.end {
+                    break;
+                }
+                if intersects(&t.span, &p.span) {
+                    mask[k] |= 1 << (p.kind as u8);
+                }
+            }
+        }
+        self.tok_prot = mask;
         self.prot = prot;
+    }
+
+    /// Token `i` intersects a protected span of a kind other than `except`.
+    pub fn tok_protected_except(&self, i: usize, except: Option<ProtectedKind>) -> bool {
+        let m = self.tok_prot[i] & !except.map_or(0, |k| 1u8 << (k as u8));
+        m != 0
     }
 
     /// All non-whitespace tokens as grammar items.
@@ -421,13 +468,8 @@ impl<'s> Doc<'s> {
         self.toks[i].text(self.src)
     }
 
-    pub fn low(&self, i: usize) -> String {
-        fold_word(self.text(i))
-    }
-
-    pub fn protected_in(&self, span: &Range<u32>) -> impl Iterator<Item = &Protected> {
-        let span = span.clone();
-        self.prot.iter().filter(move |p| intersects(&span, &p.span))
+    pub fn low(&self, i: usize) -> &str {
+        &self.lows[i]
     }
 }
 
@@ -495,6 +537,11 @@ fn grammar_words(text: &str) -> Vec<String> {
     fold_word(text).split('-').map(str::to_string).collect()
 }
 
+/// Every hyphen part of the token is a number-lexicon word (no allocation).
+pub(crate) fn lexicon_token(text: &str) -> bool {
+    crate::tokenize::with_fold(text, |w| w.split('-').all(itn::in_lexicon))
+}
+
 /// Greedy one-value segmentation of number-word runs (07 §6.5 number extraction,
 /// §6.2.4 `Number` detection). Digit tokens are not included.
 pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
@@ -502,11 +549,7 @@ pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
     let n = items.len();
     let mut i = 0;
     while i < n {
-        if items[i].kind != TokKind::Word
-            || !grammar_words(items[i].text)
-                .iter()
-                .all(|w| itn::in_lexicon(w))
-        {
+        if items[i].kind != TokKind::Word || !lexicon_token(items[i].text) {
             i += 1;
             continue;
         }
@@ -514,13 +557,15 @@ pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
         while j < n
             && items[j].joined
             && items[j].kind == TokKind::Word
-            && grammar_words(items[j].text)
-                .iter()
-                .all(|w| itn::in_lexicon(w))
+            && lexicon_token(items[j].text)
         {
             j += 1;
         }
-        // Run [i, j): segment greedily.
+        // Run [i, j): segment greedily over the run's words, folded once.
+        let run_words: Vec<Vec<String>> = items[i..j]
+            .iter()
+            .map(|it| grammar_words(it.text))
+            .collect();
         let mut p = i;
         while p < j {
             let cue = p > 0 && items[p].joined && items[p - 1].kind == TokKind::Word && {
@@ -529,11 +574,10 @@ pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
             };
             let mut best: Option<(usize, itn::Parsed)> = None;
             for q in (p + 1..=j).rev() {
-                let words: Vec<String> = items[p..q]
+                let refs: Vec<&str> = run_words[p - i..q - i]
                     .iter()
-                    .flat_map(|it| grammar_words(it.text))
+                    .flat_map(|ws| ws.iter().map(String::as_str))
                     .collect();
-                let refs: Vec<&str> = words.iter().map(String::as_str).collect();
                 if let Some(parsed) = itn::parse(&refs, cue) {
                     best = Some((q, parsed));
                     break;

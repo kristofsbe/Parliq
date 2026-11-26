@@ -65,7 +65,7 @@ impl L<'_, '_> {
         self.doc.toks[i].kind == TokKind::Punct && set.contains(&self.tok_text(i))
     }
     fn word(&self, i: usize) -> Option<String> {
-        (self.doc.toks[i].kind == TokKind::Word).then(|| self.doc.low(i))
+        (self.doc.toks[i].kind == TokKind::Word).then(|| self.doc.low(i).to_string())
     }
     /// Previous non-whitespace token, skipping filler words and a filler's own `,`.
     fn prev_skip_fillers(&self, i: usize) -> Option<usize> {
@@ -173,8 +173,8 @@ fn label_value(l: &L, i: usize) -> Option<u8> {
             .filter(|v| (1..=20).contains(v)),
         TokKind::Word => {
             let w = l.doc.low(i);
-            let words = [w.as_str()];
-            if !itn::is_number_word(&w) {
+            let words = [w];
+            if !itn::is_number_word(w) {
                 return None;
             }
             itn::cardinal(&words)

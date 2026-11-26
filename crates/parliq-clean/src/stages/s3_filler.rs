@@ -171,13 +171,13 @@ pub(crate) fn dup_pairs(doc: &Doc) -> Vec<(usize, usize)> {
     let src = doc.src;
     let n = doc.toks.len();
     let mut out = Vec::new();
-    let protected = |i: usize| doc.protected_in(&doc.toks[i].span).next().is_some();
+    let protected = |i: usize| doc.tok_protected_except(i, None);
     for a in 0..n {
         if doc.toks[a].kind != TokKind::Word {
             continue;
         }
         let la = doc.low(a);
-        if !has(DUP_SET, &la) {
+        if !has(DUP_SET, la) {
             continue;
         }
         let mut k = a + 1;

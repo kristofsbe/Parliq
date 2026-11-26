@@ -9,7 +9,7 @@ use std::ops::Range;
 use super::{Content, mk};
 use crate::phonetic;
 use crate::pipeline::Ctx;
-use crate::tokenize::{TokFlags, TokKind, fold_word};
+use crate::tokenize::{TokFlags, TokKind};
 
 struct Cand {
     span: Range<u32>,
@@ -32,96 +32,174 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         .filter(|&i| doc.toks[i].kind == TokKind::Word)
         .collect();
     let n_words = words.len();
-    let blocked = |i: usize| {
-        let t = &doc.toks[i];
-        t.has(TokFlags::NEGATION)
-            || t.has(TokFlags::QUANTIFIER)
-            || t.has(TokFlags::PRONOUN)
-            || t.has(TokFlags::IN_QUOTE)
-            || doc
-                .protected_in(&t.span)
-                .any(|p| p.kind != ProtectedKind::AsrProperNoun)
-            || c.overlaps_any(&t.span)
-    };
+    // Per-word gate inputs, computed once (07 §S6 step 1).
+    let blocked: Vec<bool> = words
+        .iter()
+        .map(|&i| {
+            let t = &doc.toks[i];
+            t.has(TokFlags::NEGATION)
+                || t.has(TokFlags::QUANTIFIER)
+                || t.has(TokFlags::PRONOUN)
+                || t.has(TokFlags::IN_QUOTE)
+                || doc.tok_protected_except(i, Some(ProtectedKind::AsrProperNoun))
+                || c.overlaps_any(&t.span)
+        })
+        .collect();
+    // Per-word folded letters and phonetic keys, plain and with a possessive `'s` stripped.
+    struct Wk {
+        letters: String,
+        key: String,
+        letters_np: String,
+        key_np: String,
+        possessive: bool,
+    }
+    let wk: Vec<Wk> = words
+        .iter()
+        .map(|&i| {
+            let low = doc.low(i);
+            let possessive = low.ends_with("'s");
+            let np = if possessive {
+                &low[..low.len() - 2]
+            } else {
+                low
+            };
+            let letters: String = low.chars().filter(|c| c.is_alphabetic()).collect();
+            let key = phonetic::metaphone(low);
+            let (key_np, letters_np) = if possessive {
+                (
+                    phonetic::metaphone(np),
+                    np.chars().filter(|c| c.is_alphabetic()).collect(),
+                )
+            } else {
+                (key.clone(), letters.clone())
+            };
+            Wk {
+                key,
+                key_np,
+                letters,
+                letters_np,
+                possessive,
+            }
+        })
+        .collect();
+    // Terms bucketed by the first char of their phonetic key (07 §S6 step 2).
+    let mut buckets: Vec<(char, Vec<usize>)> = Vec::new();
+    for (ti, t) in terms.iter().enumerate() {
+        let Some(c) = t.phon_key.chars().next() else {
+            continue;
+        };
+        match buckets.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, v)) => v.push(ti),
+            None => buckets.push((c, vec![ti])),
+        }
+    }
+    let thr = cx.cfg.snap.threshold;
+    // Terms that can't reach `threshold - margin` are skipped without changing the
+    // best/second-best decision (07 §S6 step 4).
+    let floor = thr - cx.cfg.snap.margin;
     let mut cands: Vec<Cand> = Vec::new();
-    for (wi, &first) in words.iter().enumerate() {
+    let mut kspan = String::new();
+    let mut letters = String::new();
+    let mut text = String::new();
+    let mut scored: Vec<(usize, f32, f32, f32)> = Vec::new();
+    for (wi, _) in words.iter().enumerate() {
         for len in 1..=3usize {
             if wi + len > n_words {
                 break;
             }
-            let run: Vec<usize> = words[wi..wi + len].to_vec();
-            // Consecutive words separated by single spaces only.
-            if run
-                .windows(2)
-                .any(|w| w[1] != w[0] + 2 || doc.toks[w[0] + 1].kind != TokKind::Space)
-            {
-                break;
+            let run = &words[wi..wi + len];
+            if len > 1 {
+                let (a, b) = (run[len - 2], run[len - 1]);
+                if b != a + 2 || doc.toks[a + 1].kind != TokKind::Space {
+                    break;
+                }
             }
-            if run.iter().any(|&i| blocked(i)) {
+            if blocked[wi + len - 1] {
                 break;
             }
             let last = run[len - 1];
-            let mut text: String = run
-                .iter()
-                .map(|&i| fold_word(doc.text(i)))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let mut end = doc.toks[last].span.end;
-            let possessive = text.ends_with("'s");
-            if possessive {
-                text.truncate(text.len() - 2);
-                end -= 2;
+            let possessive = wk[wi + len - 1].possessive;
+            kspan.clear();
+            letters.clear();
+            for (k, w) in wk.iter().enumerate().skip(wi).take(len) {
+                let lastw = k + 1 == wi + len;
+                kspan.push_str(if lastw { &w.key_np } else { &w.key });
+                letters.push_str(if lastw { &w.letters_np } else { &w.letters });
             }
-            let letters: String = text.chars().filter(|c| c.is_alphabetic()).collect();
-            if letters.is_empty() {
-                continue;
-            }
-            let kspan = phonetic::key(&text);
             let Some(first_class) = kspan.chars().next() else {
                 continue;
             };
+            if letters.is_empty() {
+                continue;
+            }
             let gate_any = run.iter().any(|&i| doc.toks[i].has(TokFlags::LOW_CONF))
                 || !run.iter().any(|&i| doc.toks[i].has(TokFlags::COMMON));
-            let mut scored: Vec<(usize, f32, f32, f32, bool)> = Vec::new();
-            for (ti, t) in terms.iter().enumerate() {
-                if !t.phon_key.starts_with(first_class) {
+            let on_screen_any = !cx.input.screen_terms.is_empty();
+            let la = letters.chars().count();
+            let ka = kspan.chars().count();
+            scored.clear();
+            let bucket = buckets
+                .iter()
+                .find(|(c, _)| *c == first_class)
+                .map_or(&[][..], |(_, v)| v.as_slice());
+            for &ti in bucket {
+                let t = &terms[ti];
+                let lb = t.letters.chars().count();
+                if (la as f32 - lb as f32).abs() > 0.4 * (la.max(1) as f32) {
                     continue;
                 }
-                let (a, b) = (
-                    letters.chars().count() as f32,
-                    t.letters.chars().count() as f32,
-                );
-                if (a - b).abs() > 0.4 * a.max(1.0) {
+                // Upper bounds from length differences alone (lev ≥ |Δlen|).
+                let kb = t.phon_key.chars().count();
+                let pb = 1.0 - ka.abs_diff(kb) as f32 / ka.max(kb).max(1) as f32;
+                let ob = 1.0 - la.abs_diff(lb) as f32 / la.max(lb).max(1) as f32;
+                if 0.6 * pb + 0.4 * ob < floor {
                     continue;
-                }
-                if t.folded_forms.contains(&text) {
-                    continue; // an exact form is S5's business
                 }
                 let phon = phonetic::similarity(&kspan, &t.phon_key);
+                if 0.6 * phon + 0.4 * ob < floor {
+                    continue;
+                }
                 let orth = phonetic::similarity(&letters, &t.letters);
-                let score = 0.6 * phon + 0.4 * orth;
-                let on_screen = cx.input.screen_terms.contains(&t.id);
-                scored.push((ti, score, phon, orth, gate_any || on_screen));
+                scored.push((ti, 0.6 * phon + 0.4 * orth, phon, orth));
+            }
+            if scored.is_empty() {
+                continue;
             }
             scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let Some(&(ti, score, phon, orth, gated)) = scored.first() else {
+            let (ti, score, phon, orth) = scored[0];
+            if score < thr {
                 continue;
-            };
-            if score < cx.cfg.snap.threshold {
+            }
+            // An exact form is S5's business.
+            text.clear();
+            for (n, &k) in run.iter().enumerate() {
+                if n > 0 {
+                    text.push(' ');
+                }
+                text.push_str(doc.low(k));
+            }
+            if possessive {
+                text.truncate(text.len() - 2);
+            }
+            if terms[ti].folded_forms.contains(&text) {
                 continue;
             }
             let second = scored.get(1).map_or(0.0, |s| s.1);
             if score - second < cx.cfg.snap.margin {
                 continue;
             }
-            let _ = first;
+            let on_screen = on_screen_any && cx.input.screen_terms.contains(&terms[ti].id);
+            let mut end = doc.toks[last].span.end;
+            if possessive {
+                end -= 2;
+            }
             cands.push(Cand {
                 span: doc.toks[run[0]].span.start..end,
                 term: ti,
                 score,
                 phon,
                 orth,
-                gated,
+                gated: gate_any || on_screen,
                 possessive,
             });
         }

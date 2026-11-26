@@ -7,6 +7,7 @@
 use parliq_core::text::{
     Authority, Evidence, GuardId, ListRole, Patch, PatchClass, ProtectedKind, Reason, Stage,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -241,42 +242,57 @@ fn origin_of(g: &Ctxt, t: &Token, orig: &[Orig]) -> O {
     }
     let doc = g.cx.doc;
     let bytes = &orig[t.span.start as usize..t.span.end as usize];
-    let mut pats: Vec<u16> = Vec::new();
-    let mut srcs: Vec<u32> = Vec::new();
+    // One pass: distinct patches (at most two tracked), first/last source byte, contiguity.
+    let mut pat: Option<u16> = None;
+    let mut many_pats = false;
+    let mut first_src: Option<u32> = None;
+    let mut last_src: Option<u32> = None;
+    let mut contiguous = true;
     for b in bytes {
-        match b {
-            Orig::Src(s) => srcs.push(*s),
-            Orig::Pat(p) => {
-                if !pats.contains(p) {
-                    pats.push(*p);
+        match *b {
+            Orig::Src(s) => {
+                if let Some(l) = last_src
+                    && s != l + 1
+                {
+                    contiguous = false;
                 }
+                first_src.get_or_insert(s);
+                last_src = Some(s);
             }
+            Orig::Pat(p) => match pat {
+                None => pat = Some(p),
+                Some(q) if q != p => many_pats = true,
+                _ => {}
+            },
         }
     }
-    let contiguous = srcs.windows(2).all(|w| w[1] == w[0] + 1);
+    let pats: &[u16] = match (pat, many_pats) {
+        (_, true) => &[0, 0],
+        (Some(_), false) => &[0],
+        (None, _) => &[],
+    };
     let tok_of = |a: u32, b: u32| {
         doc.tok_starting_at(a)
             .filter(|&i| doc.toks[i].span == (a..b))
     };
     let containing = |s: u32| {
-        doc.toks
-            .iter()
-            .position(|t| t.span.start <= s && s < t.span.end && !t.is_ws())
+        let k = doc.toks.partition_point(|t| t.span.end <= s);
+        (k < doc.toks.len() && doc.toks[k].span.start <= s && !doc.toks[k].is_ws()).then_some(k)
     };
     match pats.len() {
         0 => {
             if !contiguous {
                 return O::Bug;
             }
-            match (srcs.first(), srcs.last()) {
-                (Some(&a), Some(&b)) => tok_of(a, b + 1).map_or(O::Bug, O::Copied),
+            match (first_src, last_src) {
+                (Some(a), Some(b)) => tok_of(a, b + 1).map_or(O::Bug, O::Copied),
                 _ => O::Bug,
             }
         }
         1 => {
-            let pi = pats[0] as usize;
+            let pi = pat.map_or(0, usize::from);
             let p = g.cand[pi].patch;
-            if srcs.is_empty() {
+            if first_src.is_none() {
                 if p.stage.is_decorator()
                     && p.class == PatchClass::Orthographic
                     && let Some(st) = tok_of(p.span.start, p.span.end)
@@ -288,8 +304,9 @@ fn origin_of(g: &Ctxt, t: &Token, orig: &[Orig]) -> O {
             if !contiguous {
                 return O::Bug;
             }
-            let a = srcs[0];
-            let b = srcs[srcs.len() - 1];
+            let (Some(a), Some(b)) = (first_src, last_src) else {
+                return O::Bug;
+            };
             match containing(a) {
                 Some(st) if doc.toks[st].span.end > b => {
                     let ts = &doc.toks[st].span;
@@ -524,8 +541,8 @@ fn may_emit(g: &Ctxt, pi: usize, text: &str, o: O) -> bool {
 
 /// One canonical word of `src′` or `out`.
 #[derive(Clone, Debug)]
-struct CW {
-    word: String,
+struct CW<'c> {
+    word: Cow<'c, str>,
     /// Source token (src side) or output token (out side).
     tok: usize,
     /// Weight for equivalence tokens (number of source words they stand for).
@@ -538,17 +555,17 @@ struct CW {
 
 /// Canonical content words. `out_side = None` → `src′`; equivalence collapse when `eq`.
 #[allow(clippy::too_many_arguments)]
-fn canon_seq(
-    g: &Ctxt,
+fn canon_seq<'c>(
+    g: &Ctxt<'_, 'c>,
     srcp: &[usize],
     out_side: Option<()>,
     otoks: &[Token],
     origins: &[O],
     out: &str,
     eq: bool,
-) -> Vec<CW> {
+) -> Vec<CW<'c>> {
     let cx = g.cx;
-    let doc = cx.doc;
+    let doc: &'c crate::doc::Doc<'c> = cx.doc;
     let eqs: Vec<usize> = if eq {
         (0..g.cand.len())
             .filter(|&i| equivalent(cx, &g.cand[i]))
@@ -563,7 +580,7 @@ fn canon_seq(
             if !t.is_content() {
                 continue;
             }
-            let words = token_words(doc.text(i), t.kind, None);
+            let words = &doc.canon[i];
             if let Some(&p) = eqs.iter().find(|&&p| {
                 let s = &g.cand[p].patch.span;
                 s.start < t.span.end && t.span.start < s.end
@@ -575,7 +592,7 @@ fn canon_seq(
                     continue;
                 }
                 seq.push(CW {
-                    word: format!("\u{1}eq{p}"),
+                    word: Cow::Owned(format!("\u{1}eq{p}")),
                     tok: i,
                     weight: words.len() as u32,
                     unit: t.sent,
@@ -585,7 +602,7 @@ fn canon_seq(
             }
             for w in words {
                 seq.push(CW {
-                    word: w,
+                    word: Cow::Borrowed(w.as_str()),
                     tok: i,
                     weight: 1,
                     unit: t.sent,
@@ -607,7 +624,7 @@ fn canon_seq(
                     continue;
                 }
                 seq.push(CW {
-                    word: format!("\u{1}eq{p}"),
+                    word: Cow::Owned(format!("\u{1}eq{p}")),
                     tok: k,
                     weight: 1,
                     unit: 0,
@@ -615,10 +632,23 @@ fn canon_seq(
                 });
                 continue;
             }
+            if let O::Copied(s) = o {
+                // A plain copy has its source token's canonical words.
+                for w in &doc.canon[s] {
+                    seq.push(CW {
+                        word: Cow::Borrowed(w.as_str()),
+                        tok: k,
+                        weight: 1,
+                        unit: 0,
+                        eq: None,
+                    });
+                }
+                continue;
+            }
             let src_form = o.src_tok().map(|s| doc.text(s));
             for w in token_words(t.text(out), t.kind, src_form) {
                 seq.push(CW {
-                    word: w,
+                    word: Cow::Owned(w),
                     tok: k,
                     weight: 1,
                     unit: 0,
@@ -642,12 +672,28 @@ fn intern(a: &[CW], b: &[CW]) -> (Vec<u32>, Vec<u32>) {
     let mut x = Vec::with_capacity(a.len());
     for c in a {
         let n = map.len() as u32;
-        x.push(*map.entry(c.word.as_str()).or_insert(n));
+        x.push(*map.entry(c.word.as_ref()).or_insert(n));
     }
     let mut y = Vec::with_capacity(b.len());
     for c in b {
         let n = map.len() as u32;
-        y.push(*map.entry(c.word.as_str()).or_insert(n));
+        y.push(*map.entry(c.word.as_ref()).or_insert(n));
+    }
+    (x, y)
+}
+
+/// Interns the words at `ai` in `a` and `bi` in `b`.
+fn intern_idx(a: &[CW], ai: &[usize], b: &[CW], bi: &[usize]) -> (Vec<u32>, Vec<u32>) {
+    let mut map: HashMap<&str, u32> = HashMap::with_capacity(ai.len() + 8);
+    let mut x = Vec::with_capacity(ai.len());
+    for &i in ai {
+        let n = map.len() as u32;
+        x.push(*map.entry(a[i].word.as_ref()).or_insert(n));
+    }
+    let mut y = Vec::with_capacity(bi.len());
+    for &i in bi {
+        let n = map.len() as u32;
+        y.push(*map.entry(b[i].word.as_ref()).or_insert(n));
     }
     (x, y)
 }
@@ -781,7 +827,7 @@ fn g1(
                 .iter()
                 .any(|s| s.start <= doc.toks[i].span.start && doc.toks[i].span.end <= s.end)
         })
-        .map(|&i| (doc.low(i), i))
+        .map(|&i| (doc.low(i).to_string(), i))
         .filter(|(w, _)| has(QUANT, w))
         .collect();
     let oq: Vec<(String, usize)> = (0..otoks.len())
@@ -875,8 +921,8 @@ fn g2(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], v: &mut Verdict) {
     let on: Vec<usize> = (0..out.len())
         .filter(|&i| canon::is_negation(&out[i].word))
         .collect();
-    let sw: Vec<&str> = sn.iter().map(|&i| src[i].word.as_str()).collect();
-    let ow: Vec<&str> = on.iter().map(|&i| out[i].word.as_str()).collect();
+    let sw: Vec<&str> = sn.iter().map(|&i| src[i].word.as_ref()).collect();
+    let ow: Vec<&str> = on.iter().map(|&i| out[i].word.as_ref()).collect();
     let span_o =
         |k: usize| otoks[out[k].tok].span.start as usize..otoks[out[k].tok].span.end as usize;
     if sw != ow {
@@ -903,9 +949,7 @@ fn g2(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], v: &mut Verdict) {
     // (b) Position: align the non-negation words.
     let sx: Vec<usize> = (0..src.len()).filter(|i| !sn.contains(i)).collect();
     let ox: Vec<usize> = (0..out.len()).filter(|i| !on.contains(i)).collect();
-    let a: Vec<CW> = sx.iter().map(|&i| src[i].clone()).collect();
-    let b: Vec<CW> = ox.iter().map(|&i| out[i].clone()).collect();
-    let (ia, ib) = intern(&a, &b);
+    let (ia, ib) = intern_idx(src, &sx, out, &ox);
     let Some(pairs) = align::lcs(&ia, &ib, u64::from(g.cx.cfg.align_cells_max)) else {
         v.over_cap = true;
         return;
@@ -1440,7 +1484,7 @@ fn g5d(g: &Ctxt, out: &str, otoks: &[Token], origins: &[O], v: &mut Verdict) {
                                     && doc.toks[*i].span.end <= c.patch.span.end
                             })
                     })
-                    .map(|(i, _)| doc.low(i))
+                    .map(|(i, _)| doc.low(i).to_string())
                     .collect();
                 let out_words: Vec<String> = otoks
                     .iter()
@@ -1539,6 +1583,7 @@ fn g7(g: &Ctxt, srcp: &[usize], out: &str, otoks: &[Token], origins: &[O], v: &m
     let out_words: Vec<String> = otoks
         .iter()
         .filter(|t| t.is_content())
+        .take(3)
         .map(|t| fold_word(t.text(out)))
         .collect();
     let src_words: Vec<String> = srcp
@@ -1546,6 +1591,8 @@ fn g7(g: &Ctxt, srcp: &[usize], out: &str, otoks: &[Token], origins: &[O], v: &m
         .filter(|&&i| doc.toks[i].is_content())
         .map(|&i| doc.low(i))
         .filter(|w| !has(FILLERS, w))
+        .take(3)
+        .map(str::to_string)
         .collect();
     let mut bad = false;
     if g.chunk.first {

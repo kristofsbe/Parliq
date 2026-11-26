@@ -145,15 +145,36 @@ pub(crate) fn key(phrase: &str) -> String {
     phrase.split_whitespace().map(metaphone).collect()
 }
 
-/// Levenshtein distance over chars.
+/// Levenshtein distance over chars (bytes when both are ASCII, no allocation for short
+/// inputs).
 pub(crate) fn lev(a: &str, b: &str) -> usize {
+    if a.is_ascii() && b.is_ascii() && b.len() < 64 {
+        return lev_seq(a.as_bytes(), b.as_bytes());
+    }
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
+    lev_seq(&a, &b)
+}
+
+fn lev_seq<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     if a.is_empty() {
         return b.len();
     }
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
+    let mut prev_buf = [0usize; 64];
+    let mut cur_buf = [0usize; 64];
+    let mut prev_vec;
+    let mut cur_vec;
+    let (prev, cur): (&mut [usize], &mut [usize]) = if b.len() < 64 {
+        (&mut prev_buf[..=b.len()], &mut cur_buf[..=b.len()])
+    } else {
+        prev_vec = vec![0usize; b.len() + 1];
+        cur_vec = vec![0usize; b.len() + 1];
+        (&mut prev_vec[..], &mut cur_vec[..])
+    };
+    for (j, p) in prev.iter_mut().enumerate() {
+        *p = j;
+    }
+    let (mut prev, mut cur) = (prev, cur);
     for (i, ca) in a.iter().enumerate() {
         cur[0] = i + 1;
         for (j, cb) in b.iter().enumerate() {

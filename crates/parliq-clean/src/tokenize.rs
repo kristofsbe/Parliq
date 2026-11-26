@@ -95,6 +95,19 @@ pub(crate) fn fold_word(w: &str) -> String {
     s
 }
 
+/// Calls `f` with the folded word, without allocating for short ASCII words.
+pub(crate) fn with_fold<R>(w: &str, f: impl FnOnce(&str) -> R) -> R {
+    if w.len() <= 32 && w.is_ascii() {
+        let mut buf = [0u8; 32];
+        for (i, b) in w.bytes().enumerate() {
+            buf[i] = b.to_ascii_lowercase();
+        }
+        f(std::str::from_utf8(&buf[..w.len()]).unwrap_or(""))
+    } else {
+        f(&fold_word(w))
+    }
+}
+
 /// Tokenizes `text` into `out` (cleared first).
 pub(crate) fn tokenize(text: &str, out: &mut Vec<Token>) {
     out.clear();
@@ -150,18 +163,16 @@ fn tokenize_chunk(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
     let chunk = &text[start..end];
     // Peel leading openers.
     let mut a = 0usize;
-    let mut lead = Vec::new();
     for (j, c) in chunk.char_indices() {
         if OPENERS.contains(&c) {
-            lead.push(tok(start + j, start + j + c.len_utf8(), TokKind::Punct));
+            out.push(tok(start + j, start + j + c.len_utf8(), TokKind::Punct));
             a = j + c.len_utf8();
         } else {
             break;
         }
     }
-    // Peel trailing closers.
+    // Peel trailing closers (a final `'` stays on a core ending in `s`: `takes'`).
     let mut b = chunk.len();
-    let mut trail = Vec::new();
     while b > a {
         let Some(c) = chunk[a..b].chars().next_back() else {
             break;
@@ -175,12 +186,8 @@ fn tokenize_chunk(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
         } {
             break;
         }
-        let cl = c.len_utf8();
-        trail.push(tok(start + b - cl, start + b, TokKind::Punct));
-        b -= cl;
+        b -= c.len_utf8();
     }
-    trail.reverse();
-    out.extend(lead);
     if b > a {
         let core = &chunk[a..b];
         let base = start + a;
@@ -189,51 +196,69 @@ fn tokenize_chunk(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
             None => split_words(core, base, out),
         }
     }
-    out.extend(trail);
+    for (j, c) in chunk[b..].char_indices() {
+        let s = start + b + j;
+        out.push(tok(s, s + c.len_utf8(), TokKind::Punct));
+    }
 }
 
 /// Splits an unclassified core into `Word` tokens and `Punct` for the rest.
 fn split_words(core: &str, base: usize, out: &mut Vec<Token>) {
-    let chars: Vec<(usize, char)> = core.char_indices().collect();
+    if core.is_ascii() {
+        split_words_on(
+            core,
+            base,
+            out,
+            |k| core.as_bytes().get(k).map(|&b| (k, b as char)),
+            core.len(),
+        );
+    } else {
+        let chars: Vec<(usize, char)> = core.char_indices().collect();
+        split_words_on(core, base, out, |k| chars.get(k).copied(), chars.len());
+    }
+}
+
+fn split_words_on(
+    core: &str,
+    base: usize,
+    out: &mut Vec<Token>,
+    at: impl Fn(usize) -> Option<(usize, char)>,
+    n: usize,
+) {
+    let ch = |k: usize| at(k).map_or('\0', |x| x.1);
     let mut k = 0;
-    while k < chars.len() {
-        let (j, c) = chars[k];
+    while k < n {
+        let (j, c) = at(k).unwrap_or((core.len(), '\0'));
         if !is_lnm(c) {
             out.push(tok(base + j, base + j + c.len_utf8(), TokKind::Punct));
             k += 1;
             continue;
         }
         let s = j;
-        while k < chars.len() && is_lnm(chars[k].1) {
+        while k < n && is_lnm(ch(k)) {
             k += 1;
         }
         // (?:['’]\p{L}+)*
-        while k + 1 < chars.len()
-            && (chars[k].1 == '\'' || chars[k].1 == '’')
-            && chars[k + 1].1.is_alphabetic()
-        {
+        while k + 1 < n && (ch(k) == '\'' || ch(k) == '’') && ch(k + 1).is_alphabetic() {
             k += 1;
-            while k < chars.len() && chars[k].1.is_alphabetic() {
+            while k < n && ch(k).is_alphabetic() {
                 k += 1;
             }
         }
         // (?:-[\p{L}\p{N}]+)*
-        while k + 1 < chars.len() && chars[k].1 == '-' && is_ln(chars[k + 1].1) {
+        while k + 1 < n && ch(k) == '-' && is_ln(ch(k + 1)) {
             k += 1;
-            while k < chars.len() && is_ln(chars[k].1) {
+            while k < n && is_ln(ch(k)) {
                 k += 1;
             }
         }
         // Plural possessive: a final `'` stays on a word ending in `s` (`takes'`).
-        if k + 1 == chars.len()
-            && matches!(chars[k].1, '\'' | '’')
-            && matches!(chars[k - 1].1, 's' | 'S')
-        {
+        if k + 1 == n && matches!(ch(k), '\'' | '’') && matches!(ch(k - 1), 's' | 'S') {
             k += 1;
         }
-        let e = chars.get(k).map_or(core.len(), |x| x.0);
+        let e = at(k).map_or(core.len(), |x| x.0);
         let w = &core[s..e];
-        let kind = if w.chars().all(|c| c.is_ascii_digit()) {
+        let kind = if w.bytes().all(|c| c.is_ascii_digit()) {
             TokKind::Number
         } else {
             TokKind::Word
@@ -244,6 +269,14 @@ fn split_words(core: &str, base: usize, out: &mut Vec<Token>) {
 
 /// The S0 core classification table (07 §6.3 step 5). `None` = split into words.
 pub(crate) fn classify_core(core: &str) -> Option<TokKind> {
+    // Plain words (letters, apostrophes, inner hyphens) are never code or numbers.
+    if core
+        .chars()
+        .all(|c| c.is_alphabetic() || c == '\'' || c == '’')
+        && !core.chars().skip(1).any(|c| c.is_uppercase())
+    {
+        return None;
+    }
     if is_url(core)
         || is_email(core)
         || is_handle(core)
@@ -314,16 +347,15 @@ fn is_path(s: &str) -> bool {
 }
 
 fn is_file_name(s: &str) -> bool {
-    let segs: Vec<&str> = s.split('.').collect();
-    if segs.len() < 2 {
+    if !s.contains('.') {
         return false;
     }
     let seg_ok =
         |g: &str| g.chars().count() >= 2 && g.chars().all(|c| is_ln(c) || c == '_' || c == '-');
-    if !segs.iter().all(|g| seg_ok(g)) {
+    if !s.split('.').all(seg_ok) {
         return false;
     }
-    let ext = segs[segs.len() - 1];
+    let ext = s.rsplit('.').next().unwrap_or("");
     let mut cs = ext.chars();
     cs.next().is_some_and(|c| c.is_ascii_alphabetic())
         && ext.len() <= 8
@@ -331,46 +363,54 @@ fn is_file_name(s: &str) -> bool {
 }
 
 fn is_identifier(s: &str) -> bool {
-    let chars: Vec<char> = s.chars().collect();
     // `_` between alphanumerics.
-    for w in chars.windows(3) {
-        if w[1] == '_' && w[0].is_alphanumeric() && w[2].is_alphanumeric() {
-            return true;
+    if s.contains('_') {
+        let mut prev: [char; 2] = ['\0', '\0'];
+        for c in s.chars() {
+            if prev[1] == '_' && prev[0].is_alphanumeric() && c.is_alphanumeric() {
+                return true;
+            }
+            prev = [prev[1], c];
         }
     }
     if s.contains("::") || s.contains("()") || s.contains("=>") {
         return true;
     }
-    // camelCase: ^[a-z]+[A-Z][\p{L}\p{N}]*$
-    let lower_run = chars.iter().take_while(|c| c.is_ascii_lowercase()).count();
-    if lower_run >= 1
-        && chars.get(lower_run).is_some_and(|c| c.is_ascii_uppercase())
-        && chars[lower_run + 1..].iter().all(|c| is_ln(*c))
-    {
-        return true;
-    }
-    // PascalCase compound: ^[A-Z][a-z]+[A-Z][\p{L}\p{N}]*$
-    if chars.first().is_some_and(|c| c.is_ascii_uppercase()) {
-        let lr = chars[1..]
-            .iter()
-            .take_while(|c| c.is_ascii_lowercase())
-            .count();
-        if lr >= 1
-            && chars.get(1 + lr).is_some_and(|c| c.is_ascii_uppercase())
-            && chars[2 + lr..].iter().all(|c| is_ln(*c))
-        {
-            return true;
+    let mut cs = s.chars();
+    match cs.next() {
+        // camelCase: ^[a-z]+[A-Z][\p{L}\p{N}]*$
+        Some(c) if c.is_ascii_lowercase() => {
+            let rest = cs.as_str();
+            let lower = rest.chars().take_while(char::is_ascii_lowercase).count();
+            let mut tail = rest[lower..].chars();
+            if tail.next().is_some_and(|c| c.is_ascii_uppercase()) && tail.all(is_ln) {
+                return true;
+            }
         }
-    }
-    // Flag: ^--?[a-z][\w-]*$
-    let body = s.strip_prefix("--").or_else(|| s.strip_prefix('-'));
-    if let Some(b) = body {
-        let mut cs = b.chars();
-        if cs.next().is_some_and(|c| c.is_ascii_lowercase())
-            && cs.all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-        {
-            return true;
+        // PascalCase compound: ^[A-Z][a-z]+[A-Z][\p{L}\p{N}]*$
+        Some(c) if c.is_ascii_uppercase() => {
+            let rest = cs.as_str();
+            let lower = rest.chars().take_while(char::is_ascii_lowercase).count();
+            let mut tail = rest[lower..].chars();
+            if lower >= 1 && tail.next().is_some_and(|c| c.is_ascii_uppercase()) && tail.all(is_ln)
+            {
+                return true;
+            }
         }
+        // Flag: ^--?[a-z][\w-]*$
+        Some('-') => {
+            let body = s
+                .strip_prefix("--")
+                .or_else(|| s.strip_prefix('-'))
+                .unwrap_or("");
+            let mut bs = body.chars();
+            if bs.next().is_some_and(|c| c.is_ascii_lowercase())
+                && bs.all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            {
+                return true;
+            }
+        }
+        _ => {}
     }
     false
 }
@@ -450,39 +490,40 @@ fn flag_tokens(text: &str, toks: &mut [Token]) {
             f |= TokFlags::ACRONYM;
         }
         if t.kind == TokKind::Word {
-            let low = fold_word(w);
-            if has(NEG, &low) || low.ends_with("n't") {
-                f |= TokFlags::NEGATION;
-            }
-            if has(QUANTIFIERS, &low) {
-                f |= TokFlags::QUANTIFIER;
-            }
-            if has(PRONOUNS, &low)
-                || matches!(
-                    low.as_str(),
-                    "i'm"
-                        | "i've"
-                        | "i'll"
-                        | "i'd"
-                        | "we're"
-                        | "we've"
-                        | "we'll"
-                        | "we'd"
-                        | "you're"
-                        | "you've"
-                        | "you'll"
-                        | "you'd"
-                )
-            {
-                f |= TokFlags::PRONOUN;
-            }
-            if has(FILLERS, &low) {
-                let mut cs = w.chars();
-                let first_ok = cs.next().is_some();
-                if first_ok && cs.all(char::is_lowercase) {
-                    f |= TokFlags::FILLER_FORM;
+            with_fold(w, |low| {
+                if has(NEG, low) || low.ends_with("n't") {
+                    f |= TokFlags::NEGATION;
                 }
-            }
+                if has(QUANTIFIERS, low) {
+                    f |= TokFlags::QUANTIFIER;
+                }
+                if has(PRONOUNS, low)
+                    || matches!(
+                        low,
+                        "i'm"
+                            | "i've"
+                            | "i'll"
+                            | "i'd"
+                            | "we're"
+                            | "we've"
+                            | "we'll"
+                            | "we'd"
+                            | "you're"
+                            | "you've"
+                            | "you'll"
+                            | "you'd"
+                    )
+                {
+                    f |= TokFlags::PRONOUN;
+                }
+                if has(FILLERS, low) {
+                    let mut cs = w.chars();
+                    let first_ok = cs.next().is_some();
+                    if first_ok && cs.all(char::is_lowercase) {
+                        f |= TokFlags::FILLER_FORM;
+                    }
+                }
+            });
         }
         t.flags |= f;
     }

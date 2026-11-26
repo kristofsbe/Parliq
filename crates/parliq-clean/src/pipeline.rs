@@ -166,7 +166,7 @@ fn word_in(doc: &Doc, span: &std::ops::Range<u32>) -> Option<String> {
         .find(|(_, t)| {
             t.kind == TokKind::Word && t.span.start >= span.start && t.span.end <= span.end
         })
-        .map(|(i, _)| doc.low(i))
+        .map(|(i, _)| doc.low(i).to_string())
 }
 
 pub(crate) fn clean<'a>(

@@ -140,7 +140,14 @@ pub(crate) fn shapes(doc: &Doc) -> Vec<Shape> {
         if doc.toks[i].kind != TokKind::Word {
             continue;
         }
+        let first = doc.low(i);
+        if !matches!(first, "sorry" | "i" | "no" | "correction" | "or") {
+            continue;
+        }
         for cue in CUES {
+            if cue[0] != first {
+                continue;
+            }
             let Some(run) = content_run_fwd(doc, i, cue.len()) else {
                 continue;
             };
