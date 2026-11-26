@@ -358,6 +358,7 @@ impl Studio {
                         tracing::info!(
                             %take,
                             versions = d.versions.len(),
+                            words = d.latest().map_or(0, |v| v.final_text().split_whitespace().count()),
                             outcome = %crate::present::outcome_line(&d),
                             marks = crate::present::coverage_lines(&d.summary).len(),
                             "take detail loaded"

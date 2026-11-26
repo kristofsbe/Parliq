@@ -1253,3 +1253,20 @@ The final HTML docs use the same design language. They must be self-contained: n
 - Glyph fallback is the bundled Parliq Glyphs, not SF Mono, checked by `xtask assets --check-glyphs` (ADR-052).
 - The ember ready dot shows only on the `listening` bubble; outcome lines no longer keep it.
 - The Rune HUD (Windows/Linux) shows the in-take onset warning (`◆` + `start may be cut`, 2 s) through the shared `parliq_platform::hud::OnsetWarning`, as the macOS HUD does.
+
+## M4 changes
+
+- Studio's History is built (ADR-0XX): the rail, the header, the list (takes, newest first, grouped by day, badges `◆N ✎ ⌁ → ✂? × ▣ +n`), search (prefix words over raw and final text; `is:held is:draft is:sent is:pinned is:edited is:cancelled is:partial app:<name>`), and the detail pane (outcome line in 06's words, a START line naming which coverage mark applied and `start_uncovered_us`, the raw → clean diff, kept-as-said items, the ASCII waveform and playback, metadata). Vocabulary, Labs and Settings are placeholders in the rail.
+- Until IPC lands, the header reads `history · N takes · agent status needs IPC`, and re-run, pin, delete and apply answer `needs the agent` on the notice line instead of acting.
+- The outcome line shows `key-up→transcript` (the stored version timing) rather than `key-up→text`, because the store doesn't record when the text was observed.
+- The menu item is `Open Studio… ⌘1`; the per-tab items (`History… ⌘1`, `Vocabulary… ⌘2`, …) come when those tabs exist and IPC can switch a running Studio's tab.
+- Not built yet: the empty-state dither scene (the line shows alone), teach (`T`), hover tooltips on patches, and the Increase Contrast variant.
+
+**Manual checklist (Studio, mini-m4 dev bundle; `e2e studio-history` covers 1–3 automatically):**
+1. Menu › Open Studio… opens one Studio window on History; choosing it again brings the same window forward (no second process: `pgrep -f parliq-studio` shows one).
+2. The newest take is selected; its detail shows the final text, outcome line and any `✂?` / `◆` marks.
+3. ⌘W (or the close button) quits Studio within 1 s, and the agent's menu item still works.
+4. ↑/↓ move the selection; Space plays the take and the waveform fills in fg as it plays; Space pauses.
+5. ⌘F focuses search; `is:partial` keeps only `✂?` rows; clearing the box restores the list.
+6. R, ⌘B and ⌫⌫ show `needs the agent` until IPC is connected; ⌘C copies the final text.
+7. Light and dark appearance both follow the system, with no colour besides ink, paper, ash and ember.

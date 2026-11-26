@@ -924,7 +924,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 let detail = log.lines().find(|l| l.contains("take detail loaded"));
                 checks.push(check(
                     "detail_shows_outcome",
-                    detail.is_some_and(|l| l.contains("pasted ✓")),
+                    detail.is_some_and(|l| l.contains("pasted ✓") && l.contains("words=2")),
                     detail.unwrap_or("no detail line").trim().to_owned(),
                 ));
                 let how = crate::studio::close();
