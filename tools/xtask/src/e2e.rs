@@ -201,6 +201,14 @@ pub(crate) fn stop_recording(mut rec: Child) {
     let _ = rec.wait();
 }
 
+/// SIGKILL: no drain, no seal, no flush; the crash recovery path.
+fn kill_agent() {
+    let _ = Command::new("pkill")
+        .args(["-9", "-f", "Parliq Dev.app/Contents/MacOS/parliq"])
+        .status();
+    std::thread::sleep(Duration::from_millis(500));
+}
+
 pub(crate) fn quit_agent() {
     let _ = Command::new("pkill")
         .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
@@ -322,7 +330,7 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let sentinel = format!("parliq-e2e-sentinel-{ts}");
     let result = (|| -> Result<()> {
         set_clipboard(&sentinel)?;
-        if scenario != "draft-secure-field" {
+        if !["draft-secure-field", "recover-after-kill"].contains(&scenario) {
             open_textedit(&dir)?;
         }
         match scenario {
@@ -455,8 +463,84 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
                 ));
                 takes.push(t);
             }
+            "recover-after-kill" => {
+                // M1: killing the agent mid-take recovers its valid checkpointed prefix;
+                // the recovered take is offered (a draft, ⌃⌥V), never pasted on restart.
+                let target = crate::perf::build_target_app(&root)?;
+                let log = dir.join("target.jsonl");
+                crate::perf::launch_target(&target, &log)?;
+                std::thread::sleep(Duration::from_millis(800));
+                s.edge("down")?;
+                s.hud("listening")?;
+                let player = play(&hello)?;
+                ensure!(
+                    player.wait_with_output()?.status.success(),
+                    "fixture playback failed"
+                );
+                // Still holding: let at least one 1 s spool checkpoint cover the speech.
+                std::thread::sleep(Duration::from_millis(1_500));
+                let held: Vec<&str> = s.events.iter().filter_map(|e| e["hud"].as_str()).collect();
+                checks.push(check(
+                    "killed_mid_take",
+                    held.last() == Some(&"listening")
+                        && !s.events.iter().any(|e| e.get("take").is_some()),
+                    held.join(" → "),
+                ));
+                kill_agent();
+                let before = crate::perf::read_target(&log).0.len();
+                launch(&app)?;
+                s = Session::connect(&dir.join("events-after-restart.jsonl"))?;
+                let rec = s.until("recovered drafts", |v| v.get("recovered").is_some())?;
+                let texts: Vec<String> = rec["recovered"]["texts"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|t| t.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                checks.push(check(
+                    "recovered_one_draft",
+                    texts.len() == 1,
+                    rec["recovered"].to_string(),
+                ));
+                let recovered = texts.first().cloned().unwrap_or_default();
+                checks.push(check(
+                    "recovered_text",
+                    words(&recovered) == ["hello", "world"],
+                    format!("{recovered:?}"),
+                ));
+                // Give a wrong auto-paste every chance to show up before checking.
+                std::thread::sleep(Duration::from_secs(3));
+                let after = crate::perf::read_target(&log).0.len();
+                checks.push(check(
+                    "nothing_pasted_on_restart",
+                    after == before,
+                    format!("target changes {before} before the restart, {after} after"),
+                ));
+                crate::perf::focus_target(&target);
+                s.edge("paste_last")?;
+                let p = s.until("paste last result", |v| v.get("paste_last").is_some())?;
+                checks.push(check(
+                    "paste_last_inserted",
+                    p["paste_last"]["outcome"] == "inserted",
+                    p["paste_last"].to_string(),
+                ));
+                std::thread::sleep(Duration::from_millis(800));
+                let (changes, _) = crate::perf::read_target(&log);
+                let pasted: Vec<&str> = changes[after..]
+                    .iter()
+                    .map(|c| c.inserted.as_str())
+                    .collect();
+                checks.push(check(
+                    "paste_last_delivers_recovered_text",
+                    pasted.iter().any(|t| t.trim() == recovered.trim()) && !recovered.is_empty(),
+                    format!("{pasted:?}"),
+                ));
+                crate::perf::quit_target();
+            }
             other => bail!(
-                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field)"
+                "unknown scenario {other:?} (hello, first-word-cold, first-word-warm, onset-cold, draft-secure-field, recover-after-kill)"
             ),
         }
         std::thread::sleep(Duration::from_millis(800));
@@ -477,7 +561,8 @@ pub fn e2e(scenario: &str, profile: Profile) -> Result<()> {
     let ordered = last.first() == Some(&"arming")
         && last.contains(&"listening")
         && last.ends_with(&["done", "hidden"]);
-    if result.is_ok() {
+    // recover-after-kill never finishes its take in one agent; it checks its own states.
+    if result.is_ok() && scenario != "recover-after-kill" {
         checks.push(check("hud_order", ordered, last.join(" → ")));
     }
     stop_recording(rec);
