@@ -191,6 +191,9 @@ pub enum WorkerResp {
     Prepared {
         job: JobId,
         load_us: u64,
+        /// The backend runtime and version, for the scorecard (minor addition).
+        #[serde(default)]
+        runtime: String,
     },
     Credit {
         unit: WorkUnit,

@@ -205,7 +205,11 @@ impl Worker {
         let load_us = t0.elapsed().as_micros() as u64;
         tracing::info!(adapter = model.adapter_id, load_us, qos, "prepared");
         self.job = Some(Prepared { job, engine, qos });
-        self.out.send(&WorkerResp::Prepared { job, load_us });
+        self.out.send(&WorkerResp::Prepared {
+            job,
+            load_us,
+            runtime: parliq_backends::runtime_info(&model.adapter_id),
+        });
         Ok(())
     }
 

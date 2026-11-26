@@ -221,20 +221,23 @@ impl WorkerControl {
         }
     }
 
-    /// Loads the candidate; returns the worker-measured load (+ prewarm) time in µs.
+    /// Loads the candidate; returns the worker-measured load (+ prewarm) time in µs and the
+    /// backend runtime it reports.
     pub fn prepare(
         &mut self,
         job: JobId,
         model: VerifiedModelInput,
         config: WorkerConfig,
         timeout: Duration,
-    ) -> Result<u64, LabsError> {
+    ) -> Result<(u64, String), LabsError> {
         self.send(&WorkerCmd::Prepare { job, model, config })?;
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.recv(left)? {
-                WorkerResp::Prepared { load_us, .. } => return Ok(load_us),
+                WorkerResp::Prepared {
+                    load_us, runtime, ..
+                } => return Ok((load_us, runtime)),
                 WorkerResp::Failed { code, detail, .. } => {
                     return Err(LabsError::Worker { code, detail });
                 }

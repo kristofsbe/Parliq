@@ -188,7 +188,7 @@ fn bench_in(
     report: &mut CandidateReport,
 ) -> Result<(), LabsError> {
     let job = JobId::new();
-    let load_us = worker.prepare(
+    let (load_us, runtime) = worker.prepare(
         job,
         cand.model.clone(),
         WorkerConfig {
@@ -200,6 +200,9 @@ fn bench_in(
         opts.prepare_timeout,
     )?;
     report.scorecard.cold_load_ms = Some(ms(load_us));
+    if !runtime.is_empty() {
+        report.runtime = runtime;
+    }
     let lease = LeaseId::new();
     for pass in 0..opts.passes {
         for (ordinal, item) in items.iter().enumerate() {
