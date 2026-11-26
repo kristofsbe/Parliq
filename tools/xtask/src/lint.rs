@@ -3,6 +3,7 @@
 use crate::sh::{cmd, output, run};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -101,6 +102,7 @@ pub fn lint() -> Result<()> {
     check_http_deps(&root, &mut problems)?;
     check_portable_graphs(&root, &mut problems)?;
     check_agent_graphs(&root, &mut problems)?;
+    check_studio_features(&root, &mut problems)?;
     if !problems.is_empty() {
         for p in &problems {
             eprintln!("  FAIL {p}");
@@ -278,6 +280,76 @@ fn check_agent_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
         for dep in tree(root, "parliq", target)? {
             if banned.contains(&dep.as_str()) || HTTP_CLIENTS.contains(&dep.as_str()) {
                 problems.push(format!("agent ({target}) links `{dep}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `name version` → enabled features, for every crate in `package`'s resolved graph.
+fn features(
+    root: &Path,
+    package: &str,
+    target: &str,
+) -> Result<BTreeMap<String, BTreeSet<String>>> {
+    let out = output(
+        cmd(
+            "cargo",
+            &[
+                "tree",
+                "--locked",
+                "-p",
+                package,
+                "--target",
+                target,
+                "-e",
+                "normal,build",
+                "--prefix",
+                "none",
+                "-f",
+                "{p}|{f}",
+            ],
+        )
+        .current_dir(root),
+    )?;
+    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in out.lines() {
+        let Some((pkg, feats)) = line.split_once('|') else {
+            continue;
+        };
+        let key = pkg.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        // `{f}` is empty for a crate without features; ` (*)` marks a repeat.
+        let feats = feats
+            .split_whitespace()
+            .next()
+            .filter(|f| !f.starts_with('('))
+            .unwrap_or_default();
+        map.entry(key).or_default().extend(
+            feats
+                .split(',')
+                .filter(|f| !f.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    Ok(map)
+}
+
+/// Studio must not change the agent (AGENTS.md · Agent stays light). Cargo unifies features
+/// across packages built in one invocation, so every crate both graphs share must get no
+/// feature from Studio that the agent doesn't enable itself.
+fn check_studio_features(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    for target in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
+        let agent = features(root, "parliq", target)?;
+        let studio = features(root, "parliq-studio", target)?;
+        for (krate, feats) in &studio {
+            let Some(theirs) = agent.get(krate) else {
+                continue;
+            };
+            let extra: Vec<&String> = feats.difference(theirs).collect();
+            if !extra.is_empty() {
+                problems.push(format!(
+                    "parliq-studio ({target}) adds features {extra:?} to `{krate}`, which the agent links"
+                ));
             }
         }
     }
