@@ -1,5 +1,5 @@
 # Parliq starter common-word list (hand-written, public domain, MIT repo). Interim stand-in for the
-# 20k frequency list in 07 §6.10; see ADR-0xx in 15-decisions.md. One lowercase word per line, sorted (C locale).
+# 20k frequency list in 07 §6.10; see ADR-034 in 15-decisions.md. One lowercase word per line, sorted (C locale).
 a
 able
 about
