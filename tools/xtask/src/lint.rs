@@ -1,0 +1,260 @@
+//! `lint` and `check-portable` (02 · Portability rule, 08 · xtask).
+
+use crate::sh::{cmd, output, run};
+use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+/// Crates checked for Windows and Linux from M0 (08 · check-portable).
+pub const PORTABLE: &[&str] = &[
+    "parliq-core",
+    "parliq-platform",
+    "parliq-clean",
+    "parliq-decode",
+    "parliq-audio",
+    "parliq-engine",
+    "parliq-deliver",
+    "parliq-ipc",
+];
+
+/// First-party crates allowed to name the OS and bind native APIs.
+const NATIVE_CRATES: &[&str] = &[
+    "parliq-macos",
+    "parliq-windows",
+    "parliq-linux",
+    "parliq-coreml",
+    "parliq-ort",
+    "parliq-backends",
+];
+
+/// Native binding crates banned as *direct* dependencies of non-native crates.
+const NATIVE_DEP_PREFIXES: &[&str] = &[
+    "objc2",
+    "block2",
+    "windows",
+    "wayland",
+    "x11",
+    "zbus",
+    "cpal",
+    "libc",
+    "core-foundation",
+    "core-graphics",
+    "cocoa",
+    "accelerate",
+    "coreaudio",
+    "nix",
+];
+
+/// Source patterns banned in non-native crates.
+const NATIVE_SOURCE_PATTERNS: &[&str] = &[
+    "cfg(target_os",
+    "target_os =",
+    "objc2",
+    "windows_sys",
+    "libc::",
+    "core_foundation",
+    "extern \"C\"",
+];
+
+/// Third-party native crates audited and allowed in a portable crate's resolved
+/// graph, with the reason. Anything new fails `lint` until reviewed and added.
+const PORTABLE_GRAPH_ALLOW: &[(&str, &str)] = &[
+    ("libc", "getrandom (ulid IDs) on unix"),
+    ("windows-sys", "getrandom (ulid IDs) on Windows"),
+    ("windows-targets", "getrandom (ulid IDs) on Windows"),
+    ("windows-link", "getrandom (ulid IDs) on Windows"),
+    ("windows_x86_64_msvc", "getrandom (ulid IDs) on Windows"),
+];
+
+/// Optional inference runtimes the macOS agent must never link.
+const AGENT_BANNED_MACOS: &[&str] = &[
+    "ort",
+    "ort-sys",
+    "transcribe-cpp",
+    "transcribe-rs",
+    "whisper-rs",
+    "gpui",
+];
+/// On Windows/Linux the agent's daily engine is ORT; the others stay out.
+const AGENT_BANNED_PORTS: &[&str] = &["transcribe-cpp", "transcribe-rs", "whisper-rs", "gpui"];
+
+pub fn lint() -> Result<()> {
+    let root = crate::root();
+    println!("== boundaries");
+    let mut problems = Vec::new();
+    check_sources_and_direct_deps(&root, &mut problems)?;
+    check_portable_graphs(&root, &mut problems)?;
+    check_agent_graphs(&root, &mut problems)?;
+    if !problems.is_empty() {
+        for p in &problems {
+            eprintln!("  FAIL {p}");
+        }
+        bail!("{} boundary problem(s)", problems.len());
+    }
+    println!("== fmt");
+    run(cmd("cargo", &["fmt", "--all", "--check"]).current_dir(&root))?;
+    println!("== clippy");
+    run(cmd(
+        "cargo",
+        &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )
+    .current_dir(&root))?;
+    println!("lint passed");
+    Ok(())
+}
+
+fn metadata(root: &Path) -> Result<Value> {
+    let out = output(
+        cmd(
+            "cargo",
+            &["metadata", "--format-version", "1", "--no-deps", "--locked"],
+        )
+        .current_dir(root),
+    )?;
+    serde_json::from_str(&out).context("parsing cargo metadata")
+}
+
+fn check_sources_and_direct_deps(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    let meta = metadata(root)?;
+    let packages = meta["packages"].as_array().context("metadata.packages")?;
+    for pkg in packages {
+        let name = pkg["name"].as_str().unwrap_or_default();
+        let manifest = Path::new(pkg["manifest_path"].as_str().unwrap_or_default());
+        let Some(dir) = manifest.parent() else {
+            continue;
+        };
+        // Executables are composition roots; xtask is tooling.
+        let is_lib_crate = dir.parent().is_some_and(|p| p.ends_with("crates"));
+        if !is_lib_crate || NATIVE_CRATES.contains(&name) {
+            continue;
+        }
+        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+            if dep["kind"].as_str() == Some("dev") {
+                continue;
+            }
+            let dep_name = dep["name"].as_str().unwrap_or_default();
+            if NATIVE_DEP_PREFIXES.iter().any(|p| dep_name.starts_with(p)) {
+                problems.push(format!("{name}: direct native dependency `{dep_name}`"));
+            }
+        }
+        scan_dir(&dir.join("src"), name, problems)?;
+    }
+    Ok(())
+}
+
+fn scan_dir(dir: &Path, krate: &str, problems: &mut Vec<String>) -> Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            scan_dir(&path, krate, problems)?;
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let text = fs::read_to_string(&path)?;
+            for (i, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                for pat in NATIVE_SOURCE_PATTERNS {
+                    if code.contains(pat) {
+                        problems.push(format!("{krate}: `{pat}` at {}:{}", path.display(), i + 1));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn tree(root: &Path, package: &str, target: &str) -> Result<Vec<String>> {
+    let out = output(
+        cmd(
+            "cargo",
+            &[
+                "tree",
+                "--locked",
+                "-p",
+                package,
+                "--target",
+                target,
+                "-e",
+                "normal,build",
+                "--prefix",
+                "none",
+                "-f",
+                "{p}",
+            ],
+        )
+        .current_dir(root),
+    )?;
+    let mut names: Vec<String> = out
+        .lines()
+        .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+fn check_portable_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    for target in [
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ] {
+        for krate in PORTABLE {
+            for dep in tree(root, krate, target)? {
+                if dep == *krate || !NATIVE_DEP_PREFIXES.iter().any(|p| dep.starts_with(p)) {
+                    continue;
+                }
+                if !PORTABLE_GRAPH_ALLOW.iter().any(|(a, _)| *a == dep) {
+                    problems.push(format!(
+                        "{krate} ({target}): native crate `{dep}` in the resolved graph needs review (add to PORTABLE_GRAPH_ALLOW with a reason, or move it behind a platform crate)"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_agent_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    let cases: [(&str, &[&str]); 3] = [
+        ("aarch64-apple-darwin", AGENT_BANNED_MACOS),
+        ("x86_64-pc-windows-msvc", AGENT_BANNED_PORTS),
+        ("x86_64-unknown-linux-gnu", AGENT_BANNED_PORTS),
+    ];
+    for (target, banned) in cases {
+        for dep in tree(root, "parliq", target)? {
+            if banned.contains(&dep.as_str()) {
+                problems.push(format!("agent ({target}) links `{dep}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn check_portable() -> Result<()> {
+    let root = crate::root();
+    for target in ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"] {
+        println!("== cargo check --target {target}");
+        let mut c = cmd("cargo", &["check", "--locked", "--target", target]);
+        for k in PORTABLE {
+            c.args(["-p", k]);
+        }
+        run(c.current_dir(&root))?;
+    }
+    println!(
+        "check-portable passed ({} crates × 2 targets)",
+        PORTABLE.len()
+    );
+    Ok(())
+}

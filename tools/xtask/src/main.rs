@@ -1,1 +1,84 @@
-fn main() {}
+//! `cargo xtask`: build, bundle, sign, verify, lint and portability checks (08 · Local signing and `xtask`).
+//!
+//! Commands that need the macOS SDK run on mini-m4 (or the MBP). From desk-1,
+//! `cargo xtask mini <command…>` syncs the tree and runs the command there.
+
+mod bundle;
+mod doctor;
+mod lint;
+mod sh;
+
+use anyhow::{Result, bail};
+use parliq_core::Profile;
+use std::path::PathBuf;
+
+const USAGE: &str = "\
+usage: cargo xtask <command>
+
+  doctor                         toolchain, SDK, signing identity, installed bundles
+  bundle [--dev] [--install] [--harness] [--debug]
+                                 build + stage + sign + verify Parliq.app (macOS)
+  sign <bundle> [--dev]          sign a staged bundle inside-out
+  verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
+  lint                           fmt, clippy, dependency-boundary checks
+  check-portable                 cargo check of portable crates for Windows and Linux
+  mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
+";
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("xtask: error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first() else {
+        eprint!("{USAGE}");
+        return Ok(());
+    };
+    let rest = &args[1..];
+    let flag = |f: &str| rest.iter().any(|a| a == f);
+    let profile = if flag("--dev") {
+        Profile::Dev
+    } else {
+        Profile::Normal
+    };
+    let positional = || {
+        rest.iter()
+            .find(|a| !a.starts_with("--"))
+            .map(PathBuf::from)
+    };
+    match cmd.as_str() {
+        "doctor" => doctor::run(),
+        "bundle" => bundle::bundle(&bundle::BundleOpts {
+            profile,
+            install: flag("--install"),
+            harness: flag("--harness"),
+            release: !flag("--debug"),
+        }),
+        "sign" => match positional() {
+            Some(p) => bundle::sign(&p, profile),
+            None => bail!("sign: missing <bundle>"),
+        },
+        "verify" => match positional() {
+            Some(p) => bundle::verify(&p, profile).map(|_| ()),
+            None => bail!("verify: missing <bundle>"),
+        },
+        "lint" => lint::lint(),
+        "check-portable" => lint::check_portable(),
+        "mini" => sh::mini(rest),
+        "-h" | "--help" | "help" => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        other => bail!("unknown command {other:?}\n{USAGE}"),
+    }
+}
+
+/// Repository root (the parent of `tools/xtask`).
+pub fn root() -> PathBuf {
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    here.ancestors().nth(2).map(PathBuf::from).unwrap_or(here)
+}

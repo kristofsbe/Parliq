@@ -4,7 +4,7 @@
 //! owns `NSApplication`) and schedules this status-item work onto that loop.
 
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
     NSVariableStatusItemLength,
@@ -35,7 +35,7 @@ pub struct MenuBar {
 
 impl MenuBar {
     /// Builds the status item. **Thread:** main only (enforced by `MainThreadMarker`).
-    pub fn new(mtm: MainThreadMarker, profile: Profile) -> Self {
+    pub fn new(mtm: MainThreadMarker, profile: Profile, build_id: &str) -> Self {
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
             let glyph = if profile == Profile::Dev {
@@ -49,6 +49,7 @@ impl MenuBar {
         let menu = NSMenu::new(mtm);
         let header = format!("{} {}", profile.app_name(), env!("CARGO_PKG_VERSION"));
         menu.addItem(&menu_item(mtm, &header, None, ""));
+        menu.addItem(&menu_item(mtm, &format!("build {build_id}"), None, ""));
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         // `terminate:` with a nil target reaches NSApplication through the responder chain.
         menu.addItem(&menu_item(mtm, "Quit Parliq", Some(sel!(terminate:)), "q"));
@@ -82,13 +83,17 @@ fn menu_item(
 }
 
 /// Runs the accessory app until Quit. Blocks the main thread.
-pub fn run() -> Result<(), AgentError> {
+pub fn run(build_id: &str) -> Result<(), AgentError> {
     let mtm = MainThreadMarker::new().ok_or(AgentError::NotMainThread)?;
     let profile = running_profile();
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    let _menu_bar = MenuBar::new(mtm, profile);
-    tracing::info!(bundle_id = profile.agent_bundle_id(), "agent shell running");
+    let _menu_bar = MenuBar::new(mtm, profile, build_id);
+    tracing::info!(
+        bundle_id = profile.agent_bundle_id(),
+        build_id,
+        "agent shell running"
+    );
     app.run();
     Ok(())
 }
