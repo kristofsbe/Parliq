@@ -104,9 +104,10 @@ impl Tokenizer {
     /// Builds text and words. Words are split at `▁`, joined by one space, with exact byte
     /// ranges into the returned text and frame-derived sample ranges shifted back by the
     /// lead-in. A word is dropped as lead-in only when its last frame's chunk lies wholly
-    /// inside the lead-in (that chunk saw nothing but digital zeros). Any other word that
-    /// starts in the lead-in starts at 0: cache-aware encoders emit a take's first token on a
-    /// lead-in frame of the take's first chunk, before the onset (M2 finding).
+    /// inside the lead-in (that chunk saw nothing but digital zeros). Cache-aware encoders
+    /// emit a take's first token on a lead-in frame of the take's first chunk, before the
+    /// onset (M2 finding): that word is kept with no sample range; one straddling the
+    /// lead-in end starts at 0.
     pub fn words(&self, pieces: &[DecodedPiece], map: &FrameMap) -> Words {
         struct Acc {
             text: String,
@@ -159,11 +160,11 @@ impl Tokenizer {
                 continue;
             }
             let start = (s0.saturating_sub(lead)).min(end_cap);
-            let mut end = s1.saturating_sub(lead).min(end_cap).max(start);
-            if s1 <= lead {
-                // Emitted ahead of the onset: give it the take's first frame.
-                end = spf.min(end_cap).max(start);
-            }
+            let end = s1.saturating_sub(lead).min(end_cap).max(start);
+            // Emitted ahead of the onset, before any take sample: its frames say nothing about
+            // where in the chunk the word starts, so it has no range. A range at 0 would read
+            // as speech at the first sample (03's EarlyFirstWord) when it may be ~0.5 s in.
+            let samples = (s1 > lead).then_some(SampleIndex(start)..SampleIndex(end));
             if !out.text.is_empty() {
                 out.text.push(' ');
             }
@@ -177,7 +178,7 @@ impl Tokenizer {
             out.words.push(WordToken {
                 text: g.text,
                 byte_range: Some(b0..b1),
-                samples: Some(SampleIndex(start)..SampleIndex(end)),
+                samples,
                 confidence: None,
                 alternates: SmallVec::new(),
                 flags,
@@ -262,8 +263,9 @@ mod tests {
 
     // Protects the first-word rule (AGENTS.md, 07) against the M2 finding: Nemotron emits a
     // take's first word ("Please" in fixtures/e2e/long/5s.txt) one or two frames before the
-    // onset, on a lead-in frame of a chunk that also holds take audio. It is kept, starting
-    // at 0; only words from chunks that saw nothing but lead-in zeros are dropped.
+    // onset, on a lead-in frame of a chunk that also holds take audio. It is kept, with no
+    // sample range (so 03's EarlyFirstWord can't misread it, e2e long-take); only words from
+    // chunks that saw nothing but lead-in zeros are dropped.
     #[test]
     fn chunked_lead_in_keeps_words_whose_chunk_saw_the_take() {
         let chunked = |lead_frames: u64| FrameMap {
@@ -272,13 +274,14 @@ mod tests {
             audio_end: SampleIndex(400_000),
             chunk_frames: 14,
         };
-        // (lead-in frames, pieces as (id, frame), text, first word's range)
+        // (lead-in frames, pieces as (id, frame), text, first word's range: none when it was
+        // emitted before any take sample)
         type Case<'a> = (u64, &'a [(u32, u32)], &'a str, Option<(u64, u64)>);
         let cases: [Case; 4] = [
             // 160 ms lead-in: "hel lo" on frame 1, inside chunk 0 with the take.
-            (2, &[(1, 1), (2, 1), (3, 4)], "hello world", Some((0, 1280))),
+            (2, &[(1, 1), (2, 1), (3, 4)], "hello world", None),
             // 1280 ms lead-in: chunk 1 (frames 14..28) holds the take from frame 16.
-            (16, &[(1, 14), (3, 18)], "hel world", Some((0, 1280))),
+            (16, &[(1, 14), (3, 18)], "hel world", None),
             // Two whole chunks of lead-in: a token on frame 20 saw only zeros.
             (28, &[(1, 20), (3, 30)], "world", Some((2560, 3840))),
             // Straddling the lead-in end: unchanged, starts at 0.
@@ -288,8 +291,8 @@ mod tests {
             let p: Vec<_> = pieces.iter().map(|&(id, f)| piece(id, f)).collect();
             let w = tok().words(&p, &chunked(lead));
             assert_eq!(w.text, text, "lead {lead}");
-            let r = w.words[0].samples.clone().unwrap();
-            assert_eq!(Some((r.start.0, r.end.0)), first, "lead {lead}");
+            let r = w.words[0].samples.clone();
+            assert_eq!(r.map(|r| (r.start.0, r.end.0)), first, "lead {lead}");
         }
     }
 

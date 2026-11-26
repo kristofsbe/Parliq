@@ -352,6 +352,7 @@ impl NemotronEngine {
                 ..InferenceStats::default()
             },
             first_word: None,
+            first_word_done: false,
             keep_encoded: None,
             chunk_frames: Vec::new(),
             trailing_ms: self.trailing_ms,
@@ -442,6 +443,7 @@ pub struct NemotronSession {
     pieces: Vec<DecodedPiece>,
     stats: InferenceStats,
     first_word: Option<SampleIndex>,
+    first_word_done: bool,
     /// `encode_batch` only: every chunk's `[frames, enc_dim]` output, appended, and each
     /// chunk's frame count.
     keep_encoded: Option<Vec<f32>>,
@@ -528,8 +530,8 @@ impl NemotronSession {
         self.enc_frames += u32::try_from(t_len).map_err(load_err)?;
         self.stats.encoder_frames = Some(u64::from(self.enc_frames));
         add(&mut self.stats.decode_us, t2.elapsed());
-        if self.first_word.is_none() {
-            self.first_word = self.first_word_from_pieces();
+        if !self.first_word_done {
+            (self.first_word_done, self.first_word) = self.first_word_from_pieces();
         }
         Ok(())
     }
@@ -576,14 +578,16 @@ impl NemotronSession {
         }
     }
 
-    fn first_word_from_pieces(&self) -> Option<SampleIndex> {
+    /// Whether a first word exists yet, and its start. A first word emitted before any take
+    /// sample has no range, so its start stays unknown for good.
+    fn first_word_from_pieces(&self) -> (bool, Option<SampleIndex>) {
         let w = self
             .tokenizer
             .words(&self.pieces, &self.frame_map(SampleIndex(u64::MAX)));
-        w.words
-            .first()
-            .and_then(|w| w.samples.as_ref())
-            .map(|r| r.start)
+        match w.words.first() {
+            Some(w) => (true, w.samples.as_ref().map(|r| r.start)),
+            None => (false, None),
+        }
     }
 }
 

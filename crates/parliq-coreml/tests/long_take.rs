@@ -372,8 +372,7 @@ fn fifteen_minute_take_keeps_the_timeline() {
     assert_eq!(live_t.text, batch.text);
     assert_eq!(live_t.words, batch.words);
     let w = &batch.words;
-    for x in w {
-        let r = x.samples.clone().unwrap();
+    for r in w.iter().filter_map(|x| x.samples.clone()) {
         assert!(r.start <= r.end && r.end.0 <= audio.len() as u64);
     }
     // The script's first word starts each repetition, `lead` samples in.
@@ -381,7 +380,7 @@ fn fifteen_minute_take_keeps_the_timeline() {
     let starts: Vec<u64> = w
         .iter()
         .filter(|x| words(&x.text).first() == Some(&first))
-        .map(|x| x.samples.clone().unwrap().start.0)
+        .filter_map(|x| x.samples.clone().map(|r| r.start.0))
         .collect();
     let mut drift = Vec::new();
     for k in 0..REPS {
