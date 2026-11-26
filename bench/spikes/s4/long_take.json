@@ -1,0 +1,38 @@
+{
+  "120s": {
+    "audio_s": 115.949875,
+    "finalize_ms_max": 13.259125000000001,
+    "finalize_ms_min": 13.037708,
+    "finalize_ms_p50": 13.11325,
+    "frontend_ms_per_chunk": 0.43431730769230764,
+    "live_equals_batch": true,
+    "rounds": 7,
+    "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(45169), encode_us: Some(1287859), decode_us: Some(1256825), rescore_us: None, replay_us: None, encoder_frames: Some(1456) }",
+    "wer_vs_script": 0.0026954177897574125,
+    "words": 371
+  },
+  "30s": {
+    "audio_s": 28.8590625,
+    "finalize_ms_max": 83.102834,
+    "finalize_ms_min": 28.865792000000003,
+    "finalize_ms_p50": 35.200333,
+    "frontend_ms_per_chunk": 0.2199259259259259,
+    "live_equals_batch": true,
+    "rounds": 7,
+    "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(5938), encode_us: Some(304875), decode_us: Some(78191), rescore_us: None, replay_us: None, encoder_frames: Some(378) }",
+    "wer_vs_script": 0.0,
+    "words": 88
+  },
+  "5s": {
+    "audio_s": 4.74375,
+    "finalize_ms_max": 13.164166999999999,
+    "finalize_ms_min": 13.049125,
+    "finalize_ms_p50": 13.108542,
+    "frontend_ms_per_chunk": 0.2116,
+    "live_equals_batch": true,
+    "rounds": 7,
+    "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(1058), encode_us: Some(57257), decode_us: Some(13689), rescore_us: None, replay_us: None, encoder_frames: Some(70) }",
+    "wer_vs_script": 0.0,
+    "words": 13
+  }
+}

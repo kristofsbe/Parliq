@@ -1,0 +1,470 @@
+{
+  "spike": "S4",
+  "label": "preliminary: mini-m4 (Apple M4), harness edges and in-process tests; never an M1 Pro gate",
+  "date": "2026-11-26",
+  "release_flatness": {
+    "before_engine_a7e3c12": {
+      "commit": "a7e3c12",
+      "load_avg_start": "{ 8.29 4.81 5.67 }",
+      "load_avg_end": "{ 1.19 1.67 3.11 }",
+      "pass": true,
+      "checks": {
+        "target_frontmost_at_key_up": true,
+        "signposts_match_harness": true,
+        "take_text": true,
+        "text_observed_in_target": true,
+        "release_time_flat": true
+      },
+      "all_takes": {
+        "key_up_to_fence_ready_ms_I0": {
+          "max": 25.545,
+          "mean": 23.909,
+          "min": 20.596,
+          "n": 15,
+          "p50": 24.769,
+          "p95": 25.545
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 43.957,
+          "mean": 40.252,
+          "min": 37.087,
+          "n": 15,
+          "p50": 39.804,
+          "p95": 43.957
+        },
+        "key_up_to_transcript_ms": {
+          "max": 69.496,
+          "mean": 64.164,
+          "min": 58.244,
+          "n": 15,
+          "p50": 65.137,
+          "p95": 69.496
+        },
+        "transcript_to_paste_dispatched_ms_I2": {
+          "max": 5.612,
+          "mean": 3.656,
+          "min": 3.232,
+          "n": 15,
+          "p50": 3.452,
+          "p95": 5.612
+        },
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 92.794,
+          "mean": 75.385,
+          "min": 69.395,
+          "n": 15,
+          "p50": 74.663,
+          "p95": 92.794
+        }
+      },
+      "by_length": {
+        "120s": {
+          "audio_s_p50": 116.752,
+          "key_up_to_transcript_ms": {
+            "n": 5,
+            "p50": 61.871,
+            "p95": 65.512,
+            "max": 65.512
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 39.338,
+            "p95": 40.089
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 71.442,
+            "p95": 76.372
+          }
+        },
+        "30s": {
+          "audio_s_p50": 29.645,
+          "key_up_to_transcript_ms": {
+            "n": 5,
+            "p50": 66.772,
+            "p95": 69.496,
+            "max": 69.496
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 41.977,
+            "p95": 43.957
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 76.804,
+            "p95": 80.795
+          }
+        },
+        "5s": {
+          "audio_s_p50": 5.578,
+          "key_up_to_transcript_ms": {
+            "n": 5,
+            "p50": 62.344,
+            "p95": 65.195,
+            "max": 65.195
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 39.77,
+            "p95": 40.796
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 71.516,
+            "p95": 92.794
+          }
+        }
+      },
+      "gpu_load": null
+    },
+    "after": {
+      "commit": "f68e538",
+      "load_avg_start": "{ 5.28 5.04 4.61 }",
+      "load_avg_end": "{ 1.31 2.47 3.17 }",
+      "pass": true,
+      "checks": {
+        "target_frontmost_at_key_up": true,
+        "signposts_match_harness": true,
+        "take_text": true,
+        "text_observed_in_target": true,
+        "release_time_flat": true
+      },
+      "all_takes": {
+        "key_up_to_fence_ready_ms_I0": {
+          "max": 25.526,
+          "mean": 23.377,
+          "min": 20.853,
+          "n": 15,
+          "p50": 23.219,
+          "p95": 25.526
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 68.703,
+          "mean": 37.682,
+          "min": 21.852,
+          "n": 15,
+          "p50": 35.952,
+          "p95": 68.703
+        },
+        "key_up_to_transcript_ms": {
+          "max": 93.904,
+          "mean": 61.063,
+          "min": 43.914,
+          "n": 15,
+          "p50": 59.039,
+          "p95": 93.904
+        },
+        "transcript_to_paste_dispatched_ms_I2": {
+          "max": 7.351,
+          "mean": 3.948,
+          "min": 2.794,
+          "n": 15,
+          "p50": 3.564,
+          "p95": 7.351
+        },
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 123.72,
+          "mean": 72.411,
+          "min": 52.379,
+          "n": 15,
+          "p50": 70.785,
+          "p95": 123.72
+        }
+      },
+      "by_length": {
+        "120s": {
+          "audio_s_p50": 116.75,
+          "key_up_to_transcript_ms": {
+            "n": 5,
+            "p50": 58.157,
+            "p95": 61.088,
+            "max": 61.088
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 35.663,
+            "p95": 36.26
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 67.855,
+            "p95": 71.653
+          }
+        },
+        "30s": {
+          "audio_s_p50": 29.64,
+          "key_up_to_transcript_ms": {
+            "n": 5,
+            "p50": 58.312,
+            "p95": 64.931,
+            "max": 64.931
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 36.882,
+            "p95": 40.903
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 70.785,
+            "p95": 75.907
+          }
+        },
+        "5s": {
+          "audio_s_p50": 5.579,
+          "key_up_to_transcript_ms": {
+            "n": 5,
+            "p50": 61.363,
+            "p95": 93.904,
+            "max": 93.904
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 35.952,
+            "p95": 68.703
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 70.937,
+            "p95": 123.72
+          }
+        }
+      },
+      "gpu_load": null
+    },
+    "after_under_gpu_load": {
+      "commit": "f68e538-dirty",
+      "load_avg_start": "{ 5.08 3.21 3.30 }",
+      "load_avg_end": "{ 1.47 1.73 2.42 }",
+      "pass": true,
+      "checks": {
+        "target_frontmost_at_key_up": true,
+        "signposts_match_harness": true,
+        "take_text": true,
+        "text_observed_in_target": true,
+        "release_time_flat": true
+      },
+      "all_takes": {
+        "key_up_to_fence_ready_ms_I0": {
+          "max": 25.654,
+          "mean": 23.119,
+          "min": 21.94,
+          "n": 9,
+          "p50": 22.738,
+          "p95": 25.654
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 68.284,
+          "mean": 33.311,
+          "min": 24.65,
+          "n": 9,
+          "p50": 29.57,
+          "p95": 68.284
+        },
+        "key_up_to_transcript_ms": {
+          "max": 90.399,
+          "mean": 56.435,
+          "min": 49.187,
+          "n": 9,
+          "p50": 52.839,
+          "p95": 90.399
+        },
+        "transcript_to_paste_dispatched_ms_I2": {
+          "max": 5.421,
+          "mean": 3.179,
+          "min": 2.676,
+          "n": 9,
+          "p50": 2.864,
+          "p95": 5.421
+        },
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 116.314,
+          "mean": 66.642,
+          "min": 56.915,
+          "n": 9,
+          "p50": 60.791,
+          "p95": 116.314
+        }
+      },
+      "by_length": {
+        "120s": {
+          "audio_s_p50": 116.716,
+          "key_up_to_transcript_ms": {
+            "n": 3,
+            "p50": 50.686,
+            "p95": 54.42,
+            "max": 54.42
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 28.719,
+            "p95": 28.761
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 60.791,
+            "p95": 61.682
+          }
+        },
+        "30s": {
+          "audio_s_p50": 29.604,
+          "key_up_to_transcript_ms": {
+            "n": 3,
+            "p50": 52.839,
+            "p95": 53.001,
+            "max": 53.001
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 30.089,
+            "p95": 30.251
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 59.843,
+            "p95": 64.225
+          }
+        },
+        "5s": {
+          "audio_s_p50": 5.53,
+          "key_up_to_transcript_ms": {
+            "n": 3,
+            "p50": 53.221,
+            "p95": 90.399,
+            "max": 90.399
+          },
+          "fence_ready_to_transcript_ms_I1": {
+            "p50": 29.57,
+            "p95": 68.284
+          },
+          "key_up_to_text_observed_ms_I0_I3": {
+            "p50": 60.837,
+            "p95": 116.314
+          }
+        }
+      },
+      "gpu_load": {
+        "device_utilization_pct": {
+          "max": 100.0,
+          "mean": 99.006,
+          "min": 0.0,
+          "n": 500,
+          "p50": 100.0,
+          "p95": 100.0
+        },
+        "generator": "parliq-coreml example gpu_load: Nemotron encoder, CPUAndGPU, 2 threads"
+      }
+    }
+  },
+  "engine_in_process": {
+    "120s": {
+      "audio_s": 115.949875,
+      "finalize_ms_max": 13.259125000000001,
+      "finalize_ms_min": 13.037708,
+      "finalize_ms_p50": 13.11325,
+      "frontend_ms_per_chunk": 0.43431730769230764,
+      "live_equals_batch": true,
+      "rounds": 7,
+      "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(45169), encode_us: Some(1287859), decode_us: Some(1256825), rescore_us: None, replay_us: None, encoder_frames: Some(1456) }",
+      "wer_vs_script": 0.0026954177897574125,
+      "words": 371
+    },
+    "30s": {
+      "audio_s": 28.8590625,
+      "finalize_ms_max": 83.102834,
+      "finalize_ms_min": 28.865792000000003,
+      "finalize_ms_p50": 35.200333,
+      "frontend_ms_per_chunk": 0.2199259259259259,
+      "live_equals_batch": true,
+      "rounds": 7,
+      "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(5938), encode_us: Some(304875), decode_us: Some(78191), rescore_us: None, replay_us: None, encoder_frames: Some(378) }",
+      "wer_vs_script": 0.0,
+      "words": 88
+    },
+    "5s": {
+      "audio_s": 4.74375,
+      "finalize_ms_max": 13.164166999999999,
+      "finalize_ms_min": 13.049125,
+      "finalize_ms_p50": 13.108542,
+      "frontend_ms_per_chunk": 0.2116,
+      "live_equals_batch": true,
+      "rounds": 7,
+      "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(1058), encode_us: Some(57257), decode_us: Some(13689), rescore_us: None, replay_us: None, encoder_frames: Some(70) }",
+      "wer_vs_script": 0.0,
+      "words": 13
+    }
+  },
+  "trailing_silence_mid_speech_cuts": {
+    "0ms": {
+      "cuts": 50,
+      "last_word_changed_vs_1120ms": 7,
+      "second_release_chunk": 0,
+      "text_changed_vs_1120ms": 7
+    },
+    "160ms": {
+      "cuts": 50,
+      "last_word_changed_vs_1120ms": 4,
+      "second_release_chunk": 7,
+      "text_changed_vs_1120ms": 4
+    },
+    "320ms": {
+      "cuts": 50,
+      "last_word_changed_vs_1120ms": 2,
+      "second_release_chunk": 15,
+      "text_changed_vs_1120ms": 2
+    },
+    "640ms": {
+      "cuts": 50,
+      "last_word_changed_vs_1120ms": 2,
+      "second_release_chunk": 30,
+      "text_changed_vs_1120ms": 2
+    }
+  },
+  "fifteen_minute_take": {
+    "audio_s": 940.8,
+    "batch_ms": 12250.436125,
+    "finalize_ms": 12.197583999999999,
+    "first_word_offset_samples": [
+      -9762,
+      -8482,
+      -8482,
+      -8482,
+      -8482,
+      -8482,
+      -8482,
+      -8482
+    ],
+    "live_equals_batch": true,
+    "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(185543), encode_us: Some(9596930), decode_us: Some(2464712), rescore_us: None, replay_us: None, encoder_frames: Some(11774) }",
+    "wer_vs_script": 0.009433962264150943,
+    "words": 2956
+  },
+  "e2e_long_take": {
+    "pass": true,
+    "commit": "98c0805-dirty",
+    "assertions": [
+      {
+        "detail": "\"inserted\"",
+        "name": "inserted",
+        "pass": true
+      },
+      {
+        "detail": "WER 0.005 vs fixtures/e2e/long/120s.txt (wav sha256 c482472af7e9416db357ba78005ba5f220250d3d0ed16821fb57bff714621816)",
+        "name": "text_matches_script",
+        "pass": true
+      },
+      {
+        "detail": "116.4 s of take audio",
+        "name": "take_is_long",
+        "pass": true
+      },
+      {
+        "detail": "1862629 vs 1862629",
+        "name": "audio_ends_at_fence",
+        "pass": true
+      },
+      {
+        "detail": "\"parliq-e2e-sentinel-1795734298\"",
+        "name": "clipboard_unchanged",
+        "pass": true
+      },
+      {
+        "detail": "arming \u2192 listening \u2192 done \u2192 hidden",
+        "name": "hud_order",
+        "pass": true
+      }
+    ],
+    "timings": [
+      {
+        "key_up_to_text_ms": 60.551542,
+        "sample_ready_us": 7958
+      }
+    ],
+    "mp4": "/Users/kristof/Code/t/m2-streaming/results/e2e/1795734298-long-take/run.mp4"
+  }
+}
