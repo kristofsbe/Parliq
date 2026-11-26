@@ -25,6 +25,7 @@ usage: cargo xtask <command>
   check-portable                 cargo check of portable crates for Windows and Linux
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
+  sui2                           S-UI2 machine measurements from the installed dev agent (macOS)
   mini <command…>                rsync this tree to mini-m4 and run `cargo xtask <command…>` there
 ";
 
@@ -83,6 +84,11 @@ fn run() -> Result<()> {
                 Profile::Dev
             },
         ),
+        "sui2" => s9::sui2(if flag("--normal") {
+            Profile::Normal
+        } else {
+            Profile::Dev
+        }),
         "mini" => sh::mini(rest),
         "-h" | "--help" | "help" => {
             print!("{USAGE}");

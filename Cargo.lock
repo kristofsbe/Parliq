@@ -2128,6 +2128,8 @@ dependencies = [
  "parliq-macos",
  "parliq-platform",
  "parliq-ui",
+ "rune",
+ "serde_json",
  "tracing",
 ]
 

@@ -52,3 +52,31 @@ pub fn s9(request: bool, physical_wait: Option<u64>, profile: Profile) -> Result
     println!("wrote {out_s}");
     Ok(())
 }
+
+/// `sui2`: the machine half of S-UI2 from the installed dev agent. Results land in
+/// `results/sui2/`. On mini-m4 the numbers are preliminary; gates are measured on the MBP.
+pub fn sui2(profile: Profile) -> Result<()> {
+    ensure!(
+        cfg!(target_os = "macos"),
+        "run on a Mac: `cargo xtask mini sui2`"
+    );
+    let app = installed_path(profile)?;
+    ensure!(
+        app.exists(),
+        "{} not installed; run `cargo xtask bundle --dev --install`",
+        app.display()
+    );
+    let dir = crate::root().join("results/sui2");
+    std::fs::create_dir_all(&dir)?;
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let out = dir.join(format!("{ts}.json"));
+    let (app_s, out_s) = (app.to_string_lossy(), out.to_string_lossy());
+    println!("running S-UI2 measurements (~75 s); the HUD will flash on screen");
+    let _ = run(&mut cmd(
+        "open",
+        &["-n", "-W", &app_s, "--args", "--sui2", &out_s],
+    ));
+    let text = std::fs::read_to_string(&out).with_context(|| format!("no report at {out_s}"))?;
+    println!("{text}\nwrote {out_s}");
+    Ok(())
+}

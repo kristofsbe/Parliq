@@ -280,6 +280,13 @@ impl RuneHud {
     }
 }
 
+impl RuneHud {
+    /// Frames this overlay has presented since launch (S-UI2 counts presents).
+    pub fn presents(&self) -> u64 {
+        self.handle.surface_stats().totals.presents
+    }
+}
+
 impl HudSurface for RuneHud {
     fn set_phase(&self, phase: HudPhase, generation: u64) {
         if phase == HudPhase::Hidden {

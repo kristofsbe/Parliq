@@ -4,6 +4,8 @@
 //! this is the only place outside platform crates where the target OS is named.
 
 mod demo;
+#[cfg(target_os = "macos")]
+mod sui2;
 
 use std::path::PathBuf;
 
@@ -55,6 +57,8 @@ fn run(args: &[String]) -> anyhow::Result<()> {
     });
     if args.iter().any(|a| a == "--hud-demo") {
         demo::spawn(std::sync::Arc::new(hud));
+    } else if let Some(out) = arg_value(args, "--sui2") {
+        sui2::spawn(hud, app.handle(), out, BUILD_ID);
     }
     app.try_run()
         .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))

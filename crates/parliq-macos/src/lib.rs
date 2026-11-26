@@ -7,3 +7,4 @@
 
 pub mod agent;
 pub mod probes;
+pub mod procstats;
