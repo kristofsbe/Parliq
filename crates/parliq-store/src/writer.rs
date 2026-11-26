@@ -514,7 +514,7 @@ pub(crate) fn outcome_effects(
         tx.execute(
             "UPDATE takes SET output_state = ?2, revision = revision + 1, updated_at_ms = ?3
              WHERE id = ?1 AND output_state = 'pending'",
-            params![take, outcome.output_state(), at_ms],
+            params![take, crate::delivery::output_state(outcome), at_ms],
         )?;
     }
     if let (Some(draft), DeliveryOutcome::Inserted) = (&draft, outcome) {

@@ -1,56 +1,7 @@
-//! Delivery result types from 06 §Delivery plan, as the store persists them.
-//!
-//! 02 says these are shared types, defined once. `parliq-core` doesn't carry them
-//! yet, so they live here until they move to core (or to `parliq-deliver`'s
-//! serializable receipt). Moving them is mechanical: the SQL codes are a
-//! store-local trait impl in this file, so only the type definitions move and the
-//! `codes!` impls stay.
+//! SQL codes for the delivery result types (defined once in `parliq-core`).
 
 use crate::codes::{Code, codes};
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryOutcome {
-    Inserted,
-    Unconfirmed,
-    Failed,
-    Draft,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryEvidence {
-    ExactText,
-    CaretAndSelection,
-    DispatchOnly,
-    ObservedMismatch,
-    CrashUncertain,
-    NotDispatched,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClipboardDisposition {
-    Unchanged,
-    Restored,
-    Superseded,
-    RestoreFailed,
-}
-
-/// The route actually used, persisted in `delivery_attempts.route`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PasteRoute {
-    ToPid,
-    Hid,
-    SendInput,
-    VirtualKeyboard,
-    InputMethod,
-    Portal,
-    #[serde(rename = "xtest")] // snake_case alone would give "x_test"
-    XTest,
-}
+pub use parliq_core::{ClipboardDisposition, DeliveryEvidence, DeliveryOutcome, PasteRoute};
 
 codes!(DeliveryOutcome, "delivery_attempts.outcome", {
     DeliveryOutcome::Inserted => "inserted",
@@ -82,9 +33,7 @@ codes!(PasteRoute, "delivery_attempts.route", {
     PasteRoute::XTest => "xtest",
 });
 
-impl DeliveryOutcome {
-    /// `takes.output_state` code for an automatic attempt with this outcome.
-    pub(crate) fn output_state(self) -> &'static str {
-        self.as_sql()
-    }
+/// `takes.output_state` code for an automatic attempt with this outcome.
+pub(crate) fn output_state(outcome: DeliveryOutcome) -> &'static str {
+    outcome.as_sql()
 }

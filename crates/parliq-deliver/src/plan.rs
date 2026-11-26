@@ -4,8 +4,8 @@
 //! the reducer only compares generations, revisions and evidence variants, and never
 //! interprets [`PreparedOpId`].
 
+pub use parliq_core::PasteRoute;
 use parliq_core::{GestureId, TakeId};
-use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 /// Opaque key for the platform's prepared paste operation (on macOS: the layout
@@ -118,21 +118,6 @@ pub enum ClipboardOwnership {
     },
     /// Restore is skipped and History says so.
     Unavailable,
-}
-
-/// The route actually used, persisted in `delivery_attempts.route` (02b).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PasteRoute {
-    ToPid,
-    Hid,
-    SendInput,
-    VirtualKeyboard,
-    InputMethod,
-    Portal,
-    /// snake_case alone would give "x_test".
-    #[serde(rename = "xtest")]
-    XTest,
 }
 
 /// Bounded caret context from the AX worker (06 step 2). 02 names it a core type;

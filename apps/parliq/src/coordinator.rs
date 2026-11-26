@@ -64,13 +64,16 @@ pub enum Event {
         gesture: GestureId,
         result: Result<Transcript, EngineError>,
     },
+    Delivered {
+        gesture: GestureId,
+        delivered: Delivered,
+    },
     #[allow(dead_code)] // posted by the agent's quit path once Quit drains takes (06)
     Quit,
 }
 
 /// How a finished take leaves the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Inserted/Unconfirmed come from the delivery transaction (06)
 pub enum Outcome {
     Inserted,
     Unconfirmed,
@@ -79,10 +82,29 @@ pub enum Outcome {
     Empty,
 }
 
+/// The settled result of one delivery (06 receipt, owned).
+pub struct Delivered {
+    pub outcome: Outcome,
+    pub receipt: Option<parliq_deliver::DeliveryReceipt>,
+    /// Platform facts for History's trace (target, layout, focus role…).
+    pub facts: serde_json::Value,
+}
+
 /// Where final text goes: the delivery transaction on a real target, a log in tests.
 pub trait OutputSink: Send {
-    /// `draft_only`: interrupted or recovered takes are never auto-pasted (06).
-    fn deliver(&mut self, gesture: GestureId, text: &str, draft_only: bool) -> Outcome;
+    /// At the physical press: freeze the target (06 step 1).
+    fn prepare(&mut self, _gesture: GestureId) {}
+    /// The gesture was discarded: drop what `prepare` froze.
+    fn forget(&mut self, _gesture: GestureId) {}
+    /// Never blocks. `draft_only`: interrupted or recovered takes are never auto-pasted (06).
+    /// `done` runs once, on any thread.
+    fn deliver(
+        &mut self,
+        gesture: GestureId,
+        text: String,
+        draft_only: bool,
+        done: Box<dyn FnOnce(Delivered) + Send>,
+    );
 }
 
 /// Observes the coordinator (the e2e control socket's event log, traces).
@@ -199,6 +221,7 @@ impl CaptureOutput for CaptureBridge {
 struct Take {
     id: TakeId,
     dump: DumpId,
+    transcript: Option<TranscriptVersionId>,
     /// `TakeAccepted` was posted to the store.
     stored: bool,
     report: TakeReport,
@@ -229,6 +252,8 @@ pub struct Coordinator {
     routes: Routes,
     samples: Arc<Mutex<HashMap<GestureId, u64>>>,
     takes: HashMap<GestureId, Take>,
+    /// Takes whose text is out for delivery, keyed by gesture.
+    delivering: HashMap<GestureId, Take>,
     /// The bubble's current gesture and when to hide it.
     hide_at: Option<(GestureId, u64)>,
     clock: fn() -> u64,
@@ -261,6 +286,7 @@ impl Coordinator {
             routes: Arc::default(),
             samples: Arc::default(),
             takes: HashMap::new(),
+            delivering: HashMap::new(),
             hide_at: None,
             clock,
         }
@@ -546,6 +572,7 @@ impl Coordinator {
             Event::Onset { gesture, evidence } => self.note_onset(gesture, evidence),
             Event::Spool(n) => self.spool_notice(n),
             Event::Transcript { gesture, result } => self.finish(gesture, result),
+            Event::Delivered { gesture, delivered } => self.delivered(gesture, delivered),
             Event::Quit => {}
         }
     }
@@ -583,8 +610,13 @@ impl Coordinator {
                 if p.may_duplicate {
                     tracing::info!("paste last: the original may already be in the target");
                 }
-                let outcome = self.sink.deliver(GestureId(0), &p.text, false);
-                tracing::info!(?outcome, chars = p.text.chars().count(), "paste last");
+                let chars = p.text.chars().count();
+                self.sink.deliver(
+                    GestureId(0),
+                    p.text,
+                    false,
+                    Box::new(move |d| tracing::info!(outcome = ?d.outcome, chars, "paste last")),
+                );
             }
             None => tracing::info!("paste last: nothing eligible"),
         }
@@ -608,6 +640,7 @@ impl Coordinator {
                     Take {
                         id,
                         dump: DumpId::new(),
+                        transcript: None,
                         stored: false,
                         report: TakeReport {
                             press_ns,
@@ -621,6 +654,7 @@ impl Coordinator {
                     },
                 );
                 self.hide_at = None;
+                self.sink.prepare(gesture);
                 self.send(CaptureCmd::Arm {
                     gesture,
                     take: id,
@@ -661,6 +695,7 @@ impl Coordinator {
                     None => false,
                 };
                 self.forget(gesture);
+                self.sink.forget(gesture);
                 // 13: once `listening` was visible, a short press is discarded visibly.
                 if shown && matches!(action, HoldAction::Abandon { .. }) {
                     self.show_outcome(gesture, HudOutcome::TooShort, 0, false, false);
@@ -731,15 +766,17 @@ impl Coordinator {
             };
             t = back;
         }
-        let outcome = match result {
+        match result {
             Ok(tr) => {
                 let text = tr.text.trim().to_owned();
                 t.report.text = text.clone();
                 if t.stored
                     && let Some(model) = self.model.clone()
                 {
+                    let id = TranscriptVersionId::new();
+                    t.transcript = Some(id);
                     self.post(StoreCmd::TranscriptStored(Box::new(NewTranscript {
-                        id: TranscriptVersionId::new(),
+                        id,
                         take: t.id,
                         purpose: TranscriptPurpose::Original,
                         parent: None,
@@ -759,34 +796,104 @@ impl Coordinator {
                             at_ms: parliq_store::now_ms(),
                         });
                     }
-                    Outcome::Empty
+                    self.sink.forget(gesture);
+                    self.complete(gesture, t, Outcome::Empty, None);
                 } else {
-                    let o = self.sink.deliver(gesture, &text, t.draft_only);
-                    if o == Outcome::Draft && t.stored {
-                        self.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
-                            draft: DraftId::new(),
-                            at_ms: parliq_store::now_ms(),
-                            reason: if t.draft_only {
-                                "interrupted"
-                            } else {
-                                "not_dispatched"
-                            }
-                            .into(),
-                            dump: Some(t.dump),
-                            target: TargetApp::default(),
-                            text: text.clone(),
-                            selection_utf16: None,
-                            sources: vec![t.id],
-                        })));
-                    }
-                    o
+                    let mailbox = self.mailbox.clone();
+                    let draft_only = t.draft_only;
+                    self.delivering.insert(gesture, t);
+                    self.sink.deliver(
+                        gesture,
+                        text,
+                        draft_only,
+                        Box::new(move |delivered| {
+                            mailbox.post(Event::Delivered { gesture, delivered });
+                        }),
+                    );
                 }
             }
             Err(e) => {
                 t.report.error = Some(e.to_string());
-                Outcome::Failed(e.to_string())
+                self.sink.forget(gesture);
+                self.complete(gesture, t, Outcome::Failed(e.to_string()), None);
             }
+        }
+    }
+
+    fn delivered(&mut self, gesture: GestureId, d: Delivered) {
+        let Some(t) = self.delivering.remove(&gesture) else {
+            return;
         };
+        if t.stored {
+            let draft = d.outcome == Outcome::Draft || d.receipt.as_ref().is_some_and(|r| r.draft);
+            if let Some(r) = &d.receipt {
+                self.post(StoreCmd::DeliveryRecorded(Box::new(
+                    parliq_store::NewAttempt {
+                        id: r.attempt,
+                        source: parliq_store::AttemptSource::Automatic,
+                        take: Some(t.id),
+                        transcript_version: t.transcript,
+                        draft: None,
+                        created_at_ms: parliq_store::now_ms(),
+                        result: Some(parliq_store::AttemptResult {
+                            outcome: r.outcome,
+                            evidence: r.evidence,
+                            clipboard: Some(r.clipboard),
+                        }),
+                        route: r.route,
+                        target: TargetApp {
+                            bundle_id: d.facts["target_bundle"].as_str().map(str::to_owned),
+                            display_name: None,
+                        },
+                        input_source_id: d.facts["layout"].as_str().map(str::to_owned),
+                        payload: t.report.text.clone(),
+                        reason: r
+                            .reason
+                            .and_then(|x| serde_json::to_value(x).ok())
+                            .and_then(|v| v.as_str().map(str::to_owned)),
+                        trace: serde_json::json!({ "times": r.times, "facts": d.facts }),
+                    },
+                )));
+            }
+            if draft {
+                let reason = d
+                    .receipt
+                    .as_ref()
+                    .and_then(|r| r.reason)
+                    .and_then(|x| serde_json::to_value(x).ok())
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| {
+                        if t.draft_only {
+                            "interrupted"
+                        } else {
+                            "not_dispatched"
+                        }
+                        .into()
+                    });
+                self.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+                    draft: DraftId::new(),
+                    at_ms: parliq_store::now_ms(),
+                    reason,
+                    dump: Some(t.dump),
+                    target: TargetApp::default(),
+                    text: t.report.text.clone(),
+                    selection_utf16: None,
+                    sources: vec![t.id],
+                })));
+            }
+        }
+        let outcome = d.outcome;
+        self.complete(gesture, t, outcome, d.receipt);
+    }
+
+    /// The take's outcome is settled: seal its audio, tell observers, show the outcome line.
+    fn complete(
+        &mut self,
+        gesture: GestureId,
+        mut t: Take,
+        outcome: Outcome,
+        _receipt: Option<parliq_deliver::DeliveryReceipt>,
+    ) {
         tracing::info!(
             gesture = gesture.0,
             ?outcome,

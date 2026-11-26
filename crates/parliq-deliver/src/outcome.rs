@@ -11,41 +11,10 @@
 //! it refuses any sequence that could paste twice or turn an `Unconfirmed` post into
 //! a draft.
 
-use crate::plan::PasteRoute;
+pub use parliq_core::{ClipboardDisposition, DeliveryEvidence, DeliveryOutcome, PasteRoute};
 use parliq_core::{DeliveryAttemptId, GestureId};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryOutcome {
-    Inserted,
-    Unconfirmed,
-    Failed,
-    Draft,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryEvidence {
-    ExactText,
-    CaretAndSelection,
-    DispatchOnly,
-    ObservedMismatch,
-    CrashUncertain,
-    NotDispatched,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ClipboardDisposition {
-    /// Never staged: the board is as the user left it.
-    Unchanged,
-    Restored,
-    /// Someone wrote the board after staging; their content wins.
-    Superseded,
-    RestoreFailed,
-}
 
 /// Why an attempt kept a draft or failed. Persisted with the attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -137,18 +137,83 @@ fn models_dir() -> PathBuf {
         .join("nemotron-en")
 }
 
-/// Logs final text until the delivery transaction (06) is wired in.
+/// Keeps final text as a draft without posting (ports without a delivery owner yet).
+#[cfg(not(target_os = "macos"))]
 struct LogSink;
 
+#[cfg(not(target_os = "macos"))]
 impl coordinator::OutputSink for LogSink {
     fn deliver(
         &mut self,
         gesture: parliq_core::GestureId,
-        text: &str,
+        text: String,
         draft_only: bool,
-    ) -> coordinator::Outcome {
-        tracing::info!(gesture = gesture.0, draft_only, %text, "final text (no delivery yet)");
-        coordinator::Outcome::Draft
+        done: Box<dyn FnOnce(coordinator::Delivered) + Send>,
+    ) {
+        tracing::info!(gesture = gesture.0, draft_only, %text, "final text (no delivery)");
+        done(coordinator::Delivered {
+            outcome: coordinator::Outcome::Draft,
+            receipt: None,
+            facts: serde_json::Value::Null,
+        });
+    }
+}
+
+/// The macOS delivery transaction (06): the target is frozen at the press, the text is
+/// staged, pasted with the layout's ⌘V and the clipboard restored by `changeCount`.
+#[cfg(target_os = "macos")]
+struct MacSink {
+    deliverer: parliq_macos::deliver::Deliverer,
+    prepared: std::collections::HashMap<parliq_core::GestureId, parliq_macos::deliver::Prepared>,
+}
+
+#[cfg(target_os = "macos")]
+impl coordinator::OutputSink for MacSink {
+    fn prepare(&mut self, gesture: parliq_core::GestureId) {
+        self.prepared
+            .insert(gesture, self.deliverer.prepare(gesture));
+    }
+
+    fn forget(&mut self, gesture: parliq_core::GestureId) {
+        self.prepared.remove(&gesture);
+    }
+
+    fn deliver(
+        &mut self,
+        gesture: parliq_core::GestureId,
+        text: String,
+        draft_only: bool,
+        done: Box<dyn FnOnce(coordinator::Delivered) + Send>,
+    ) {
+        use coordinator::{Delivered, Outcome};
+        use parliq_deliver::DeliveryOutcome;
+        let prepared = self.prepared.remove(&gesture);
+        if draft_only {
+            // Interrupted takes are never auto-pasted (06).
+            done(Delivered {
+                outcome: Outcome::Draft,
+                receipt: None,
+                facts: serde_json::Value::Null,
+            });
+            return;
+        }
+        // Paste Last and other explicit actions freeze the target now.
+        let prepared = prepared.unwrap_or_else(|| self.deliverer.prepare(gesture));
+        self.deliverer
+            .deliver(prepared, text, move |receipt, facts| {
+                let outcome = match receipt.outcome {
+                    DeliveryOutcome::Inserted => Outcome::Inserted,
+                    DeliveryOutcome::Unconfirmed => Outcome::Unconfirmed,
+                    DeliveryOutcome::Draft => Outcome::Draft,
+                    DeliveryOutcome::Failed if receipt.draft => Outcome::Draft,
+                    DeliveryOutcome::Failed => Outcome::Failed(format!("{:?}", receipt.reason)),
+                };
+                done(Delivered {
+                    outcome,
+                    receipt: Some(receipt),
+                    facts: serde_json::to_value(&facts).unwrap_or_default(),
+                });
+            });
     }
 }
 
@@ -266,7 +331,10 @@ fn start_dictation(
         Box::new(move |f| {
             let _ = flags_tx.send(f);
         }),
-        Box::new(LogSink),
+        Box::new(MacSink {
+            deliverer: parliq_macos::deliver::Deliverer::new()?,
+            prepared: std::collections::HashMap::new(),
+        }),
         now_ns,
     );
     #[cfg(feature = "dev-harness")]

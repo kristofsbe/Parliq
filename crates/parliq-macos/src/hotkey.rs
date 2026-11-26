@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// `kCGEventSourceUserData` on every event Parliq posts ("PARLIQ" + 1).
-pub const PARLIQ_EVENT_TAG: i64 = 0x5041_524C_4951_0001;
+/// `kCGEventSourceUserData` on every event Parliq posts (shared with delivery).
+pub use parliq_platform::SYNTHETIC_EVENT_TAG as PARLIQ_EVENT_TAG;
 
 const KEY_RIGHT_OPTION: i64 = 61;
 const KEY_ESCAPE: i64 = 53;

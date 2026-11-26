@@ -5,6 +5,7 @@
 //! unless a field name says otherwise (`*_host_ns`).
 
 pub mod audio;
+pub mod delivery;
 pub mod design;
 pub mod ids;
 pub mod profile;
@@ -12,6 +13,7 @@ pub mod text;
 pub mod transcript;
 
 pub use audio::*;
+pub use delivery::{ClipboardDisposition, DeliveryEvidence, DeliveryOutcome, PasteRoute};
 pub use ids::*;
 pub use profile::Profile;
 pub use text::{
