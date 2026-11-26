@@ -1,0 +1,3 @@
+# Dev-time only (04 §3.4). torch is needed only for `decoder_bin.py --golden`.
+numpy>=2.0
+torch>=2.5
