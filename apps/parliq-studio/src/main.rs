@@ -82,6 +82,12 @@ fn main() -> anyhow::Result<()> {
     tracing::info!(?tab, headless, "studio starting");
     // No `keep_running`: closing the window ends the event loop and the process (13 §3.3.1).
     App::new(spec)
+        // 13 §3.3.1: a standard title bar (Rune's default draws content under a transparent one).
+        .chrome(rune::Chrome {
+            full_size_content: false,
+            traffic_lights: None,
+            drag_regions: false,
+        })
         .init(move || Studio::new(tab, backend, Box::new(agent_link::Disconnected), export))
         .on_close(|s: &mut Studio, _| {
             // Remove the WAV export views now; the process is about to exit.
