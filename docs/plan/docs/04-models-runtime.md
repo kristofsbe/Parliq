@@ -535,19 +535,27 @@ Under the profile-specific owner-private Application Support root (`~/Library/Ap
 ```text
 ~/Library/Application Support/Parliq/
 ├── models/
-│   ├── .download.lock                     # flock(2) cross-process mutex
+│   ├── .download.lock                     # flock(2) cross-process mutex for every registry write
 │   ├── catalog/
-│   │   └── nemotron-streaming-en-0.6b-ane-v1/
-│   │       ├── manifest.json              # Adapter contract, shapes, license, file SHA-256s
-│   │       ├── receipt.verified.json      # { total_bytes, root_sha256, preferred_ane_op_pct, files: [{path, size, mtime_ns, inode}] }
+│   │   ├── nemotron-en-v2-1120ms/         # the M1 default (FluidInference encoder-v2 1120 ms, S1)
+│   │   │   ├── manifest.json              # the compiled-in pins, written at install
+│   │   │   ├── receipt.verified.json      # { schema_version, root_sha256, total_bytes, verified_at_ms, preferred_ane_op_pct, files: [{path, size, mtime_ns, inode}] }
+│   │   │   ├── encoder-v2/1120ms/encoder_int8_v2.mlmodelc/…
+│   │   │   └── nemotron_coreml_1120ms/{preprocessor,decoder,joint}.mlmodelc/…, metadata.json, tokenizer.json
+│   │   ├── <id>.partial/                  # staging: an interrupted install, resumed by the next one
+│   │   └── nemotron-streaming-en-0.6b-ane-v1/   # S3 custom export (later)
+│   │       ├── manifest.json
+│   │       ├── receipt.verified.json
 │   │       ├── Encoder.mlmodelc/          # Compiled Core ML bundle
 │   │       ├── decoder.parliq-bin         # FP32 predictor + joint pack (tools/convert/README.md)
 │   │       └── vocab.json                 # SentencePiece pieces + scores
 │   └── custom/                            # User-imported Core ML / GGUF / ONNX models
-│       └── custom-<16hex>/
+│       └── custom-<16hex>/                # first 16 hex digits of the manifest's root_sha256
 │           ├── manifest.json
-│           └── ... (APFS clonefile(2) copy or validated in-place ref)
+│           └── ... (APFS clonefile(2) copy; validated in-place ref later)
 ```
+
+Artifact paths are relative to the model directory and keep the export's own layout, so an adapter loads the directory as it was published. Owner: `parliq_store::models` (ADR-0XX). The agent resolves the default model at startup with `Registry::resolve`, off the release path. A current receipt means no hashing; a changed stamp means a full re-hash; a missing, outdated or corrupt copy is replaced from the S1 fetch when one is present (§6.3).
 
 > **macOS Receipt Rule (from Hex):** `receipt.verified.json` records `(size, mtime_ns, inode)` per artifact to skip startup re-hashing — **never `st_dev`**, because macOS can renumber APFS volume device IDs across reboots.
 
@@ -634,10 +642,17 @@ Under the profile-specific owner-private Application Support root (`~/Library/Ap
 }
 ```
 
+- **Parsed and checked by the registry** (typed `ManifestError`s): `schema_version` = 1; non-empty `display_name`, `adapter_id`, `family`, `backend`, `source.upstream_repo`; at least one artifact; every `path` plain and relative (no root, `.`, `..`, empty component, backslash, `:` or control character, and not `manifest.json` / `receipt.verified.json`); no duplicate paths; `audio.sample_rate` = 16000; `audio.lead_in_ms` ≤ 2000; `download.base_url`, when present, an `https://` prefix ending in `/`; and `root_sha256` equal to the digest of the artifacts. `capabilities`, the rest of `audio`, `streaming_config` and `decoder_config` are kept verbatim for the adapter to validate.
+- **`root_sha256`** is the SHA-256 of `"<sha256>  <path>\n"` lines sorted by path bytes, i.e. `sha256sum <files> | LC_ALL=C sort -k2 | sha256sum` run in the model directory. History stores it with every take as the model SHA (AC-13.1).
+- **`download`** (catalog models only): `{ "base_url": "https://huggingface.co/<repo>/resolve/<pinned commit>/" }`; an artifact's URL is `base_url` + `path`.
+- **`audio.lead_in_ms`** is what the agent passes to the engine (03's deterministic lead-in). The live default model's is 160.
+
 ### 6.3 Download, Verification & Manual Import
 
-- **Catalog download:** Checks `2×` free disk space, acquires `flock(.download.lock)`, downloads via `ureq` into `<id>.partial/` (resumable HTTP Range), verifies every artifact's SHA-256 against compiled-in pinned digests, runs `MLComputePlan` inspection, writes `receipt.verified.json`, and atomically renames into `models/catalog/<id>/`.
-- **Manual import (Studio › Settings/Labs › Import via the agent's native file picker, or dev-only `cargo xtask model import <path> --adapter <id> [--in-place]` per [08-platform-build.md](08-platform-build.md)):**
+- **Catalog download:** acquires `flock(.download.lock)`, downloads into `catalog/<id>.partial/` via `ureq` (resumable HTTP `Range`), verifies every artifact's size and SHA-256 against compiled-in pinned digests as it arrives (a failing file is deleted, the rest stays staged), writes `receipt.verified.json` and atomically renames into `models/catalog/<id>/`. Verified files from the S1 fetch are cloned in instead of downloaded. Today the downloader is behind parliq-store's `download` feature and only `cargo xtask model fetch` enables it; the in-app download (AC-17.1) brings it into the agent. **Not built yet:** the `2×` free-disk check and the `MLComputePlan` inspection at install (ADR-0XX).
+- **Migration from the S1 fetch:** the agent's `resolve` and `model fetch` look in `$PARLIQ_MODELS/nemotron-en`, then `~/parliq-models/nemotron-en` (symlinks followed). A directory that holds every pinned file at its pinned size is cloned in and verified; nothing is re-downloaded, and the S1 tree is left in place for the spikes.
+- **Manual import (Studio › Settings/Labs › Import via the agent's native file picker, or dev-only `cargo xtask model import <path> [--adapter <id>] [--in-place]` per [08-platform-build.md](08-platform-build.md)):**
+  - A directory with a `manifest.json` is verified against that manifest; if its `id` is a catalog id, its files must match this build's pins exactly (`PinMismatch` otherwise) and it installs into `catalog/`, else into `custom/custom-<16hex>/`. A directory without one (the S1 fetch layout) is matched to a catalog model by its files. `--in-place` isn't built yet.
   - **Supported-family rule (AC-15.5):** Adding another Core ML or GGUF export of an **already-supported model family** that matches a supported `adapter_id` and contract (§3.2) requires no code changes; a new model family requires implementing an adapter. Unknown bare `.mlmodelc` / `.gguf` / `.onnx` files without a matching adapter contract are rejected with a clear typed error rather than guessing shapes.
   - `.mlpackage` compiles once via `MLModel::compileModelAtURL`; `.mlmodelc` on the same APFS volume uses zero-copy `clonefile(2)` unless `--in-place`.
   - User-facing `parliq` CLI commands remain deferred to v2 ([11-v2-extensions.md](11-v2-extensions.md)).

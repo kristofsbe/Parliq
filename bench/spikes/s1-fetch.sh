@@ -7,6 +7,11 @@
 # checked against the list, and its SHA-256 is checked against s1-files.sha256
 # when that file has an entry (the first fetch on mini-m4 wrote it). New hashes
 # go to <models-root>/s1-files.sha256.
+#
+# This is the S1 spike's tree (all candidates, 6.2 GB). The agent loads its model from
+# the registry instead (04 §6): it migrates <models-root>/nemotron-en on first launch,
+# and `cargo xtask model fetch [--dev]` fetches just the default model (609 MB) from the
+# same pinned URLs, reusing files from this tree when present.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
