@@ -33,6 +33,7 @@ mod setup_harness;
 mod setup_link;
 mod view;
 mod vocab;
+mod vocab_import;
 mod vocab_view;
 
 use agent_link::{AgentLink, Disconnected, IpcAgent};

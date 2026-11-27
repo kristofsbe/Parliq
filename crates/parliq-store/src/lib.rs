@@ -22,6 +22,7 @@ pub mod retention;
 mod schema;
 mod settings;
 mod squawk;
+pub mod usage;
 pub mod vocab;
 mod writer;
 

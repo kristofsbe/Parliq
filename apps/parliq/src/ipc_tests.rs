@@ -138,6 +138,14 @@ impl Agent {
         engine: Option<parliq_engine::EngineHandle>,
         user_rules: Vec<parliq_clean::UserRuleSpec>,
     ) -> Agent {
+        Self::start_setup(engine, user_rules, crate::setup::SetupIpc::default())
+    }
+
+    fn start_setup(
+        engine: Option<parliq_engine::EngineHandle>,
+        user_rules: Vec<parliq_clean::UserRuleSpec>,
+        setup: crate::setup::SetupIpc,
+    ) -> Agent {
         let dir = std::env::temp_dir().join(format!("parliq-ipc-test-{}", RequestId::new()));
         let hub = Arc::new(Hub::default());
         let status = Arc::new(StatusBoard::new(
@@ -188,9 +196,10 @@ impl Agent {
             studio_state: Mutex::new(None),
             nav_ticket: Default::default(),
             reruns: Mutex::default(),
-            setup: Default::default(),
+            setup,
             rerun_gate: Arc::default(),
         });
+        ctx.setup.connect(ctx.status.clone());
         let (tx, rx) = mpsc::channel();
         crate::ipc::spawn(Pairs(rx), ctx.clone()).unwrap();
         Agent {
@@ -982,4 +991,74 @@ fn teach_preview_over_ipc() {
     assert_eq!(matches, 0);
     assert_eq!(f.before, f.after);
     assert!(f.after.contains("Ghostty"));
+}
+
+// Protects 13 §3.3.4's live meter and "zero cost when Studio is closed": the capture meter
+// turns on with the first lease, levels reach the client tagged with its lease, a stop
+// from another connection is refused, and the meter turns off when the holder's
+// connection closes without a stop.
+#[test]
+fn mic_meter_lease_lives_with_its_connection() {
+    use parliq_ipc::*;
+    let mic = Arc::new(crate::setup::MicTest::default());
+    let switched: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let sw = switched.clone();
+    mic.set_switch(Box::new(move |on| sw.lock().unwrap().push(on)));
+    let agent = Agent::start_setup(
+        None,
+        Vec::new(),
+        crate::setup::SetupIpc {
+            mic: Some(mic.clone()),
+            ..Default::default()
+        },
+    );
+    let mut c = agent.client();
+    assert!(matches!(
+        c.hello_as(1, ClientKind::Studio),
+        ServerHello::Welcome(_)
+    ));
+    let mut ev = Vec::new();
+    c.call(
+        IpcRequest::Subscribe {
+            after_status_revision: None,
+            topics: vec![Topic::Status],
+        },
+        &mut ev,
+    );
+    let IpcResponse::MicTest { lease } = c.call(
+        IpcRequest::StartMicTest {
+            device: parliq_core::settings::DeviceSelection::SystemDefault {
+                prefer_non_bluetooth: true,
+            },
+        },
+        &mut ev,
+    ) else {
+        panic!("no lease")
+    };
+    assert_eq!(*switched.lock().unwrap(), [true]);
+    mic.level(1200, 800);
+    c.until(
+        &mut ev,
+        |e| matches!(e, IpcEvent::MicMeter { lease: l, peak: 1200, rms: 800 } if *l == lease),
+    );
+    let mut other = agent.client();
+    assert!(matches!(other.hello(1), ServerHello::Welcome(_)));
+    assert!(matches!(
+        other.call(IpcRequest::StopMicTest { lease }, &mut Vec::new()),
+        IpcResponse::Error {
+            code: ErrorCode::LeaseRevoked,
+            ..
+        }
+    ));
+    assert_eq!(*switched.lock().unwrap(), [true], "still metering");
+    drop(c);
+    let t0 = std::time::Instant::now();
+    while switched.lock().unwrap().len() < 2 && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        *switched.lock().unwrap(),
+        [true, false],
+        "off with the connection"
+    );
 }

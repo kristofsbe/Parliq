@@ -12,7 +12,7 @@ use crate::bench::{
     BenchSpec, BenchTakeResultView, CleanupAbSpec, CleanupAbView, ExportFormat,
 };
 use parliq_core::history::{HistoryFilter, HistoryRow, TakeDetail};
-use parliq_core::settings::{OutputStyle, SettingsPatch, SettingsV1};
+use parliq_core::settings::{DeviceSelection, OutputStyle, SettingsPatch, SettingsV1};
 use parliq_core::text::{RulesWarning, VocabularyEdit, VocabularyEntry};
 use parliq_core::{
     AudioArtifactId, DraftId, DumpId, LeaseId, ModelId, PatchId, ResidencyState, SampleIndex,
@@ -30,6 +30,8 @@ pub const MAX_OUTSTANDING: usize = 16;
 pub const MAX_PAGE: u16 = 50;
 /// 02b: `ReadAudio` returns at most this many samples.
 pub const MAX_AUDIO_FRAMES: u32 = 32_768;
+/// Edits one `ImportVocabulary` may carry (a CSV import), so the frame stays small.
+pub const MAX_IMPORT_EDITS: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,6 +264,30 @@ pub enum IpcRequest {
         expected: u64,
         action: ModelAction,
     },
+    /// Settings › Microphone's live meter (13 §3.3.4): `MicMeter` events at about 10 Hz
+    /// for the input the agent captures from (`device` is the selection Studio shows; the
+    /// meter follows `audio.device`). The lease ends with `StopMicTest` or the connection.
+    /// It never starts the warm window or the engine (03).
+    StartMicTest {
+        device: DeviceSelection,
+    },
+    StopMicTest {
+        lease: LeaseId,
+    },
+    /// Vocabulary USED (13 §3.3.3): takes with stored text each term changed (cleanup
+    /// patches and decoder biasing), from History's derived rows. Additive to 02b.
+    TermUsage,
+    /// Vocabulary `[import csv]` (13 §3.3.3): the previewed and confirmed edits, saved as
+    /// one rule revision (compare-and-set on `expected_rules`), at most
+    /// [`MAX_IMPORT_EDITS`]. Additive to 02b.
+    ImportVocabulary {
+        expected_rules: u64,
+        edits: Vec<VocabularyEdit>,
+    },
+    /// Settings › per-app style "add the frontmost app" (13 §3.3.4, 02b "the UI can add a
+    /// verified frontmost bundle ID with one action"): the app the user was in before
+    /// Studio, as the agent sees it. Additive to 02b.
+    FrontmostApp,
 }
 
 impl IpcRequest {
@@ -275,6 +301,7 @@ impl IpcRequest {
                 | IpcRequest::Rerun { .. }
                 | IpcRequest::ResolveHeld { .. }
                 | IpcRequest::EditVocabulary { .. }
+                | IpcRequest::ImportVocabulary { .. }
                 | IpcRequest::StartBench { .. }
                 | IpcRequest::ControlBench { .. }
                 | IpcRequest::ModelAction { .. }
@@ -491,6 +518,24 @@ pub enum IpcResponse {
     Permissions(PermissionSnapshot),
     Devices(Vec<InputDeviceView>),
     Models(PageOf<ModelView>),
+    /// `TermUsage`: takes per term; terms that changed no take are left out.
+    TermUsage {
+        counts: Vec<TermUse>,
+    },
+    /// `FrontmostApp`: the running app's exact bundle ID and its display name.
+    FrontmostApp {
+        bundle_id: String,
+        name: String,
+    },
+    /// `StartMicTest`: the lease `MicMeter` events carry.
+    MicTest {
+        lease: LeaseId,
+    },
+    /// `ModelAction::Delete` (additive to 02b): the bytes the delete freed.
+    ModelDeleted {
+        model: ModelKey,
+        freed_bytes: u64,
+    },
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -552,6 +597,9 @@ pub enum IpcEvent {
         model: ModelKey,
         state: ModelProgressView,
     },
+    /// The live meter (02b): peak and RMS since the last event, PCM16 magnitudes
+    /// (0..=32767), about 10 Hz while the lease is held. Coalescible.
+    MicMeter { lease: LeaseId, peak: u16, rms: u16 },
     /// Events were dropped (slow client): re-query everything from these revisions.
     Resnapshot {
         status_revision: u64,
@@ -630,8 +678,8 @@ impl PermissionCapability {
     ];
 }
 
-/// 02b `PermissionAction`. `Repair` (the bundle-scoped stale-grant reset, 08) is answered
-/// `Unsupported` until that flow is built.
+/// 02b `PermissionAction`. `Repair` is the explicit bundle-scoped reset of one service
+/// (08), then a fresh request; it answers the snapshot like the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionAction {
@@ -664,6 +712,24 @@ pub struct CapabilityView {
     pub probed_at_ms: Option<i64>,
     pub reason: Option<String>,
     pub possibly_stale: bool,
+    /// What an explicit `Repair` resets (13 §2.10: it names the service and bundle);
+    /// `None` when this capability has no bundle-scoped reset. Additive to 02b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<RepairHint>,
+}
+
+/// One term's USED count (13 §3.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermUse {
+    pub term: parliq_core::text::TermId,
+    pub takes: u64,
+}
+
+/// The service and app a `Repair` resets (08: `tccutil reset <service> <bundle>`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepairHint {
+    pub service: String,
+    pub bundle_id: String,
 }
 
 impl CapabilityView {
@@ -699,7 +765,10 @@ pub struct InputDeviceView {
     pub default: bool,
 }
 
-/// 02b `ModelAction`. Pause, resume and delete arrive with the catalogue page (§2.11).
+/// 02b `ModelAction` (13 §2.11). `Resume` continues a paused or interrupted download from
+/// the bytes on disk (every file still SHA-256 checked); `Pause` stops the running one at
+/// its next chunk; `Delete` removes an installed model or a download's prefix (never the
+/// model in use) and answers [`IpcResponse::ModelDeleted`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelAction {
@@ -754,6 +823,8 @@ pub enum ModelStage {
     Verifying,
     Ready,
     Failed,
+    /// Paused by the user (13 §2.11); `completed_bytes` stay on disk for `Resume`.
+    Paused,
 }
 
 /// 02b `ModelProgressView`.
@@ -853,6 +924,11 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "list_input_devices",
         "list_models",
         "model_action",
+        "start_mic_test",
+        "stop_mic_test",
+        "frontmost_app",
+        "term_usage",
+        "import_vocabulary",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

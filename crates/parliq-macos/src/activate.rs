@@ -25,6 +25,62 @@ pub fn frontmost() -> Option<Destination> {
     Some(Destination { bundle_id, name })
 }
 
+/// The app the user was in before Studio (13 §3.3.4 "add the frontmost app"): the owner
+/// of the frontmost ordinary (layer 0) on-screen window that isn't Parliq's own (Studio,
+/// the agent), and only a regular app. Stateless: one window-list query when Studio asks,
+/// no activation observer. Owner PIDs and layers need no Screen Recording grant (window
+/// titles would; none are read). **Thread:** any.
+pub fn app_behind_parliq() -> Option<Destination> {
+    use objc2_app_kit::NSApplicationActivationPolicy;
+    use objc2_core_foundation::{CFDictionary, CFNumber};
+    use objc2_core_graphics::{
+        CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowLayer, kCGWindowOwnerPID,
+    };
+    let list = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        0,
+    )?;
+    // SAFETY: the statics are CoreGraphics' constant keys, valid for the process.
+    let (layer_key, pid_key) = unsafe { (kCGWindowLayer, kCGWindowOwnerPID) };
+    let number = |d: &CFDictionary, key: &objc2_core_foundation::CFString| -> Option<i64> {
+        // SAFETY: window-info dictionaries map CFString keys to CFType values; these two
+        // keys hold CFNumbers. The list is retained for the whole loop.
+        let v = unsafe { d.value((key as *const objc2_core_foundation::CFString).cast()) };
+        let n = unsafe { v.cast::<CFNumber>().as_ref() }?;
+        n.as_i64()
+    };
+    for i in 0..list.count() {
+        // SAFETY: CGWindowListCopyWindowInfo returns an array of CFDictionary.
+        let Some(d) = (unsafe { list.value_at_index(i).cast::<CFDictionary>().as_ref() }) else {
+            continue;
+        };
+        if number(d, layer_key) != Some(0) {
+            continue;
+        }
+        let Some(pid) = number(d, pid_key).and_then(|p| i32::try_from(p).ok()) else {
+            continue;
+        };
+        let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+            continue;
+        };
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            continue;
+        }
+        let Some(bundle_id) = app.bundleIdentifier().map(|b| b.to_string()) else {
+            continue;
+        };
+        if bundle_id.starts_with("app.parliq.") {
+            continue;
+        }
+        let name = app
+            .localizedName()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| bundle_id.rsplit('.').next().unwrap_or_default().to_owned());
+        return Some(Destination { bundle_id, name });
+    }
+    None
+}
+
 /// The destination's display name, for a take's frozen target (`→ <name>`).
 pub fn destination(bundle_id: &str) -> Option<Destination> {
     let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(

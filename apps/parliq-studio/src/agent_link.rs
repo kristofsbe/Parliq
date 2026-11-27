@@ -357,6 +357,9 @@ impl AgentLink for IpcAgent {
                 IpcEvent::ModelProgress { model, state, .. } => {
                     out.push(LinkEvent::Setup(SetupEvent::ModelProgress { model, state }));
                 }
+                IpcEvent::MicMeter { lease, peak, rms } => {
+                    out.push(LinkEvent::Setup(SetupEvent::Meter { lease, peak, rms }));
+                }
                 IpcEvent::StatusChanged { delta, .. } => self.apply_delta(&delta),
                 IpcEvent::BenchProgress { run, state, .. } => {
                     out.push(LinkEvent::Bench { run, state });

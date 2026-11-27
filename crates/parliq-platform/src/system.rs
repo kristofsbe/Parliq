@@ -33,6 +33,37 @@ pub trait Permissions: Send + Sync {
     fn request(&self, cap: Capability);
     /// Opens the OS settings pane where the user grants `cap` (13 §2.10 deep link).
     fn open_settings(&self, cap: Capability) -> Result<(), String>;
+    /// The running app's code identity, compared with the one stored at the last
+    /// successful probe to tell a possibly stale grant (08 · Permissions). `None` where
+    /// grants aren't tied to a code identity.
+    fn identity(&self) -> Option<AppIdentity> {
+        None
+    }
+    /// What an explicit repair of `cap` resets: the OS service name and the app it's
+    /// scoped to, or `None` when `cap` has no bundle-scoped reset (the UI then points to
+    /// the settings pane).
+    fn repair_target(&self, _cap: Capability) -> Option<RepairTarget> {
+        None
+    }
+    /// The bundle-scoped reset of `cap` alone (08: `tccutil reset <service> <bundle>`),
+    /// run only on the user's explicit repair. `Ok` names the command that ran.
+    fn reset(&self, _cap: Capability) -> Result<String, String> {
+        Err("no permission reset on this platform".into())
+    }
+}
+
+/// Bundle path and designated requirement of the running app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppIdentity {
+    pub path: String,
+    pub requirement: String,
+}
+
+/// The one service and app an explicit repair resets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairTarget {
+    pub service: String,
+    pub bundle_id: String,
 }
 
 /// Per-profile owner-private locations.

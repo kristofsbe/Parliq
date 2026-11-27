@@ -800,10 +800,11 @@ pub(crate) fn transcript_stored(tx: &Transaction<'_>, t: &NewTranscript) -> Resu
         "DELETE FROM history_search_rows WHERE take_id = ?1",
         [&take],
     )?;
+    let terms = crate::usage::terms_text(tx, t.clean.as_ref(), &t.transcript.words)?;
     tx.execute(
         "INSERT INTO history_search_rows(take_id, raw_text, final_text, terms_text)
-         VALUES (?1, ?2, ?3, '')",
-        params![take, raw_text, clean_text],
+         VALUES (?1, ?2, ?3, ?4)",
+        params![take, raw_text, clean_text, terms],
     )?;
     tx.execute(
         "UPDATE takes SET revision = revision + 1, updated_at_ms = ?2 WHERE id = ?1",

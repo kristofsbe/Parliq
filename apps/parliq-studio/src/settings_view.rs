@@ -178,6 +178,11 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
         );
     }
     c = c.child(line("DEVICE", devs, ink));
+    c = c.child(line("LEVEL", meter(&p.meter, ink), ink));
+    c = c.child(note(
+        "the meter opens the mic only while settings is open · it never starts the warm window",
+        ink,
+    ));
     c = c.child(line(
         "WARM MIC",
         choices(
@@ -356,11 +361,14 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             .gap(8.0)
             .center_y()
             .child(add)
-            .child(button("app-add", "+", "add as I type", ink).on_press(settings::add_app)),
+            .child(button("app-add", "+", "add as I type", ink).on_press(settings::add_app))
+            .child(
+                button("app-front", "+", "frontmost app", ink).on_press(settings::add_frontmost),
+            ),
     );
     c = c.child(line("PER APP", apps, ink));
     c = c.child(note(
-        "exact bundle IDs only · read at key-down into the take's settings",
+        "exact bundle IDs only · frontmost app = the app you were in before studio · read at key-down into the take's settings",
         ink,
     ));
 
@@ -418,15 +426,18 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             PermissionCapability::ActiveTap => "ACTIVE TAP",
             PermissionCapability::Post => "POST EVENTS",
         };
-        let mut r = row().gap(8.0).center_y().child(
+        let mut r = row().gap(8.0).center_y().flex_wrap().child(
             mono(grant_word(v), ink.fg)
                 .w(90.0)
                 .key(format!("perm-{cap:?}")),
         );
         if let Some(reason) = v.and_then(|v| v.reason.clone()) {
-            r = r.child(mono(reason, ink.muted));
+            r = r.child(mono(reason, ink.muted).wrap().min_w(0.0));
         }
-        if cap != PermissionCapability::ActiveTap && !v.is_some_and(|v| v.ok()) {
+        let failing = !v.is_some_and(|v| v.ok());
+        if let Some(b) = repair_button(s, cap, "perm", ink) {
+            r = r.child(b);
+        } else if cap != PermissionCapability::ActiveTap && failing {
             r = r.child(
                 button(&format!("perm-open-{cap:?}"), "↗", "open settings", ink).on_press(
                     move |s: &mut Studio| {
@@ -436,7 +447,31 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             );
         }
         c = c.child(line(name, r, ink));
+        if let Some(confirm) = repair_confirm(s, cap, ink) {
+            c = c.child(
+                row()
+                    .w_full()
+                    .pl(LABEL_W + 8.0)
+                    .pr(12.0)
+                    .child(confirm.grow(1.0).min_w(0.0)),
+            );
+        }
     }
+    c = c.child(
+        row()
+            .pl(LABEL_W + 8.0)
+            .gap(8.0)
+            .center_y()
+            .child(
+                button("perm-fix-stale", "?", "fix stale grant", ink).on_press(|s: &mut Studio| {
+                    s.settings.reveal_repair = !s.settings.reveal_repair;
+                }),
+            )
+            .child(mono(
+                "for a grant system settings shows on that still fails, e.g. after a rebuild",
+                ink.muted,
+            )),
+    );
 
     // ── advanced
     c = c.child(section("advanced", ink));
@@ -459,6 +494,110 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     )
 }
 
+/// `[repair…]` for a grant the agent reads as possibly stale, or for any failing one
+/// once `[fix stale grant]` is on, when the agent can reset it (13 §2.10).
+pub(crate) fn repair_button(
+    s: &Studio,
+    cap: PermissionCapability,
+    prefix: &str,
+    ink: Ink,
+) -> Option<El> {
+    let p = &s.settings;
+    let v = p.permissions.as_ref().and_then(|x| x.get(cap))?;
+    v.repair.as_ref()?;
+    let offer = v.possibly_stale || (p.reveal_repair && !v.ok());
+    if !offer || p.confirm_repair == Some(cap) {
+        return None;
+    }
+    Some(
+        button(&format!("{prefix}-repair-{cap:?}"), "⚠", "repair…", ink)
+            .on_press(move |s: &mut Studio| settings::ask_repair(s, Some(cap))),
+    )
+}
+
+/// The repair's confirmation: what it resets, for which app, and what happens next.
+pub(crate) fn repair_confirm(s: &Studio, cap: PermissionCapability, ink: Ink) -> Option<El> {
+    let p = &s.settings;
+    if p.confirm_repair != Some(cap) {
+        return None;
+    }
+    let hint = p
+        .permissions
+        .as_ref()
+        .and_then(|x| x.get(cap))
+        .and_then(|v| v.repair.clone())?;
+    let what = hint.service.to_lowercase();
+    Some(
+        col()
+            .gap(6.0)
+            .key(format!("repair-confirm-{cap:?}"))
+            .child(
+                mono(
+                    format!(
+                        "repair {what} for {}: parliq removes its own {what} entry (tccutil reset {} {}) and asks again. other apps keep theirs.",
+                        hint.bundle_id, hint.service, hint.bundle_id
+                    ),
+                    ink.fg,
+                )
+                .wrap(),
+            )
+            .child(
+                mono(
+                    "then allow parliq in the prompt, or switch it on in system settings › privacy & security. the row turns green by itself.",
+                    ink.muted,
+                )
+                .wrap(),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(&format!("repair-yes-{cap:?}"), "⏎", "repair", ink)
+                            .on_press(move |s: &mut Studio| settings::repair(s, cap)),
+                    )
+                    .child(
+                        button(&format!("repair-no-{cap:?}"), "esc", "cancel", ink)
+                            .on_press(|s: &mut Studio| settings::ask_repair(s, None)),
+                    ),
+            ),
+    )
+}
+
+/// Cells in the meter bar; the bar spans −60…0 dBFS of the peak.
+const METER_CELLS: usize = 30;
+
+/// `LEVEL  ██████████░░░░░░░░  −18 dB`: the live meter while the pane is shown.
+fn meter(m: &settings::Meter, ink: Ink) -> El {
+    use settings::MeterState;
+    let (bar, note) = match &m.state {
+        MeterState::On(_) if m.reports > 0 => {
+            let db = 20.0 * (f32::from(m.peak.max(1)) / 32_767.0).log10();
+            let cells =
+                (((db + 60.0) / 60.0).clamp(0.0, 1.0) * METER_CELLS as f32).round() as usize;
+            (
+                format!("{}{}", "█".repeat(cells), "░".repeat(METER_CELLS - cells)),
+                if m.peak < 33 {
+                    "silence".to_owned()
+                } else {
+                    format!("{db:.0} dB")
+                },
+            )
+        }
+        MeterState::On(_) | MeterState::Starting => {
+            ("░".repeat(METER_CELLS), "starting the mic…".to_owned())
+        }
+        MeterState::Off => ("░".repeat(METER_CELLS), String::new()),
+        MeterState::Unavailable(why) => (String::new(), format!("meter unavailable · {why}")),
+    };
+    row()
+        .gap(8.0)
+        .center_y()
+        .key("meter")
+        .label("input level")
+        .child(mono(bar, ink.fg).single_line())
+        .child(mono(note, ink.muted).single_line().truncate().min_w(0.0))
+}
+
 fn lists_name(l: ListsSetting) -> &'static str {
     match l {
         ListsSetting::Off => "off",
@@ -468,7 +607,7 @@ fn lists_name(l: ListsSetting) -> &'static str {
 }
 
 /// Size in MB with no decimals (13 §2.11).
-fn mb(bytes: u64) -> String {
+pub(crate) fn mb(bytes: u64) -> String {
     format!("{} MB", bytes / 1_000_000)
 }
 
@@ -495,6 +634,10 @@ pub(crate) fn model_state(s: &Studio, m: &ModelView) -> String {
             ModelStage::Verifying => "verifying…".into(),
             ModelStage::Ready => "installed".into(),
             ModelStage::Failed => format!("failed · {}", p.error.clone().unwrap_or_default()),
+            ModelStage::Paused => match (p.completed_bytes, p.total_bytes) {
+                (Some(d), Some(t)) => format!("paused · {} of {}", mb(d), mb(t)),
+                _ => "paused".into(),
+            },
         };
     }
     match &m.availability {
@@ -503,20 +646,23 @@ pub(crate) fn model_state(s: &Studio, m: &ModelView) -> String {
         ModelAvailability::Partial {
             present_bytes,
             total_bytes,
-        } => format!("partial {} of {}", mb(*present_bytes), mb(*total_bytes)),
+        } => format!("paused · {} of {}", mb(*present_bytes), mb(*total_bytes)),
         ModelAvailability::Missing => "not installed".into(),
         ModelAvailability::Busy => "working…".into(),
     }
 }
 
 fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
-    let busy = s.settings.progress.get(&m.model.id).is_some_and(|p| {
-        matches!(
-            p.stage,
-            ModelStage::Queued | ModelStage::Downloading | ModelStage::Verifying
-        )
-    }) || matches!(m.availability, ModelAvailability::Busy);
+    let stage = s.settings.progress.get(&m.model.id).map(|p| p.stage);
+    let downloading = matches!(stage, Some(ModelStage::Queued | ModelStage::Downloading));
+    let busy = downloading
+        || stage == Some(ModelStage::Verifying)
+        || matches!(m.availability, ModelAvailability::Busy);
     let ready = matches!(m.availability, ModelAvailability::Ready { .. });
+    let partial = match m.availability {
+        ModelAvailability::Partial { present_bytes, .. } => Some(present_bytes),
+        _ => None,
+    };
     let tag = if m.daily {
         " · daily"
     } else if !m.runnable {
@@ -528,27 +674,62 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
         .key(format!("model-{i}"))
         .gap(8.0)
         .center_y()
+        .flex_wrap()
         .child(
             text(format!("{}{tag}", m.model.id))
                 .font(UI)
                 .color(ink.fg)
                 .single_line()
                 .truncate()
-                .w(320.0),
+                .w(280.0),
         )
         .child(mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted).w(170.0))
-        .child(mono(model_state(s, m), ink.fg).key(format!("model-state-{i}")));
-    if !busy {
-        let (act, word) = if ready {
-            (ModelAction::Verify, "verify")
-        } else {
-            (ModelAction::Download, "get")
-        };
-        let v = m.clone();
-        r = r.child(
-            button(&format!("model-act-{i}"), "↓", word, ink)
-                .on_press(move |s: &mut Studio| settings::model_action(s, &v, act)),
+        .child(
+            mono(model_state(s, m), ink.fg)
+                .single_line()
+                .truncate()
+                .min_w(0.0)
+                .key(format!("model-state-{i}")),
         );
+    let act = |key: &str, hint: &str, word: &str, action: ModelAction| {
+        let v = m.clone();
+        button(&format!("model-{key}-{i}"), hint, word, ink)
+            .on_press(move |s: &mut Studio| settings::model_action(s, &v, action))
+    };
+    if s.settings.confirm_delete.as_ref() == Some(&m.model.id) {
+        // 13 §2.11: delete asks, naming the space it frees.
+        let freed = partial.unwrap_or(m.bytes);
+        r = r
+            .child(
+                mono(format!("delete? frees {}", mb(freed)), ink.fg)
+                    .key(format!("model-confirm-{i}")),
+            )
+            .child(act("delete-yes", "⏎", "delete", ModelAction::Delete))
+            .child(
+                button(&format!("model-delete-no-{i}"), "esc", "cancel", ink)
+                    .on_press(|s: &mut Studio| settings::ask_delete(s, None)),
+            );
+        return line(if i == 0 { "CATALOGUE" } else { "" }, r, ink);
+    }
+    if downloading {
+        r = r.child(act("pause", "‖", "pause", ModelAction::Pause));
+    } else if !busy {
+        if ready {
+            r = r.child(act("verify", "✓", "verify", ModelAction::Verify));
+        } else if partial.is_some() || stage == Some(ModelStage::Paused) {
+            r = r.child(act("resume", "↓", "resume", ModelAction::Resume));
+        } else {
+            r = r.child(act("get", "↓", "get", ModelAction::Download));
+        }
+        if m.daily && ready {
+            r = r.child(mono("in use · can't delete", ink.muted));
+        } else if ready || partial.is_some() {
+            let id = m.model.id.clone();
+            r = r.child(
+                button(&format!("model-delete-{i}"), "⌫", "delete", ink)
+                    .on_press(move |s: &mut Studio| settings::ask_delete(s, Some(id.clone()))),
+            );
+        }
     }
     line(if i == 0 { "CATALOGUE" } else { "" }, r, ink)
 }

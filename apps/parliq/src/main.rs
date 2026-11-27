@@ -244,7 +244,14 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
             toggle_editor,
             toggle_realtime,
             recover_cancelled,
-            status_line: Box::new(labs::menu_line),
+            // 13 §2.10: `⚠ permissions` while a probe sees a possibly stale grant.
+            status_line: Box::new(|| {
+                labs::menu_line().or_else(|| {
+                    setup::STALE_GRANT
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .then(|| "⚠ permissions".to_owned())
+                })
+            }),
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
@@ -1038,12 +1045,18 @@ fn start_dictation(
             Err(e) => tracing::error!(error = %e, "spool unavailable"),
         }
     }
+    // Settings › Microphone's live meter: idle (no lease, no command) until Studio asks.
+    let mic_test = Arc::new(setup::MicTest::default());
     let capture = CaptureHandle::spawn_with_spool(
         parliq_macos::audio::AuhalDriver::new,
         CaptureConfig::new(now_ns),
-        Box::new(coord.capture_bridge()),
+        Box::new(coord.capture_bridge().with_mic_test(mic_test.clone())),
         spool_feed,
     )?;
+    let meter_ctl = capture.clone();
+    mic_test.set_switch(Box::new(move |on| {
+        meter_ctl.send(parliq_audio::capture::CaptureCmd::Meter(on));
+    }));
     coord.set_capture(capture);
     coord.set_recovered_indicator(Box::new(parliq_macos::agent::set_recovered));
     let mailbox = coord.mailbox();
@@ -1053,7 +1066,8 @@ fn start_dictation(
     // Locked only to start a tap after a late Input Monitoring grant and to set the
     // gesture flags; the event-tap callback never takes it.
     let tap = Arc::new(std::sync::Mutex::new(tap));
-    let setup = setup_services(&tap, coord.mailbox(), args);
+    let mut setup = setup_services(&tap, coord.mailbox(), args);
+    setup.mic = Some(mic_test);
     // Studio / CLI IPC (02b): only with History, under the instance lock that makes
     // replacing a stale socket safe.
     if let Some(store) = &store {
@@ -1200,6 +1214,19 @@ fn setup_services(
             }
         }),
     );
+    // 08: the identity and results of the last successful probe, for the stale check.
+    let board = board.with_record(data_dir().join("permissions-verified.json"));
+    // e2e `stale-grant`: these read denied and possibly stale until repaired (a dry run).
+    #[cfg(feature = "dev-harness")]
+    if let Some(list) = arg_value(args, "--harness-stale-grant") {
+        use parliq_ipc::PermissionCapability as P;
+        let caps: Vec<P> = list
+            .split(',')
+            .filter_map(|c| serde_json::from_value(serde_json::Value::from(c.trim())).ok())
+            .collect();
+        tracing::info!(?caps, "harness: permissions reported stale until repaired");
+        board.fake_stale(&caps);
+    }
     // e2e `onboarding`: walk the checklist on a machine where every grant is given.
     #[cfg(feature = "dev-harness")]
     if args.iter().any(|a| a == "--harness-permissions-unasked") {
@@ -1210,16 +1237,36 @@ fn setup_services(
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let models = setup::ModelHost::new(
-        parliq_store::models::Registry::new(&data_dir()),
-        parliq_store::models::default_model(),
-        parliq_coreml::nemotron::ADAPTER_ID,
+    #[allow(unused_mut)] // reassigned by the dev harness
+    let (mut models_home, mut seeds) = (
+        data_dir(),
         parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
     );
+    // e2e `studio-models`: Settings › Model works on a registry of the run's own (the
+    // shared dev models stay untouched), downloading only from the pinned URLs.
+    #[cfg(feature = "dev-harness")]
+    if let Some(dir) = arg_value(args, "--harness-models-dir") {
+        models_home = PathBuf::from(dir);
+        seeds.clear();
+        tracing::info!(dir = %models_home.display(), "harness: Settings models in their own registry");
+    }
+    let models = setup::ModelHost::new(
+        parliq_store::models::Registry::new(&models_home),
+        parliq_store::models::default_model(),
+        parliq_coreml::nemotron::ADAPTER_ID,
+        seeds,
+    )
+    .with_in_use(Box::new(|_| {
+        labs::menu_line().map(|_| "a Labs bench is running; stop it first".to_owned())
+    }));
     setup::SetupIpc {
         permissions: Some(std::sync::Arc::new(board)),
         devices: Some(Box::new(input_devices)),
         models: Some(std::sync::Arc::new(models)),
+        mic: None,
+        app_behind: Some(Box::new(|| {
+            parliq_macos::activate::app_behind_parliq().map(|d| (d.bundle_id, d.name))
+        })),
     }
 }
 

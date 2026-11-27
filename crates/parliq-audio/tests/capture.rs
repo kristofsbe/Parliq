@@ -147,6 +147,7 @@ struct Log {
     onset: Vec<(GestureId, OnsetEvidence)>,
     failed: Vec<String>,
     mic: Vec<bool>,
+    meter: Vec<(u16, u16)>,
 }
 
 struct Out(Arc<Mutex<Log>>);
@@ -169,6 +170,9 @@ impl CaptureOutput for Out {
     }
     fn mic(&mut self, live: bool) {
         self.0.lock().unwrap().mic.push(live);
+    }
+    fn meter(&mut self, peak: u16, rms: u16) {
+        self.0.lock().unwrap().meter.push((peak, rms));
     }
 }
 
@@ -564,5 +568,65 @@ fn warm_window_off_applies_live() {
         .map(|r| r.1.start)
         .collect();
     assert_eq!(starts, [CaptureStart::Cold, CaptureStart::Cold]);
+    h.send(CaptureCmd::Shutdown);
+}
+
+// Protects 13 §3.3.4's live meter and 03's warm-mic rules: the meter opens a cold mic and
+// reports peak/RMS at a low rate, feeds no take, and never starts the warm window: off
+// again, the mic it opened stops. With warm off, a take during the meter doesn't stop the
+// mic under it, and the meter off afterwards does.
+#[test]
+fn meter_opens_the_mic_but_never_warms_it() {
+    let (h, log) = spawn_with(talking);
+    h.send(CaptureCmd::Meter(true));
+    wait_for(&log, "meter reports", |l| l.meter.len() >= 3);
+    {
+        let l = log.lock().unwrap();
+        assert_eq!(l.mic, [true]);
+        assert!(
+            l.audio.is_empty() && l.ready.is_empty(),
+            "no take, no audio out"
+        );
+        let (peak, rms) = l.meter[2];
+        // 0.05 tone: peak ≈ 1638, RMS ≈ 1158 (PCM16 magnitudes).
+        assert!(
+            (1500..1800).contains(&peak) && (1000..1300).contains(&rms),
+            "{:?}",
+            l.meter
+        );
+    }
+    // ~10 Hz, not per block.
+    let n0 = log.lock().unwrap().meter.len();
+    thread::sleep(Duration::from_millis(500));
+    let n = log.lock().unwrap().meter.len() - n0;
+    assert!((3..=7).contains(&n), "{n} reports in 500 ms");
+    h.send(CaptureCmd::Meter(false));
+    wait_for(&log, "mic closed with the meter", |l| {
+        l.mic == [true, false]
+    });
+
+    // Warm off: a take under the meter ends without closing the meter's mic.
+    h.send(CaptureCmd::SetWarmWindow(None));
+    h.send(CaptureCmd::Meter(true));
+    wait_for(&log, "mic open again", |l| l.mic == [true, false, true]);
+    let g = GestureId(7);
+    arm(&h, g);
+    wait_for(&log, "ready", |l| l.ready.iter().any(|r| r.0 == g));
+    thread::sleep(Duration::from_millis(100));
+    h.send(CaptureCmd::Release {
+        gesture: g,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "fence", |l| l.fence.iter().any(|f| f.0 == g));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        log.lock().unwrap().mic,
+        [true, false, true],
+        "meter keeps it"
+    );
+    h.send(CaptureCmd::Meter(false));
+    wait_for(&log, "closed after", |l| {
+        l.mic == [true, false, true, false]
+    });
     h.send(CaptureCmd::Shutdown);
 }

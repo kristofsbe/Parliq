@@ -11,6 +11,8 @@ use rune::{
 };
 
 const SHEET_W: f32 = 440.0;
+/// The USED column: a fixed numeric column (13 §5.5), right-aligned.
+const USED_W: f32 = 48.0;
 
 /// History's detail texts report their selection here: what `T` prefills as heard.
 pub fn heard_selection(s: &mut Studio, ch: &SelectionChange, _tx: &mut Tx) {
@@ -102,6 +104,10 @@ pub fn vocabulary(s: &Studio, ink: Ink) -> El {
         .child(
             button("vocab-new", "⌘N", "new", ink)
                 .on_press_tx(|s: &mut Studio, tx| s.vocab.new_term(tx)),
+        )
+        .child(
+            plain_button("vocab-import", "import csv", ink)
+                .on_press_tx(|s: &mut Studio, tx| s.vocab.open_import(tx)),
         );
     let mut c = col()
         .grow(1.0)
@@ -112,6 +118,9 @@ pub fn vocabulary(s: &Studio, ink: Ink) -> El {
         .child(top);
     if v.form.is_some() {
         c = c.child(form(s, ink));
+    }
+    if v.import.is_some() {
+        c = c.child(import_sheet(s, ink));
     }
     c = c.child(terms(s, ink).grow(1.0).min_h(0.0));
     if let Some(n) = &v.notice {
@@ -140,7 +149,8 @@ fn terms(s: &Studio, ink: Ink) -> El {
         .gap(12.0)
         .child(mono("TERM", ink.muted).w(160.0))
         .child(mono("TYPED", ink.muted).w(100.0))
-        .child(mono("SOUNDS LIKE", ink.muted).grow(1.0));
+        .child(mono("SOUNDS LIKE", ink.muted).grow(1.0).min_w(0.0))
+        .child(row().w(USED_W).justify_end().child(mono("USED", ink.muted)));
     let mut list = col().key("vocab-rows").w_full().gap(0.0);
     let shown = v.visible_terms();
     if shown.is_empty() {
@@ -230,7 +240,9 @@ fn term_row(s: &Studio, t: &TermSpec, ink: Ink) -> El {
                 .color(fg)
                 .single_line()
                 .truncate()
-                .grow(1.0),
+                .grow(1.0)
+                .min_w(0.0)
+                .mr(12.0),
         );
     if risky {
         line = line.child(
@@ -245,6 +257,19 @@ fn term_row(s: &Studio, t: &TermSpec, ink: Ink) -> El {
     if t.keep_case {
         line = line.child(mono("exact case", muted));
     }
+    // USED: takes this term changed (cleanup patches and decoder biasing), from History.
+    let used = s
+        .vocab
+        .library
+        .as_ref()
+        .and_then(|l| l.used.get(&id).copied())
+        .unwrap_or(0);
+    line = line.child(
+        row()
+            .w(USED_W)
+            .justify_end()
+            .child(mono(used.to_string(), fg).key(format!("term-used-{}", id.0))),
+    );
     let line = line.on_press(move |s: &mut Studio| {
         s.vocab.selected = Some(id);
         s.vocab.confirm_delete = None;
@@ -278,6 +303,117 @@ fn term_row(s: &Studio, t: &TermSpec, ink: Ink) -> El {
         );
     }
     c
+}
+
+/// `[import csv]` (13 §3.3.3): paste rows, read the preview, confirm.
+fn import_sheet(s: &Studio, ink: Ink) -> El {
+    use crate::vocab_import::RowKind;
+    let v = &s.vocab;
+    let Some(sheet) = &v.import else { return col() };
+    let plan = &sheet.plan;
+    let mut c = col()
+        .key("vocab-import")
+        .w_full()
+        .gap(6.0)
+        .padding(8.0)
+        .border(1.0, ink.border)
+        .child(section("import csv", ink))
+        .child(note(
+            "paste rows: term, typed, sounds like (; between spellings), keep case · a header row may name the columns",
+            ink,
+        ))
+        .child(
+            text_input(&sheet.text, ROW_TEXT)
+                .key("vocab-import-text")
+                .on_edit(|s: &mut Studio| match s.vocab.import.as_mut() {
+                    Some(i) => &mut i.text,
+                    // Never shown without the sheet; the search box is a harmless sink.
+                    None => &mut s.vocab.search,
+                })
+                .w_full()
+                .min_h(72.0)
+                .px(8.0)
+                .py(5.0)
+                .border(1.0, ink.border)
+                .color(ink.fg)
+                .label("CSV rows"),
+        );
+    if !plan.rows.is_empty() {
+        c = c.child(mono(plan.summary(), ink.fg).key("vocab-import-summary"));
+    }
+    let mut list = col().gap(2.0).key("vocab-import-rows");
+    for r in plan.rows.iter().take(40) {
+        let (mark, what) = match &r.kind {
+            RowKind::New => ("+", r.sounds.join(" · ")),
+            RowKind::Adds(a) => ("~", format!("adds {}", a.join(" · "))),
+            RowKind::Same => ("=", "already there".to_owned()),
+            RowKind::Merged(l) => ("=", format!("merged into line {l}")),
+            RowKind::Error(e) => ("!", format!("line {}: {e}", r.line)),
+        };
+        list = list.child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .child(mono(mark, ink.fg).w(12.0))
+                .child(
+                    text(r.canonical.clone())
+                        .font(ROW_TEXT)
+                        .color(ink.fg)
+                        .single_line()
+                        .truncate()
+                        .w(160.0),
+                )
+                .child(
+                    text(r.typed.clone().unwrap_or_else(|| "—".into()))
+                        .font(ROW_TEXT)
+                        .color(ink.muted)
+                        .single_line()
+                        .truncate()
+                        .w(100.0),
+                )
+                .child(
+                    text(what)
+                        .font(ROW_TEXT)
+                        .color(ink.fg)
+                        .single_line()
+                        .truncate()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .mr(12.0),
+                ),
+        );
+        if !matches!(
+            r.kind,
+            RowKind::Same | RowKind::Merged(_) | RowKind::Error(_)
+        ) {
+            for n in &r.notes {
+                list = list.child(note(n.clone(), ink).pl(24.0));
+            }
+        }
+    }
+    if plan.rows.len() > 40 {
+        list = list.child(mono(
+            format!("… {} more rows", plan.rows.len() - 40),
+            ink.muted,
+        ));
+    }
+    c = c.child(list);
+    for e in &plan.errors {
+        c = c.child(mono(format!("! {e}"), ink.fg).wrap());
+    }
+    let n = plan.edits.len();
+    c.child(
+        row()
+            .gap(8.0)
+            .child(
+                button("vocab-import-save", "⌘⏎", &format!("import {n}"), ink)
+                    .on_press(|s: &mut Studio| s.vocab.save_import()),
+            )
+            .child(
+                button("vocab-import-cancel", "esc", "cancel", ink)
+                    .on_press(|s: &mut Studio| s.vocab.close_import()),
+            ),
+    )
 }
 
 fn form(s: &Studio, ink: Ink) -> El {

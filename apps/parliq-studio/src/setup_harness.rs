@@ -8,12 +8,21 @@
 //! Waits: `wait settings`, `wait saved N`, `wait refused`, `wait conflict`, `wait app
 //! <bundle> <style>`, `wait warm <value>`, `wait onboarding`, `wait unasked <row>`,
 //! `wait row <row>`, `wait text`, `wait finished`.
+//! Models (13 §2.11, `e2e studio-models`): `model <get|pause|resume|verify> <id>`,
+//! `model ask-delete <id>` (shows the confirmation), `model delete <id>` (confirms);
+//! waits `wait model <id> downloading <MB>` (at least that much on disk), `wait model <id>
+//! <paused|missing|ready>`, `wait deleted N`, `wait refused N`.
+//! Permissions repair (13 §2.10, `e2e stale-grant`): `ask-repair <mic|ax|listen>` (shows
+//! the confirmation), `repair <row>` (confirms); waits `wait stale <row>`, `wait repairs N`.
+//! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
+//! Mic meter (13 §3.3.4): `wait meter <peak>` (levels arrived, the loudest at least that
+//! PCM16 magnitude), `wait meter-off`.
 
 use crate::app::{Studio, Tab};
 use crate::onboarding::{Row, cap};
 use crate::settings;
 use parliq_core::settings::{OutputStyle, WarmWindow};
-use parliq_ipc::{GrantState, PermissionAction};
+use parliq_ipc::{GrantState, ModelAction, ModelAvailability, ModelStage, PermissionAction};
 use rune::{TextEdit, Tx};
 
 fn style(s: &str) -> Option<OutputStyle> {
@@ -42,6 +51,18 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
             None => tracing::error!(step, "harness: unknown warm window"),
         },
         ["stale"] => s.settings.stale_next = true,
+        ["add-frontmost"] => settings::add_frontmost(s),
+        ["ask-repair", row] => {
+            if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
+                settings::ask_repair(s, Some(c));
+            }
+        }
+        ["repair", row] => {
+            if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
+                settings::repair(s, c);
+            }
+        }
+        ["remove-app", bundle] => settings::remove_app(s, bundle),
         ["allow", row] => {
             if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
                 settings::permission(s, c, PermissionAction::Request);
@@ -61,7 +82,57 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
             }
         }
         ["finish"] => crate::onboarding_view::finish(s),
+        ["model", what, id] => {
+            let Some(v) = s
+                .settings
+                .models
+                .iter()
+                .find(|m| m.model.id.as_str() == *id)
+                .cloned()
+            else {
+                tracing::error!(step, "harness: no such model in the list");
+                return;
+            };
+            let action = match *what {
+                "get" => Some(ModelAction::Download),
+                "pause" => Some(ModelAction::Pause),
+                "resume" => Some(ModelAction::Resume),
+                "verify" => Some(ModelAction::Verify),
+                "delete" => Some(ModelAction::Delete),
+                "ask-delete" => {
+                    settings::ask_delete(s, Some(v.model.id.clone()));
+                    None
+                }
+                _ => None,
+            };
+            if let Some(a) = action {
+                settings::model_action(s, &v, a);
+            }
+        }
         _ => {}
+    }
+}
+
+/// A model's state for the `wait model` steps.
+fn model_is(s: &Studio, id: &str, what: &str, mb: u64) -> bool {
+    let Some(m) = s.settings.models.iter().find(|m| m.model.id.as_str() == id) else {
+        return false;
+    };
+    let progress = s.settings.progress.get(&m.model.id);
+    match what {
+        "downloading" => progress.is_some_and(|p| {
+            p.stage == ModelStage::Downloading && p.completed_bytes.unwrap_or(0) >= mb * 1_000_000
+        }),
+        "paused" => {
+            progress.is_none_or(|p| p.stage == ModelStage::Paused)
+                && matches!(m.availability, ModelAvailability::Partial { .. })
+        }
+        "missing" => progress.is_none() && m.availability == ModelAvailability::Missing,
+        "ready" => {
+            progress.is_none_or(|p| p.stage == ModelStage::Ready)
+                && matches!(m.availability, ModelAvailability::Ready { .. })
+        }
+        _ => false,
     }
 }
 
@@ -73,7 +144,14 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
     let p = &s.settings;
     let cur = p.current.as_ref().map(|c| &c.1);
     match w.as_slice() {
-        ["style", ..] | ["add-app", _] | ["warm", _] | ["choose", "warm", _] => p.pending.is_none(),
+        ["style", ..]
+        | ["add-app", _]
+        | ["warm", _]
+        | ["choose", "warm", _]
+        | ["remove-app", _] => p.pending.is_none(),
+        ["wait", "no-app", bundle] => {
+            cur.is_some_and(|c| !c.cleanup.per_app_style.contains_key(*bundle))
+        }
         ["wait", "settings"] => cur.is_some(),
         ["wait", "saved", ..] => p.saved >= n(2),
         ["wait", "refused"] => p.refused >= 1,
@@ -92,6 +170,21 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
             _ => false,
         },
         ["wait", "finished"] => s.onboarding.is_none(),
+        ["model", ..] => p.confirm_delete.is_some() || !w.contains(&"ask-delete"),
+        ["wait", "model", id, what, ..] => model_is(s, id, what, n(4) as u64),
+        ["wait", "deleted", ..] => p.deleted >= n(2),
+        ["wait", "stale", row] => Row::from_slug(row)
+            .and_then(Row::capability)
+            .and_then(|c| cap(p, c))
+            .is_some_and(|v| v.possibly_stale && v.repair.is_some()),
+        ["wait", "repairs", ..] => p.repairs >= n(2),
+        ["wait", "meter", ..] => {
+            matches!(p.meter.state, crate::settings::MeterState::On(_))
+                && p.meter.reports >= 3
+                && u32::from(p.meter.max_peak) >= n(2)
+        }
+        ["wait", "meter-off"] => p.meter.state == crate::settings::MeterState::Off,
+        ["wait", "refused", _] => p.refused >= n(2),
         // "try it" shows the take's final text (not its pending first commit).
         ["wait", "text"] => s
             .onboarding

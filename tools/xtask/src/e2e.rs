@@ -1498,6 +1498,139 @@ fn studio_vocabulary(
         rows == [(1, 1), (1, 1), (current, 1), (current, 1)],
         format!("{rows:?}"),
     ));
+    drop(st);
+    drop(conn);
+    vocabulary_used_and_import(s, dir, &heard, checks)
+}
+
+/// The second Studio visit of `studio-vocabulary` (M4 leftovers, 13 §3.3.3): the USED
+/// column counts the take that wrote Ghostty; a pasted CSV previews a new term, an
+/// existing one already there, a common-word spelling with its warning, a duplicate row
+/// merged and an empty name refused, then imports as one rule revision.
+fn vocabulary_used_and_import(
+    s: &mut Session,
+    dir: &Path,
+    heard: &str,
+    checks: &mut Vec<Check>,
+) -> Result<()> {
+    let csv = dir.join("import.csv");
+    std::fs::write(
+        &csv,
+        format!(
+            "term,typed,sounds like\nOmarchy,omarchy,oh marky; o marchy\nghostty,,{heard}\nRune,,ruin\nomarchy,,omarky\n,orphan,\n"
+        ),
+    )?;
+    let steps = json!([
+        "tab vocabulary",
+        "wait used Ghostty 1",
+        "wait ms 2500",
+        format!("import-csv {}", csv.display()),
+        "wait import-plan 2",
+        "wait ms 3000",
+        "import-save",
+        "wait imports 1",
+        "wait terms 3",
+        "wait ms 2500",
+        "close"
+    ]);
+    let n_steps = steps.as_array().map_or(0, Vec::len);
+    let script = dir.join("studio-script-import.json");
+    std::fs::write(&script, serde_json::to_string_pretty(&steps)?)?;
+    let log_from = crate::studio::log_len();
+    s.studio_open_with(&[
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let shot = |name: &str| {
+        let _ = Command::new("screencapture")
+            .args(["-x", "-C"])
+            .arg(dir.join(name))
+            .status();
+    };
+    let wait = |name: &str| {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(40) {
+            if crate::studio::log_since(log_from).contains(&format!("step={name} ok=")) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    wait("wait used Ghostty 1");
+    std::thread::sleep(Duration::from_millis(1000));
+    shot("vocab-used.png");
+    wait("wait import-plan 2");
+    std::thread::sleep(Duration::from_millis(1200));
+    shot("vocab-import-preview.png");
+    wait("wait terms 3");
+    std::thread::sleep(Duration::from_millis(1000));
+    shot("vocab-imported.png");
+    let gone = crate::studio::wait_gone(Duration::from_secs(60));
+    checks.push(check(
+        "import_studio_closes",
+        gone.is_some(),
+        format!("{gone:?}"),
+    ));
+    let log = crate::studio::log_since(log_from);
+    std::fs::write(dir.join("studio-import.log"), &log)?;
+    let lines: Vec<&str> = log.lines().filter(|l| l.contains("harness step")).collect();
+    checks.push(check(
+        "import_script_steps_ok",
+        lines.len() == n_steps && lines.iter().all(|l| l.contains("ok=true")),
+        lines.join(" | "),
+    ));
+    let find = |name: &str| {
+        lines
+            .iter()
+            .find(|l| l.contains(&format!("step={name}")))
+            .map(|l| l.trim().to_owned())
+            .unwrap_or_default()
+    };
+    checks.push(check(
+        "used_counts_the_taught_take",
+        find("wait used").contains("ok=true"),
+        find("wait used"),
+    ));
+    let plan = find("wait import-plan");
+    checks.push(check(
+        "import_preview_dedupes_and_validates",
+        plan.contains("5 rows · 2 new · 0 add spellings · 2 already there · 1 errors"),
+        plan,
+    ));
+    let conn = rusqlite::Connection::open_with_flags(
+        run_db(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let (current, dict): (i64, String) = conn.query_row(
+        "SELECT r.id, r.dictionary_json FROM store_state s
+         JOIN rule_revisions r ON r.id = s.current_rules_id",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let dict: Value = serde_json::from_str(&dict)?;
+    let names: Vec<String> = dict["terms"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t["canonical"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    checks.push(check(
+        "import_is_one_rule_revision",
+        current == 6 && names == ["Ghostty", "Omarchy", "Rune"],
+        format!("r{current} {names:?}"),
+    ));
+    let used_rows: i64 = conn.query_row(
+        "SELECT count(*) FROM history_search_rows WHERE terms_text != ''",
+        [],
+        |r| r.get(0),
+    )?;
+    checks.push(check(
+        "store_records_term_usage",
+        used_rows >= 1,
+        format!("{used_rows} takes with terms"),
+    ));
     Ok(())
 }
 
@@ -1517,7 +1650,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, onboarding, editor-draft, editor-recover, realtime-parity";
+pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, studio-models, stale-grant, onboarding, editor-draft, editor-recover, realtime-parity";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1595,6 +1728,29 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             &onboarding_script,
         ]);
     }
+    // studio-models: Settings › Model on a registry of the run's own (clones).
+    let models_home;
+    let models_arg;
+    if scenario == "studio-models" {
+        models_home = setup::prepare_models_home(&dir)?;
+        models_arg = models_home.to_string_lossy().into_owned();
+        extra.extend(["--harness-models-dir", &models_arg]);
+    } else {
+        models_home = PathBuf::new();
+    }
+    // stale-grant: Accessibility reads possibly stale until Studio repairs it (dry run).
+    let stale_script;
+    if scenario == "stale-grant" {
+        stale_script = setup::write_stale_script(&dir)?
+            .to_string_lossy()
+            .into_owned();
+        extra.extend([
+            "--harness-stale-grant",
+            "ax",
+            "--harness-onboarding-script",
+            &stale_script,
+        ]);
+    }
     let (studio_from, agent_from) = (crate::studio::log_len(), agent_log().len());
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
@@ -1609,6 +1765,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         "studio-labs",
         "studio-vocabulary",
         "studio-settings",
+        "studio-models",
     ]
     .contains(&scenario);
     let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
@@ -1643,6 +1800,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "quit-drain",
             "studio-labs",
             "onboarding",
+            "stale-grant",
             "editor-draft",
             "editor-recover",
         ]
@@ -1855,7 +2013,29 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             }
             "studio-settings" => {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
-                setup::studio_settings(&mut s, ipc, &dir, &fillers, &mut checks, &mut takes)?;
+                setup::studio_settings(
+                    &mut s,
+                    ipc,
+                    &dir,
+                    &fillers,
+                    &hello,
+                    &mut checks,
+                    &mut takes,
+                )?;
+            }
+            "stale-grant" => {
+                setup::stale_grant(&dir, studio_from, agent_from, &mut checks)?;
+            }
+            "studio-models" => {
+                setup::studio_models(
+                    &mut s,
+                    &dir,
+                    &models_home,
+                    &hello,
+                    agent_from,
+                    &mut checks,
+                    &mut takes,
+                )?;
             }
             "onboarding" => {
                 setup::onboarding(
@@ -2454,6 +2634,8 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "quit-drain",
             "retention",
             "editor-recover",
+            // Studio and the agent's permissions only: no take.
+            "stale-grant",
         ]
         .contains(&scenario)
     {

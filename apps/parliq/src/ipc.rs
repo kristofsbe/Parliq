@@ -517,6 +517,7 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
         reader: None,
         subscription: None,
         audio: HashMap::new(),
+        mic: Vec::new(),
     };
     loop {
         let body = match parliq_ipc::read_frame(&mut conn) {
@@ -553,9 +554,14 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
     if let Some((id, _)) = session.subscription.take() {
         ctx.hub.unsubscribe(id);
     }
-    // 02b rule 2: playback leases end with their connection.
+    // 02b rule 2: playback leases end with their connection; so does the live meter.
     for (lease, _) in session.audio.drain() {
         ctx.ops.leases.release(lease);
+    }
+    if let Some(m) = &ctx.setup.mic {
+        for lease in session.mic.drain(..) {
+            m.stop(lease);
+        }
     }
     conn.shutdown();
 }
@@ -568,6 +574,8 @@ struct Session<'a> {
     subscription: Option<(u64, std::thread::JoinHandle<()>)>,
     /// This connection's playback leases and their open, digest-checked spool readers.
     audio: HashMap<LeaseId, (AudioLease, parliq_audio::spool::SpoolReader)>,
+    /// This connection's live-meter leases (Settings › Microphone).
+    mic: Vec<LeaseId>,
 }
 
 impl Session<'_> {
@@ -668,8 +676,46 @@ impl Session<'_> {
                     Ok(r) => r,
                     Err(e) => return e,
                 };
-                self.edit_vocabulary(expected_rules, edit.clone(), receipt)
+                self.edit_vocabulary(expected_rules, vec![edit.clone()], receipt)
             }
+            ref req @ IpcRequest::ImportVocabulary {
+                expected_rules,
+                ref edits,
+            } => {
+                if edits.is_empty() || edits.len() > parliq_ipc::MAX_IMPORT_EDITS {
+                    return IpcResponse::error(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "an import carries 1–{} edits, not {}",
+                            parliq_ipc::MAX_IMPORT_EDITS,
+                            edits.len()
+                        ),
+                    );
+                }
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
+                tracing::info!(edits = edits.len(), "vocabulary import");
+                self.edit_vocabulary(expected_rules, edits.clone(), receipt)
+            }
+            IpcRequest::TermUsage => match self.reader() {
+                Ok(r) => match r.term_usage() {
+                    Ok(m) => {
+                        let mut counts: Vec<parliq_ipc::TermUse> = m
+                            .into_iter()
+                            .map(|(term, takes)| parliq_ipc::TermUse { term, takes })
+                            .collect();
+                        counts.sort_by_key(|c| c.term);
+                        IpcResponse::TermUsage { counts }
+                    }
+                    Err(e) => {
+                        let e = history_ops::store_error(e);
+                        IpcResponse::error(e.0, e.1)
+                    }
+                },
+                Err(e) => e,
+            },
             req @ (IpcRequest::ListBenchCorpora { .. }
             | IpcRequest::ListBenchRuns { .. }
             | IpcRequest::StartBench { .. }
@@ -712,13 +758,48 @@ impl Session<'_> {
                 action,
             } => match &self.ctx.setup.models {
                 Some(m) => match m.act(&model, expected, action) {
-                    Ok(()) => IpcResponse::Ack {
+                    Ok(crate::setup::ModelDone::Deleted { freed_bytes }) => {
+                        IpcResponse::ModelDeleted { model, freed_bytes }
+                    }
+                    Ok(_) => IpcResponse::Ack {
                         entity: None,
                         revision: None,
                     },
                     Err((code, msg)) => IpcResponse::error(code, msg),
                 },
                 None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::FrontmostApp => match &self.ctx.setup.app_behind {
+                Some(f) => match f() {
+                    Some((bundle_id, name)) => {
+                        tracing::info!(bundle = %bundle_id, "frontmost app for Studio");
+                        IpcResponse::FrontmostApp { bundle_id, name }
+                    }
+                    None => IpcResponse::error(
+                        ErrorCode::Missing,
+                        "no app window behind Studio: click into the app, then back here",
+                    ),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "not on this platform yet"),
+            },
+            IpcRequest::StartMicTest { .. } => match &self.ctx.setup.mic {
+                Some(m) => {
+                    let lease = m.start();
+                    self.mic.push(lease);
+                    IpcResponse::MicTest { lease }
+                }
+                None => IpcResponse::error(ErrorCode::Unsupported, "no live meter here"),
+            },
+            IpcRequest::StopMicTest { lease } => match &self.ctx.setup.mic {
+                Some(m) if self.mic.contains(&lease) => {
+                    self.mic.retain(|l| *l != lease);
+                    m.stop(lease);
+                    IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    }
+                }
+                _ => IpcResponse::error(ErrorCode::LeaseRevoked, "no such meter lease"),
             },
             ref req @ (IpcRequest::SetPin { .. }
             | IpcRequest::DeleteHistory { .. }
@@ -1232,7 +1313,7 @@ impl Session<'_> {
     fn edit_vocabulary(
         &mut self,
         expected: u64,
-        edit: parliq_core::text::VocabularyEdit,
+        edits: Vec<parliq_core::text::VocabularyEdit>,
         receipt: RequestReceipt,
     ) -> IpcResponse {
         let ctx = self.ctx;
@@ -1245,7 +1326,7 @@ impl Session<'_> {
             reader,
             &ctx.ops.vocabulary,
             expected,
-            vec![edit],
+            edits,
             Some(receipt),
         ) {
             Ok(rules_revision) => {

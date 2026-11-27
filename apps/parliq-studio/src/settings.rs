@@ -13,7 +13,7 @@ use parliq_core::settings::{
     AudioSettings, CleanupSettings, DeviceSelection, InputSettings, KeyName, OutputStyle,
     SettingsPatch, SettingsV1, WarmWindow,
 };
-use parliq_core::{ModelId, SettingsRevision};
+use parliq_core::{LeaseId, ModelId, SettingsRevision};
 use parliq_ipc::{
     ErrorCode, InputDeviceView, ModelAction, ModelProgressView, ModelStage, ModelView,
     PermissionAction, PermissionCapability, PermissionSnapshot,
@@ -21,6 +21,29 @@ use parliq_ipc::{
 use rune::{TextEdit, Tx};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+/// Settings › Microphone's live meter (13 §3.3.4): on while the Settings pane is shown,
+/// off when it isn't (or Studio closes, which ends the agent's lease with the socket).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum MeterState {
+    #[default]
+    Off,
+    /// `StartMicTest` sent; the lease hasn't come back yet.
+    Starting,
+    On(LeaseId),
+    /// The agent refused or didn't answer; not retried while Studio runs.
+    Unavailable(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Meter {
+    pub state: MeterState,
+    pub peak: u16,
+    pub rms: u16,
+    /// Since the meter started, for the log line and the dev harness.
+    pub max_peak: u16,
+    pub reports: u32,
+}
 
 /// A status line under the form: what was saved, or why it wasn't.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +63,21 @@ pub struct SettingsPane {
     pub models: Vec<ModelView>,
     pub progress: HashMap<ModelId, ModelProgressView>,
     pub permissions: Option<PermissionSnapshot>,
+    pub meter: Meter,
+    /// Permissions: the capability whose `[repair…]` waits for its confirmation.
+    pub confirm_repair: Option<PermissionCapability>,
+    /// `[fix stale grant]` / onboarding's `[fix stale permissions]`: offer `[repair…]` on
+    /// every failing grant, not only the ones the agent reads as possibly stale.
+    pub reveal_repair: bool,
+    /// The repair in flight; its answer sets the notice.
+    pub repairing: Option<PermissionCapability>,
+    /// Repairs the agent answered (the dev harness waits on them).
+    pub repairs: u32,
+    /// Settings › Model: the model whose `[delete]` waits for its confirmation (13 §2.11).
+    pub confirm_delete: Option<ModelId>,
+    /// Deletes and pauses that landed (the dev harness waits on them).
+    pub deleted: u32,
+    pub paused: u32,
     /// Settings › Output › per-app style: the bundle ID to add.
     pub new_app: TextEdit,
     /// Dev harness: send the next write against an older revision (a CAS conflict).
@@ -62,6 +100,14 @@ impl Default for SettingsPane {
             models: Vec::new(),
             progress: HashMap::new(),
             permissions: None,
+            meter: Meter::default(),
+            confirm_repair: None,
+            reveal_repair: false,
+            repairing: None,
+            repairs: 0,
+            confirm_delete: None,
+            deleted: 0,
+            paused: 0,
             new_app: TextEdit::new(""),
             stale_next: false,
             saved: 0,
@@ -229,6 +275,14 @@ pub fn add_app(s: &mut Studio) {
     set_app_style(s, &id, OutputStyle::AsIType);
 }
 
+/// `[+ frontmost app]` (13 §3.3.4): asks the agent which app the user was in before
+/// Studio and adds its exact bundle ID as an As I type rule.
+pub fn add_frontmost(s: &mut Studio) {
+    if !send(s, SetupCall::Frontmost) {
+        s.settings.notice = Some(Notice::Err("frontmost app · needs the agent".into()));
+    }
+}
+
 pub fn edit_output(
     s: &mut Studio,
     what: &str,
@@ -280,27 +334,70 @@ pub fn permission(s: &mut Studio, capability: PermissionCapability, action: Perm
     }
 }
 
-/// `[get]` / `[verify]` on a catalogue model.
+/// `[repair…]` asks first (13 §2.10: it names the service and bundle); `None` cancels.
+pub fn ask_repair(s: &mut Studio, cap: Option<PermissionCapability>) {
+    s.settings.confirm_repair = cap;
+}
+
+/// The confirmed repair: the agent resets this one grant for its own bundle and asks
+/// again (08). Studio never touches TCC itself.
+pub fn repair(s: &mut Studio, cap: PermissionCapability) {
+    s.settings.confirm_repair = None;
+    tracing::info!(?cap, "permission repair confirmed");
+    if send(
+        s,
+        SetupCall::Permission {
+            capability: cap,
+            action: PermissionAction::Repair,
+        },
+    ) {
+        s.settings.repairing = Some(cap);
+    } else {
+        s.settings.notice = Some(Notice::Err("permissions · needs the agent".into()));
+    }
+}
+
+/// `[get]`, `[verify]`, `[pause]`, `[resume]` and the confirmed `[delete]` on a catalogue
+/// model (13 §2.11). The agent does the work; progress and the new list come back.
 pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
+    if action == ModelAction::Delete {
+        s.settings.confirm_delete = None;
+    }
     let call = SetupCall::Model {
         model: view.model.clone(),
         expected: view.revision,
         action,
     };
-    if send(s, call) {
+    if !send(s, call) {
+        s.settings.notice = Some(Notice::Err("model · needs the agent".into()));
+        return;
+    }
+    tracing::info!(model = %view.model.id, ?action, "model action");
+    if matches!(
+        action,
+        ModelAction::Download | ModelAction::Resume | ModelAction::Verify
+    ) {
+        let done = match view.availability {
+            parliq_ipc::ModelAvailability::Partial { present_bytes, .. } => Some(present_bytes),
+            _ => None,
+        };
         s.settings.progress.insert(
             view.model.id.clone(),
             ModelProgressView {
                 stage: ModelStage::Queued,
-                completed_bytes: None,
+                completed_bytes: done,
                 total_bytes: Some(view.bytes),
                 bytes_per_second: None,
                 error: None,
             },
         );
-    } else {
-        s.settings.notice = Some(Notice::Err("model · needs the agent".into()));
     }
+}
+
+/// `[delete]` asks first (13 §2.11: confirmation with the freed size); the model in use
+/// has no delete.
+pub fn ask_delete(s: &mut Studio, id: Option<ModelId>) {
+    s.settings.confirm_delete = id;
 }
 
 /// The onboarding checklist polls permissions at 1 Hz while visible (13 §3.3.6).
@@ -333,10 +430,42 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         changed = true;
         apply(s, r);
     }
+    changed |= drive_meter(s);
     if let Some(o) = s.onboarding.as_mut() {
         changed |= o.tick(&s.settings, tx);
     }
     changed
+}
+
+/// Starts the live meter while the Settings pane is shown and stops it when it isn't.
+fn drive_meter(s: &mut Studio) -> bool {
+    let want = s.tab == Tab::Settings && s.onboarding.is_none();
+    match (&s.settings.meter.state, want) {
+        (MeterState::Off, true) if s.link.setup().is_some() => {
+            let device = s.settings.shown().audio.device;
+            if send(s, SetupCall::StartMeter(device)) {
+                s.settings.meter = Meter {
+                    state: MeterState::Starting,
+                    ..Meter::default()
+                };
+                return true;
+            }
+            false
+        }
+        (MeterState::On(lease), false) => {
+            let lease = *lease;
+            send(s, SetupCall::StopMeter(lease));
+            let m = &s.settings.meter;
+            tracing::info!(
+                reports = m.reports,
+                max_peak = m.max_peak,
+                "mic meter stopped"
+            );
+            s.settings.meter.state = MeterState::Off;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Agent events for Settings and onboarding (from `AgentLink::poll`).
@@ -347,8 +476,31 @@ pub fn on_event(s: &mut Studio, e: SetupEvent) {
             send(s, SetupCall::GetSettings);
         }
         SetupEvent::Permissions(p) => s.settings.permissions = Some(p),
+        SetupEvent::Meter { lease, peak, rms } => {
+            let m = &mut s.settings.meter;
+            if m.state == MeterState::On(lease) {
+                if m.reports == 0 {
+                    tracing::info!(peak, rms, "mic meter first level");
+                }
+                m.peak = peak;
+                m.rms = rms;
+                m.max_peak = m.max_peak.max(peak);
+                m.reports += 1;
+            }
+        }
         SetupEvent::ModelProgress { model, state } => {
-            let end = matches!(state.stage, ModelStage::Ready | ModelStage::Failed);
+            let end = matches!(
+                state.stage,
+                ModelStage::Ready | ModelStage::Failed | ModelStage::Paused
+            );
+            if state.stage == ModelStage::Paused {
+                s.settings.paused += 1;
+                s.settings.notice = Some(Notice::Ok(format!(
+                    "{} · paused at {} · resume continues from there",
+                    model.id,
+                    crate::settings_view::mb(state.completed_bytes.unwrap_or(0))
+                )));
+            }
             if let Some(e) = &state.error {
                 s.settings.notice = Some(Notice::Err(format!("{} · {e}", model.id)));
             }
@@ -377,6 +529,9 @@ fn apply(s: &mut Studio, r: SetupReply) {
             // The invalidation re-reads too; this covers a lost event.
             send(s, SetupCall::GetSettings);
         }
+        SetupReply::Refused { what, message, .. } if what == "mic meter" => {
+            p.meter.state = MeterState::Unavailable(message);
+        }
         SetupReply::Refused {
             what,
             code,
@@ -402,20 +557,43 @@ fn apply(s: &mut Studio, r: SetupReply) {
                 }
             };
             tracing::info!(?code, what, "agent refused a setup request");
+            if p.repairing
+                .is_some_and(|c| format!("{c:?}").to_lowercase() == what)
+            {
+                p.repairing = None;
+            }
+            // A refused model job never started: drop its queued placeholder.
+            p.progress
+                .retain(|id, g| !(id.as_str() == what && g.stage == ModelStage::Queued));
             p.notice = Some(Notice::Err(line));
             if code == ErrorCode::Conflict {
                 send(s, SetupCall::GetSettings);
             }
         }
-        SetupReply::Permissions(snap) => p.permissions = Some(snap),
+        SetupReply::Permissions(snap) => {
+            // A repair's answer: what to do next is in the capability's reason.
+            if let Some(cap) = p.repairing.take() {
+                p.repairs += 1;
+                let next = snap
+                    .get(cap)
+                    .and_then(|v| v.reason.clone())
+                    .unwrap_or_else(|| "repaired".into());
+                tracing::info!(next = %next, "permission repair answered");
+                p.notice = Some(Notice::Ok(next));
+            }
+            p.permissions = Some(snap);
+        }
         SetupReply::Devices(d) => p.devices = d,
         SetupReply::Models(m) => {
             // A finished job's progress gives way to the registry state.
             for v in &m {
                 if !matches!(v.availability, parliq_ipc::ModelAvailability::Busy)
-                    && p.progress
-                        .get(&v.model.id)
-                        .is_some_and(|g| matches!(g.stage, ModelStage::Ready | ModelStage::Queued))
+                    && p.progress.get(&v.model.id).is_some_and(|g| {
+                        matches!(
+                            g.stage,
+                            ModelStage::Ready | ModelStage::Queued | ModelStage::Paused
+                        )
+                    })
                 {
                     p.progress.remove(&v.model.id);
                 }
@@ -423,10 +601,54 @@ fn apply(s: &mut Studio, r: SetupReply) {
             p.models = m;
         }
         SetupReply::ModelStarted(m) => tracing::info!(model = %m.id, "model job accepted"),
+        SetupReply::MeterLease(lease) => {
+            if s.tab == Tab::Settings && s.settings.meter.state == MeterState::Starting {
+                tracing::info!("mic meter started");
+                s.settings.meter.state = MeterState::On(lease);
+            } else {
+                // The pane closed while the lease was on its way.
+                send(s, SetupCall::StopMeter(lease));
+                s.settings.meter.state = MeterState::Off;
+            }
+        }
+        SetupReply::MeterStopped => {}
+        SetupReply::Frontmost { bundle_id, name } => {
+            tracing::info!(bundle = %bundle_id, %name, "frontmost app");
+            let has = s
+                .settings
+                .shown()
+                .cleanup
+                .per_app_style
+                .contains_key(&bundle_id);
+            if has {
+                s.settings.notice = Some(Notice::Ok(format!(
+                    "{name} ({bundle_id}) already has a rule · change its style below"
+                )));
+            } else {
+                let b = bundle_id.clone();
+                set_cleanup(s, &format!("add {name} ({bundle_id})"), move |c| {
+                    c.per_app_style.insert(b, OutputStyle::AsIType);
+                });
+            }
+        }
+        SetupReply::ModelDeleted { model, freed_bytes } => {
+            p.deleted += 1;
+            p.progress.remove(&model.id);
+            tracing::info!(model = %model.id, freed_bytes, "model deleted");
+            p.notice = Some(Notice::Ok(format!(
+                "deleted {} · {} freed",
+                model.id,
+                crate::settings_view::mb(freed_bytes)
+            )));
+            send(s, SetupCall::Models);
+        }
         SetupReply::Take(d) => {
             if let Some(o) = s.onboarding.as_mut() {
                 o.try_detail(d);
             }
+        }
+        SetupReply::Failed { what, message } if what == "mic meter" => {
+            p.meter.state = MeterState::Unavailable(message);
         }
         SetupReply::Failed { what, message } => {
             p.pending = None;

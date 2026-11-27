@@ -20,14 +20,86 @@ use objc2_core_graphics::{
     CGRequestPostEventAccess,
 };
 use objc2_foundation::{NSString, NSURL};
-use parliq_platform::{Capability, Grant, Permissions};
+use parliq_platform::{AppIdentity, Capability, Grant, Permissions, RepairTarget};
 use std::ffi::c_void;
+use std::ptr::NonNull;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     static kAXTrustedCheckOptionPrompt: *const c_void;
+}
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    fn SecCodeCopySelf(flags: u32, code: *mut *const c_void) -> i32;
+    fn SecCodeCopyDesignatedRequirement(
+        code: *const c_void,
+        flags: u32,
+        req: *mut *const c_void,
+    ) -> i32;
+    fn SecRequirementCopyString(req: *const c_void, flags: u32, text: *mut *const c_void) -> i32;
+}
+
+/// The running agent's designated requirement (08: the identity TCC keys a grant to),
+/// through `SecCodeCopySelf` → `SecCodeCopyDesignatedRequirement` →
+/// `SecRequirementCopyString`. A few milliseconds; the board asks once per launch.
+fn designated_requirement() -> Option<String> {
+    let mut code: *const c_void = std::ptr::null();
+    // SAFETY: out-pointer to a SecCodeRef we own (+1) on success.
+    if unsafe { SecCodeCopySelf(0, &mut code) } != 0 {
+        return None;
+    }
+    // SAFETY: `code` is a valid +1 CF object; CFRetained releases it.
+    let code = unsafe { CFRetained::<CFType>::from_raw(NonNull::new(code as *mut CFType)?) };
+    let mut req: *const c_void = std::ptr::null();
+    // SAFETY: a SecCodeRef is accepted where a SecStaticCodeRef is expected.
+    let rc = unsafe {
+        SecCodeCopyDesignatedRequirement(
+            CFRetained::as_ptr(&code).as_ptr() as *const c_void,
+            0,
+            &mut req,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: as above, a +1 SecRequirementRef.
+    let req = unsafe { CFRetained::<CFType>::from_raw(NonNull::new(req as *mut CFType)?) };
+    let mut text: *const c_void = std::ptr::null();
+    // SAFETY: out-pointer to a +1 CFString.
+    let rc = unsafe {
+        SecRequirementCopyString(
+            CFRetained::as_ptr(&req).as_ptr() as *const c_void,
+            0,
+            &mut text,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: a +1 CFString.
+    let text = unsafe { CFRetained::<CFString>::from_raw(NonNull::new(text as *mut CFString)?) };
+    Some(text.to_string())
+}
+
+/// `tccutil` service names (08: the supported bundle-scoped resets).
+fn tcc_service(cap: Capability) -> Option<&'static str> {
+    match cap {
+        Capability::Microphone => Some("Microphone"),
+        Capability::Accessibility => Some("Accessibility"),
+        Capability::ListenEvents => Some("ListenEvent"),
+        // Active tap and posting: the underlying service isn't verified on this macOS;
+        // the UI points to the pane instead (08).
+        Capability::ActiveTap | Capability::PostEvents => None,
+    }
+}
+
+fn bundle_id() -> Option<String> {
+    objc2_foundation::NSBundle::mainBundle()
+        .bundleIdentifier()
+        .map(|b| b.to_string())
 }
 
 /// The macOS [`Permissions`] implementation.
@@ -132,6 +204,45 @@ impl Permissions for MacPermissions {
             Ok(())
         } else {
             Err("System Settings didn't open".into())
+        }
+    }
+
+    fn identity(&self) -> Option<AppIdentity> {
+        let path = objc2_foundation::NSBundle::mainBundle()
+            .bundlePath()
+            .to_string();
+        Some(AppIdentity {
+            path,
+            requirement: designated_requirement()?,
+        })
+    }
+
+    fn repair_target(&self, cap: Capability) -> Option<RepairTarget> {
+        Some(RepairTarget {
+            service: tcc_service(cap)?.to_owned(),
+            bundle_id: bundle_id()?,
+        })
+    }
+
+    /// 08: `/usr/bin/tccutil reset <service> <agent-bundle-id>`, this service and this
+    /// bundle only; never another app's entry, never the TCC database directly.
+    fn reset(&self, cap: Capability) -> Result<String, String> {
+        let t = self
+            .repair_target(cap)
+            .ok_or_else(|| format!("{cap:?} has no bundle-scoped reset"))?;
+        let out = std::process::Command::new("/usr/bin/tccutil")
+            .args(["reset", &t.service, &t.bundle_id])
+            .output()
+            .map_err(|e| format!("tccutil didn't run: {e}"))?;
+        let line = format!("tccutil reset {} {}", t.service, t.bundle_id);
+        if out.status.success() {
+            tracing::info!(command = %line, "permission reset");
+            Ok(line)
+        } else {
+            Err(format!(
+                "{line} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
         }
     }
 }
