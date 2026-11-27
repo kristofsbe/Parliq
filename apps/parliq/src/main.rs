@@ -160,7 +160,11 @@ fn run(args: &[String]) -> anyhow::Result<()> {
     } else {
         // M6b: the floating editor's overlay spec, registered before `try_run`; nothing
         // native exists until it first shows (`prewarm: false`).
-        let editor = std::sync::Arc::new(parliq_ui::editor::RuneEditor::install(&mut app));
+        // `--harness-no-editor` (dev-harness): leave it out, the "before" side of
+        // `perf editor-open-close`.
+        let skip = cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--harness-no-editor");
+        let editor =
+            (!skip).then(|| std::sync::Arc::new(parliq_ui::editor::RuneEditor::install(&mut app)));
         // Keep the tap, store and instance lock alive for the life of the process.
         let agent = start_dictation(args, hud, editor)?;
         install_menu_bar(&app, Some(&agent));
@@ -649,7 +653,7 @@ fn load_vocabulary(
 fn start_dictation(
     args: &[String],
     hud: std::sync::Arc<dyn sui2::MeasuredHud>,
-    editor: std::sync::Arc<parliq_ui::editor::RuneEditor>,
+    editor: Option<std::sync::Arc<parliq_ui::editor::RuneEditor>>,
 ) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
     use parliq_core::ResidencyState;
@@ -723,7 +727,9 @@ fn start_dictation(
         Err(e) => tracing::warn!(error = %e, "timing log unavailable"),
     }
     // The floating editor (M6b) and realtime previews (display only, 05 §6.2).
-    coord.set_editor(editor);
+    if let Some(editor) = editor {
+        coord.set_editor(editor);
+    }
     let preview_mailbox = coord.mailbox();
     if !engine.observe_preview(Box::new(move |take, update| {
         preview_mailbox.post(coordinator::Event::Preview { take, update });

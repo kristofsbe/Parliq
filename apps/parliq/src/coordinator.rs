@@ -120,9 +120,12 @@ pub enum Event {
     },
     /// The floating editor answered (Send, autosave, discard, visibility), 13 §2.8.
     Editor(EditorEvent),
-    /// Runs one of the editor's own actions (menu, harness).
+    /// Runs one of the editor's own actions (the e2e harness; the keys need key focus).
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // constructed by the harness
     EditorCommand(EditorCommand),
-    /// Editor mode and realtime on or off (⌃⌥E, ⌃⌥R, the harness); `None` keeps it.
+    /// Editor mode and realtime set to a value (the harness); `None` keeps it. The keys and
+    /// the menu toggle through `Edge::ToggleEditor` / `Edge::ToggleRealtime`.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // constructed by the harness
     Output {
         editor_mode: Option<bool>,
         realtime: Option<bool>,

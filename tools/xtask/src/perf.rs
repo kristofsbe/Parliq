@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod during_bench;
+mod editor;
 mod residency;
 mod studio;
 
@@ -937,10 +938,11 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "residency",
             "long-take",
             "studio-open-close",
-            "dictation-during-bench"
+            "dictation-during-bench",
+            "editor-open-close"
         ]
         .contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench)",
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench, editor-open-close)",
         o.scenario
     );
     let profile = Profile::Dev;
@@ -961,6 +963,22 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir = root.join(format!("results/perf/{ts}-{}", o.scenario));
     std::fs::create_dir_all(&dir)?;
+    if o.scenario == "editor-open-close" {
+        let mut r = editor::run(o, &dir)?;
+        r["scenario"] = json!(o.scenario);
+        r["commit"] = json!(git_rev());
+        r["host"] = host_stamp();
+        let pass = r["checks"]
+            .as_array()
+            .is_some_and(|c| c.iter().all(|c| c["pass"] == true));
+        r["pass"] = json!(pass);
+        std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&r)?)?;
+        std::fs::write(dir.join("report.md"), editor::markdown(&r))?;
+        println!("{}", serde_json::to_string_pretty(&r)?);
+        println!("wrote {}", dir.join("report.json").display());
+        ensure!(pass, "perf editor-open-close failed");
+        return Ok(());
+    }
     if o.scenario == "studio-open-close" {
         let mut r = studio::run(o, &dir)?;
         r["scenario"] = json!(o.scenario);
