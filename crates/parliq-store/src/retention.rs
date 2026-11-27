@@ -29,6 +29,7 @@ use crate::{AudioLeases, StoreError, StoreHandle, StoreReader};
 use parliq_core::TakeId;
 use parliq_core::settings::{RetentionPeriod, RetentionSettings};
 use rusqlite::{OptionalExtension, Transaction, params};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DAY_MS: i64 = 86_400_000;
@@ -402,7 +403,36 @@ pub struct RetentionJob {
     reader: StoreReader,
     unlink: Unlinker,
     busy: Busy,
+    wake: RetentionWake,
     pub limit: u32,
+}
+
+/// Cuts the job's wait short, so an explicit delete's queued unlink (rule 5) runs within a
+/// second instead of at the next hourly pass. `Clone + Send + Sync`; waking is a flag and a
+/// condvar notify, never blocking.
+#[derive(Clone, Debug, Default)]
+pub struct RetentionWake(Arc<(Mutex<bool>, Condvar)>);
+
+impl RetentionWake {
+    pub fn wake(&self) {
+        let (flag, cv) = &*self.0;
+        if let Ok(mut f) = flag.lock() {
+            *f = true;
+        }
+        cv.notify_one();
+    }
+
+    /// Sleeps up to `d`, or until woken.
+    fn wait(&self, d: Duration) {
+        let (flag, cv) = &*self.0;
+        let Ok(guard) = flag.lock() else {
+            std::thread::sleep(d);
+            return;
+        };
+        if let Ok((mut f, _)) = cv.wait_timeout_while(guard, d, |woken| !*woken) {
+            *f = false;
+        }
+    }
 }
 
 impl RetentionJob {
@@ -412,12 +442,18 @@ impl RetentionJob {
             reader,
             unlink,
             busy,
+            wake: RetentionWake::default(),
             limit: PASS_LIMIT,
         }
     }
 
     /// One bounded pass at wall time `now_ms`: decide, then unlink pending keys (older
     /// crash leftovers included), yielding to dictation before every step.
+    /// A handle that starts the next pass now (after an explicit delete).
+    pub fn waker(&self) -> RetentionWake {
+        self.wake.clone()
+    }
+
     pub fn pass(&mut self, now_ms: i64) -> Result<PassReport, StoreError> {
         let mut report = PassReport::default();
         if (self.busy)() {
@@ -502,7 +538,7 @@ impl RetentionJob {
                             schedule.period
                         }
                     };
-                    std::thread::sleep(wait);
+                    self.wake.wait(wait);
                 }
             })
     }
