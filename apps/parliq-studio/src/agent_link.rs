@@ -80,6 +80,8 @@ pub enum LinkEvent {
     Gone(TakeId),
     /// Menu › Open Studio while Studio runs: switch tab, then acknowledge.
     Navigate(StudioTab),
+    /// The vocabulary library changed (a save from Studio or elsewhere): re-read it.
+    VocabularyChanged,
     /// The agent went away.
     Lost,
 }
@@ -102,6 +104,10 @@ pub trait AgentLink {
     fn save_state(&mut self, _state: StudioUiState) {}
     /// Agent events wake the UI through this.
     fn set_waker(&mut self, _waker: rune::Waker) {}
+    /// The agent connection, for tabs that run their own request worker (Vocabulary).
+    fn client(&self) -> Option<Arc<Client>> {
+        None
+    }
 }
 
 /// No agent connection (dev runs against a seeded database, or the agent isn't running).
@@ -136,7 +142,7 @@ impl IpcAgent {
         let sub = client.call(
             IpcRequest::Subscribe {
                 after_status_revision: status.as_ref().map(|s| s.status_revision),
-                topics: vec![Topic::History, Topic::Status],
+                topics: vec![Topic::History, Topic::Status, Topic::Vocabulary],
             },
             CALL_TIMEOUT,
         )?;
@@ -301,6 +307,9 @@ impl AgentLink for IpcAgent {
                 IpcEvent::StoreChanged { topics, .. } if topics.contains(&Topic::History) => {
                     out.push(LinkEvent::HistoryChanged { take: None });
                 }
+                IpcEvent::StoreChanged { topics, .. } if topics.contains(&Topic::Vocabulary) => {
+                    out.push(LinkEvent::VocabularyChanged);
+                }
                 IpcEvent::Tombstoned {
                     entity: EntityRef::Take(t),
                     ..
@@ -331,6 +340,10 @@ impl AgentLink for IpcAgent {
 
     fn set_waker(&mut self, waker: rune::Waker) {
         self.client.set_waker(waker);
+    }
+
+    fn client(&self) -> Option<Arc<Client>> {
+        (!self.lost).then(|| self.client.clone())
     }
 
     fn saved_state(&mut self) -> Option<StudioUiState> {

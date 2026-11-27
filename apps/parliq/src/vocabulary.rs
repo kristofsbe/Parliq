@@ -209,7 +209,9 @@ pub struct TeachOutcome {
 #[derive(Debug)]
 pub enum TeachError {
     /// The library moved on: `current` is the rule revision new takes use.
-    Conflict { current: u64 },
+    Conflict {
+        current: u64,
+    },
     /// The edit names a missing row, or the candidate library doesn't compile.
     Invalid(String),
     Store(StoreError),
@@ -302,8 +304,7 @@ pub fn teach_preview(
             continue; // purged or deleted since the list was read
         };
         if let Some((before, after)) = one(&v) {
-            let (before, after) =
-                parliq_clean::teach::excerpt(&before, &after, EXCERPT_CONTEXT);
+            let (before, after) = parliq_clean::teach::excerpt(&before, &after, EXCERPT_CONTEXT);
             changes.push(parliq_ipc::TeachChange {
                 take: v.take,
                 version: v.version,

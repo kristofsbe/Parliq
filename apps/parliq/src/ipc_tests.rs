@@ -940,7 +940,11 @@ fn teach_preview_over_ipc() {
         }
     ));
     let reader = StoreReader::open(agent.store.db_path()).unwrap();
-    assert_eq!(reader.current_rules().unwrap().id, 1, "a preview writes nothing");
+    assert_eq!(
+        reader.current_rules().unwrap().id,
+        1,
+        "a preview writes nothing"
+    );
 
     let IpcResponse::VocabularySaved { rules_revision, .. } = c.call(
         IpcRequest::EditVocabulary {

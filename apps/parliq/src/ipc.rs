@@ -1207,7 +1207,11 @@ impl Session<'_> {
                 let to = (from + limit).min(matches);
                 let commit_revision = ctx.status.snapshot().map_or(0, |s| s.commit_revision);
                 let next_cursor = (to < matches).then(|| to.to_string());
-                let items = o.changes.into_iter().skip(from).take(to.saturating_sub(from));
+                let items = o
+                    .changes
+                    .into_iter()
+                    .skip(from)
+                    .take(to.saturating_sub(from));
                 IpcResponse::TeachPreview {
                     matches: matches as u64,
                     changes: PageOf {
@@ -1217,7 +1221,7 @@ impl Session<'_> {
                     },
                     warnings: o.warnings,
                     scanned: o.scanned,
-                    focus: o.focus,
+                    focus: o.focus.map(Box::new),
                 }
             }
             Err(crate::vocabulary::TeachError::Conflict { current }) => IpcResponse::Error {
@@ -1228,7 +1232,9 @@ impl Session<'_> {
             Err(crate::vocabulary::TeachError::Invalid(m)) => {
                 IpcResponse::error(ErrorCode::InvalidArgument, m)
             }
-            Err(crate::vocabulary::TeachError::Store(e)) => op_response(history_ops::store_error(e)),
+            Err(crate::vocabulary::TeachError::Store(e)) => {
+                op_response(history_ops::store_error(e))
+            }
         }
     }
 

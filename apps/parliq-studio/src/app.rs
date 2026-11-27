@@ -113,6 +113,8 @@ pub struct Studio {
     /// (counted for the dev harness's waits and the log).
     pub copied: u32,
     pub navigated: u32,
+    /// Studio › Vocabulary and the teach sheet (13 §3.3.3).
+    pub vocab: crate::vocab::VocabState,
     #[cfg(feature = "dev-harness")]
     pub harness: Option<crate::harness::Script>,
 }
@@ -147,6 +149,7 @@ impl Studio {
             stale: None,
             copied: 0,
             navigated: 0,
+            vocab: Default::default(),
             #[cfg(feature = "dev-harness")]
             harness: None,
         };
@@ -191,6 +194,7 @@ impl Studio {
     pub fn set_waker(&mut self, waker: rune::Waker) {
         self.backend.set_waker(waker.clone());
         self.link.set_waker(waker.clone());
+        self.vocab.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -355,6 +359,7 @@ impl Studio {
                     self.tab = Tab::from_ipc(tab);
                     self.navigated += 1;
                 }
+                LinkEvent::VocabularyChanged => self.vocab.reload(),
                 LinkEvent::Lost => {
                     self.notice = Some("the agent went away; History is read-only".into());
                 }
@@ -574,6 +579,7 @@ impl Studio {
         let mut changed = self.link_events();
         self.refresh();
         changed |= self.pump();
+        changed |= self.poll_vocab(tx);
         self.copy_pending(tx);
         if self.search.text != self.query {
             self.query = self.search.text.clone();
@@ -602,6 +608,9 @@ impl Studio {
 
     /// 13 §4.4 Studio keys. Keys reach here when the focused control didn't take them.
     pub fn on_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        if let Some(handled) = crate::vocab::on_key(self, e, tx) {
+            return handled;
+        }
         let in_search = tx.focused() == Some("search");
         if e.mods.cmd {
             match &e.key {

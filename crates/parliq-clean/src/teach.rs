@@ -43,9 +43,7 @@ pub fn teach_edit(
     if let Some(existing) = library.iter().find(|t| fold_key(&t.canonical) == fc) {
         let mut t = existing.clone();
         let own = names(t.typed.as_deref());
-        if !fh.is_empty()
-            && !own.contains(&fh)
-            && !t.sounds_like.iter().any(|s| fold_key(s) == fh)
+        if !fh.is_empty() && !own.contains(&fh) && !t.sounds_like.iter().any(|s| fold_key(s) == fh)
         {
             t.sounds_like.push(heard.to_owned());
         }
@@ -272,16 +270,28 @@ pub fn warning_line(w: &RulesWarning) -> String {
     match w {
         RulesWarning::RiskySpelling { spelling, .. } => HeardGate::Common.line(spelling),
         RulesWarning::ContainsNegation { owner, key: k } => {
-            format!("{} contains a negation: guards check every use", key(owner, k))
+            format!(
+                "{} contains a negation: guards check every use",
+                key(owner, k)
+            )
         }
         RulesWarning::ContainsNumber { owner, key: k } => {
-            format!("{} adds or changes a number: guards check every use", key(owner, k))
+            format!(
+                "{} adds or changes a number: guards check every use",
+                key(owner, k)
+            )
         }
         RulesWarning::ChangesPronoun { owner, key: k } => {
-            format!("{} changes a pronoun: guards check every use", key(owner, k))
+            format!(
+                "{} changes a pronoun: guards check every use",
+                key(owner, k)
+            )
         }
         RulesWarning::ChangesQuantifier { owner, key: k } => {
-            format!("{} changes a quantifier: guards check every use", key(owner, k))
+            format!(
+                "{} changes a quantifier: guards check every use",
+                key(owner, k)
+            )
         }
     }
 }
@@ -326,8 +336,12 @@ pub fn replay<'a, K>(
             screen_terms: &[],
             lists: it.lists,
         };
-        let after = crate::clean(&input, candidate, it.config, &mut scratch).text.into_owned();
-        let before = crate::clean(&input, current, it.config, &mut scratch).text.into_owned();
+        let after = crate::clean(&input, candidate, it.config, &mut scratch)
+            .text
+            .into_owned();
+        let before = crate::clean(&input, current, it.config, &mut scratch)
+            .text
+            .into_owned();
         if before != after {
             out.push(Change {
                 key: it.key,
@@ -405,10 +419,7 @@ mod tests {
             });
             at += 1;
         }
-        Transcript {
-            words,
-            ..tr(text)
-        }
+        Transcript { words, ..tr(text) }
     }
 
     fn term(id: u32, canonical: &str, sounds: &[&str]) -> TermSpec {
@@ -561,8 +572,18 @@ mod tests {
             HeardGate::Safe.line("glido"),
             "\"glido\" is not a common word: safe"
         );
-        assert!(HeardGate::Common.line("ruin").starts_with("⚠ \"ruin\" is a common word"));
-        let c = check_term("Ghost", None, &["rest".into(), "rasst".into()], false, &common);
+        assert!(
+            HeardGate::Common
+                .line("ruin")
+                .starts_with("⚠ \"ruin\" is a common word")
+        );
+        let c = check_term(
+            "Ghost",
+            None,
+            &["rest".into(), "rasst".into()],
+            false,
+            &common,
+        );
         assert!(c.common_name && c.risky());
         assert_eq!(c.notes("Ghost").len(), 2, "{:?}", c.notes("Ghost"));
     }
@@ -582,8 +603,7 @@ mod tests {
             teach_edit(&lib, "Par Lick", "Parliq", None, false),
             VocabularyEdit::UpdateTerm(lib[0].clone())
         );
-        let VocabularyEdit::AddTerm(n) = teach_edit(&lib, "omarchy", "Omarchy", None, false)
-        else {
+        let VocabularyEdit::AddTerm(n) = teach_edit(&lib, "omarchy", "Omarchy", None, false) else {
             panic!("expected a new term");
         };
         assert!(n.sounds_like.is_empty());

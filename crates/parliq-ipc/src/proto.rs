@@ -395,7 +395,7 @@ pub enum IpcResponse {
         #[serde(default)]
         scanned: u64,
         #[serde(default)]
-        focus: Option<TeachChange>,
+        focus: Option<Box<TeachChange>>,
     },
     Error {
         code: ErrorCode,
