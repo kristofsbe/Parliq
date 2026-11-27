@@ -1,0 +1,19 @@
+{
+  "audio_s": 940.8,
+  "batch_ms": 19590.709541,
+  "finalize_ms": 19.152416,
+  "first_word_offset_samples": [
+    -9762,
+    -8482,
+    -8482,
+    -8482,
+    -8482,
+    -8482,
+    -8482,
+    -8482
+  ],
+  "live_equals_batch": true,
+  "stats_batch": "InferenceStats { load_us: None, frontend_us: Some(275257), encode_us: Some(14792842), decode_us: Some(4518140), rescore_us: None, replay_us: None, encoder_frames: Some(11774), bias_spawned: None, bias_accepted: None }",
+  "wer_vs_script": 0.005390835579514825,
+  "words": 2968
+}

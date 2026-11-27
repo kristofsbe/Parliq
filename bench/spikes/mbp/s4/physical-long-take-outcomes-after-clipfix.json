@@ -1,0 +1,88 @@
+{
+  "report": "results/perf/1795812115-long-take/report.json",
+  "budget_eligible": true,
+  "harness_pass": true,
+  "takes": [
+    {
+      "gesture": 1,
+      "length": "5s",
+      "outcome": "inserted",
+      "wer": 0.0,
+      "cohort": null,
+      "capture_start": "cold",
+      "draft_reason": null
+    },
+    {
+      "gesture": 2,
+      "length": "30s",
+      "outcome": "inserted",
+      "wer": 0.011,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 3,
+      "length": "120s",
+      "outcome": "inserted",
+      "wer": 0.075,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 4,
+      "length": "5s",
+      "outcome": "inserted",
+      "wer": 0.077,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 5,
+      "length": "30s",
+      "outcome": "inserted",
+      "wer": 0.023,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 6,
+      "length": "120s",
+      "outcome": "inserted",
+      "wer": 0.075,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 7,
+      "length": "5s",
+      "outcome": "inserted",
+      "wer": 0.0,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 8,
+      "length": "30s",
+      "outcome": "inserted",
+      "wer": 0.045,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    },
+    {
+      "gesture": 9,
+      "length": "120s",
+      "outcome": "inserted",
+      "wer": 0.073,
+      "cohort": null,
+      "capture_start": "warm",
+      "draft_reason": null
+    }
+  ]
+}
