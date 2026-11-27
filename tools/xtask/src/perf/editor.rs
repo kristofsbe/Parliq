@@ -4,18 +4,18 @@
 //! Two launches of the same dev bundle, each Parked and settled:
 //! 1. `--harness-no-editor`: no editor overlay registered (the agent before M6b);
 //! 2. the editor registered but never shown, then shown (editor mode on, as ⌃⌥E does),
-//!    hidden, and three more show/hide cycles.
+//!    hidden, and eight more show/hide cycles (footprint after each hide).
 //!
 //! Checks: registering the hidden editor moves `phys_footprint` by ≤ 1 MiB; after it was
 //! shown and hidden again (window and GPU surface released) the agent is back within
-//! [`AFTER_HIDE_MIB`] of never-shown, and three more cycles don't ratchet. A hidden editor
+//! [`AFTER_HIDE_MIB`] of never-shown, and eight more cycles don't ratchet. A hidden editor
 //! wakes nothing: the hidden windows' wakeups stay at the no-editor level.
 
 use super::*;
 
 const REGISTERED_MIB: f64 = 1.0;
 const AFTER_HIDE_MIB: f64 = 2.0;
-const CYCLES: usize = 3;
+const CYCLES: usize = 8;
 
 fn launch_settled(app: &Path, dir: &Path, name: &str, extra: &[&str]) -> Result<(Session, i32)> {
     quit_agent();
@@ -74,14 +74,17 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
     let (shown, shown_mib) = measure(pid, idle, "agent · editor shown", "empty draft, untouched");
     editor_mode(&mut s, false)?;
     let (after, after_mib) = measure(pid, idle, "agent · editor hidden again", "3 s after hide");
+    // The footprint after each hide: a leak climbs every cycle, allocator high water levels off.
+    let mut per_cycle = Vec::new();
     for _ in 0..CYCLES {
         editor_mode(&mut s, true)?;
         editor_mode(&mut s, false)?;
+        per_cycle.push(round3(mib(sample_end(pid).phys_footprint)));
     }
     let (cycled, cycled_mib) = measure(
         pid,
         idle,
-        "agent · hidden after 3 more cycles",
+        "agent · hidden after 8 more cycles",
         "3 s after the last hide",
     );
     quit_agent();
@@ -123,6 +126,7 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         "shown_delta_mib": shown_delta,
         "after_hide_delta_mib": after_delta,
         "cycles_delta_mib": cycled_delta,
+        "after_each_hide_mib": per_cycle,
         "windows": [none, hidden, shown, after, cycled],
         "checks": checks,
     }))
