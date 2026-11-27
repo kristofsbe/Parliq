@@ -18,7 +18,12 @@ usage: cargo xtask ipc <command> [--normal] [--socket <path>]
   status                         the agent's live status
   get [<group.key>]              the current settings (or one value), with its revision
   set <group.key> <json|word>    change one setting (e.g. `set audio.warm_window off`)
-  watch [<topic>,…]              print events until interrupted (default: every topic)";
+  watch [<topic>,…]              print events until interrupted (default: every topic)
+  login [on|off]                 the agent's open-at-login item (SMAppService), or set it
+  permission <mic|ax|listen|tap|post> <probe|request|open>
+                                 a permission probe or the agent's own request (the TCC prompt
+                                 shows on that Mac's screen)
+  quit-when-idle                 ask the agent to quit once no take runs (what `update` does)";
 
 /// The profile's socket (macOS: the per-user temp dir, 08; the agent derives it the same
 /// way with `confstr(_CS_DARWIN_USER_TEMP_DIR)`).
@@ -215,6 +220,34 @@ pub fn ipc(args: &[String]) -> Result<()> {
         ["set", key, value] => {
             let rev = c.set(key, parse_value(value))?;
             println!("{key} = {value} (revision {rev})");
+        }
+        ["login"] | ["login", "on" | "off"] => {
+            let enable = words.get(1).map(|w| *w == "on");
+            let r = c.call(IpcRequest::LoginItem { enable })?;
+            println!("{}", serde_json::to_string(&r)?);
+        }
+        ["permission", cap, action] => {
+            use parliq_ipc::{PermissionAction as A, PermissionCapability as C};
+            let capability = match *cap {
+                "mic" => C::Microphone,
+                "ax" => C::Ax,
+                "listen" => C::Listen,
+                "tap" => C::ActiveTap,
+                "post" => C::Post,
+                _ => bail!("{USAGE}"),
+            };
+            let action = match *action {
+                "probe" => A::Probe,
+                "request" => A::Request,
+                "open" => A::OpenSettings,
+                _ => bail!("{USAGE}"),
+            };
+            let r = c.call(IpcRequest::PermissionAction { capability, action })?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+        }
+        ["quit-when-idle"] => {
+            let r = c.call(IpcRequest::QuitWhenIdle)?;
+            println!("{}", serde_json::to_string(&r)?);
         }
         ["watch", rest @ ..] => {
             let topics: Vec<Topic> = rest

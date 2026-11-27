@@ -33,6 +33,8 @@ usage: cargo xtask <command>
   doctor                         toolchain, SDK, signing identity, installed bundles
   bundle [--dev] [--install] [--harness] [--s8] [--debug]
                                  build + stage + sign + verify Parliq.app (macOS)
+  update [--dev]                 daily update: refuse local changes, git pull --ff-only, bundle
+                                 --install (quits Parliq once no take runs, keeps data and grants)
   sign <bundle> [--dev]          sign a staged bundle inside-out
   verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
   lint                           fmt, clippy, dependency-boundary checks
@@ -129,6 +131,7 @@ fn run() -> Result<()> {
             s8: flag("--s8"),
             release: !flag("--debug"),
         }),
+        "update" => bundle::update(profile),
         "sign" => match positional() {
             Some(p) => bundle::sign(&p, profile),
             None => bail!("sign: missing <bundle>"),

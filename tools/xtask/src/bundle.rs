@@ -460,34 +460,110 @@ fn swap(a: &Path, b: &Path) -> Result<()> {
     Ok(())
 }
 
-fn agent_running(dest: &Path) -> bool {
-    let exe = dest.join("Contents/MacOS/parliq");
+fn running(exe: &Path) -> bool {
     output_any(&mut cmd("pgrep", &["-f", &exe.to_string_lossy()])).0
 }
 
-/// Quits the running agent, swaps the verified bundle into its stable path
-/// (`RENAME_SWAP` on APFS), verifies the installed copy and launches it.
+fn agent_running(dest: &Path) -> bool {
+    running(&dest.join("Contents/MacOS/parliq"))
+}
+
+/// How long an install waits for a take to finish before it gives up (the new bundle stays
+/// staged and the running Parliq keeps going).
+const IDLE_WAIT: Duration = Duration::from_secs(600);
+
+/// Quits the running agent without cutting a take short (08 §Install): IPC `QuitWhenIdle`
+/// makes the agent run its menu Quit drain at the first moment no take is held, in flight
+/// or being delivered. An agent that predates the request gets the old Apple Event quit.
+/// A running Studio (which only reads through the agent) is closed too.
+fn quit_running(dest: &Path, profile: Profile) -> Result<()> {
+    let studio = layout(dest, profile).studio_exe;
+    if running(&studio) {
+        let _ = output_any(&mut cmd(
+            "pkill",
+            &["-TERM", "-f", &studio.to_string_lossy()],
+        ));
+    }
+    if !agent_running(dest) {
+        return Ok(());
+    }
+    let asked = crate::ipc::socket_path(profile).and_then(|p| {
+        let mut c = crate::ipc::IpcClient::connect(&p, Duration::from_secs(3))?;
+        c.call(parliq_ipc::IpcRequest::QuitWhenIdle)
+    });
+    match asked {
+        Ok(parliq_ipc::IpcResponse::Quitting { busy }) => {
+            if busy {
+                println!(
+                    "{} is in the middle of a take; it quits as soon as the take is done \
+                     (^C keeps the running version)",
+                    profile.app_name()
+                );
+            } else {
+                println!("asked {} to quit", profile.app_name());
+            }
+            let t = Instant::now();
+            let mut said = Instant::now();
+            while agent_running(dest) {
+                if t.elapsed() > IDLE_WAIT {
+                    bail!(
+                        "{} didn't quit within {} min: the new build stays staged and the \
+                         running one keeps going; quit it from its menu and run this again",
+                        profile.app_name(),
+                        IDLE_WAIT.as_secs() / 60
+                    );
+                }
+                if said.elapsed() > Duration::from_secs(30) {
+                    println!("still waiting for the take to finish…");
+                    said = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            println!("{} quit cleanly", profile.app_name());
+        }
+        other => {
+            println!("the running agent has no quit-when-idle ({other:?}); quitting it");
+            let script = format!(
+                "tell application id \"{}\" to quit",
+                profile.agent_bundle_id()
+            );
+            let _ = output_any(&mut cmd("osascript", &["-e", &script]));
+            let t = Instant::now();
+            while agent_running(dest) && t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if agent_running(dest) {
+                let exe = dest.join("Contents/MacOS/parliq");
+                let _ = output_any(&mut cmd("pkill", &["-f", &exe.to_string_lossy()]));
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The designated requirement macOS checks a TCC grant against, as `codesign` reports it.
+pub fn installed_requirement(app: &Path) -> Option<String> {
+    let (_, out) = output_any(&mut cmd("codesign", &["-d", "-r-", &app.to_string_lossy()]));
+    out.lines()
+        .find_map(|l| l.trim_start_matches("# ").strip_prefix("designated => "))
+        .map(|r| format!("designated => {r}"))
+}
+
+/// Quits the running agent once it's idle, swaps the verified bundle into its stable path
+/// (`RENAME_SWAP` on APFS), verifies the installed copy and launches it. The data
+/// directory is never touched, and the designated requirement is compared with the one
+/// installed before, because that is what keeps the permission grants.
 fn install(staged: &Path, profile: Profile) -> Result<()> {
     let dest = installed_path(profile)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    if agent_running(&dest) {
-        let script = format!(
-            "tell application id \"{}\" to quit",
-            profile.agent_bundle_id()
-        );
-        let _ = output_any(&mut cmd("osascript", &["-e", &script]));
-        let t = Instant::now();
-        while agent_running(&dest) && t.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if agent_running(&dest) {
-            let exe = dest.join("Contents/MacOS/parliq");
-            let _ = output_any(&mut cmd("pkill", &["-f", &exe.to_string_lossy()]));
-            std::thread::sleep(Duration::from_millis(300));
-        }
-    }
+    let before = dest
+        .exists()
+        .then(|| installed_requirement(&dest))
+        .flatten();
+    quit_running(&dest, profile)?;
     if dest.exists() {
         swap(staged, &dest)?;
         if let Err(e) = verify(&dest, profile) {
@@ -499,7 +575,62 @@ fn install(staged: &Path, profile: Profile) -> Result<()> {
         fs::rename(staged, &dest)?;
         verify(&dest, profile)?;
     }
+    let after = installed_requirement(&dest);
+    match (&before, &after) {
+        (Some(b), Some(a)) if normalize_req(b) == normalize_req(a) => {
+            println!("designated requirement unchanged: permission grants carry over\n  {a}");
+        }
+        (Some(b), Some(a)) => println!(
+            "warning: the designated requirement changed, so macOS will ask for Microphone, \
+             Accessibility and Input Monitoring again\n  was: {b}\n  now: {a}"
+        ),
+        (None, Some(a)) => println!("first install: {a}"),
+        _ => {}
+    }
     run(&mut cmd("open", &[&dest.to_string_lossy()]))?;
     println!("installed and launched {}", dest.display());
     Ok(())
+}
+
+/// `cargo xtask update [--dev]`: the daily update (08 §Daily install). Refuses a checkout
+/// with local changes, fast-forwards it from its upstream, then runs the pulled tree's own
+/// `cargo xtask bundle --install`, which waits for Parliq to be idle, swaps the bundle,
+/// checks that the designated requirement (and so the permission grants) carried over and
+/// relaunches it. Settings, History, vocabulary and models stay in the data directory.
+pub fn update(profile: Profile) -> Result<()> {
+    require_macos()?;
+    let root = crate::root();
+    let git = |args: &[&str]| {
+        let mut c = cmd("git", args);
+        c.current_dir(&root);
+        c
+    };
+    let dirty = output(&mut git(&[
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+    ]))?;
+    ensure!(
+        dirty.is_empty(),
+        "the checkout at {} has local changes; commit or stash them first:\n{dirty}",
+        root.display()
+    );
+    let before = output(&mut git(&["rev-parse", "--short", "HEAD"]))?;
+    run(&mut git(&["pull", "--ff-only"])).context("git pull --ff-only")?;
+    let after = output(&mut git(&["rev-parse", "--short", "HEAD"]))?;
+    if before == after {
+        println!("already at {after}; rebuilding anyway");
+    } else {
+        println!("updated {before} → {after}");
+        let range = format!("{before}..{after}");
+        let _ = run(&mut git(&["log", "--oneline", "--no-decorate", &range]));
+    }
+    // The pulled tree's xtask does the install, so a change to the install steps applies
+    // to this update too.
+    let mut install = cmd("cargo", &["xtask", "bundle", "--install"]);
+    if profile == Profile::Dev {
+        install.arg("--dev");
+    }
+    install.current_dir(&root).env_remove("PARLIQ_GIT_REV");
+    run(&mut install)
 }
