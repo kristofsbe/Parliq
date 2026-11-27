@@ -521,14 +521,16 @@ impl Drain {
 /// The default engine's verified model from the registry (04 §6). On first launch it
 /// migrates the S1 fetch (`$PARLIQ_MODELS/nemotron-en`, `~/parliq-models/nemotron-en`).
 #[cfg(target_os = "macos")]
-fn installed_model() -> anyhow::Result<parliq_store::models::InstalledModel> {
+fn installed_model(
+    id: &parliq_core::ModelId,
+) -> anyhow::Result<parliq_store::models::InstalledModel> {
     use parliq_store::models;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
     let legacy = models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home);
     let model = models::Registry::new(&data_dir())
-        .resolve(&models::default_model(), &legacy)
+        .resolve(id, &legacy)
         .map_err(|e| {
             anyhow::anyhow!("{e}; run `cargo xtask model fetch` (add --dev for Parliq Dev)")
         })?;
@@ -540,6 +542,20 @@ fn installed_model() -> anyhow::Result<parliq_store::models::InstalledModel> {
     );
     tracing::info!(model = %model.id, dir = %model.dir.display(), rehashed = model.rehashed, "model verified");
     Ok(model)
+}
+
+/// The daily engine's catalogue model: the default, or (dev harness) `--model <id>` for A/B
+/// runs of another pinned Core ML export (ADR-0XX).
+#[cfg(target_os = "macos")]
+fn daily_model(#[allow(unused_variables)] args: &[String]) -> parliq_core::ModelId {
+    #[cfg(feature = "dev-harness")]
+    if let Some(id) = arg_value(args, "--model") {
+        match parliq_core::ModelId::new(id.clone()) {
+            Ok(id) => return id,
+            Err(e) => tracing::warn!(model = %id, error = %e, "--model ignored"),
+        }
+    }
+    parliq_store::models::default_model()
 }
 
 /// Which machine wrote a timing line: `xtask perf physical` counts budgets only from the
@@ -713,11 +729,12 @@ fn start_dictation(
     // A fresh account has no model yet: the agent still starts (onboarding fetches it,
     // 13 §2.10 step 5) with the catalogue's pinned identity, and each load resolves the
     // registry again until the model is installed (ADR: agent starts without a model).
-    let installed = installed_model()
+    let model_id = daily_model(args);
+    let installed = installed_model(&model_id)
         .map_err(|e| tracing::warn!(error = %e, "no verified model yet; onboarding offers it"))
         .ok();
-    let pinned = parliq_store::models::catalog::get(&parliq_store::models::default_model())
-        .ok_or_else(|| anyhow::anyhow!("the default model isn't in the catalogue"))?;
+    let pinned = parliq_store::models::catalog::get(&model_id)
+        .ok_or_else(|| anyhow::anyhow!("model {model_id} isn't in the catalogue"))?;
     // `--warm-dwell-ms` (dev harness) pins the dwell; otherwise `engine.warm_dwell` decides.
     let dwell_override = warm_dwell_override(args);
     let (model, manifest, lead_in_ms) = match &installed {
@@ -747,7 +764,7 @@ fn start_dictation(
         let dir = match models.lock().map(|g| g.clone()) {
             Ok(Some(d)) => d,
             _ => {
-                let m = installed_model().map_err(|e| {
+                let m = installed_model(&model_id).map_err(|e| {
                     parliq_engine::EngineError::Load(format!("no verified model: {e}"))
                 })?;
                 if let Ok(mut g) = models.lock() {
@@ -1212,7 +1229,7 @@ fn setup_services(
         .unwrap_or_default();
     let models = setup::ModelHost::new(
         parliq_store::models::Registry::new(&data_dir()),
-        parliq_store::models::default_model(),
+        daily_model(args),
         parliq_coreml::nemotron::ADAPTER_ID,
         parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
     );
