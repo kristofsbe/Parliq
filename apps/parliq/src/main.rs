@@ -476,8 +476,12 @@ static HISTORY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// Opens History under the profile's instance lock (02b). Another running agent holds
 /// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
+/// Called on the writer thread after each commit (commit revision, command kind, IDs).
+type OnCommit = Box<dyn Fn(u64, &'static str, &parliq_store::CommitIds) + Send>;
+
+#[cfg(target_os = "macos")]
 fn open_store(
-    on_commit: Box<dyn Fn(u64, &'static str, &parliq_store::CommitIds) + Send>,
+    on_commit: OnCommit,
 ) -> anyhow::Result<
     Option<(
         parliq_store::Store,
