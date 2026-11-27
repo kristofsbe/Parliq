@@ -115,6 +115,8 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
    - the HUD states in order, from the IPC event log.
 6. Write `results/e2e/<run>/verdict.json` (scenario, commit, pass/fail per assertion, timings, paths) and keep the MP4. Runs are kept locally and are not committed.
 
+**Each run has its own History.** Every launch in an `e2e` or `perf` run passes the dev-harness flag `--harness-history-dir results/<kind>/<run>/history`, so the database and take spool are the run's own. Parallel checkouts share one dev profile, and a branch with a newer schema would otherwise migrate the shared store under every other checkout's runs (seen twice during M1–M4). Models and the timing log stay in the profile directory.
+
 **Scenarios grow with the milestones:**
 - `hello` (M1: hold, "hello world", the text lands in both targets);
 - `first-word-warm` / `first-word-cold` (M1/M2: rapid-start fixtures, coverage and markers);

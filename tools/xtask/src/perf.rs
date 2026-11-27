@@ -983,6 +983,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     } else {
         &[]
     };
+    crate::e2e::use_run_history(&dir.join("history"));
     launch_with(&app, extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     let pid = agent_pid()?;

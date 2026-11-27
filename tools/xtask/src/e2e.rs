@@ -304,11 +304,27 @@ pub(crate) fn launch(app: &Path) -> Result<()> {
     launch_with(app, &[])
 }
 
+/// This run's own History (`--harness-history-dir`), passed on every launch and relaunch.
+/// Parallel checkouts share one dev profile, and a branch with a newer schema would
+/// otherwise migrate the shared store under every other checkout's runs (08 · E2E).
+static RUN_HISTORY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Points every later launch of this process at `dir` for History and the take spool.
+pub(crate) fn use_run_history(dir: &Path) {
+    if let Ok(mut h) = RUN_HISTORY.lock() {
+        *h = Some(dir.to_string_lossy().into_owned());
+    }
+}
+
 /// Launches the agent through LaunchServices with its control socket and `extra` arguments.
 pub(crate) fn launch_with(app: &Path, extra: &[&str]) -> Result<()> {
     let _ = std::fs::remove_file(SOCK);
     let app = app.to_string_lossy();
+    let history = RUN_HISTORY.lock().ok().and_then(|h| h.clone());
     let mut args = vec!["-n", app.as_ref(), "--args", "--harness", SOCK];
+    if let Some(h) = history.as_deref() {
+        args.extend(["--harness-history-dir", h]);
+    }
     args.extend_from_slice(extra);
     run(&mut cmd("open", &args))
 }
@@ -515,15 +531,6 @@ fn unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
-}
-
-/// The dev profile's private data directory (History, the spool).
-fn data_dir(profile: Profile) -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join("Library/Application Support")
-        .join(profile.store_dir_name())
 }
 
 /// The bundled dev agent's log (main.rs `init_logging`).
@@ -814,13 +821,11 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     std::thread::sleep(Duration::from_millis(1500));
     let timing_before = timing_lines().len();
     let dwell = SHORT_DWELL_MS.to_string();
-    let studio_store = dir.join("history").to_string_lossy().into_owned();
+    use_run_history(&dir.join("history"));
     let mut extra: Vec<&str> = match scenario {
         "cold-after-park" => vec!["--warm-dwell-ms", &dwell],
         // Keep hot: only memory pressure may park.
         "pressure-park" | "pressure-dispatch" => vec!["--warm-dwell-ms", "0"],
-        // Its own History: the shared dev store may hold any checkout's takes or schema.
-        "studio-history" => vec!["--harness-history-dir", &studio_store],
         _ => Vec::new(),
     };
     if rune_hud {
@@ -1399,7 +1404,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 // M4 retention (02b rules 3–5): the startup pass after recovery unlinks aged
                 // audio and keeps its text; a pinned take and a fresh one keep their audio.
                 // Age is simulated: with the agent stopped, two takes' `accepted_at_ms` move
-                // back 31 days in the dev profile's DB and one of them is pinned.
+                // back 31 days in the run's own DB and one of them is pinned.
                 let since = unix_ms();
                 for _ in 0..3 {
                     takes.push(held_take(&mut s, &hello, true, 0)?);
@@ -1408,7 +1413,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 std::thread::sleep(Duration::from_secs(2));
                 s.edge("quit")?;
                 wait_agent_exit(Duration::from_secs(5));
-                let data = data_dir(profile);
+                let data = dir.join("history");
                 let [aged, pinned, fresh] = retention_seed(&data.join("parliq.db"), since)?;
                 let log_from = agent_log().len();
                 launch(&app)?;
