@@ -997,3 +997,19 @@ input = "bullet points: rune for studio, gpui as the fallback"
 expect = "bullet points: rune for studio, gpui as the fallback"
 path = "identity"
 lists_out = 0
+
+# ── S2c findings: snap false insertions on real model output ─────────────────────────
+
+[[case]]
+id = "C139"
+fast = false
+input = "Ghostty renders the terminal on the GPU."
+expect = "Ghostty renders the terminal on the GPU."
+path = "identity"
+
+[[case]]
+id = "C140"
+fast = false
+input = "Our ghost story kept the kids awake."
+expect = "Our ghost story kept the kids awake."
+path = "identity"

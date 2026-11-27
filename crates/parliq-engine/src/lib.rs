@@ -4,6 +4,7 @@
 //! engine thread only and carry no `Send` bound; every other thread talks to them through
 //! the `Send + Clone` [`EngineHandle`].
 
+pub mod bias;
 mod handle;
 pub mod residency;
 mod traits;

@@ -180,7 +180,7 @@ impl Agent {
                 engine,
                 model: Some(test_model()),
                 busy: Arc::default(),
-                user_rules,
+                vocabulary: crate::vocabulary::VocabularyCell::from_revision(None, user_rules),
                 spool_root: dir.join("takes"),
                 leases: store.leases(),
             },

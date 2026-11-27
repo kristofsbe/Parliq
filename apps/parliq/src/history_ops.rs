@@ -4,7 +4,7 @@
 //! and one re-run thread, never on the coordinator or the release path.
 
 use crate::cleanup::{self, TakeCleanup};
-use parliq_clean::{CleanInput, Rules, Target, UserRuleSpec};
+use parliq_clean::{CleanInput, Rules, Target};
 use parliq_core::settings::SettingsV1;
 use parliq_core::text::{CleanRecord, HeldBack};
 use parliq_core::{PatchId, Transcript, TranscriptVersionId};
@@ -35,9 +35,9 @@ pub struct HistoryOps {
     pub model: Option<ModelRef>,
     /// Set while a live take is active or in flight: a re-run yields between chunks.
     pub busy: Arc<AtomicBool>,
-    /// The user replacement rules cleanup runs with (the harness's `--user-rule` until
-    /// Settings › Vocabulary writes rule revisions).
-    pub user_rules: Vec<UserRuleSpec>,
+    /// The current compiled vocabulary (stored terms and rules, plus the harness's
+    /// `--user-rule`s); re-runs and held-edit actions clean with it.
+    pub vocabulary: crate::vocabulary::VocabularyCell,
     pub spool_root: PathBuf,
     pub leases: AudioLeases,
 }
@@ -157,9 +157,9 @@ impl HistoryOps {
                 job.inputs.model.clone(),
             ),
         };
-        let rules = cleanup::compile(&self.user_rules)
-            .ok_or_else(|| OpError::new(ErrorCode::Precondition, "cleanup rules don't compile"))?;
-        let record = clean_record(&rules, &transcript, &job.cleanup);
+        let vocab = self.vocabulary.current();
+        let rules = &vocab.compiled;
+        let record = clean_record(rules, &transcript, &job.cleanup);
         let mut resolved = job.inputs.resolved.clone();
         if let (Some(obj), Some(c)) = (
             resolved.as_object_mut(),

@@ -17,6 +17,9 @@ bitflags::bitflags! {
     pub struct WordFlags: u32 {
         const DURATION_ANOMALY = 1 << 0;
         const FRAME_DERIVED = 1 << 1;
+        /// The decoder's vocabulary shadow trie chose this word over its greedy path
+        /// (04 §8.1).
+        const VOCAB_BIASED = 1 << 2;
     }
 }
 
@@ -55,6 +58,10 @@ pub struct InferenceStats {
     pub rescore_us: Option<u64>,
     pub replay_us: Option<u64>,
     pub encoder_frames: Option<u64>,
+    /// Vocabulary shadows spawned and accepted in the take (04 §8.1); `None` when biasing
+    /// was off.
+    pub bias_spawned: Option<u32>,
+    pub bias_accepted: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

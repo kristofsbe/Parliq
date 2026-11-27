@@ -24,9 +24,11 @@ use crate::{ComputeUnits, CoreMlError, CoreMlModel, DType, Tensor};
 use parliq_audio::mel::{MelConfig, StatefulMel};
 use parliq_core::{FallbackReason, InferenceStats, ReleaseFence, SampleIndex, Transcript};
 use parliq_decode::{
-    CpuDecoderRunner, DecodeError, DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec,
-    DecoderState, DecoderWeights, FrameMap, LstmState, Tokenizer, decode_transducer_chunk,
+    BiasConfig, BiasState, CpuDecoderRunner, DecodeError, DecodedPiece, DecoderRunner,
+    DecoderScratch, DecoderSpec, DecoderState, DecoderWeights, FrameMap, LstmState, PieceIndex,
+    Tokenizer, decode_transducer_chunk_biased,
 };
+use parliq_engine::bias::bias_state;
 use parliq_engine::{
     BiasContext, CancelToken, EngineCapabilities, EngineError, EngineSession, InferencePriority,
     PunctuationSupport, SpeechEngine, StreamCadence, StreamUpdate, StreamingMode,
@@ -132,6 +134,8 @@ pub struct NemotronEngine {
     load_us: RefCell<Option<u64>>,
     /// Least synthetic trailing silence at `finalize`, ms (05 §5.2).
     trailing_ms: u32,
+    /// The tokenizer's pieces by character, for building each take's shadow trie.
+    pieces: Rc<PieceIndex>,
 }
 
 impl NemotronEngine {
@@ -239,7 +243,7 @@ impl NemotronEngine {
             streaming: StreamingMode::CacheAware,
             languages: vec!["en".into()],
             auto_language_detect: false,
-            vocabulary: VocabularySupport::None,
+            vocabulary: VocabularySupport::DecoderBias,
             emits_token_confidence: false,
             emits_alternates: false,
             emits_word_timestamps: true,
@@ -251,6 +255,7 @@ impl NemotronEngine {
         Ok(Self {
             models: Rc::new(models),
             decoder,
+            pieces: Rc::new(PieceIndex::new(&tokenizer)),
             tokenizer: Rc::new(tokenizer),
             spec,
             shapes,
@@ -301,7 +306,7 @@ impl NemotronEngine {
     /// Runs the whole take through the front end and encoder exactly as `transcribe_batch`
     /// does and returns the encoder frames, so decoders can be compared on identical input.
     pub fn encode_batch(&self, samples_16k: &[f32]) -> Result<EncodedTake, EngineError> {
-        let mut s = self.session()?;
+        let mut s = self.session(None)?;
         s.keep_encoded = Some(Vec::new());
         s.push_lead_in()?;
         for (i, block) in samples_16k.chunks(self.shapes.chunk_samples()).enumerate() {
@@ -319,7 +324,8 @@ impl NemotronEngine {
         })
     }
 
-    fn session(&self) -> Result<NemotronSession, EngineError> {
+    /// A session; `bias` is `None` on warm-up probes (04 §8.3, Hex #1568).
+    fn session(&self, bias: Option<&BiasContext>) -> Result<NemotronSession, EngineError> {
         let s = &self.shapes;
         let mut runner = self.runner()?;
         let dec_state = DecoderState::start(runner.as_mut())?;
@@ -347,6 +353,7 @@ impl NemotronEngine {
             pushed: 0,
             enc_frames: 0,
             pieces: Vec::new(),
+            bias: bias.and_then(|b| bias_state(b, &self.pieces, BiasConfig::default())),
             stats: InferenceStats {
                 load_us: self.load_us.borrow_mut().take(),
                 ..InferenceStats::default()
@@ -367,7 +374,7 @@ impl SpeechEngine for NemotronEngine {
 
     /// One silent chunk through every model, so the first take doesn't pay the ANE warm-up.
     fn prewarm(&self) -> Result<(), EngineError> {
-        let mut s = self.session()?;
+        let mut s = self.session(None)?;
         s.push_lead_in()?;
         let silence = vec![0.0; self.shapes.chunk_samples()];
         s.push(parliq_core::AudioFrame {
@@ -380,11 +387,11 @@ impl SpeechEngine for NemotronEngine {
     fn transcribe_batch(
         &self,
         samples_16k: &[f32],
-        _bias: &BiasContext,
+        bias: &BiasContext,
         _priority: InferencePriority,
         cancel: &CancelToken,
     ) -> Result<Transcript, EngineError> {
-        let mut s = self.session()?;
+        let mut s = self.session(Some(bias))?;
         s.push_lead_in()?;
         for (i, block) in samples_16k.chunks(self.shapes.chunk_samples()).enumerate() {
             if cancel.is_cancelled() {
@@ -406,10 +413,10 @@ impl SpeechEngine for NemotronEngine {
 
     fn begin_session(
         self: Rc<Self>,
-        _bias: BiasContext,
+        bias: BiasContext,
         _priority: InferencePriority,
     ) -> Result<Box<dyn EngineSession>, EngineError> {
-        Ok(Box::new(self.session()?))
+        Ok(Box::new(self.session(Some(&bias))?))
     }
 }
 
@@ -441,6 +448,8 @@ pub struct NemotronSession {
     pushed: u64,
     enc_frames: u32,
     pieces: Vec<DecodedPiece>,
+    /// The take's vocabulary shadows (04 §8.1); `None` when biasing is off.
+    bias: Option<BiasState>,
     stats: InferenceStats,
     first_word: Option<SampleIndex>,
     first_word_done: bool,
@@ -517,7 +526,7 @@ impl NemotronSession {
             keep.extend_from_slice(&self.enc_t);
             self.chunk_frames.push(t_len);
         }
-        decode_transducer_chunk(
+        decode_transducer_chunk_biased(
             self.runner.as_mut(),
             &self.tokenizer,
             &self.enc_t,
@@ -526,6 +535,7 @@ impl NemotronSession {
             &mut self.dec_state,
             &mut self.scratch,
             &mut self.pieces,
+            self.bias.as_mut(),
         )?;
         self.enc_frames += u32::try_from(t_len).map_err(load_err)?;
         self.stats.encoder_frames = Some(u64::from(self.enc_frames));
@@ -624,6 +634,14 @@ impl EngineSession for NemotronSession {
 
     fn finalize(mut self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {
         let audio_end = self.flush(fence.fence_sample)?;
+        if let Some(b) = self.bias.as_mut() {
+            let t0 = Instant::now();
+            b.finish(&mut self.dec_state, &mut self.pieces);
+            add(&mut self.stats.decode_us, t0.elapsed());
+            tracing::debug!(stats = ?b.stats, "vocabulary bias");
+            self.stats.bias_spawned = Some(b.stats.spawned);
+            self.stats.bias_accepted = Some(b.stats.accepted);
+        }
         let words = self
             .tokenizer
             .words(&self.pieces, &self.frame_map(audio_end));

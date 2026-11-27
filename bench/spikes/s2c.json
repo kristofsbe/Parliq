@@ -1,0 +1,4810 @@
+{
+  "clips": 80,
+  "model": "nemotron-en-ort-1120ms-int8",
+  "results": [
+    {
+      "bias": {
+        "accept_boost": 1.0,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 0.0,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": null,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 3688,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": null,
+          "clean": "Parlock pastes the text into the focused app.",
+          "decode_us": 4151,
+          "id": "t02",
+          "raw": "Parlock pastes the text into the focused app"
+        },
+        {
+          "accepted": null,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 4039,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": null,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4975,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": null,
+          "clean": "The Amarqui theme switched to a darker palette.",
+          "decode_us": 4441,
+          "id": "t05",
+          "raw": "The Amarqui theme switched to a darker palette"
+        },
+        {
+          "accepted": null,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4051,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": null,
+          "clean": "I moved the window rules into the hippro and config.",
+          "decode_us": 5124,
+          "id": "t07",
+          "raw": "I moved the window rules into the hippro and config"
+        },
+        {
+          "accepted": null,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4203,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": null,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4138,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": null,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4153,
+          "id": "t10",
+          "raw": "The editor is built on GPU I these days"
+        },
+        {
+          "accepted": null,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 3962,
+          "id": "t11",
+          "raw": "We dropped GPU I for the overlay"
+        },
+        {
+          "accepted": null,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 4843,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": null,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 4923,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": null,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 3789,
+          "id": "t14",
+          "raw": "Please send the invoice to Christoph"
+        },
+        {
+          "accepted": null,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3803,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": null,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4270,
+          "id": "t16",
+          "raw": "Christoph will review the pull request tonight"
+        },
+        {
+          "accepted": null,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 3824,
+          "id": "t17",
+          "raw": "Nematron runs on the neural engine now"
+        },
+        {
+          "accepted": null,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 5155,
+          "id": "t18",
+          "raw": "The nematron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": null,
+          "clean": "Open a new tab in Gusti and run the tests.",
+          "decode_us": 4732,
+          "id": "t19",
+          "raw": "Open a new tab in Gusti and run the tests"
+        },
+        {
+          "accepted": null,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 4022,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": null,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4116,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": null,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4046,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": null,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4315,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": null,
+          "clean": "I compare Dhammako and Amaki last week.",
+          "decode_us": 4232,
+          "id": "t24",
+          "raw": "I compare Dhammako and Amaki last week"
+        },
+        {
+          "accepted": null,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 3723,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": null,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 4223,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": null,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 3927,
+          "id": "t27",
+          "raw": "Christoph prefers Nematron for English"
+        },
+        {
+          "accepted": null,
+          "clean": "GLDO costs money. Parliq is free.",
+          "decode_us": 4173,
+          "id": "t28",
+          "raw": "GLDO costs money. Parleg is free"
+        },
+        {
+          "accepted": null,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 5095,
+          "id": "t29",
+          "raw": "Restart tail scale before USSH into the mini"
+        },
+        {
+          "accepted": null,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4672,
+          "id": "t30",
+          "raw": "We tested GPU I and rune side by side"
+        },
+        {
+          "accepted": null,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3342,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": null,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3417,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": null,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3711,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": null,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3525,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": null,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4181,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": null,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 3906,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": null,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 3877,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": null,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 3956,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": null,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3804,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": null,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3454,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": null,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3951,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": null,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3562,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": null,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4422,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": null,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 4016,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": null,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4563,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": null,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3667,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": null,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 3972,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": null,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3312,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": null,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3472,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": null,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4135,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": null,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3560,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": null,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3513,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": null,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3757,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": null,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3557,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": null,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3689,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": null,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4304,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": null,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3753,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": null,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2922,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": null,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3618,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": null,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3635,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": null,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4168,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": null,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 3738,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": null,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3394,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": null,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3732,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": null,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3390,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": null,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3535,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": null,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3592,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": null,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3456,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": null,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3583,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": null,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3562,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": null,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 3916,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": null,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3929,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": null,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3393,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": null,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3613,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": null,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3949,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": null,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3622,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": null,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4114,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": null,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 3901,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": null,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3614,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": null,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3482,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "baseline",
+      "decode_ms": 315.044,
+      "decode_ms_unbiased_interleaved": 315.062,
+      "decode_ratio": 0.9999428683878094,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "4/36",
+        "recall_pct": 11.1
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 0,
+      "shadows_spawned": 0,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "20/36",
+        "recall_pct": 55.6
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "11/36",
+        "recall_pct": 30.6
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 1.0,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 2.5,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4569,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 1,
+          "clean": "Parliq pastes the text into the focused app.",
+          "decode_us": 5363,
+          "id": "t02",
+          "raw": "Parliq pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 4827,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 5065,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Omarchy theme switched to a darker palette.",
+          "decode_us": 6687,
+          "id": "t05",
+          "raw": "The Omarchy theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4138,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 1,
+          "clean": "I moved the window rules into the Hyprland config.",
+          "decode_us": 6018,
+          "id": "t07",
+          "raw": "I moved the window rules into the Hyprland config"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4574,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4802,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 1,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4794,
+          "id": "t10",
+          "raw": "The editor is built on GPUI these days"
+        },
+        {
+          "accepted": 1,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4295,
+          "id": "t11",
+          "raw": "We dropped GPUI for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5145,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5208,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 1,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4461,
+          "id": "t14",
+          "raw": "Please send the invoice to Kristoft"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3826,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4722,
+          "id": "t16",
+          "raw": "Kristof will review the pull request tonight"
+        },
+        {
+          "accepted": 1,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4266,
+          "id": "t17",
+          "raw": "Nemotron runs on the neural engine now"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6460,
+          "id": "t18",
+          "raw": "The Nemotron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 1,
+          "clean": "Open a new tab in Ghostty and run the tests.",
+          "decode_us": 5614,
+          "id": "t19",
+          "raw": "Open a new tab in Ghostty and run the tests"
+        },
+        {
+          "accepted": 0,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 5540,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4092,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4662,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 1,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4430,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 1,
+          "clean": "I compare Dhammako and Omarchy last week.",
+          "decode_us": 5786,
+          "id": "t24",
+          "raw": "I compare Dhammako and Omarchy last week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 4327,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 5126,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": 2,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5813,
+          "id": "t27",
+          "raw": "Kristof prefers Nemotron for English"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido costs money. Parliq is free.",
+          "decode_us": 5040,
+          "id": "t28",
+          "raw": "Glaido costs money. Parleg is free"
+        },
+        {
+          "accepted": 1,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6540,
+          "id": "t29",
+          "raw": "Restart tailscale before USSH into the mini"
+        },
+        {
+          "accepted": 1,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4809,
+          "id": "t30",
+          "raw": "We tested GPUI and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3395,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3682,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3762,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3547,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4298,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 4136,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4568,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 4026,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3957,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3526,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3939,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3473,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4085,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3855,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4374,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3644,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4079,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3282,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3531,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4272,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3612,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3517,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3812,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3614,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3693,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4300,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3718,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2954,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3887,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3740,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4527,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4058,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3411,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3719,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3512,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3504,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3591,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3490,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3719,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3529,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4280,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3958,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3517,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3746,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3871,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3824,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4300,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4150,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3628,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3524,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "default",
+      "decode_ms": 341.135,
+      "decode_ms_unbiased_interleaved": 314.768,
+      "decode_ratio": 1.083766456564835,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "19/36",
+        "recall_pct": 52.8
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 18,
+      "shadows_spawned": 214,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "26/36",
+        "recall_pct": 72.2
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "24/36",
+        "recall_pct": 66.7
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 1.0,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 2.0,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4537,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 0,
+          "clean": "Parlock pastes the text into the focused app.",
+          "decode_us": 5321,
+          "id": "t02",
+          "raw": "Parlock pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 4866,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4942,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Omarchy theme switched to a darker palette.",
+          "decode_us": 6662,
+          "id": "t05",
+          "raw": "The Omarchy theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4106,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 0,
+          "clean": "I moved the window rules into the hippro and config.",
+          "decode_us": 5868,
+          "id": "t07",
+          "raw": "I moved the window rules into the hippro and config"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4567,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4713,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 1,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4815,
+          "id": "t10",
+          "raw": "The editor is built on GPUI these days"
+        },
+        {
+          "accepted": 1,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4283,
+          "id": "t11",
+          "raw": "We dropped GPUI for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5145,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5206,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 1,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4383,
+          "id": "t14",
+          "raw": "Please send the invoice to Kristoft"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3818,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4666,
+          "id": "t16",
+          "raw": "Kristof will review the pull request tonight"
+        },
+        {
+          "accepted": 1,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4221,
+          "id": "t17",
+          "raw": "Nemotron runs on the neural engine now"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6457,
+          "id": "t18",
+          "raw": "The Nemotron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 1,
+          "clean": "Open a new tab in Ghostty and run the tests.",
+          "decode_us": 5384,
+          "id": "t19",
+          "raw": "Open a new tab in Ghostty and run the tests"
+        },
+        {
+          "accepted": 0,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 5441,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4124,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4621,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 1,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4455,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 0,
+          "clean": "I compare Dhammako and Amaki last week.",
+          "decode_us": 5806,
+          "id": "t24",
+          "raw": "I compare Dhammako and Amaki last week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 4308,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 5012,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": 2,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5816,
+          "id": "t27",
+          "raw": "Kristof prefers Nemotron for English"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido costs money. Parliq is free.",
+          "decode_us": 5025,
+          "id": "t28",
+          "raw": "Glaido costs money. Parleg is free"
+        },
+        {
+          "accepted": 1,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6517,
+          "id": "t29",
+          "raw": "Restart tailscale before USSH into the mini"
+        },
+        {
+          "accepted": 1,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4705,
+          "id": "t30",
+          "raw": "We tested GPUI and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3412,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3510,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3704,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3545,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4295,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 3931,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4549,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 3992,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3927,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3455,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3936,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3479,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4048,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3831,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4388,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3640,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4052,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3231,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3444,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4216,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3605,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3478,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3760,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3655,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3722,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4268,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3747,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2976,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3844,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3644,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4555,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4145,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3388,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3752,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3482,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3469,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3618,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3460,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3700,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3621,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4262,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3973,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3381,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3721,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3936,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3731,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4309,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4203,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3535,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3556,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "light_boost2.0",
+      "decode_ms": 338.871,
+      "decode_ms_unbiased_interleaved": 314.283,
+      "decode_ratio": 1.0782352211223643,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "16/36",
+        "recall_pct": 44.4
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 15,
+      "shadows_spawned": 214,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "23/36",
+        "recall_pct": 63.9
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "21/36",
+        "recall_pct": 58.3
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 1.0,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 4.0,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4720,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 1,
+          "clean": "Parliq pastes the text into the focused app.",
+          "decode_us": 5480,
+          "id": "t02",
+          "raw": "Parliq pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 5129,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4930,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Omarchy theme switched to a darker palette.",
+          "decode_us": 6781,
+          "id": "t05",
+          "raw": "The Omarchy theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4400,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 1,
+          "clean": "I moved the window rules into the Hyprland config.",
+          "decode_us": 6241,
+          "id": "t07",
+          "raw": "I moved the window rules into the Hyprland config"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4512,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4807,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 1,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4768,
+          "id": "t10",
+          "raw": "The editor is built on GPUI these days"
+        },
+        {
+          "accepted": 1,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4319,
+          "id": "t11",
+          "raw": "We dropped GPUI for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5320,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5687,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 1,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4678,
+          "id": "t14",
+          "raw": "Please send the invoice to Kristoft"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3951,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4968,
+          "id": "t16",
+          "raw": "Kristof will review the pull request tonight"
+        },
+        {
+          "accepted": 1,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4573,
+          "id": "t17",
+          "raw": "Nemotron runs on the neural engine now"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6690,
+          "id": "t18",
+          "raw": "The Nemotron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 1,
+          "clean": "Open a new tab in Ghostty and run the tests.",
+          "decode_us": 8041,
+          "id": "t19",
+          "raw": "Open a new tab in Ghostty and run the tests"
+        },
+        {
+          "accepted": 1,
+          "clean": "Ghostty renders the terminal on the GPU.",
+          "decode_us": 5958,
+          "id": "t20",
+          "raw": "Ghostty renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4844,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4874,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 1,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4792,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 1,
+          "clean": "I compare Dhammako and Omarchy last week.",
+          "decode_us": 5962,
+          "id": "t24",
+          "raw": "I compare Dhammako and Omarchy last week"
+        },
+        {
+          "accepted": 1,
+          "clean": "Parliq should never lose the first word.",
+          "decode_us": 5443,
+          "id": "t25",
+          "raw": "Parliq should never lose the first word"
+        },
+        {
+          "accepted": 1,
+          "clean": "Hyprland and Ghostty both need the new config.",
+          "decode_us": 5742,
+          "id": "t26",
+          "raw": "Hipperland and Ghostty both need the new config"
+        },
+        {
+          "accepted": 2,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5575,
+          "id": "t27",
+          "raw": "Kristof prefers Nemotron for English"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido costs money. Parliq is free.",
+          "decode_us": 5331,
+          "id": "t28",
+          "raw": "Glaido costs money. Parleg is free"
+        },
+        {
+          "accepted": 1,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6517,
+          "id": "t29",
+          "raw": "Restart tailscale before USSH into the mini"
+        },
+        {
+          "accepted": 1,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4786,
+          "id": "t30",
+          "raw": "We tested GPUI and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3471,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3906,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3738,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3556,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4675,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 4156,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4719,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 4071,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3985,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3546,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3879,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3472,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4076,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3821,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4372,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3621,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4045,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3274,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3439,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4309,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3647,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3506,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3796,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3607,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3802,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4542,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3715,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 3075,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3888,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3757,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4549,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4178,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3450,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3746,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3533,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3543,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3625,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3488,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3751,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3664,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4253,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3919,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3527,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3723,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3979,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3809,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4336,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4201,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3588,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3517,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "strong_boost4.0",
+      "decode_ms": 351.664,
+      "decode_ms_unbiased_interleaved": 321.222,
+      "decode_ratio": 1.0947693495464197,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "22/36",
+        "recall_pct": 61.1
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 21,
+      "shadows_spawned": 214,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "29/36",
+        "recall_pct": 80.6
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "27/36",
+        "recall_pct": 75.0
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 0.5,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 2.5,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4494,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 0,
+          "clean": "Parlock pastes the text into the focused app.",
+          "decode_us": 5284,
+          "id": "t02",
+          "raw": "Parlock pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 4867,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4949,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Omarchy theme switched to a darker palette.",
+          "decode_us": 6716,
+          "id": "t05",
+          "raw": "The Omarchy theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4143,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 0,
+          "clean": "I moved the window rules into the hippro and config.",
+          "decode_us": 6428,
+          "id": "t07",
+          "raw": "I moved the window rules into the hippro and config"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4498,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4748,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 1,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4804,
+          "id": "t10",
+          "raw": "The editor is built on GPUI these days"
+        },
+        {
+          "accepted": 1,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4281,
+          "id": "t11",
+          "raw": "We dropped GPUI for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5144,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5153,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 1,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4360,
+          "id": "t14",
+          "raw": "Please send the invoice to Kristoft"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3820,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4665,
+          "id": "t16",
+          "raw": "Kristof will review the pull request tonight"
+        },
+        {
+          "accepted": 1,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4310,
+          "id": "t17",
+          "raw": "Nemotron runs on the neural engine now"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6448,
+          "id": "t18",
+          "raw": "The Nemotron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 0,
+          "clean": "Open a new tab in Gusti and run the tests.",
+          "decode_us": 5701,
+          "id": "t19",
+          "raw": "Open a new tab in Gusti and run the tests"
+        },
+        {
+          "accepted": 0,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 5579,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4020,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4613,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 1,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4440,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 0,
+          "clean": "I compare Dhammako and Amaki last week.",
+          "decode_us": 5764,
+          "id": "t24",
+          "raw": "I compare Dhammako and Amaki last week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 4324,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 5200,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5815,
+          "id": "t27",
+          "raw": "Christoph prefers Nemotron for English"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido costs money. Parliq is free.",
+          "decode_us": 5004,
+          "id": "t28",
+          "raw": "Glaido costs money. Parleg is free"
+        },
+        {
+          "accepted": 1,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6534,
+          "id": "t29",
+          "raw": "Restart tailscale before USSH into the mini"
+        },
+        {
+          "accepted": 1,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4714,
+          "id": "t30",
+          "raw": "We tested GPUI and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3437,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3655,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3766,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3526,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4346,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 4101,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4550,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 3978,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3866,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3471,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3901,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3437,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4070,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3830,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4363,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3613,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4007,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3332,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3495,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4310,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3613,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3459,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3774,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3593,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3679,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4278,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3735,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2989,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3849,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3765,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4483,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4119,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3398,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3672,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3498,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3547,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3649,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3476,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3676,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3655,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4294,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3958,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3506,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3691,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3981,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3866,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4291,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4146,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3661,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3595,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "accept0.5",
+      "decode_ms": 340.77,
+      "decode_ms_unbiased_interleaved": 314.51,
+      "decode_ratio": 1.0834949604146131,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "14/36",
+        "recall_pct": 38.9
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 13,
+      "shadows_spawned": 214,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "22/36",
+        "recall_pct": 61.1
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "19/36",
+        "recall_pct": 52.8
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 0.0,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 2.5,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4552,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 0,
+          "clean": "Parlock pastes the text into the focused app.",
+          "decode_us": 5316,
+          "id": "t02",
+          "raw": "Parlock pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 4883,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4935,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Amarqui theme switched to a darker palette.",
+          "decode_us": 6675,
+          "id": "t05",
+          "raw": "The Amarqui theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4120,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 0,
+          "clean": "I moved the window rules into the hippro and config.",
+          "decode_us": 6412,
+          "id": "t07",
+          "raw": "I moved the window rules into the hippro and config"
+        },
+        {
+          "accepted": 0,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4678,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4812,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 0,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4958,
+          "id": "t10",
+          "raw": "The editor is built on GPU I these days"
+        },
+        {
+          "accepted": 0,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4671,
+          "id": "t11",
+          "raw": "We dropped GPU I for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5170,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5175,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4415,
+          "id": "t14",
+          "raw": "Please send the invoice to Christoph"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3834,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4826,
+          "id": "t16",
+          "raw": "Christoph will review the pull request tonight"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4300,
+          "id": "t17",
+          "raw": "Nematron runs on the neural engine now"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6474,
+          "id": "t18",
+          "raw": "The nematron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 0,
+          "clean": "Open a new tab in Gusti and run the tests.",
+          "decode_us": 5690,
+          "id": "t19",
+          "raw": "Open a new tab in Gusti and run the tests"
+        },
+        {
+          "accepted": 0,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 5491,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4086,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4645,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 0,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4739,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 0,
+          "clean": "I compare Dhammako and Amaki last week.",
+          "decode_us": 5780,
+          "id": "t24",
+          "raw": "I compare Dhammako and Amaki last week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 4292,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 5184,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": 0,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5816,
+          "id": "t27",
+          "raw": "Christoph prefers Nematron for English"
+        },
+        {
+          "accepted": 0,
+          "clean": "GLDO costs money. Parliq is free.",
+          "decode_us": 5009,
+          "id": "t28",
+          "raw": "GLDO costs money. Parleg is free"
+        },
+        {
+          "accepted": 0,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6559,
+          "id": "t29",
+          "raw": "Restart tail scale before USSH into the mini"
+        },
+        {
+          "accepted": 0,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 6181,
+          "id": "t30",
+          "raw": "We tested GPU I and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3459,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3678,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3719,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3478,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4335,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 4165,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4570,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 4013,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3951,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3560,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3939,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3478,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4088,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3833,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4345,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3657,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4090,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3301,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3515,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4314,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3634,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3538,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3826,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3668,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3747,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4320,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3712,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2991,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3871,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3754,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4507,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4098,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3368,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3689,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3500,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3475,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3610,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3507,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3694,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3627,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4292,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3960,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3528,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3743,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3966,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3860,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4304,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4181,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3580,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3522,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "accept0.0",
+      "decode_ms": 344.238,
+      "decode_ms_unbiased_interleaved": 315.706,
+      "decode_ratio": 1.0903752225171521,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "4/36",
+        "recall_pct": 11.1
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 0,
+      "shadows_spawned": 222,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "20/36",
+        "recall_pct": 55.6
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "11/36",
+        "recall_pct": 30.6
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 1.0,
+        "judge_at_rest": true,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 4.0
+      },
+      "boost_nats": 2.5,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4511,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 1,
+          "clean": "Parliq pastes the text into the focused app.",
+          "decode_us": 6710,
+          "id": "t02",
+          "raw": "Parliq pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 5194,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4964,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Omarchy theme switched to a darker palette.",
+          "decode_us": 6709,
+          "id": "t05",
+          "raw": "The Omarchy theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4155,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 1,
+          "clean": "I moved the window rules into the Hyprland config.",
+          "decode_us": 6006,
+          "id": "t07",
+          "raw": "I moved the window rules into the Hyprland config"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4594,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 5333,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 1,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4818,
+          "id": "t10",
+          "raw": "The editor is built on GPUI these days"
+        },
+        {
+          "accepted": 1,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4315,
+          "id": "t11",
+          "raw": "We dropped GPUI for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5202,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5161,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 1,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4377,
+          "id": "t14",
+          "raw": "Please send the invoice to Kristoft"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3844,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4763,
+          "id": "t16",
+          "raw": "Kristof will review the pull request tonight"
+        },
+        {
+          "accepted": 1,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4569,
+          "id": "t17",
+          "raw": "Nemotron runs on the neural engine now"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6451,
+          "id": "t18",
+          "raw": "The Nemotron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 1,
+          "clean": "Open a new tab in Ghostty and run the tests.",
+          "decode_us": 5647,
+          "id": "t19",
+          "raw": "Open a new tab in Ghostty and run the tests"
+        },
+        {
+          "accepted": 0,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 5546,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4121,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4632,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 1,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4511,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 1,
+          "clean": "I compare Dhammako and Omarchy last week.",
+          "decode_us": 5813,
+          "id": "t24",
+          "raw": "I compare Dhammako and Omarchy last week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 4298,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 5210,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": 2,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5804,
+          "id": "t27",
+          "raw": "Kristof prefers Nemotron for English"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido costs money. Parliq is free.",
+          "decode_us": 5063,
+          "id": "t28",
+          "raw": "Glaido costs money. Parleg is free"
+        },
+        {
+          "accepted": 1,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6511,
+          "id": "t29",
+          "raw": "Restart tailscale before USSH into the mini"
+        },
+        {
+          "accepted": 1,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4700,
+          "id": "t30",
+          "raw": "We tested GPUI and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3438,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3671,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3738,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3540,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4617,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 4948,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4551,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 4035,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3930,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3531,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3928,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3843,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4085,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3818,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4426,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3610,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4010,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3301,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3509,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4411,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3568,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3492,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 4029,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3629,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3781,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4327,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3744,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2965,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 4392,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3742,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4516,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4100,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3577,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3732,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3500,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3526,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3653,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3515,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3728,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3689,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4253,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3947,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3521,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3732,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3963,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3865,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4643,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4177,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3609,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3506,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "window4.0",
+      "decode_ms": 346.893,
+      "decode_ms_unbiased_interleaved": 315.462,
+      "decode_ratio": 1.0996348213096983,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "19/36",
+        "recall_pct": 52.8
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 18,
+      "shadows_spawned": 237,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "26/36",
+        "recall_pct": 72.2
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "24/36",
+        "recall_pct": 66.7
+      }
+    },
+    {
+      "bias": {
+        "accept_boost": 1.0,
+        "judge_at_rest": false,
+        "max_active": 8,
+        "max_stall_frames": 12,
+        "max_term_frames": 12,
+        "prune_nats": 4.0,
+        "spawn_window_nats": 3.0
+      },
+      "boost_nats": 2.5,
+      "cleanup_insertions": [],
+      "clips": [
+        {
+          "accepted": 0,
+          "clean": "I pushed the new Parliq bill this morning.",
+          "decode_us": 4597,
+          "id": "t01",
+          "raw": "I pushed the new parlick bill this morning"
+        },
+        {
+          "accepted": 1,
+          "clean": "Parliq pastes the text into the focused app.",
+          "decode_us": 5412,
+          "id": "t02",
+          "raw": "Parliq pastes the text into the focused app"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you open Pali can check the history tab.",
+          "decode_us": 4868,
+          "id": "t03",
+          "raw": "Can you open Pali can check the history tab"
+        },
+        {
+          "accepted": 0,
+          "clean": "My desktop runs are marky on an old risen box.",
+          "decode_us": 4922,
+          "id": "t04",
+          "raw": "My desktop runs are marky on an old risen box"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Omarchy theme switched to a darker palette.",
+          "decode_us": 6688,
+          "id": "t05",
+          "raw": "The Omarchy theme switched to a darker palette"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland crashed again after the update.",
+          "decode_us": 4112,
+          "id": "t06",
+          "raw": "Hipperland crashed again after the update"
+        },
+        {
+          "accepted": 1,
+          "clean": "I moved the window rules into the Hyprland config.",
+          "decode_us": 6057,
+          "id": "t07",
+          "raw": "I moved the window rules into the Hyprland config"
+        },
+        {
+          "accepted": 0,
+          "clean": "Glaido was the first dictation app I tried.",
+          "decode_us": 4641,
+          "id": "t08",
+          "raw": "Glaido was the first dictation app I tried"
+        },
+        {
+          "accepted": 0,
+          "clean": "Ask Lado and Paulik the same question.",
+          "decode_us": 4793,
+          "id": "t09",
+          "raw": "Ask Lado and Paulik the same question"
+        },
+        {
+          "accepted": 1,
+          "clean": "The editor is built on GPUI these days.",
+          "decode_us": 4865,
+          "id": "t10",
+          "raw": "The editor is built on GPUI these days"
+        },
+        {
+          "accepted": 1,
+          "clean": "We dropped GPUI for the overlay.",
+          "decode_us": 4332,
+          "id": "t11",
+          "raw": "We dropped GPUI for the overlay"
+        },
+        {
+          "accepted": 0,
+          "clean": "I left a comment in T3 Code about the thread.",
+          "decode_us": 5190,
+          "id": "t12",
+          "raw": "I left a comment in T Three code about the thread"
+        },
+        {
+          "accepted": 0,
+          "clean": "T3 Code shows every agent thread in one window.",
+          "decode_us": 5112,
+          "id": "t13",
+          "raw": "T three code shows every agent thread in one window"
+        },
+        {
+          "accepted": 1,
+          "clean": "Please send the invoice to Kristof.",
+          "decode_us": 4987,
+          "id": "t14",
+          "raw": "Please send the invoice to Kristoft"
+        },
+        {
+          "accepted": 0,
+          "clean": "Mister Shockert signed the lease yesterday.",
+          "decode_us": 3924,
+          "id": "t15",
+          "raw": "Mister Shockert signed the lease yesterday"
+        },
+        {
+          "accepted": 1,
+          "clean": "Kristof will review the pull request tonight.",
+          "decode_us": 4887,
+          "id": "t16",
+          "raw": "Kristof will review the pull request tonight"
+        },
+        {
+          "accepted": 1,
+          "clean": "Nemotron runs on the neural engine now.",
+          "decode_us": 4309,
+          "id": "t17",
+          "raw": "Nemotron runs on the neural engine now"
+        },
+        {
+          "accepted": 1,
+          "clean": "The Nemotron encoder takes about 90 milliseconds.",
+          "decode_us": 6500,
+          "id": "t18",
+          "raw": "The Nemotron encoder takes about ninety milliseconds"
+        },
+        {
+          "accepted": 1,
+          "clean": "Open a new tab in Ghostty and run the tests.",
+          "decode_us": 5564,
+          "id": "t19",
+          "raw": "Open a new tab in Ghostty and run the tests"
+        },
+        {
+          "accepted": 0,
+          "clean": "Gosti renders the terminal on the GPU.",
+          "decode_us": 5537,
+          "id": "t20",
+          "raw": "Gosti renders the terminal on the GPU"
+        },
+        {
+          "accepted": 0,
+          "clean": "The mini is only reachable over Tailscale.",
+          "decode_us": 4018,
+          "id": "t21",
+          "raw": "The mini is only reachable over tailscale"
+        },
+        {
+          "accepted": 0,
+          "clean": "Tailscale gave the laptop a new address.",
+          "decode_us": 4622,
+          "id": "t22",
+          "raw": "Tailscale gave the laptop a new address"
+        },
+        {
+          "accepted": 0,
+          "clean": "Omakub sets up a fresh Ubuntu machine.",
+          "decode_us": 4799,
+          "id": "t23",
+          "raw": "Omakub sets up a fresh Ubuntu machine"
+        },
+        {
+          "accepted": 1,
+          "clean": "I compare Dhammako and Omarchy last week.",
+          "decode_us": 5717,
+          "id": "t24",
+          "raw": "I compare Dhammako and Omarchy last week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Harlick should never lose the first word.",
+          "decode_us": 4302,
+          "id": "t25",
+          "raw": "Harlick should never lose the first word"
+        },
+        {
+          "accepted": 0,
+          "clean": "Hyprland and Gosti both need the new config.",
+          "decode_us": 5119,
+          "id": "t26",
+          "raw": "Hipperland and Gosti both need the new config"
+        },
+        {
+          "accepted": 2,
+          "clean": "Kristof prefers Nemotron for English.",
+          "decode_us": 5913,
+          "id": "t27",
+          "raw": "Kristof prefers Nemotron for English"
+        },
+        {
+          "accepted": 1,
+          "clean": "Glaido costs money. Parliq is free.",
+          "decode_us": 5198,
+          "id": "t28",
+          "raw": "Glaido costs money. Parleg is free"
+        },
+        {
+          "accepted": 1,
+          "clean": "Restart Tailscale before USSH into the mini.",
+          "decode_us": 6558,
+          "id": "t29",
+          "raw": "Restart tailscale before USSH into the mini"
+        },
+        {
+          "accepted": 1,
+          "clean": "We tested GPUI and rune side by side.",
+          "decode_us": 4744,
+          "id": "t30",
+          "raw": "We tested GPUI and rune side by side"
+        },
+        {
+          "accepted": 0,
+          "clean": "I parked the car near the library.",
+          "decode_us": 3462,
+          "id": "f01",
+          "raw": "I parked the car near the library"
+        },
+        {
+          "accepted": 0,
+          "clean": "The park was closed for the holiday.",
+          "decode_us": 3658,
+          "id": "f02",
+          "raw": "The park was closed for the holiday"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's meet at the coffee shop at noon.",
+          "decode_us": 3755,
+          "id": "f03",
+          "raw": "Let's meet at the coffee shop at noon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Christopher sent the report on Friday.",
+          "decode_us": 3531,
+          "id": "f04",
+          "raw": "Christopher sent the report on Friday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The hyperactive puppy ran across the lawn.",
+          "decode_us": 4331,
+          "id": "f05",
+          "raw": "The hyperactive puppy ran across the lawn"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our ghost story kept the kids awake.",
+          "decode_us": 4202,
+          "id": "f06",
+          "raw": "Our ghost story kept the kids awake"
+        },
+        {
+          "accepted": 0,
+          "clean": "The Tale of the Comet was visible last night.",
+          "decode_us": 4552,
+          "id": "f07",
+          "raw": "The Tale of the Comet was visible last night"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please scale the image down to half size.",
+          "decode_us": 4037,
+          "id": "f08",
+          "raw": "Please scale the image down to half size"
+        },
+        {
+          "accepted": 0,
+          "clean": "I glided across the ice without falling.",
+          "decode_us": 3929,
+          "id": "f09",
+          "raw": "I glided across the ice without falling"
+        },
+        {
+          "accepted": 0,
+          "clean": "We need more memory on the build server.",
+          "decode_us": 3527,
+          "id": "f10",
+          "raw": "We need more memory on the build server"
+        },
+        {
+          "accepted": 0,
+          "clean": "The marketing team approved the new logo.",
+          "decode_us": 3938,
+          "id": "f11",
+          "raw": "The marketing team approved the new logo"
+        },
+        {
+          "accepted": 0,
+          "clean": "Turn left at the second traffic light.",
+          "decode_us": 3514,
+          "id": "f12",
+          "raw": "Turn left at the second traffic light"
+        },
+        {
+          "accepted": 0,
+          "clean": "My sister moved to Amsterdam last year.",
+          "decode_us": 4101,
+          "id": "f13",
+          "raw": "My sister moved to Amsterdam last year"
+        },
+        {
+          "accepted": 0,
+          "clean": "Can you send me the slides before the meeting.",
+          "decode_us": 3809,
+          "id": "f14",
+          "raw": "Can you send me the slides before the meeting"
+        },
+        {
+          "accepted": 0,
+          "clean": "The weather forecast says it will rain tomorrow.",
+          "decode_us": 4335,
+          "id": "f15",
+          "raw": "The weather forecast says it will rain tomorrow"
+        },
+        {
+          "accepted": 0,
+          "clean": "I forgot my umbrella at the office.",
+          "decode_us": 3639,
+          "id": "f16",
+          "raw": "I forgot my umbrella at the office"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code review took longer than expected.",
+          "decode_us": 4066,
+          "id": "f17",
+          "raw": "The code review took longer than expected"
+        },
+        {
+          "accepted": 0,
+          "clean": "Three people joined the call late.",
+          "decode_us": 3285,
+          "id": "f18",
+          "raw": "Three people joined the call late"
+        },
+        {
+          "accepted": 0,
+          "clean": "Let's grab lunch after the demo.",
+          "decode_us": 3556,
+          "id": "f19",
+          "raw": "Let's grab lunch after the demo"
+        },
+        {
+          "accepted": 0,
+          "clean": "The printer on the second floor is out of paper.",
+          "decode_us": 4328,
+          "id": "f20",
+          "raw": "The printer on the second floor is out of paper"
+        },
+        {
+          "accepted": 0,
+          "clean": "She played the cello at the concert.",
+          "decode_us": 3603,
+          "id": "f21",
+          "raw": "She played the cello at the concert"
+        },
+        {
+          "accepted": 0,
+          "clean": "We should ship the update on Monday.",
+          "decode_us": 3523,
+          "id": "f22",
+          "raw": "We should ship the update on Monday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The neural network learned the pattern quickly.",
+          "decode_us": 3784,
+          "id": "f23",
+          "raw": "The neural network learned the pattern quickly"
+        },
+        {
+          "accepted": 0,
+          "clean": "Write a short note to thank the host.",
+          "decode_us": 3584,
+          "id": "f24",
+          "raw": "Write a short note to thank the host"
+        },
+        {
+          "accepted": 0,
+          "clean": "The train was delayed by 20 minutes.",
+          "decode_us": 3760,
+          "id": "f25",
+          "raw": "The train was delayed by twenty minutes"
+        },
+        {
+          "accepted": 0,
+          "clean": "My laptop battery lasts about six hours.",
+          "decode_us": 4328,
+          "id": "f26",
+          "raw": "My laptop battery lasts about six hours"
+        },
+        {
+          "accepted": 0,
+          "clean": "The landlord fixed the heater this week.",
+          "decode_us": 3770,
+          "id": "f27",
+          "raw": "The landlord fixed the heater this week"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please lock the door when you leave.",
+          "decode_us": 2978,
+          "id": "f28",
+          "raw": "Please lock the door when you leave"
+        },
+        {
+          "accepted": 0,
+          "clean": "The parlor smelled like fresh bread.",
+          "decode_us": 3864,
+          "id": "f29",
+          "raw": "The parlor smelled like fresh bread"
+        },
+        {
+          "accepted": 0,
+          "clean": "I bought a new pair of running shoes.",
+          "decode_us": 3758,
+          "id": "f30",
+          "raw": "I bought a new pair of running shoes"
+        },
+        {
+          "accepted": 0,
+          "clean": "The terminal window froze during the build.",
+          "decode_us": 4516,
+          "id": "f31",
+          "raw": "The terminal window froze during the build"
+        },
+        {
+          "accepted": 0,
+          "clean": "Our team won the trivia night again.",
+          "decode_us": 4105,
+          "id": "f32",
+          "raw": "Our team won the trivia night again"
+        },
+        {
+          "accepted": 0,
+          "clean": "The kitten chased a ball of yarn.",
+          "decode_us": 3428,
+          "id": "f33",
+          "raw": "The kitten chased a ball of yarn"
+        },
+        {
+          "accepted": 0,
+          "clean": "He cooked pasta with garlic and lemon.",
+          "decode_us": 3728,
+          "id": "f34",
+          "raw": "He cooked pasta with garlic and lemon"
+        },
+        {
+          "accepted": 0,
+          "clean": "Send the contract to the legal team.",
+          "decode_us": 3513,
+          "id": "f35",
+          "raw": "Send the contract to the legal team"
+        },
+        {
+          "accepted": 0,
+          "clean": "The museum opens at nine on weekends.",
+          "decode_us": 3509,
+          "id": "f36",
+          "raw": "The museum opens at nine on weekends"
+        },
+        {
+          "accepted": 0,
+          "clean": "Remember to water the plants on Sunday.",
+          "decode_us": 3636,
+          "id": "f37",
+          "raw": "Remember to water the plants on Sunday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The doctor said to rest for a few days.",
+          "decode_us": 3489,
+          "id": "f38",
+          "raw": "The doctor said to rest for a few days"
+        },
+        {
+          "accepted": 0,
+          "clean": "The budget for next quarter looks tight.",
+          "decode_us": 3724,
+          "id": "f39",
+          "raw": "The budget for next quarter looks tight"
+        },
+        {
+          "accepted": 0,
+          "clean": "I need to renew my passport soon.",
+          "decode_us": 3626,
+          "id": "f40",
+          "raw": "I need to renew my passport soon"
+        },
+        {
+          "accepted": 0,
+          "clean": "The garden is full of tomatoes this year.",
+          "decode_us": 4219,
+          "id": "f41",
+          "raw": "The garden is full of tomatoes this year"
+        },
+        {
+          "accepted": 0,
+          "clean": "We watched a documentary about whales.",
+          "decode_us": 3949,
+          "id": "f42",
+          "raw": "We watched a documentary about whales"
+        },
+        {
+          "accepted": 0,
+          "clean": "The bridge was painted bright red.",
+          "decode_us": 3457,
+          "id": "f43",
+          "raw": "The bridge was painted bright red"
+        },
+        {
+          "accepted": 0,
+          "clean": "Please reply to the email by Thursday.",
+          "decode_us": 3714,
+          "id": "f44",
+          "raw": "Please reply to the email by Thursday"
+        },
+        {
+          "accepted": 0,
+          "clean": "The monarch butterfly migrates every fall.",
+          "decode_us": 3897,
+          "id": "f45",
+          "raw": "The monarch butterfly migrates every fall"
+        },
+        {
+          "accepted": 0,
+          "clean": "Nemo is a fish in a famous movie.",
+          "decode_us": 3834,
+          "id": "f46",
+          "raw": "Nemo is a fish in a famous movie"
+        },
+        {
+          "accepted": 0,
+          "clean": "The tram stops right in front of the hotel.",
+          "decode_us": 4282,
+          "id": "f47",
+          "raw": "The tram stops right in front of the hotel"
+        },
+        {
+          "accepted": 0,
+          "clean": "Grab a coffee and join us in the lobby.",
+          "decode_us": 4215,
+          "id": "f48",
+          "raw": "Grab a coffee and join us in the lobby"
+        },
+        {
+          "accepted": 0,
+          "clean": "The code compiles without any warnings.",
+          "decode_us": 3607,
+          "id": "f49",
+          "raw": "The code compiles without any warnings"
+        },
+        {
+          "accepted": 0,
+          "clean": "Thank you for your patience and support.",
+          "decode_us": 3518,
+          "id": "f50",
+          "raw": "Thank you for your patience and support"
+        }
+      ],
+      "config": "no_rest_judge",
+      "decode_ms": 342.76,
+      "decode_ms_unbiased_interleaved": 315.851,
+      "decode_ratio": 1.085195234461819,
+      "decoder": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "19/36",
+        "recall_pct": 52.8
+      },
+      "decoder_insertions": [],
+      "shadows_accepted": 16,
+      "shadows_spawned": 213,
+      "with_cleanup_sounds_like": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "26/36",
+        "recall_pct": 72.2
+      },
+      "with_cleanup_terms_only": {
+        "false_insertions": 0,
+        "false_insertions_term_free": 0,
+        "recall": "24/36",
+        "recall_pct": 66.7
+      }
+    }
+  ],
+  "runtime": "ONNX Runtime 1.31.0 (402979a), CPU EP",
+  "spike": "S2c",
+  "term_clips": 30,
+  "term_free_clips": 50
+}

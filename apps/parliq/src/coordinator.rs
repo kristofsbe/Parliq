@@ -8,6 +8,7 @@
 //! spool and the full delivery transaction plug in behind `OutputSink` and the capture output.
 
 use crate::cleanup::{CleanSummary, Cleaner, TakeCleanup};
+use crate::vocabulary::{Vocabulary, VocabularyCell};
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
 use parliq_audio::spool::{SealKind, SpoolHandle, SpoolNotice, SpoolOutput};
 use parliq_core::{
@@ -16,7 +17,7 @@ use parliq_core::{
     TranscriptVersionId,
 };
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
-use parliq_engine::{BiasContext, EngineError, EngineHandle, InferencePriority};
+use parliq_engine::{EngineError, EngineHandle, InferencePriority};
 use parliq_platform::hud::outcome_hold;
 use parliq_platform::signpost::{self, Name};
 use parliq_platform::{
@@ -327,6 +328,9 @@ struct Take {
     processing_at: Option<u64>,
     /// Output style and lists, resolved from the frozen target at key-down (07 §6.7).
     cleanup: Option<TakeCleanup>,
+    /// The vocabulary current at key-down: cleanup rules, engine biasing and the stored
+    /// `rule_revision_id` all come from it.
+    vocab: Arc<Vocabulary>,
 }
 
 pub struct Coordinator {
@@ -358,8 +362,11 @@ pub struct Coordinator {
     timings: Option<crate::timings::TimingLog>,
     /// The source of the edge being reduced (a press or release takes it).
     edge_source: Option<EdgeSource>,
-    /// `parliq-clean` between the transcript and delivery; `None` if its rules failed.
+    /// `parliq-clean` between the transcript and delivery.
     cleaner: Option<Cleaner>,
+    vocabulary: VocabularyCell,
+    /// Settings › Engine `vocabulary_bias` (02b), applied between gestures.
+    vocabulary_bias: bool,
     clock: fn() -> u64,
     /// Gestures between key-up and their settled outcome, with the key-up time. While any
     /// is open, History writes and spool seals wait in `deferred`.
@@ -410,7 +417,11 @@ impl Coordinator {
             model_loading: Box::new(|| false),
             timings: None,
             edge_source: None,
-            cleaner: Cleaner::new(parliq_core::settings::CleanupSettings::default(), &[]),
+            cleaner: Some(Cleaner::new(
+                parliq_core::settings::CleanupSettings::default(),
+            )),
+            vocabulary: VocabularyCell::default(),
+            vocabulary_bias: true,
             clock,
             window: HashMap::new(),
             deferred: RefCell::new(Vec::new()),
@@ -457,13 +468,10 @@ impl Coordinator {
         self.timings = Some(log);
     }
 
-    /// User replacement rules for cleanup (07 §6.2.3). Only the dev harness sets them
-    /// until Settings › Vocabulary exists.
-    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
-    pub fn set_user_rules(&mut self, rules: &[parliq_clean::UserRuleSpec]) {
-        if let Some(c) = self.cleaner.as_mut() {
-            c.set_user_rules(rules);
-        }
+    /// The shared compiled vocabulary (07 §6.2.3, 04 §8.1). Each press freezes its current
+    /// value for the take; edits published into it apply from the next press.
+    pub fn set_vocabulary(&mut self, cell: VocabularyCell) {
+        self.vocabulary = cell;
     }
 
     /// Called with each revision as it is applied, for settings owned outside the
@@ -491,6 +499,7 @@ impl Coordinator {
         if let Some(c) = self.cleaner.as_mut() {
             c.set_settings(&settings.cleanup);
         }
+        self.vocabulary_bias = settings.engine.vocabulary_bias;
         self.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
         self.send(self.live.input());
         tracing::info!(revision = revision.get(), "settings applied");
@@ -624,16 +633,16 @@ impl Coordinator {
             accepted_at_ms: parliq_store::now_ms(),
             key_down_host_ns: t.report.press_ns,
             settings_revision: self.live.revision(),
-            // A `rule_revisions` row id (02b), not the compiled rules hash: the current
-            // pointer until Vocabulary writes revisions. The hash is in the resolved settings.
-            rules_revision: None,
+            // The `rule_revisions` row the take compiled and biased with (02b), frozen at
+            // key-down; the compiled rules hash goes into the resolved settings.
+            rules_revision: t.vocab.revision,
             resolved_settings: {
                 let mut v = self.live.resolved_json();
                 if let (Some(c), Some(obj)) = (t.cleanup.as_ref(), v.as_object_mut()) {
                     // The take's own style (frozen at key-down) replaces the app-less default.
                     obj.remove("style");
                     obj.remove("lists");
-                    let rules = self.cleaner.as_ref().map(Cleaner::rules_revision);
+                    let rules = Some(t.vocab.compiled.revision());
                     if let Some(cl) = c.to_json(rules).get("cleanup") {
                         obj.insert("cleanup".into(), cl.clone());
                     }
@@ -1021,10 +1030,12 @@ impl Coordinator {
                     r.insert(gesture, id);
                 }
                 let engine_at_press = Some(self.engine.residency());
-                if let Err(e) =
-                    self.engine
-                        .begin(id, BiasContext::default(), InferencePriority::Dictation)
-                {
+                let vocab = self.vocabulary.current();
+                if let Err(e) = self.engine.begin(
+                    id,
+                    vocab.bias_context(self.vocabulary_bias),
+                    InferencePriority::Dictation,
+                ) {
                     tracing::error!(error = %e, "engine begin failed");
                 }
                 self.takes.insert(
@@ -1047,6 +1058,7 @@ impl Coordinator {
                         released: false,
                         processing_at: None,
                         cleanup: None,
+                        vocab,
                     },
                 );
                 self.hide_at = None;
@@ -1192,7 +1204,7 @@ impl Coordinator {
                 t.report.raw_text = tr.text.trim().to_owned();
                 // 07: only a verified candidate comes back; held patches stay as said.
                 let cleaned = match (self.cleaner.as_mut(), t.cleanup.as_ref()) {
-                    (Some(c), Some(style)) => Some(c.run(&tr, style, gesture.0)),
+                    (Some(c), Some(style)) => Some(c.run(&tr, style, &t.vocab.compiled, gesture.0)),
                     _ => None,
                 };
                 let (text, clean) = match cleaned {

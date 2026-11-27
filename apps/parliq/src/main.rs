@@ -32,6 +32,8 @@ mod recovery;
 mod sui2;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod timings;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod vocabulary;
 
 use std::path::PathBuf;
 
@@ -528,6 +530,59 @@ fn open_store(
     Ok(Some((store, lock, report)))
 }
 
+/// Reads and compiles the current rule revision. Dev-harness builds first add every
+/// `--vocab-term "Canonical|sounds like|…"` through the store (a real rule revision), so
+/// e2e exercises the same path as a Studio edit.
+#[cfg(target_os = "macos")]
+fn load_vocabulary(
+    #[allow(unused_variables)] args: &[String],
+    store: Option<&parliq_store::Store>,
+    extra: Vec<parliq_clean::UserRuleSpec>,
+) -> vocabulary::VocabularyCell {
+    let Some(store) = store else {
+        return vocabulary::VocabularyCell::from_revision(None, extra);
+    };
+    let reader = match store.reader() {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(error = %e, "vocabulary unreadable; cleanup runs without it");
+            return vocabulary::VocabularyCell::from_revision(None, extra);
+        }
+    };
+    let current = reader
+        .current_rules()
+        .map_err(|e| tracing::error!(error = %e, "rule revision unreadable"))
+        .ok();
+    let cell = vocabulary::VocabularyCell::from_revision(current.as_ref(), extra);
+    #[cfg(feature = "dev-harness")]
+    {
+        let have = cell.current();
+        let edits: Vec<_> = args
+            .windows(2)
+            .filter(|w| w[0] == "--vocab-term")
+            .filter_map(|w| vocabulary::parse_term_arg(&w[1]))
+            .filter(|t| !have.terms.iter().any(|h| h.canonical == t.canonical))
+            .map(parliq_core::text::VocabularyEdit::AddTerm)
+            .collect();
+        if let (false, Some(expected)) = (edits.is_empty(), have.revision) {
+            match vocabulary::save_and_publish(
+                &store.handle(),
+                &reader,
+                &cell,
+                expected,
+                edits,
+                None,
+            ) {
+                Ok(rev) => tracing::info!(rev, "harness vocabulary saved"),
+                Err(e) => tracing::error!(error = %e, "harness vocabulary refused"),
+            }
+        }
+    }
+    let v = cell.current();
+    tracing::info!(revision = ?v.revision, terms = v.terms.len(), rules = v.rules.len(), "vocabulary loaded");
+    cell
+}
+
 /// The M1 dictation loop: talk-key tap → coordinator → AUHAL capture → Nemotron engine.
 #[cfg(target_os = "macos")]
 fn start_dictation(
@@ -624,8 +679,8 @@ fn start_dictation(
     // The Labs bench thread (09 §1): pre-empted by every gesture through the busy edge.
     let bench = Arc::new(bench::BenchHost::default());
     coord.set_busy_hook(bench.busy_hook());
-    // Cleanup's user rules (07 §6.2.3): only the harness's `--user-rule` until Settings ›
-    // Vocabulary writes rule revisions. History's re-run and apply compile the same ones.
+    // Extra cleanup user rules from the harness's `--user-rule` (never stored); they ride
+    // along with the stored vocabulary below.
     #[allow(unused_mut)]
     let mut user_rules: Vec<parliq_clean::UserRuleSpec> = Vec::new();
     #[cfg(feature = "dev-harness")]
@@ -663,9 +718,6 @@ fn start_dictation(
                 to: to.to_owned(),
             })
             .collect();
-        if !user_rules.is_empty() {
-            coord.set_user_rules(&user_rules);
-        }
     }
     coord.set_observer(observer);
     // Settings the coordinator doesn't own, applied when it applies a revision.
@@ -738,6 +790,10 @@ fn start_dictation(
             (None, None, None)
         }
     };
+    // The vocabulary (07 §6.2.3, 04 §8.1): the store's current rule revision compiled once,
+    // plus the harness's rules. Takes freeze it at key-down; saved edits publish into it.
+    let vocabulary = load_vocabulary(args, store.as_ref(), user_rules);
+    coord.set_vocabulary(vocabulary.clone());
     // The take spool (03): only with History, since both live under the instance lock.
     let mut spool_writer = None;
     let mut spool_feed = None;
@@ -806,7 +862,7 @@ fn start_dictation(
             engine: Some(coord.engine()),
             model: Some(model.clone()),
             busy: coord.busy_flag(),
-            user_rules,
+            vocabulary: vocabulary.clone(),
             spool_root: history_dir().join("takes"),
             leases: store.leases(),
         };

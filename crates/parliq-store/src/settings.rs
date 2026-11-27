@@ -88,27 +88,8 @@ pub(crate) fn save(
     receipt: Option<&RequestReceipt>,
     now_ms: i64,
 ) -> Result<Saved, StoreError> {
-    tx.execute(
-        "DELETE FROM operation_receipts WHERE created_at_ms < ?1",
-        [now_ms - RECEIPT_WINDOW_MS],
-    )?;
-    if let Some(r) = receipt {
-        let prior: Option<(Vec<u8>, Option<i64>)> = tx
-            .query_row(
-                "SELECT payload_sha256, result_revision FROM operation_receipts
-                 WHERE request_id = ?1",
-                [&r.request_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        if let Some((digest, rev)) = prior {
-            if digest != r.digest {
-                return Err(StoreError::DuplicateId);
-            }
-            let rev =
-                rev.ok_or_else(|| StoreError::Inconsistent("receipt without revision".into()))?;
-            return Ok(Saved::Replayed(revision(rev)?));
-        }
+    if let Some(rev) = prior_receipt(tx, receipt, now_ms)? {
+        return Ok(Saved::Replayed(revision(rev)?));
     }
     settings
         .validate()
@@ -142,15 +123,58 @@ pub(crate) fn save(
         "UPDATE store_state SET current_settings_id = ?1 WHERE singleton = 1",
         [next],
     )?;
+    record_receipt(tx, receipt, next, now_ms)?;
+    Ok(Saved::New(revision(next)?))
+}
+
+/// Forgets receipts older than the window, then returns the result revision of an
+/// earlier request with the same ID and digest. The same ID with another digest is
+/// `DuplicateId` (02b).
+pub(crate) fn prior_receipt(
+    tx: &Transaction<'_>,
+    receipt: Option<&RequestReceipt>,
+    now_ms: i64,
+) -> Result<Option<i64>, StoreError> {
+    tx.execute(
+        "DELETE FROM operation_receipts WHERE created_at_ms < ?1",
+        [now_ms - RECEIPT_WINDOW_MS],
+    )?;
+    let Some(r) = receipt else {
+        return Ok(None);
+    };
+    let prior: Option<(Vec<u8>, Option<i64>)> = tx
+        .query_row(
+            "SELECT payload_sha256, result_revision FROM operation_receipts
+             WHERE request_id = ?1",
+            [&r.request_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((digest, rev)) = prior else {
+        return Ok(None);
+    };
+    if digest != r.digest {
+        return Err(StoreError::DuplicateId);
+    }
+    rev.map(Some)
+        .ok_or_else(|| StoreError::Inconsistent("receipt without revision".into()))
+}
+
+pub(crate) fn record_receipt(
+    tx: &Transaction<'_>,
+    receipt: Option<&RequestReceipt>,
+    result_revision: i64,
+    now_ms: i64,
+) -> Result<(), StoreError> {
     if let Some(r) = receipt {
         tx.execute(
             "INSERT INTO operation_receipts(request_id, payload_sha256, status_code, result_id,
                                             result_revision, created_at_ms)
              VALUES (?1, ?2, 'ok', NULL, ?3, ?4)",
-            params![r.request_id, &r.digest[..], next, now_ms],
+            params![r.request_id, &r.digest[..], result_revision, now_ms],
         )?;
     }
-    Ok(Saved::New(revision(next)?))
+    Ok(())
 }
 
 /// What [`save`] did.

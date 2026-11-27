@@ -1109,7 +1109,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, vocabulary";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1169,6 +1169,11 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     if ["cleanup-fillers", "studio-actions"].contains(&scenario) {
         extra.extend(["--user-rule", "friday=5"]);
     }
+    // vocabulary: one term, saved through the store at launch (rule revision 2), with no
+    // sounds-like spelling, so only the engine's shadow trie can write it.
+    if scenario == "vocabulary" {
+        extra.extend(["--vocab-term", "Ghostty"]);
+    }
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     // Settings persist in the dev profile's store (02b): every scenario starts from the
@@ -1226,6 +1231,76 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                     format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
                 ));
                 takes.push(t);
+            }
+            "vocabulary" => {
+                // M3 vocabulary row: fixtures/e2e/vocabulary.wav is S2c clip t19 (`say -v
+                // Moira "Open a new tab in Ghostty and run the tests."`); the model alone
+                // writes "Ghosty". vocab-control.wav is S2c f06 ("Our ghost story kept the
+                // kids awake."), a near miss that must stay as said.
+                let vocab = root.join("fixtures/e2e/vocabulary.wav");
+                let control = root.join("fixtures/e2e/vocab-control.wav");
+                let t = held_take(&mut s, &vocab, true, 0)?;
+                checks.push(check(
+                    "inserted",
+                    t["outcome"] == "inserted",
+                    t["outcome"].to_string(),
+                ));
+                let raw = t["raw_text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "engine_spelled_term",
+                    raw.contains("Ghostty"),
+                    format!("{raw:?}"),
+                ));
+                let text = t["text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "pasted_term",
+                    text.contains("Ghostty")
+                        && words(text)
+                            == [
+                                "open", "a", "new", "tab", "in", "ghostty", "and", "run", "the",
+                                "tests",
+                            ],
+                    format!("{text:?}"),
+                ));
+                takes.push(t);
+                let t = held_take(&mut s, &control, true, 0)?;
+                let text = t["text"].as_str().unwrap_or_default();
+                checks.push(check(
+                    "control_unchanged",
+                    t["outcome"] == "inserted"
+                        && words(text) == ["our", "ghost", "story", "kept", "the", "kids", "awake"],
+                    format!("{} {text:?} raw {:?}", t["outcome"], t["raw_text"]),
+                ));
+                takes.push(t);
+                let t = held_take(&mut s, &hello, true, 0)?;
+                checks.push(check(
+                    "hello_unchanged",
+                    words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+                    format!("{:?}", t["text"]),
+                ));
+                takes.push(t);
+                // Every take names the stored revision that holds the term (02b).
+                std::thread::sleep(Duration::from_millis(1000));
+                let db = run_db().to_string_lossy().into_owned();
+                let q = "SELECT t.rule_revision_id AS rev, \
+                           json_extract(r.dictionary_json, '$.terms[0].canonical') AS term, \
+                           s.current_rules_id AS current \
+                         FROM takes t JOIN rule_revisions r ON r.id = t.rule_revision_id \
+                         CROSS JOIN store_state s ORDER BY t.accepted_at_ms";
+                let rows: Vec<Value> = Command::new("sqlite3")
+                    .args(["-readonly", "-json", &db, q])
+                    .output()
+                    .ok()
+                    .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+                    .unwrap_or_default();
+                checks.push(check(
+                    "takes_record_rule_revision",
+                    rows.len() == 3
+                        && rows
+                            .iter()
+                            .all(|r| r["rev"] == 2 && r["current"] == 2 && r["term"] == "Ghostty"),
+                    serde_json::to_string(&rows).unwrap_or_default(),
+                ));
             }
             "cleanup-fillers" => {
                 // 07/M3: "um so I think we should uh ship it on Friday" into TextEdit

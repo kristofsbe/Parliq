@@ -1,0 +1,799 @@
+{
+ "terms": [
+  {
+   "canonical": "Parliq",
+   "sounds_like": [
+    "par lick",
+    "parlick",
+    "par leek"
+   ]
+  },
+  {
+   "canonical": "Omarchy",
+   "sounds_like": [
+    "oh marky",
+    "o marchy",
+    "omarky"
+   ]
+  },
+  {
+   "canonical": "Hyprland",
+   "sounds_like": [
+    "hyper land",
+    "hyperland"
+   ]
+  },
+  {
+   "canonical": "Glaido",
+   "sounds_like": [
+    "glide oh",
+    "glado",
+    "glaydo"
+   ]
+  },
+  {
+   "canonical": "GPUI",
+   "sounds_like": [
+    "g p u i",
+    "gpu i"
+   ]
+  },
+  {
+   "canonical": "T3 Code",
+   "typed": "t3code",
+   "sounds_like": [
+    "t three code",
+    "tea three code"
+   ]
+  },
+  {
+   "canonical": "Schockaert",
+   "sounds_like": [
+    "shock art",
+    "shockart"
+   ]
+  },
+  {
+   "canonical": "Nemotron",
+   "sounds_like": [
+    "nemo tron",
+    "nemitron"
+   ]
+  },
+  {
+   "canonical": "Kristof",
+   "sounds_like": [
+    "kristoff",
+    "christoph"
+   ]
+  },
+  {
+   "canonical": "Ghostty",
+   "sounds_like": [
+    "ghosty",
+    "ghost tea"
+   ]
+  },
+  {
+   "canonical": "Tailscale",
+   "sounds_like": [
+    "tail scale"
+   ]
+  },
+  {
+   "canonical": "Omakub",
+   "sounds_like": [
+    "oma cube",
+    "omacube"
+   ]
+  }
+ ],
+ "clips": [
+  {
+   "id": "t01",
+   "set": "terms",
+   "text": "I pushed the new Parliq build this morning.",
+   "say": "I pushed the new Parliq build this morning.",
+   "voice": "Samantha",
+   "terms": [
+    "Parliq"
+   ]
+  },
+  {
+   "id": "t02",
+   "set": "terms",
+   "text": "Parliq pastes the text into the focused app.",
+   "say": "Parliq pastes the text into the focused app.",
+   "voice": "Daniel",
+   "terms": [
+    "Parliq"
+   ]
+  },
+  {
+   "id": "t03",
+   "set": "terms",
+   "text": "Can you open Parliq and check the history tab?",
+   "say": "Can you open Parliq and check the history tab?",
+   "voice": "Karen",
+   "terms": [
+    "Parliq"
+   ]
+  },
+  {
+   "id": "t04",
+   "set": "terms",
+   "text": "My desktop runs Omarchy on an old Ryzen box.",
+   "say": "My desktop runs Omarchy on an old Ryzen box.",
+   "voice": "Moira",
+   "terms": [
+    "Omarchy"
+   ]
+  },
+  {
+   "id": "t05",
+   "set": "terms",
+   "text": "The Omarchy theme switched to a darker palette.",
+   "say": "The Omarchy theme switched to a darker palette.",
+   "voice": "Reed (English (US))",
+   "terms": [
+    "Omarchy"
+   ]
+  },
+  {
+   "id": "t06",
+   "set": "terms",
+   "text": "Hyprland crashed again after the update.",
+   "say": "Hyprland crashed again after the update.",
+   "voice": "Samantha",
+   "terms": [
+    "Hyprland"
+   ]
+  },
+  {
+   "id": "t07",
+   "set": "terms",
+   "text": "I moved the window rules into the Hyprland config.",
+   "say": "I moved the window rules into the Hyprland config.",
+   "voice": "Daniel",
+   "terms": [
+    "Hyprland"
+   ]
+  },
+  {
+   "id": "t08",
+   "set": "terms",
+   "text": "Glaido was the first dictation app I tried.",
+   "say": "Glaido was the first dictation app I tried.",
+   "voice": "Karen",
+   "terms": [
+    "Glaido"
+   ]
+  },
+  {
+   "id": "t09",
+   "set": "terms",
+   "text": "Ask Glaido and Parliq the same question.",
+   "say": "Ask Glaido and Parliq the same question.",
+   "voice": "Moira",
+   "terms": [
+    "Parliq",
+    "Glaido"
+   ]
+  },
+  {
+   "id": "t10",
+   "set": "terms",
+   "text": "The editor is built on GPUI these days.",
+   "say": "The editor is built on G P U I these days.",
+   "voice": "Reed (English (US))",
+   "terms": [
+    "GPUI"
+   ]
+  },
+  {
+   "id": "t11",
+   "set": "terms",
+   "text": "We dropped GPUI for the overlay.",
+   "say": "We dropped G P U I for the overlay.",
+   "voice": "Samantha",
+   "terms": [
+    "GPUI"
+   ]
+  },
+  {
+   "id": "t12",
+   "set": "terms",
+   "text": "I left a comment in T3 Code about the thread.",
+   "say": "I left a comment in T3 Code about the thread.",
+   "voice": "Daniel",
+   "terms": [
+    "T3 Code"
+   ]
+  },
+  {
+   "id": "t13",
+   "set": "terms",
+   "text": "T3 Code shows every agent thread in one window.",
+   "say": "T3 Code shows every agent thread in one window.",
+   "voice": "Karen",
+   "terms": [
+    "T3 Code"
+   ]
+  },
+  {
+   "id": "t14",
+   "set": "terms",
+   "text": "Please send the invoice to Kristof Schockaert.",
+   "say": "Please send the invoice to Kristof Schockaert.",
+   "voice": "Moira",
+   "terms": [
+    "Schockaert",
+    "Kristof"
+   ]
+  },
+  {
+   "id": "t15",
+   "set": "terms",
+   "text": "Mister Schockaert signed the lease yesterday.",
+   "say": "Mister Schockaert signed the lease yesterday.",
+   "voice": "Reed (English (US))",
+   "terms": [
+    "Schockaert"
+   ]
+  },
+  {
+   "id": "t16",
+   "set": "terms",
+   "text": "Kristof will review the pull request tonight.",
+   "say": "Kristof will review the pull request tonight.",
+   "voice": "Samantha",
+   "terms": [
+    "Kristof"
+   ]
+  },
+  {
+   "id": "t17",
+   "set": "terms",
+   "text": "Nemotron runs on the neural engine now.",
+   "say": "Nemotron runs on the neural engine now.",
+   "voice": "Daniel",
+   "terms": [
+    "Nemotron"
+   ]
+  },
+  {
+   "id": "t18",
+   "set": "terms",
+   "text": "The Nemotron encoder takes about ninety milliseconds.",
+   "say": "The Nemotron encoder takes about ninety milliseconds.",
+   "voice": "Karen",
+   "terms": [
+    "Nemotron"
+   ]
+  },
+  {
+   "id": "t19",
+   "set": "terms",
+   "text": "Open a new tab in Ghostty and run the tests.",
+   "say": "Open a new tab in Ghostty and run the tests.",
+   "voice": "Moira",
+   "terms": [
+    "Ghostty"
+   ]
+  },
+  {
+   "id": "t20",
+   "set": "terms",
+   "text": "Ghostty renders the terminal on the GPU.",
+   "say": "Ghostty renders the terminal on the GPU.",
+   "voice": "Reed (English (US))",
+   "terms": [
+    "Ghostty"
+   ]
+  },
+  {
+   "id": "t21",
+   "set": "terms",
+   "text": "The mini is only reachable over Tailscale.",
+   "say": "The mini is only reachable over Tailscale.",
+   "voice": "Samantha",
+   "terms": [
+    "Tailscale"
+   ]
+  },
+  {
+   "id": "t22",
+   "set": "terms",
+   "text": "Tailscale gave the laptop a new address.",
+   "say": "Tailscale gave the laptop a new address.",
+   "voice": "Daniel",
+   "terms": [
+    "Tailscale"
+   ]
+  },
+  {
+   "id": "t23",
+   "set": "terms",
+   "text": "Omakub sets up a fresh Ubuntu machine.",
+   "say": "Omakub sets up a fresh Ubuntu machine.",
+   "voice": "Karen",
+   "terms": [
+    "Omakub"
+   ]
+  },
+  {
+   "id": "t24",
+   "set": "terms",
+   "text": "I compared Omakub and Omarchy last week.",
+   "say": "I compared Omakub and Omarchy last week.",
+   "voice": "Moira",
+   "terms": [
+    "Omarchy",
+    "Omakub"
+   ]
+  },
+  {
+   "id": "t25",
+   "set": "terms",
+   "text": "Parliq should never lose the first word.",
+   "say": "Parliq should never lose the first word.",
+   "voice": "Reed (English (US))",
+   "terms": [
+    "Parliq"
+   ]
+  },
+  {
+   "id": "t26",
+   "set": "terms",
+   "text": "Hyprland and Ghostty both need the new config.",
+   "say": "Hyprland and Ghostty both need the new config.",
+   "voice": "Samantha",
+   "terms": [
+    "Hyprland",
+    "Ghostty"
+   ]
+  },
+  {
+   "id": "t27",
+   "set": "terms",
+   "text": "Kristof prefers Nemotron for English.",
+   "say": "Kristof prefers Nemotron for English.",
+   "voice": "Daniel",
+   "terms": [
+    "Nemotron",
+    "Kristof"
+   ]
+  },
+  {
+   "id": "t28",
+   "set": "terms",
+   "text": "Glaido costs money, Parliq is free.",
+   "say": "Glaido costs money, Parliq is free.",
+   "voice": "Karen",
+   "terms": [
+    "Parliq",
+    "Glaido"
+   ]
+  },
+  {
+   "id": "t29",
+   "set": "terms",
+   "text": "Restart Tailscale before you SSH into the mini.",
+   "say": "Restart Tailscale before you SSH into the mini.",
+   "voice": "Moira",
+   "terms": [
+    "Tailscale"
+   ]
+  },
+  {
+   "id": "t30",
+   "set": "terms",
+   "text": "We tested GPUI and Rune side by side.",
+   "say": "We tested G P U I and Rune side by side.",
+   "voice": "Reed (English (US))",
+   "terms": [
+    "GPUI"
+   ]
+  },
+  {
+   "id": "f01",
+   "set": "term_free",
+   "text": "I parked the car near the library.",
+   "say": "I parked the car near the library.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f02",
+   "set": "term_free",
+   "text": "The park was closed for the holiday.",
+   "say": "The park was closed for the holiday.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f03",
+   "set": "term_free",
+   "text": "Let's meet at the coffee shop at noon.",
+   "say": "Let's meet at the coffee shop at noon.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f04",
+   "set": "term_free",
+   "text": "Christopher sent the report on Friday.",
+   "say": "Christopher sent the report on Friday.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f05",
+   "set": "term_free",
+   "text": "The hyperactive puppy ran across the lawn.",
+   "say": "The hyperactive puppy ran across the lawn.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f06",
+   "set": "term_free",
+   "text": "Our ghost story kept the kids awake.",
+   "say": "Our ghost story kept the kids awake.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f07",
+   "set": "term_free",
+   "text": "The tail of the comet was visible last night.",
+   "say": "The tail of the comet was visible last night.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f08",
+   "set": "term_free",
+   "text": "Please scale the image down to half size.",
+   "say": "Please scale the image down to half size.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f09",
+   "set": "term_free",
+   "text": "I glided across the ice without falling.",
+   "say": "I glided across the ice without falling.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f10",
+   "set": "term_free",
+   "text": "We need more memory on the build server.",
+   "say": "We need more memory on the build server.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f11",
+   "set": "term_free",
+   "text": "The marketing team approved the new logo.",
+   "say": "The marketing team approved the new logo.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f12",
+   "set": "term_free",
+   "text": "Turn left at the second traffic light.",
+   "say": "Turn left at the second traffic light.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f13",
+   "set": "term_free",
+   "text": "My sister moved to Amsterdam last year.",
+   "say": "My sister moved to Amsterdam last year.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f14",
+   "set": "term_free",
+   "text": "Can you send me the slides before the meeting?",
+   "say": "Can you send me the slides before the meeting?",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f15",
+   "set": "term_free",
+   "text": "The weather forecast says it will rain tomorrow.",
+   "say": "The weather forecast says it will rain tomorrow.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f16",
+   "set": "term_free",
+   "text": "I forgot my umbrella at the office.",
+   "say": "I forgot my umbrella at the office.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f17",
+   "set": "term_free",
+   "text": "The code review took longer than expected.",
+   "say": "The code review took longer than expected.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f18",
+   "set": "term_free",
+   "text": "Three people joined the call late.",
+   "say": "Three people joined the call late.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f19",
+   "set": "term_free",
+   "text": "Let's grab lunch after the demo.",
+   "say": "Let's grab lunch after the demo.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f20",
+   "set": "term_free",
+   "text": "The printer on the second floor is out of paper.",
+   "say": "The printer on the second floor is out of paper.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f21",
+   "set": "term_free",
+   "text": "She played the cello at the concert.",
+   "say": "She played the cello at the concert.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f22",
+   "set": "term_free",
+   "text": "We should ship the update on Monday.",
+   "say": "We should ship the update on Monday.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f23",
+   "set": "term_free",
+   "text": "The neural network learned the pattern quickly.",
+   "say": "The neural network learned the pattern quickly.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f24",
+   "set": "term_free",
+   "text": "Write a short note to thank the host.",
+   "say": "Write a short note to thank the host.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f25",
+   "set": "term_free",
+   "text": "The train was delayed by twenty minutes.",
+   "say": "The train was delayed by twenty minutes.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f26",
+   "set": "term_free",
+   "text": "My laptop battery lasts about six hours.",
+   "say": "My laptop battery lasts about six hours.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f27",
+   "set": "term_free",
+   "text": "The landlord fixed the heater this week.",
+   "say": "The landlord fixed the heater this week.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f28",
+   "set": "term_free",
+   "text": "Please lock the door when you leave.",
+   "say": "Please lock the door when you leave.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f29",
+   "set": "term_free",
+   "text": "The parlor smelled like fresh bread.",
+   "say": "The parlor smelled like fresh bread.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f30",
+   "set": "term_free",
+   "text": "I bought a new pair of running shoes.",
+   "say": "I bought a new pair of running shoes.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f31",
+   "set": "term_free",
+   "text": "The terminal window froze during the build.",
+   "say": "The terminal window froze during the build.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f32",
+   "set": "term_free",
+   "text": "Our team won the trivia night again.",
+   "say": "Our team won the trivia night again.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f33",
+   "set": "term_free",
+   "text": "The kitten chased a ball of yarn.",
+   "say": "The kitten chased a ball of yarn.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f34",
+   "set": "term_free",
+   "text": "He cooked pasta with garlic and lemon.",
+   "say": "He cooked pasta with garlic and lemon.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f35",
+   "set": "term_free",
+   "text": "Send the contract to the legal team.",
+   "say": "Send the contract to the legal team.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f36",
+   "set": "term_free",
+   "text": "The museum opens at nine on weekends.",
+   "say": "The museum opens at nine on weekends.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f37",
+   "set": "term_free",
+   "text": "Remember to water the plants on Sunday.",
+   "say": "Remember to water the plants on Sunday.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f38",
+   "set": "term_free",
+   "text": "The doctor said to rest for a few days.",
+   "say": "The doctor said to rest for a few days.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f39",
+   "set": "term_free",
+   "text": "The budget for next quarter looks tight.",
+   "say": "The budget for next quarter looks tight.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f40",
+   "set": "term_free",
+   "text": "I need to renew my passport soon.",
+   "say": "I need to renew my passport soon.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f41",
+   "set": "term_free",
+   "text": "The garden is full of tomatoes this year.",
+   "say": "The garden is full of tomatoes this year.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f42",
+   "set": "term_free",
+   "text": "We watched a documentary about whales.",
+   "say": "We watched a documentary about whales.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f43",
+   "set": "term_free",
+   "text": "The bridge was painted bright red.",
+   "say": "The bridge was painted bright red.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f44",
+   "set": "term_free",
+   "text": "Please reply to the email by Thursday.",
+   "say": "Please reply to the email by Thursday.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f45",
+   "set": "term_free",
+   "text": "The monarch butterfly migrates every fall.",
+   "say": "The monarch butterfly migrates every fall.",
+   "voice": "Daniel",
+   "terms": []
+  },
+  {
+   "id": "f46",
+   "set": "term_free",
+   "text": "Nemo is a fish in a famous movie.",
+   "say": "Nemo is a fish in a famous movie.",
+   "voice": "Karen",
+   "terms": []
+  },
+  {
+   "id": "f47",
+   "set": "term_free",
+   "text": "The tram stops right in front of the hotel.",
+   "say": "The tram stops right in front of the hotel.",
+   "voice": "Moira",
+   "terms": []
+  },
+  {
+   "id": "f48",
+   "set": "term_free",
+   "text": "Grab a coffee and join us in the lobby.",
+   "say": "Grab a coffee and join us in the lobby.",
+   "voice": "Reed (English (US))",
+   "terms": []
+  },
+  {
+   "id": "f49",
+   "set": "term_free",
+   "text": "The code compiles without any warnings now.",
+   "say": "The code compiles without any warnings now.",
+   "voice": "Samantha",
+   "terms": []
+  },
+  {
+   "id": "f50",
+   "set": "term_free",
+   "text": "Thank you for your patience and support.",
+   "say": "Thank you for your patience and support.",
+   "voice": "Daniel",
+   "terms": []
+  }
+ ]
+}

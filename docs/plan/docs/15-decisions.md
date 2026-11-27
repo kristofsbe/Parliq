@@ -613,3 +613,64 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Capture.** `audio.device`/`audio.channel` reach the capture owner as `CaptureCmd::SetInput`. A changed device stops the warm window and closes the prepared unit so the next press prepares the new device; sent during a take, it waits for the take to end. `SystemDefault { prefer_non_bluetooth }` leaves the choice to the platform default input: preferring a wired mic needs device enumeration, which the Settings › Audio picker brings. `CaptureCmd` lost `Copy` for the UID; it was moved, not copied, on the hot path.
 - **Retention** reads `retention.*` through the typed record (`RetentionPolicy::from_settings(&RetentionSettings)`); an unreadable record keeps 02b's defaults, never a shorter window (as before).
 - **Left to their owners:** `engine.*` beyond `warm_dwell` (model choice: Settings › Models), `output.destination` (the editor, M6b), `labs.*` (M5), `input.*` beyond the hold/latch thresholds and talk key, `audio.device`'s Bluetooth preference (above).
+
+### ADR-069 · Vocabulary as built: the store's library, one rule revision per edit, frozen per take (Accepted, M3; desk-1 tests + `e2e vocabulary` on mini-m4)
+- **No migration.** `terms`, `user_rules` and `rule_revisions` were already in the v1 DDL, and bootstrap wrote revision 1 (`{"v":1,"terms":[],"rules":[]}`). `TermSpec`, `UserRuleSpec`, `RulesWarning`, `Owner` and 02b's `NewTerm`, `VocabularyEdit` and `VocabularyEntry` moved to `parliq_core::text`, so the store and IPC carry them without linking `parliq-clean` (which re-exports them).
+- **Store.** `StoreHandle::save_vocabulary_blocking(expected, edits, compile, receipt)` does everything in one immediate writer transaction:
+  - a request-receipt replay check;
+  - a compare-and-set on `store_state.current_rules_id` (`Conflict` names the current id);
+  - the edits on `terms` and `user_rules` (row `revision` + 1 on update; `NotFound` on a missing id);
+  - the caller's compiler over the whole edited library (`Err` is `Invalid`, and nothing is written);
+  - the next `rule_revisions` row: the complete `dictionary_json`, `rules_sha256 = SHA-256(json + "\n" + compiler_version)` as bootstrap does, and `compiler_version` from the agent (`parliq-clean/<ver>+common-scowl-2020.12.07-l20`);
+  - the pointer move.
+
+  Readers: `current_rules`, `rule_revision(id)` (old revisions stay readable after their terms are deleted) and `vocabulary()`. The commit is reported as `vocabulary_saved`, with `CommitIds.rules`.
+- **Agent.** The current revision is compiled once into an `Arc<Vocabulary>`: cleanup's `Rules`, the engine's `BiasContext` and the revision id. It's shared through a `VocabularyCell`.
+  - Each press freezes the cell's value in the take. The take's cleanup, its engine biasing (`EngineHandle::begin`) and `takes.rule_revision_id` (no longer `None` → current pointer) therefore always agree, even when an edit lands mid-take.
+  - The resolved settings still carry the compiled `rules_hash`.
+  - History's re-run and held-edit actions clean with the cell's current value. As before, applying a held edit after a vocabulary change says to re-run cleanup first (ADR-066).
+  - `Settings › Engine vocabulary_bias = false` sends an empty `BiasContext`. Cleanup's S5/S6 still use the terms.
+- **IPC.**
+  - 02b `ListVocabulary { page }` (terms then rules by id; the cursor is an offset) and `EditVocabulary { expected_rules, edit }` are served. The edit is a mutation, so it has a receipt.
+  - `EditVocabulary` replies `VocabularySaved { rules_revision, warnings }` or `Conflict` with the current id. It publishes the recompiled vocabulary for the next press and invalidates `Topic::Vocabulary`.
+  - Studio's Vocabulary tab isn't built.
+- **Dev harness.**
+  - `--vocab-term "Canonical|sounds like|…"` adds terms through the same store call at launch, so it writes a real revision. `e2e vocabulary` uses it.
+  - `--user-rule from=to` stays. Its rules are added to every compiled revision and are never stored.
+- **Proof:**
+  - `parliq-store` `vocabulary_edits_write_rule_revisions` covers CAS, receipts, compile refusal, row revisions and old snapshots.
+  - The agent's `vocabulary::saved_term_reaches_cleanup_and_bias` takes a term saved in the store through S5 and into the `BiasContext`; a take frozen before the edit keeps the old rules.
+  - `e2e vocabulary` on mini-m4 (`results/e2e/1795772996-vocabulary/`, all 9 checks pass). The launch saves `Ghostty` (no sounds-like spelling), creating revision 2.
+    - S2c clip t19 ("Open a new tab in Ghostty and run the tests.", `say -v Moira`): the Core ML engine itself spells `Ghostty`, which it doesn't do unbiased (`Ghosty`). It's pasted into TextEdit as `Open a new tab in Ghostty and run the tests.`
+    - The near-miss control `Our ghost story kept the kids awake.` and `Hello world` are unchanged.
+    - All three takes store `rule_revision_id = 2`.
+    - Key-up → text: 59 / 54 / 99 ms.
+    - The first take is a cold press (11 ms uncovered, `✂?` and `start may be cut`, as designed), and its text is complete.
+
+### ADR-070 · S2c shadow-trie biasing as built: riding shadows, window 3.0 nats, judged on equal frames (Accepted, M3; desk-1 ORT measurement, Core ML spot check on mini-m4; M1 Pro personal-corpus run pending)
+- **Where.** `parliq_decode::decode_transducer_chunk_biased` with a per-take `BiasState`. `parliq_engine::bias::bias_state` builds it from the take's `BiasContext`, and both the Core ML and ORT sessions do the same. Warm-up probes never get one (04 §8.3). The fenced replay passes the take's context.
+- **How (04 §8.1, made exact).**
+  - The trie spells every term's canonical and typed forms as written, with a sentence-start capital and in lower case (cleanup's S5 recases), in **any** piece segmentation. The vocab file has no Unigram scores, so 04 §4.3's Viterbi encode isn't needed: a shadow may emit any piece that continues its spelling.
+  - At each greedy word start, every spelling whose best first piece is within `spawn_window_nats` of greedy's best spawns a shadow (≤ 8). A shadow may emit only its term's next pieces (+`boost_nats` × weight when it chooses against blank) or blank, then continues as plain greedy.
+  - Shadows run frame-synchronously, so no encoder frames are kept. A shadow whose first piece is greedy's own **rides** greedy at no cost until its choice differs. That was 177 of the first 237 spawns, and it took decoder overhead from 1.18× to 1.08×.
+  - A complete shadow is judged where both paths have consumed exactly the same frames since the spawn: greedy starting a word on a fresh frame, greedy resting on a blank-only frame, or `finish` at finalize. It wins if `shadow_lp + boost × term_pieces > greedy_lp` (04 §8.2's rule). A win rewrites the take's pieces since the spawn (earlier chunks included; the pieces are session-wide), continues from the shadow's predictor state, and flags the words `WordFlags::VOCAB_BIASED`.
+  - Pruning: 4 nats behind greedy, 12 frames to finish the term, 6 tail pieces.
+  - RNN-T only: TDT duration jumps would put the two paths on different frames. The daily model is RNN-T.
+- **Changed from 04 §8.1:**
+  - The spawn window is **3.0** nats, not 4.0. It gives the same recall with fewer spawns (1.084× vs 1.100× decoder time).
+  - The "phonetically distant 0.6×" weight isn't built: at spawn time there's no heard word to compare yet.
+- **Measured (`bench/spikes/s2c.md`, `s2c.json`; desk-1, ORT CPU, 80 `say` clips: 36 term occurrences, 50 term-free):**
+  - Decoder recall 4/36 → **19/36** with **0** false insertions.
+  - Decoder time **1.084×** (pass bar: ≥ +25 % relative, 0 insertions, ≤ 1.10×).
+  - With cleanup (terms only): 24/36. With sounds-like spellings too: 26/36 (cleanup alone gives 20/36). Strong (4.0) reaches 22/36 decoder, 29/36 with cleanup, still with 0 insertions, at 1.095×.
+  - Acceptance on acoustics alone wins nothing (4/36), so the boost credit is what does the work.
+- **Core ML (mini-m4, `examples/transcribe --term …`):** the same S2c clips give `Nematron`→`Nemotron`, `Ghosty`→`Ghostty`, `GPUI` kept and `Amarqui`→`omarchy` (S5 recases it). `ghost story` and `Christopher` stay unchanged.
+- **Open:** 12's own S2c set (Kristof's 30 dumps, 50 term-free clips, M1 Pro timing) needs the personal corpus. Misses like `Pali can`, `are marky` and `Schockaert` need a different first sound than the model heard; 04 §8.2's staged rescoring is the next lever.
+
+### ADR-071 · Common-word list from SCOWL; S6 never snaps an ASR acronym (Accepted, M3; supersedes ADR-037's interim list)
+- **Finding (S2c, real model output):** cleanup's S6 inserted `Ghostty` for `ghost` on a term-free clip and `GPUI` for `GPU`. ORT and Core ML give no word confidences, so the gate rests on "no token is COMMON", and the 1,351-word hand-written list (ADR-037) lacked both words.
+- **Decision:**
+  - `en_common.txt` is now that list united with SCOWL 2020.12.07 levels 10 and 20: 12,365 lowercase words, closer to 07 §6.10's ~20k. SCOWL's licence is permissive (copyright notice kept in the file header, tarball SHA-256 recorded). It is not public domain as 07 asked; its level 10/20 words come from the public-domain Moby and 12Dicts lists.
+  - The S6 gate also counts an all-caps ASR acronym (`ACRONYM`) like a common word.
+  - Fixtures C139 and C140; 07 §6.9.3 now has 137 live cases.
+- **Cost:** a few snaps that leaned on the old list's gaps are gone. Baseline cleanup-only recall on S2c went from 14/36 to 11/36, with 0 insertions instead of 2. `Rules::compile` builds a 12k-word set, about 1 ms, once per vocabulary revision, off the release path.

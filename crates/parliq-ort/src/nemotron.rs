@@ -16,9 +16,10 @@ use ort::value::{DynValue, Tensor};
 use parliq_audio::mel::{MelConfig, StatefulMel};
 use parliq_core::{AudioFrame, InferenceStats, ReleaseFence, SampleIndex, Transcript};
 use parliq_decode::{
-    DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec, DecoderState, FrameMap, Tokenizer,
-    decode_transducer_chunk,
+    BiasConfig, BiasState, DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec, DecoderState,
+    FrameMap, PieceIndex, Tokenizer, decode_transducer_chunk_biased,
 };
+use parliq_engine::bias::bias_state;
 use parliq_engine::{
     BiasContext, CancelToken, EngineCapabilities, EngineError, EngineSession, InferencePriority,
     PunctuationSupport, SpeechEngine, StreamCadence, StreamUpdate, StreamingMode,
@@ -68,6 +69,9 @@ pub struct OrtNemotronEngine {
     trailing_ms: u32,
     caps: EngineCapabilities,
     load_us: RefCell<Option<u64>>,
+    /// The tokenizer's pieces by character, for building each take's shadow trie.
+    pieces: Rc<PieceIndex>,
+    bias_cfg: std::cell::Cell<BiasConfig>,
 }
 
 fn names<const N: usize>(list: Vec<String>, what: &str) -> Result<[String; N], EngineError> {
@@ -202,7 +206,7 @@ impl OrtNemotronEngine {
             streaming: StreamingMode::CacheAware,
             languages: vec!["en".into()],
             auto_language_detect: false,
-            vocabulary: VocabularySupport::None,
+            vocabulary: VocabularySupport::DecoderBias,
             emits_token_confidence: false,
             emits_alternates: false,
             emits_word_timestamps: true,
@@ -217,6 +221,8 @@ impl OrtNemotronEngine {
             joint: Rc::new(RefCell::new(joint)),
             names: Rc::new(step),
             enc_out: names(enc_out, "encoder outputs")?,
+            pieces: Rc::new(PieceIndex::new(&tokenizer)),
+            bias_cfg: std::cell::Cell::new(BiasConfig::default()),
             tokenizer: Rc::new(tokenizer),
             spec,
             shapes,
@@ -245,12 +251,18 @@ impl OrtNemotronEngine {
         )?)
     }
 
+    /// Overrides the shadow-trie knobs other than the boost (S2c tuning in Labs).
+    pub fn set_bias_config(&self, cfg: BiasConfig) {
+        self.bias_cfg.set(cfg);
+    }
+
     /// Samples per encoder chunk (1120 ms): the natural push size.
     pub fn chunk_samples(&self) -> usize {
         self.shapes.chunk_samples()
     }
 
-    fn session(&self) -> Result<OrtNemotronSession, EngineError> {
+    /// A session; `bias` is `None` on warm-up probes (04 §8.3, Hex #1568).
+    fn session(&self, bias: Option<&BiasContext>) -> Result<OrtNemotronSession, EngineError> {
         let s = &self.shapes;
         let mut runner: Box<dyn DecoderRunner> = Box::new(self.runner()?);
         let dec_state = DecoderState::start(runner.as_mut())?;
@@ -289,6 +301,7 @@ impl OrtNemotronEngine {
             pushed: 0,
             enc_frames: 0,
             pieces: Vec::new(),
+            bias: bias.and_then(|b| bias_state(b, &self.pieces, self.bias_cfg.get())),
             stats: InferenceStats {
                 load_us: self.load_us.borrow_mut().take(),
                 ..InferenceStats::default()
@@ -306,7 +319,7 @@ impl SpeechEngine for OrtNemotronEngine {
     /// One silent chunk through every graph, so the first take doesn't pay ORT's
     /// first-run allocation and kernel selection.
     fn prewarm(&self) -> Result<(), EngineError> {
-        let mut s = self.session()?;
+        let mut s = self.session(None)?;
         s.push_lead_in()?;
         let silence = vec![0.0; self.chunk_samples()];
         s.push(AudioFrame {
@@ -319,11 +332,11 @@ impl SpeechEngine for OrtNemotronEngine {
     fn transcribe_batch(
         &self,
         samples_16k: &[f32],
-        _bias: &BiasContext,
+        bias: &BiasContext,
         _priority: InferencePriority,
         cancel: &CancelToken,
     ) -> Result<Transcript, EngineError> {
-        let mut s = self.session()?;
+        let mut s = self.session(Some(bias))?;
         s.push_lead_in()?;
         let n = self.chunk_samples();
         for (i, block) in samples_16k.chunks(n).enumerate() {
@@ -346,10 +359,10 @@ impl SpeechEngine for OrtNemotronEngine {
 
     fn begin_session(
         self: Rc<Self>,
-        _bias: BiasContext,
+        bias: BiasContext,
         _priority: InferencePriority,
     ) -> Result<Box<dyn EngineSession>, EngineError> {
-        Ok(Box::new(self.session()?))
+        Ok(Box::new(self.session(Some(&bias))?))
     }
 }
 
@@ -381,6 +394,8 @@ pub struct OrtNemotronSession {
     pushed: u64,
     enc_frames: u32,
     pieces: Vec<DecodedPiece>,
+    /// The take's vocabulary shadows (04 §8.1); `None` when biasing is off.
+    bias: Option<BiasState>,
     stats: InferenceStats,
     first_word: Option<SampleIndex>,
 }
@@ -468,7 +483,7 @@ impl OrtNemotronSession {
         drop(enc);
         let t2 = Instant::now();
         add(&mut self.stats.encode_us, t2 - t1);
-        decode_transducer_chunk(
+        decode_transducer_chunk_biased(
             self.runner.as_mut(),
             &self.tokenizer,
             &self.enc_t,
@@ -477,6 +492,7 @@ impl OrtNemotronSession {
             &mut self.dec_state,
             &mut self.scratch,
             &mut self.pieces,
+            self.bias.as_mut(),
         )?;
         self.enc_frames += u32::try_from(t_len).map_err(infer_err)?;
         self.stats.encoder_frames = Some(u64::from(self.enc_frames));
@@ -562,6 +578,14 @@ impl EngineSession for OrtNemotronSession {
 
     fn finalize(mut self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {
         let audio_end = self.flush(fence.fence_sample)?;
+        if let Some(b) = self.bias.as_mut() {
+            let t0 = Instant::now();
+            b.finish(&mut self.dec_state, &mut self.pieces);
+            add(&mut self.stats.decode_us, t0.elapsed());
+            tracing::debug!(stats = ?b.stats, "vocabulary bias");
+            self.stats.bias_spawned = Some(b.stats.spawned);
+            self.stats.bias_accepted = Some(b.stats.accepted);
+        }
         let words = self
             .tokenizer
             .words(&self.pieces, &self.frame_map(audio_end));

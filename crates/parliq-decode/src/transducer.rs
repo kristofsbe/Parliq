@@ -1,6 +1,6 @@
 //! Greedy TDT / RNN-T decoding (04 §4.2).
 
-use crate::{DecodeError, Tokenizer};
+use crate::{BiasState, DecodeError, Tokenizer};
 
 /// Most symbols emitted at one encoder frame before the loop forces a step.
 pub const MAX_SYMBOLS_PER_STEP: usize = 10;
@@ -85,6 +85,8 @@ pub struct DecodedPiece {
     pub top2_margin: f32,
     pub alt_token: Option<(u32, f32)>,
     pub duration_anomaly: bool,
+    /// Spelled by a vocabulary shadow that replaced greedy's pieces (04 §8.1).
+    pub biased: bool,
 }
 
 /// The single-step network. Native runners stay on the engine thread, so no `Send` bound
@@ -129,6 +131,34 @@ pub fn decode_transducer_chunk(
     scratch: &mut DecoderScratch,
     out: &mut Vec<DecodedPiece>,
 ) -> Result<(), DecodeError> {
+    decode_transducer_chunk_biased(
+        runner,
+        tokenizer,
+        enc_frames,
+        t_len,
+        base_enc_frame,
+        state,
+        scratch,
+        out,
+        None,
+    )
+}
+
+/// [`decode_transducer_chunk`] with optional vocabulary shadows (04 §8.1). `out` must be
+/// the take's whole piece list: an accepted shadow rewrites pieces emitted in earlier
+/// chunks. Call [`BiasState::finish`] after the last chunk. Ignored for TDT.
+#[allow(clippy::too_many_arguments)]
+pub fn decode_transducer_chunk_biased(
+    runner: &mut dyn DecoderRunner,
+    tokenizer: &Tokenizer,
+    enc_frames: &[f32],
+    t_len: usize,
+    base_enc_frame: u32,
+    state: &mut DecoderState,
+    scratch: &mut DecoderScratch,
+    out: &mut Vec<DecodedPiece>,
+    bias: Option<&mut BiasState>,
+) -> Result<(), DecodeError> {
     let spec = runner.spec().clone();
     let (blank, vocab, dim) = (spec.blank_id, spec.vocab_size, spec.enc_dim);
     if enc_frames.len() < t_len * dim {
@@ -142,9 +172,11 @@ pub fn decode_transducer_chunk(
     }
     runner.begin_chunk(&enc_frames[..t_len * dim], t_len)?;
     let durs = spec.duration_bins.as_slice();
+    let mut bias = bias.filter(|_| durs.is_empty());
     let mut t = state.carry_frame_skip;
     while t < t_len {
         let enc_t = &enc_frames[t * dim..(t + 1) * dim];
+        let frame = base_enc_frame + u32::try_from(t).unwrap_or(u32::MAX);
         let mut emitted = 0usize;
         let mut advanced = false;
         while emitted < MAX_SYMBOLS_PER_STEP {
@@ -155,13 +187,7 @@ pub fn decode_transducer_chunk(
             } else {
                 usize::from(durs[argmax(&scratch.logits_buf[vocab + 1..]) as usize])
             };
-            if stats.best == blank {
-                t += jump.max(1);
-                advanced = true;
-                break;
-            }
-            let frame = base_enc_frame + u32::try_from(t).unwrap_or(u32::MAX);
-            out.push(DecodedPiece {
+            let piece = DecodedPiece {
                 id: stats.best,
                 start_frame: frame,
                 frame_span: u16::try_from(jump.max(1)).unwrap_or(u16::MAX),
@@ -172,7 +198,28 @@ pub fn decode_transducer_chunk(
                 duration_anomaly: !durs.is_empty()
                     && jump >= 3
                     && tokenizer.piece_len(stats.best) <= 2,
-            });
+                biased: false,
+            };
+            if let Some(b) = bias.as_deref_mut() {
+                let logits = &scratch.logits_buf[..=vocab];
+                let word_start = stats.best != blank && tokenizer.is_word_start(stats.best);
+                // A word starting on a fresh frame is where shadows are judged; a win swaps
+                // the predictor state, so this frame's joint is redone.
+                if word_start && emitted == 0 && b.judge(state, out, false) {
+                    continue;
+                }
+                b.ride(runner, logits, &piece, blank, state)?;
+                if word_start {
+                    b.spawn(runner, logits, &piece, state, out.len())?;
+                }
+                b.greedy_step(stats.best_lp);
+            }
+            if stats.best == blank {
+                t += jump.max(1);
+                advanced = true;
+                break;
+            }
+            out.push(piece);
             runner.step_predictor(stats.best, &mut state.lstm, &mut state.pred_out)?;
             emitted += 1;
             if jump > 0 {
@@ -184,18 +231,24 @@ pub fn decode_transducer_chunk(
         if !advanced {
             t += 1;
         }
+        if let Some(b) = bias.as_deref_mut() {
+            b.advance_frame(runner, enc_t, frame, blank, vocab)?;
+            if emitted == 0 && b.judge_at_rest() {
+                b.judge(state, out, true);
+            }
+        }
     }
     state.carry_frame_skip = t.saturating_sub(t_len);
     Ok(())
 }
 
-struct Stats {
-    best: u32,
-    best_lp: f32,
-    second: u32,
-    second_lp: f32,
+pub(crate) struct Stats {
+    pub best: u32,
+    pub best_lp: f32,
+    pub second: u32,
+    pub second_lp: f32,
     /// Entropy of the token distribution divided by `ln(n)`, in [0, 1].
-    entropy: f32,
+    pub entropy: f32,
 }
 
 fn argmax(v: &[f32]) -> u32 {
@@ -209,7 +262,7 @@ fn argmax(v: &[f32]) -> u32 {
 }
 
 /// Best and second token with log-probabilities and normalized entropy, in two passes.
-fn log_softmax_stats(logits: &[f32]) -> Stats {
+pub(crate) fn log_softmax_stats(logits: &[f32]) -> Stats {
     let (mut b, mut s) = (0usize, usize::MAX);
     for (i, &x) in logits.iter().enumerate() {
         if x > logits[b] {

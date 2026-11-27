@@ -744,6 +744,13 @@ Adopted from Hex's measured `decode_rnnt_tree` design (lifted recall `136/157 �
 - Greedy decoding advances untouched as the primary hypothesis.
 - At each word-start frame (`▁`), if any trie root piece lies within `4.0 nats` of the greedy best logit, spawn bounded shadow hypotheses (max 8 active) walking the trie with per-piece boost `boost_nats = 2.5` (scaled by `term.weight_scale`, and `0.6×` if phonetically distant).
 - Replace the greedy word **only if** a completed trie hypothesis exceeds the greedy path's acoustic log-probability.
+- **As built (M3, S2c; ADR in 15):**
+  - The spawn window is 3.0 nats.
+  - Shadows whose first piece is greedy's own ride greedy for free until they diverge.
+  - A complete shadow wins when `shadow_lp + boost × term_pieces > greedy_lp` over the same frames, judged at greedy's next fresh-frame word start, at a blank-only frame, or at finalize.
+  - Terms are spelled in any piece segmentation, so no Unigram encode is needed.
+  - RNN-T only.
+  - Measured on desk-1 ORT: recall 4/36 → 19/36, 0 false insertions, 1.084× decoder time ([bench/spikes/s2c.md](../../../bench/spikes/s2c.md)).
 
 ### 8.2 Streaming Post-Decode Acoustic Forward Rescoring (Staged / S2-Validated)
 

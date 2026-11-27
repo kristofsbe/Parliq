@@ -663,7 +663,7 @@ S6 proposes `Lexical` patches (`snap.phonetic`, `authority = Rule`) for spans of
    - **and** at least one of these holds:
      - any token in the span is `LOW_CONF`;
      - the target term is in `input.screen_terms`;
-     - **no** token in the span is `COMMON`.
+     - **no** token in the span is `COMMON` or an `ACRONYM` (an all-caps ASR spelling such as `GPU` is as settled as a common word; S2c, C139).
 2. **Candidates.** Terms whose phonetic key's first consonant class matches the span's, and whose folded length is within ±40 % of the span's, from a prebuilt index in `Rules`.
 3. **Score:** `score = 0.6·P + 0.4·O` (**initial** weights).
    - `P = 1 − lev(K_span, K_term) / max(|K_span|, |K_term|)`, where K is the concatenated primary Double Metaphone codes of each word, with no separators.
@@ -1332,6 +1332,8 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 | C136 | AIT | `i i think the hud is fine` | — | `i think the hud is fine` | `dup.i` deletes the second `i`; the survivor has source offset 0; AIT keeps lowercase; G0 first-word ✓ |
 | C137 | L | `bullet points: sol, gemini, or opus` | — | `Bullet points: sol, gemini, or opus` | comma-mode final item opens with `or`, so the items are alternatives, not a list; the whole list is held `[list.explicit.bullets, Refusal]` by `Refusal(list.alternatives)` and the text stays as said (+ `◆1`); S8 sentence case only (no final period: the take ends inside a list candidate) |
 | C138 | V | `bullet points: rune for studio, gpui as the fallback` with `cleanup.lists = labels+commands` | — | `bullet points: rune for studio, gpui as the fallback` | **no list in Verbatim** (M3 integration bug): a saved explicit `cleanup.lists` never formats Verbatim takes (§6.7); identity path |
+| C139 | L | `Ghostty renders the terminal on the GPU.` (term `GPUI`) | — | *unchanged* | `GPU` is an ASR acronym, which the S6 gate treats like a common word (S2c finding: it snapped to `GPUI`); identity path |
+| C140 | L | `Our ghost story kept the kids awake.` (term `Ghostty`) | — | *unchanged* | `ghost` is common (SCOWL level 20 in the shipped list), so the S6 gate never proposes `Ghostty` (S2c finding on the term-free set); identity path |
 
 **Re-verification record (round E).** Every case C01–C77 was re-run by hand against the corrected rules in §6.3–§6.5. Corrections: C20 (records its near-miss suggestion), C25 (fires list), C55 (target name, G5 checks), C70, C72, C74, C75 (held entry and `◆1` made explicit), C73 (injection class, so the G5(b) policy is what catches it), C76 (three injections, culprits found from unaligned words), C77 (fixture sentence length, so G5(c) holds). Rule fixes that changed a case's *reasoning* but not its expected text: C04 (current-view sentence starts), C22 and C26 (G3 ledger), C37 (QUANT `percent` consumed by S7), C48 (S4 outcome order), C53 and C55 (validated command spans leave `src′`), C66 (`dont` is NEG on both sides). No case's expected text contradicts its own guards any more.
 
@@ -1341,7 +1343,7 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 
 **R2c record.** C90 drops the comma-mode joiner `and` (a final `or` holds the list); C123's note records that the command's `.` is consumed. C129–C136 are new (punctuated ≥ 3-label span, a firing `LeadIn`, `end list` and `new paragraph` terminators, labels followed by `.`, the pinned `bullet points. a, b, c.` case, and stutter survivor offsets).
 
-**Live totals (the one place they're stated; other docs refer here):** 135 live cases (C01–C138 minus C52, C86, C88), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
+**Live totals (the one place they're stated; other docs refer here):** 137 live cases (C01–C140 minus C52, C86, C88), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
 - **`cleanup-full`**: every live case. It runs in `cargo test -p parliq-clean` and gates every change to the crate.
 - **`cleanup-fast`**: C01–C40 plus C46, C48, C53, C67, C69, C78, C81, C82, C90, C96, C105, C110, C121, C127 and C135, so the quick Labs A/B gate also covers repair, commands, a user-rule hold, G7, the hold-back ladder, one list, one non-list enumeration, an agent instruction that must stay prose, a list followed by prose, the first-word guard and the stutter first-origin rule. (This replaces the round-C name `cleanup-40`.)
 

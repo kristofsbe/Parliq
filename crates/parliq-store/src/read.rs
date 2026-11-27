@@ -123,6 +123,32 @@ impl StoreReader {
         crate::settings::current(&self.conn)
     }
 
+    /// The current rule revision: the vocabulary new takes compile and bias with.
+    pub fn current_rules(&self) -> Result<crate::RuleRevision, StoreError> {
+        crate::vocab::current(&self.conn)
+    }
+
+    /// A past or current rule revision by id (a take's `rule_revision_id`).
+    pub fn rule_revision(&self, id: u64) -> Result<crate::RuleRevision, StoreError> {
+        crate::vocab::revision(&self.conn, id)
+    }
+
+    /// The editable library (02b `ListVocabulary`), terms then rules, by id, with the
+    /// current rule revision and commit revision read in the same transaction.
+    pub fn vocabulary(
+        &self,
+    ) -> Result<(Vec<parliq_core::text::VocabularyEntry>, u64, u64), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let entries = crate::vocab::entries(&tx)?;
+        let (rules, commit): (i64, i64) = tx.query_row(
+            "SELECT current_rules_id, commit_revision FROM store_state WHERE singleton = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        tx.finish()?;
+        Ok((entries, rules as u64, commit as u64))
+    }
+
     pub fn paste_last(&self) -> Result<Option<PasteLast>, StoreError> {
         type Row = (bool, String, Option<String>, Option<i64>, String, i64, bool);
         let row: Option<Row> = self
