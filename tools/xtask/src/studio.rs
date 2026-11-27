@@ -43,22 +43,10 @@ pub fn wait_gone(limit: Duration) -> Option<Duration> {
     None
 }
 
-/// Closes Studio's window the way a person does (⌘W to the frontmost Studio, through
-/// System Events), falling back to a Quit Apple event when System Events can't post keys
-/// (no Accessibility grant for the ssh session). Returns which one ran.
+/// Quits Studio with a Quit Apple event and returns how. Studio quits on window close too,
+/// but posting ⌘W needs System Events automation, a TCC prompt the harness must never raise
+/// (AGENTS.md · Human-only steps), so the close button and ⌘W stay on 13's manual checklist.
 pub fn close() -> &'static str {
-    let script = format!(
-        "tell application id \"{STUDIO_ID}\" to activate\n\
-         delay 0.5\n\
-         tell application \"System Events\" to keystroke \"w\" using command down"
-    );
-    let keyed = Command::new("osascript")
-        .args(["-e", &script])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if keyed && wait_gone(Duration::from_secs(5)).is_some() {
-        return "cmd-w";
-    }
     let _ = Command::new("osascript")
         .args([
             "-e",

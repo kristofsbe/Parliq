@@ -1262,7 +1262,7 @@ The final HTML docs use the same design language. They must be self-contained: n
 - The menu item is `Open Studio… ⌘1`; the per-tab items (`History… ⌘1`, `Vocabulary… ⌘2`, …) come when those tabs exist and IPC can switch a running Studio's tab.
 - Not built yet: the empty-state dither scene (the line shows alone), teach (`T`), hover tooltips on patches, and the Increase Contrast variant.
 
-**Manual checklist (Studio, mini-m4 dev bundle; `e2e studio-history` covers 1–3 automatically):**
+**Manual checklist (Studio, mini-m4 dev bundle; `e2e studio-history` covers 2 and quitting, not the window-close path in 3):**
 1. Menu › Open Studio… opens one Studio window on History; choosing it again brings the same window forward (no second process: `pgrep -f parliq-studio` shows one).
 2. The newest take is selected; its detail shows the final text, outcome line and any `✂?` / `◆` marks.
 3. ⌘W (or the close button) quits Studio within 1 s, and the agent's menu item still works.
