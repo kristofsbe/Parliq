@@ -2649,6 +2649,7 @@ dependencies = [
 name = "parliq-engine"
 version = "0.0.1"
 dependencies = [
+ "parliq-audio",
  "parliq-core",
  "parliq-decode",
  "parliq-platform",

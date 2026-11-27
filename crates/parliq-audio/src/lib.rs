@@ -16,6 +16,7 @@ pub mod onset;
 pub mod preroll;
 pub mod resample;
 pub mod ring;
+pub mod segment;
 pub mod spool;
 pub mod wav;
 

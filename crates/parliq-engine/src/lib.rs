@@ -8,6 +8,7 @@ pub mod bias;
 mod boost;
 mod handle;
 pub mod residency;
+pub mod segmented;
 mod traits;
 
 pub use boost::ClockBoost;
@@ -16,4 +17,5 @@ pub use handle::{
     ResidentOptions,
 };
 pub use residency::{Dwell, Residency, ResidencyAction, ResidencyEvent};
+pub use segmented::{SegmentDecoder, SegmentedEngine};
 pub use traits::*;
