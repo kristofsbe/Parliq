@@ -10,10 +10,8 @@ pub const DEFAULT_MODEL: &str = "nemotron-en-v2-1120ms";
 
 const MANIFESTS: &[&str] = &[
     include_str!("../../catalog/nemotron-en-v2-1120ms.json"),
-    // The same graph with a palettized encoder (6-bit LUTs, the feed-forward of layers 0-17
-    // 4-bit): a 369 MiB ANE share instead of 572. A local conversion
-    // (tools/convert/encoder_palettize.py), installed with `model import` (ADR-104).
-    include_str!("../../catalog/nemotron-en-v2-1120ms-lut46.json"),
+    // Not listed: the palettized `nemotron-en-v2-1120ms-lut46` (ADR-104, deferred). The owner
+    // uses downloadable models only for now; its pinned manifest is kept in tools/convert/.
     // The same model through ONNX Runtime: the worker's Labs backend on macOS and the
     // Windows/Linux daily engine candidate (M5, M7 P1).
     include_str!("../../catalog/nemotron-en-ort-1120ms-int8.json"),

@@ -110,6 +110,8 @@ src=~/parliq-models/nemotron-en      # S1 fetch, or the installed nemotron-en-v2
 python3 catalog_entry.py --base ../../crates/parliq-store/catalog/nemotron-en-v2-1120ms.json \
     --models "$src" --encoder out/encoder_lut46_v2.mlmodelc --id nemotron-en-v2-1120ms-lut46 \
     --display-name '…' --description '…' --out out/import-lut46 --manifest out/manifest.json
+# ADR-104 is deferred: put tools/convert/nemotron-en-v2-1120ms-lut46.manifest.json back in
+# crates/parliq-store/src/models/catalog.rs first, or the import is refused.
 cargo xtask model import tools/convert/out/import-lut46 --dev
 ```
 
