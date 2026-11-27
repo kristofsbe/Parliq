@@ -234,6 +234,9 @@ impl Observer for HarnessObserver {
     }
 }
 
+/// What the menu's Open Studio item does, with the extra Studio arguments.
+type OpenStudio = dyn Fn(&[String]) + Send + Sync;
+
 /// Listens on `path` and returns the observer to install on the coordinator.
 /// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
 /// `open_studio`: what the menu's Open Studio item does (`{"studio":"open"}`), with any
@@ -243,13 +246,13 @@ pub fn serve(
     mailbox: Mailbox,
     clock: fn() -> u64,
     quit: Box<dyn Fn() + Send + Sync>,
-    open_studio: Box<dyn Fn(&[String]) + Send + Sync>,
+    open_studio: Box<OpenStudio>,
     bench: Box<dyn Fn(&serde_json::Value) -> serde_json::Value + Send + Sync>,
 ) -> std::io::Result<HarnessObserver> {
     let quit: Arc<dyn Fn() + Send + Sync> = Arc::from(quit);
     let bench: Arc<dyn Fn(&serde_json::Value) -> serde_json::Value + Send + Sync> =
         Arc::from(bench);
-    let open_studio: Arc<dyn Fn(&[String]) + Send + Sync> = Arc::from(open_studio);
+    let open_studio: Arc<OpenStudio> = Arc::from(open_studio);
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     let clients: Clients = Arc::default();

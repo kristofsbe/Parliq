@@ -141,6 +141,29 @@ pub fn lint() -> Result<()> {
         ],
     )
     .current_dir(&root))?;
+    // The dev bundles' harness code (`xtask e2e`, Studio's `--harness-script`) sits behind
+    // `dev-harness`, which the workspace pass never enables. Both crates build wherever
+    // the workspace pass does; their macOS-only harness parts are linted by `xtask mini
+    // lint`, as every other macOS-only path is.
+    println!("== clippy (dev-harness)");
+    run(cmd(
+        "cargo",
+        &[
+            "clippy",
+            "-p",
+            "parliq",
+            "-p",
+            "parliq-studio",
+            "--features",
+            "parliq/dev-harness,parliq-studio/dev-harness",
+            "--all-targets",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )
+    .current_dir(&root))?;
     println!("lint passed");
     Ok(())
 }
