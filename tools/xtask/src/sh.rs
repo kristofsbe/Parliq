@@ -157,10 +157,15 @@ pub fn sync_to_mini() -> Result<()> {
     let root = crate::root();
     let src = format!("{}/", root.display());
     let dst = format!("{MINI_HOST}:{}/", mini_dir());
+    // No `-t`: a file rsync rewrites gets the mini's current time, so cargo always
+    // sees a changed source as newer than the last mini build. With `-a`, an edit
+    // older than that build kept its old mtime and cargo silently reused stale code.
+    // `-c` compares contents instead, so unchanged files aren't rewritten (the tree
+    // without target/ is ~11 MB, so the checksum pass is cheap).
     run(&mut cmd(
         "rsync",
         &[
-            "-az",
+            "-rlpzc",
             "--delete",
             "--exclude",
             "/target",
