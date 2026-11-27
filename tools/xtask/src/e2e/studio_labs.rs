@@ -67,16 +67,16 @@ pub(super) fn run(
     ));
     // The menu's status line while the first bench runs (13 §3.4): open the status item's
     // menu for the recording, then read the line it shows.
-    std::thread::sleep(Duration::from_secs(6));
+    std::thread::sleep(Duration::from_secs(4));
     let running_line = menu(s, "open")?;
-    std::thread::sleep(Duration::from_millis(2500));
+    std::thread::sleep(Duration::from_millis(2000));
     menu(s, "close")?;
     checks.push(check(
         "menu_shows_bench_line",
         running_line.as_deref().is_some_and(bench_line),
         format!("{running_line:?}"),
     ));
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(500));
     // A take while the first bench runs (09 §1 rule 3): the guard pauses or hard-stops the
     // worker, Studio's progress row reads `paused · dictating`, and the take still lands.
     let t = held_take(s, hello, true, 0)?;
@@ -383,6 +383,8 @@ fn resume_after_kill(
     ));
     let alog_from = agent_log().len();
     launch(app)?;
+    // The earlier take's events stay for the scenario's HUD-order check.
+    let earlier = std::mem::take(&mut s.events);
     *s = Session::connect(&dir.join("events-after-resume.jsonl"))?;
     // The agent waits 5 s after launch, then resumes; the menu shows the line again.
     std::thread::sleep(Duration::from_secs(9));
@@ -456,5 +458,7 @@ fn resume_after_kill(
         takes.is_empty(),
         format!("{} takes after the relaunch", takes.len()),
     ));
+    let later = std::mem::replace(&mut s.events, earlier);
+    s.events.extend(later);
     Ok(())
 }

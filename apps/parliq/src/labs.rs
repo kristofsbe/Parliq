@@ -576,6 +576,9 @@ impl LabsHost {
                     } else {
                         p.stage
                     };
+                    if stage != cur.stage {
+                        tracing::info!(?stage, "labs: bench progress");
+                    }
                     *cur = BenchProgressView { stage, ..p.clone() };
                     cur.clone()
                 }
