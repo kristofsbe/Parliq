@@ -219,8 +219,16 @@ fn open_studio_with(extra: &[String]) {
     let profile = parliq_macos::agent::running_profile();
     // A running Studio switches tab over IPC (02b `Navigate`); LaunchServices below only
     // brings it to the front, and passes the arguments to a fresh launch.
+    let tab = if extra
+        .windows(2)
+        .any(|w| w[0] == "--tab" && w[1] == "onboarding")
+    {
+        parliq_ipc::StudioTab::Onboarding
+    } else {
+        parliq_ipc::StudioTab::History
+    };
     if let Some(ctx) = IPC.get()
-        && ctx.navigate(parliq_ipc::StudioTab::History)
+        && ctx.navigate(tab)
     {
         tracing::info!("studio running: navigate sent");
     }

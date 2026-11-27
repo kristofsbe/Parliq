@@ -109,6 +109,8 @@ pub struct Onboarding {
     /// Rows seen done, for the log and the flash.
     ticked: HashSet<Row>,
     pub flash: Option<(Row, Instant)>,
+    /// The "try it" field took focus once the rows above it were settled.
+    focused_try: bool,
 }
 
 impl Default for Onboarding {
@@ -124,6 +126,7 @@ impl Default for Onboarding {
             conflict_field: TextEdit::new(""),
             ticked: HashSet::new(),
             flash: None,
+            focused_try: false,
         }
     }
 }
@@ -187,6 +190,12 @@ impl Onboarding {
                 tx.wake_after(FLASH);
                 changed = true;
             }
+        }
+        // The sentence is pasted into the "try it" field: focus it when it's next.
+        if !self.focused_try && self.step(pane) == Row::TryIt.number() {
+            self.focused_try = true;
+            tx.focus("onb-try", true);
+            changed = true;
         }
         if let Some((_, at)) = self.flash
             && at.elapsed() >= FLASH

@@ -1,0 +1,287 @@
+//! e2e `studio-settings` and `onboarding` (14 M4 "Settings, onboarding and permissions
+//! checklist"; 13 §2.10, §3.3.4, §3.3.6). Both drive Studio through its harness script
+//! (the same functions its controls call) and judge by the agent's take reports, both
+//! processes' logs and the run's History.
+
+use super::{Check, Session, check, held_take, open_textedit, words};
+use crate::ipc::IpcClient;
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// The Studio log's `harness step` lines since `from`.
+fn steps(from: u64) -> Vec<String> {
+    crate::studio::log_since(from)
+        .lines()
+        .filter(|l| l.contains("harness step"))
+        .map(|l| l.trim().to_owned())
+        .collect()
+}
+
+/// Waits until Studio logged step `name` (done or timed out); true when it passed.
+fn wait_step(from: u64, name: &str, limit: Duration) -> bool {
+    let needle = format!("step={name} ok=");
+    let t0 = Instant::now();
+    while t0.elapsed() < limit {
+        if let Some(l) = steps(from).iter().find(|l| l.contains(&needle)) {
+            return l.contains("ok=true");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+fn all_ok(checks: &mut Vec<Check>, from: u64, expected: usize) {
+    let s = steps(from);
+    checks.push(check(
+        "every_script_step_ok",
+        s.len() == expected && s.iter().all(|l| l.contains("ok=true")),
+        s.join(" | "),
+    ));
+}
+
+fn screenshot(dir: &Path, name: &str) {
+    let _ = std::process::Command::new("screencapture")
+        .args(["-x", "-C"])
+        .arg(dir.join(name))
+        .status();
+}
+
+/// `studio-settings`: a take into TextEdit is Light (fillers go); Studio's Settings tab
+/// then shows a validation error for a bad bundle ID, a compare-and-set conflict for a
+/// stale write, saves `com.apple.TextEdit → verbatim`, and follows a change made by
+/// another client (live invalidation). The next take keeps the fillers: the agent applied
+/// Studio's write without a restart.
+pub(super) fn studio_settings(
+    s: &mut Session,
+    ipc: &mut IpcClient,
+    dir: &Path,
+    fillers: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let light = held_take(s, fillers, true, 0)?;
+    let text = light["text"].as_str().unwrap_or_default().to_owned();
+    checks.push(check(
+        "light_before",
+        light["clean"]["style"] == "light" && !words(&text).iter().any(|w| w == "um" || w == "uh"),
+        format!("{text:?} {}", light["clean"]["style"]),
+    ));
+    takes.push(light);
+    let (rev0, _) = ipc.settings()?;
+
+    let script_steps = [
+        "tab settings",
+        "wait settings",
+        "add-app bad!id",
+        "wait refused",
+        "wait ms 1200",
+        "stale",
+        "style com.apple.TextEdit verbatim",
+        "wait conflict",
+        "wait ms 1200",
+        "style com.apple.TextEdit verbatim",
+        "wait app com.apple.TextEdit verbatim",
+        "wait ms 1200",
+        "wait warm off",
+        "wait ms 2000",
+        "close",
+    ];
+    let script = dir.join("studio-script.json");
+    std::fs::write(&script, serde_json::to_string_pretty(&json!(script_steps))?)?;
+    let from = crate::studio::log_len();
+    s.studio_open_with(&[
+        "--tab".into(),
+        "settings".into(),
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    let saved = wait_step(
+        from,
+        "wait app com.apple.TextEdit verbatim",
+        Duration::from_secs(60),
+    );
+    checks.push(check("studio_saved_app_style", saved, ""));
+    screenshot(dir, "studio-settings.png");
+    // Another client changes a setting while Studio shows it: Studio must re-read.
+    let rev_other = ipc.set("audio.warm_window", Value::from("off"))?;
+    let followed = wait_step(from, "wait warm off", Duration::from_secs(30));
+    checks.push(check(
+        "studio_follows_other_writer",
+        followed,
+        format!("revision {rev_other}"),
+    ));
+    let gone = crate::studio::wait_gone(Duration::from_secs(30));
+    checks.push(check("studio_closes", gone.is_some(), format!("{gone:?}")));
+    all_ok(checks, from, script_steps.len());
+    let log = crate::studio::log_since(from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    checks.push(check(
+        "validation_error_shown",
+        log.contains("code=InvalidArgument"),
+        "",
+    ));
+    checks.push(check("conflict_shown", log.contains("code=Conflict"), ""));
+    let (rev_now, settings) = ipc.settings()?;
+    checks.push(check(
+        "agent_stored_the_rule",
+        settings["cleanup"]["per_app_style"]["com.apple.TextEdit"] == "verbatim" && rev_now > rev0,
+        format!(
+            "revision {rev0} → {rev_now}: {}",
+            settings["cleanup"]["per_app_style"]["com.apple.TextEdit"]
+        ),
+    ));
+
+    // The next take follows Studio's change.
+    open_textedit(dir)?;
+    let verbatim = held_take(s, fillers, true, 0)?;
+    let text = verbatim["text"].as_str().unwrap_or_default().to_owned();
+    let raw = verbatim["raw_text"].as_str().unwrap_or_default().to_owned();
+    checks.push(check(
+        "next_take_verbatim",
+        verbatim["clean"]["style"] == "verbatim"
+            && words(&text).iter().any(|w| w == "um" || w == "uh")
+            && words(&text) == words(&raw),
+        format!("{text:?} (raw {raw:?}) {}", verbatim["clean"]["style"]),
+    ));
+    checks.push(check(
+        "inserted",
+        verbatim["outcome"] == "inserted",
+        verbatim["outcome"].to_string(),
+    ));
+    checks.push(check(
+        "take_under_latest_revision",
+        verbatim["settings_revision"] == rev_now,
+        format!("{} vs {rev_now}", verbatim["settings_revision"]),
+    ));
+    takes.push(verbatim);
+    Ok(())
+}
+
+/// The Studio script the agent hands its onboarding Studio (`onboarding` e2e).
+pub(super) const ONBOARDING_STEPS: [&str; 20] = [
+    "wait onboarding",
+    "wait unasked mic",
+    "wait unasked ax",
+    "wait unasked listen",
+    "wait ms 1500",
+    "allow mic",
+    "wait row mic",
+    "allow ax",
+    "wait row ax",
+    "allow listen",
+    "wait row listen",
+    "keep talk",
+    "choose warm 120s",
+    "wait row model",
+    "wait row try",
+    "wait ms 3000",
+    "finish",
+    "wait finished",
+    "wait ms 1500",
+    "close",
+];
+
+pub(super) fn write_onboarding_script(dir: &Path) -> Result<std::path::PathBuf> {
+    let script = dir.join("onboarding-script.json");
+    std::fs::write(
+        &script,
+        serde_json::to_string_pretty(&json!(ONBOARDING_STEPS))?,
+    )?;
+    Ok(script)
+}
+
+/// `onboarding`: the agent, launched with every grant reported "not asked" through the
+/// probe seam, opens Studio straight into onboarding; the script asks for each grant
+/// (through the agent) and each row turns green with the real, granted state; the model
+/// row reads the installed model; a take while the checklist is up ticks "try it" and
+/// shows raw and final text; done returns to the tabs.
+pub(super) fn onboarding(
+    s: &mut Session,
+    dir: &Path,
+    hello: &Path,
+    log_from: u64,
+    agent_from: usize,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let running = crate::studio::wait_running(Duration::from_secs(20));
+    checks.push(check(
+        "agent_opened_onboarding",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    let asked = wait_step(log_from, "wait unasked listen", Duration::from_secs(30));
+    checks.push(check("rows_start_not_asked", asked, ""));
+    screenshot(dir, "onboarding-start.png");
+    let ready = wait_step(log_from, "choose warm 120s", Duration::from_secs(60));
+    checks.push(check("grants_turn_green", ready, ""));
+    std::thread::sleep(Duration::from_secs(2));
+    screenshot(dir, "onboarding-granted.png");
+    let t = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "try_it_take",
+        words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+        format!("{} {:?}", t["outcome"], t["text"]),
+    ));
+    takes.push(t);
+    let shown = wait_step(log_from, "wait row try", Duration::from_secs(30));
+    checks.push(check("try_it_ticks", shown, ""));
+    std::thread::sleep(Duration::from_millis(1500));
+    screenshot(dir, "onboarding-done.png");
+    let gone = crate::studio::wait_gone(Duration::from_secs(40));
+    checks.push(check("studio_closes", gone.is_some(), format!("{gone:?}")));
+    all_ok(checks, log_from, ONBOARDING_STEPS.len());
+    let log = crate::studio::log_since(log_from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    checks.push(check(
+        "studio_shows_onboarding",
+        log.contains("onboarding shown"),
+        "",
+    ));
+    let rows: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("onboarding row done"))
+        .map(str::trim)
+        .collect();
+    checks.push(check(
+        "seven_rows_done",
+        ["mic", "ax", "listen", "talk", "warm", "model", "try"]
+            .iter()
+            .all(|r| rows.iter().any(|l| l.contains(&format!("row={r} ")))),
+        rows.join(" | "),
+    ));
+    checks.push(check(
+        "try_it_shows_text",
+        log.contains("onboarding: try it shown"),
+        log.lines()
+            .find(|l| l.contains("try it shown"))
+            .unwrap_or("")
+            .trim()
+            .to_owned(),
+    ));
+    checks.push(check(
+        "finished_complete",
+        log.contains("onboarding finished complete=true"),
+        "",
+    ));
+    let alog = super::agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    let requests = alog
+        .lines()
+        .filter(|l| l.contains("permission request from Studio"))
+        .count();
+    checks.push(check(
+        "agent_onboarding_check_and_requests",
+        alog.contains("onboarding check grants=false") && requests == 3,
+        format!("{requests} requests"),
+    ));
+    Ok(())
+}

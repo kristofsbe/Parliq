@@ -120,10 +120,11 @@ impl PermissionBoard {
         let Ok(mut st) = self.state.lock() else {
             return PermissionSnapshot::default();
         };
-        if !fresh && let Some((at, snap)) = &st.last {
-            if at.elapsed() < PROBE_EVERY {
-                return snap.clone();
-            }
+        if !fresh
+            && let Some((at, snap)) = &st.last
+            && at.elapsed() < PROBE_EVERY
+        {
+            return snap.clone();
         }
         let snap = self.probe(&mut st);
         let changed = st.last.as_ref().is_none_or(|(_, prev)| !same(prev, &snap));
