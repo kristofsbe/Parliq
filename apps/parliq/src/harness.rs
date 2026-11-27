@@ -249,8 +249,6 @@ impl Observer for HarnessObserver {
     }
 }
 
-/// What the menu's Open Studio item does, with the extra Studio arguments.
-
 /// Listens on `path` and returns the observer to install on the coordinator.
 /// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
 /// `open_studio`: what the menu's Open Studio item does (`{"studio":"open"}`), with any
