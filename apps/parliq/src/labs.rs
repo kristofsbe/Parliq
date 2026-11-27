@@ -17,10 +17,9 @@
 use crate::bench::BenchHost;
 use parliq_core::{LeaseId, ModelId};
 use parliq_ipc::bench::{
-    AbSource, BenchAction, BenchAttemptView, BenchChoices, BenchModelView, BenchProgressView,
-    BenchRunSummary, BenchRunView, BenchSpec, BenchStage, BenchTakeResultView, CleanupAbSpec,
-    CorpusFilter, CorpusView, ExportFormat, MAX_EXPORT_CHUNK, MAX_RESULTS_PAGE, REFERENCE_CLIPS,
-    encode_bytes, excerpt, export_digest,
+    AbSource, BenchAction, BenchChoices, BenchModelView, BenchProgressView, BenchSpec, BenchStage,
+    CleanupAbSpec, CorpusFilter, CorpusView, ExportFormat, MAX_EXPORT_CHUNK, MAX_RESULTS_PAGE,
+    REFERENCE_CLIPS, encode_bytes, export_digest,
 };
 use parliq_ipc::worker::TimingMode;
 use parliq_ipc::{ErrorCode, IpcEvent, IpcRequest, IpcResponse, MAX_PAGE, Page, PageOf};
@@ -29,6 +28,7 @@ use parliq_labs::bench::{BenchItem, RunOptions};
 use parliq_labs::cleanup_ab::{self, AbItem};
 use parliq_labs::export::StoredRun;
 use parliq_labs::run::{self, AttemptControl, RunCandidate};
+use parliq_labs::views;
 use parliq_store::models::{InstalledModel, ModelStatus, Registry, catalog};
 use parliq_store::{AudioLeases, StoreHandle, StoreReader};
 use std::path::PathBuf;
@@ -469,158 +469,45 @@ impl LabsHost {
     }
 
     fn runs(&self, reader: &StoreReader, page: &Page) -> IpcResponse {
-        let before = page.cursor.as_deref().and_then(|c| {
-            let (ms, id) = c.split_once(':')?;
-            Some((ms.parse::<i64>().ok()?, id.to_owned()))
-        });
         let limit = page.limit.clamp(1, MAX_PAGE);
-        let rows = match reader.bench_runs(
-            before.as_ref().map(|(ms, id)| (*ms, id.as_str())),
-            u32::from(limit),
-        ) {
-            Ok(r) => r,
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
-        };
-        let mut items = Vec::new();
-        for r in &rows {
-            match summary(reader, r) {
-                Ok(s) => items.push(s),
-                Err(e) => return IpcResponse::error(ErrorCode::Io, e),
-            }
+        match views::runs(reader, page.cursor.as_deref(), u32::from(limit)) {
+            Ok((items, next_cursor)) => IpcResponse::BenchRuns(PageOf {
+                items,
+                next_cursor,
+                commit_revision: 0,
+            }),
+            Err(e) => IpcResponse::error(ErrorCode::Io, e),
         }
-        let next_cursor = (rows.len() == usize::from(limit))
-            .then(|| {
-                rows.last()
-                    .map(|r| format!("{}:{}", r.created_at_ms, r.run_id))
-            })
-            .flatten();
-        IpcResponse::BenchRuns(PageOf {
-            items,
-            next_cursor,
-            commit_revision: 0,
-        })
     }
 
     fn get_run(&self, reader: &StoreReader, run_id: &str) -> IpcResponse {
-        let row = match reader.bench_run(run_id) {
-            Ok(Some(r)) => r,
-            Ok(None) => return IpcResponse::error(ErrorCode::Gone, "this run is gone"),
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
-        };
-        let attempts = match reader.bench_attempts(run_id) {
-            Ok(a) => a,
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
-        };
-        let s = match summary(reader, &row) {
-            Ok(s) => s,
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e),
-        };
-        let stamp: serde_json::Value =
-            serde_json::from_str(&row.env_stamp_json).unwrap_or_default();
-        let st = |k: &str| stamp[k].as_str().unwrap_or("").to_owned();
-        let total_units = row.item_count * u32::from(row.passes_k);
-        let views = attempts
-            .into_iter()
-            .map(|a| BenchAttemptView {
-                scorecard: a
-                    .scorecard_json
-                    .as_deref()
-                    .and_then(|j| serde_json::from_str(j).ok())
-                    .map(Box::new),
-                error: a.error_tail.as_deref().map(excerpt),
-                attempt_id: a.attempt_id,
-                ordinal: a.candidate_ordinal,
-                model_id: a.model_id,
-                model_sha256: a.model_sha256,
-                adapter_id: a.adapter_id,
-                backend: a.backend,
-                cleanup_style: a.cleanup_style,
-                status: a.status,
-                committed_units: a.committed_units,
-                total_units,
-            })
-            .collect();
-        IpcResponse::BenchRun {
-            run: Box::new(BenchRunView {
-                summary: s,
-                snapshot_id: row.snapshot_id.clone(),
-                snapshot_sha256: row.snapshot_sha256.clone(),
-                host_label: st("label"),
-                host_detail: format!(
-                    "{} · {} · {} · git {}",
-                    st("cpu"),
-                    st("os"),
-                    st("arch"),
-                    st("git_rev")
-                ),
-                progress: self.progress_of(run_id),
-            }),
-            attempts: PageOf {
-                items: views,
-                next_cursor: None,
-                commit_revision: 0,
-            },
+        match views::run(reader, run_id) {
+            Ok(Some((mut run, attempts))) => {
+                run.progress = self.progress_of(run_id);
+                IpcResponse::BenchRun {
+                    run: Box::new(run),
+                    attempts: PageOf {
+                        items: attempts,
+                        next_cursor: None,
+                        commit_revision: 0,
+                    },
+                }
+            }
+            Ok(None) => IpcResponse::error(ErrorCode::Gone, "this run is gone"),
+            Err(e) => IpcResponse::error(ErrorCode::Io, e),
         }
     }
 
     fn results(&self, reader: &StoreReader, attempt: &str, page: &Page) -> IpcResponse {
-        let after = page.cursor.as_deref().and_then(|c| {
-            let (o, p) = c.split_once(':')?;
-            Some((o.parse::<u32>().ok()?, p.parse::<u16>().ok()?))
-        });
         let limit = page.limit.clamp(1, MAX_RESULTS_PAGE);
-        let rows = match reader.bench_results(attempt, after, u32::from(limit)) {
-            Ok(r) => r,
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
-        };
-        // The references come from the run's frozen snapshot.
-        let snapshot = reader
-            .bench_attempts_run(attempt)
-            .ok()
-            .flatten()
-            .and_then(|run| reader.bench_run(&run).ok().flatten())
-            .map(|r| r.snapshot_id);
-        let refs = snapshot
-            .and_then(|s| reader.bench_snapshot_refs(&s).ok())
-            .unwrap_or_default();
-        let next_cursor = (rows.len() == usize::from(limit))
-            .then(|| {
-                rows.last()
-                    .map(|r| format!("{}:{}", r.snapshot_ordinal, r.pass_index))
-            })
-            .flatten();
-        let items = rows
-            .into_iter()
-            .map(|r| {
-                let rf = refs.iter().find(|x| x.ordinal == r.snapshot_ordinal);
-                BenchTakeResultView {
-                    attempt_id: r.attempt_id,
-                    ordinal: r.snapshot_ordinal,
-                    pass: r.pass_index,
-                    take: r.take,
-                    external_asset_id: r.external_asset_id,
-                    reference: excerpt(rf.map_or("", |x| x.reference_text.as_str())),
-                    reviewed: rf.is_some_and(|x| x.reviewed),
-                    raw_text: excerpt(&r.raw_text),
-                    cleaned_text: excerpt(&r.cleaned_text),
-                    wer: r.wer,
-                    cwer: r.cwer,
-                    ner_score: r.ner_score,
-                    negation_errors: r.negation_errors,
-                    number_errors: r.number_errors,
-                    false_term_inserts: r.false_term_inserts,
-                    held_back_patches: r.held_back_patches,
-                    total_proposed_patches: r.total_proposed_patches,
-                    sim_keyup_to_text_ms: r.sim_keyup_to_text_ms,
-                    rtf: r.rtf,
-                }
-            })
-            .collect();
-        IpcResponse::BenchResults(PageOf {
-            items,
-            next_cursor,
-            commit_revision: 0,
-        })
+        match views::results(reader, attempt, page.cursor.as_deref(), u32::from(limit)) {
+            Ok((items, next_cursor)) => IpcResponse::BenchResults(PageOf {
+                items,
+                next_cursor,
+                commit_revision: 0,
+            }),
+            Err(e) => IpcResponse::error(ErrorCode::Io, e),
+        }
     }
 
     fn export(&self, reader: &StoreReader, run_id: &str, format: ExportFormat) -> IpcResponse {
@@ -691,7 +578,7 @@ impl LabsHost {
                     .collect();
                 (items, format!("corpus {corpus}"))
             }
-            AbSource::Attempt { attempt } => match attempt_items(reader, attempt) {
+            AbSource::Attempt { attempt } => match views::attempt_ab_items(reader, attempt) {
                 Ok(x) => x,
                 Err(e) => return IpcResponse::error(ErrorCode::Precondition, e),
             },
@@ -735,87 +622,6 @@ impl LabsHost {
             Err(e) => IpcResponse::error(ErrorCode::Io, e),
         }
     }
-}
-
-/// A stored attempt's raw texts as frozen A/B inputs (no word timings: the store keeps the
-/// raw text per unit, pass 0 only), scored against the snapshot's references.
-fn attempt_items(reader: &StoreReader, attempt: &str) -> Result<(Vec<AbItem>, String), String> {
-    let run_id = reader
-        .bench_attempts_run(attempt)
-        .map_err(|e| e.to_string())?
-        .ok_or("that attempt is gone")?;
-    let run = reader
-        .bench_run(&run_id)
-        .map_err(|e| e.to_string())?
-        .ok_or("that run is gone")?;
-    let refs = reader
-        .bench_snapshot_refs(&run.snapshot_id)
-        .map_err(|e| e.to_string())?;
-    let model = reader
-        .bench_attempts(&run_id)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|a| a.attempt_id == attempt)
-        .map(|a| a.model_id)
-        .unwrap_or_default();
-    let rows = reader
-        .bench_results(attempt, None, u32::MAX)
-        .map_err(|e| e.to_string())?;
-    let items = rows
-        .into_iter()
-        .filter(|r| r.pass_index == 0)
-        .map(|r| {
-            let rf = refs.iter().find(|x| x.ordinal == r.snapshot_ordinal);
-            let id = match (&r.take, &r.external_asset_id) {
-                (Some(t), _) => t.to_string(),
-                (None, Some(e)) => e.clone(),
-                (None, None) => r.snapshot_ordinal.to_string(),
-            };
-            let mut item =
-                BenchItem::external(id, Vec::new(), rf.map(|x| x.reference_text.clone()));
-            if let Some(t) = r.take {
-                item.source = parliq_labs::bench::ItemSource::Take(t.to_string());
-            }
-            item.reference_reviewed = rf.is_some_and(|x| x.reviewed);
-            AbItem {
-                item,
-                raw: parliq_core::Transcript {
-                    text: r.raw_text,
-                    words: Vec::new(),
-                    language: None,
-                    audio_end: parliq_core::SampleIndex(0),
-                    fallback_reason: None,
-                    stats: Default::default(),
-                },
-            }
-        })
-        .collect();
-    Ok((items, format!("run {} · {model}", run.corpus_id)))
-}
-
-fn summary(
-    reader: &StoreReader,
-    r: &parliq_store::bench::RunRow,
-) -> Result<BenchRunSummary, String> {
-    let models = reader
-        .bench_attempts(&r.run_id)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|a| a.model_id)
-        .collect();
-    Ok(BenchRunSummary {
-        run_id: r.run_id.clone(),
-        created_at_ms: r.created_at_ms,
-        completed_at_ms: r.completed_at_ms,
-        status: r.status.clone(),
-        corpus_id: r.corpus_id.clone(),
-        item_count: r.item_count,
-        total_audio_sec: r.total_audio_sec,
-        passes: r.passes_k,
-        timing_mode: r.timing_mode.clone(),
-        replay_mode: r.replay_mode.clone(),
-        models,
-    })
 }
 
 /// `env_stamp_json` in `xtask bench`'s `HostStamp` shape, so exports read both alike.

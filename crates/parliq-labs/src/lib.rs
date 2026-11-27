@@ -12,6 +12,7 @@ pub mod export;
 pub mod metrics;
 pub mod run;
 pub mod score;
+pub mod views;
 mod worker;
 
 pub use worker::{LabsError, PauseOutcome, WorkerControl, WorkerHandle};
