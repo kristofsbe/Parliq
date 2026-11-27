@@ -1,0 +1,635 @@
+{
+  "arms": {
+    "cuda-fp32": {
+      "by_item": {
+        "fillers": {
+          "chunk_compute_mean_ms": {
+            "max": 27.239,
+            "mean": 26.816,
+            "min": 26.392,
+            "n": 2,
+            "p50": 26.392,
+            "p95": 27.239
+          },
+          "delivered": "So I think we should ship it on Friday.",
+          "fence_to_transcript_ms": {
+            "max": 20.35,
+            "mean": 20.338,
+            "min": 20.325,
+            "n": 2,
+            "p50": 20.325,
+            "p95": 20.35
+          },
+          "key_up_to_transcript_ms": {
+            "max": 40.635,
+            "mean": 40.571,
+            "min": 40.507,
+            "n": 2,
+            "p50": 40.507,
+            "p95": 40.635
+          },
+          "same_text_every_pass": true,
+          "seconds": 2.607
+        },
+        "hello": {
+          "chunk_compute_mean_ms": {
+            "max": 21.234,
+            "mean": 21.224,
+            "min": 21.215,
+            "n": 2,
+            "p50": 21.215,
+            "p95": 21.234
+          },
+          "delivered": "Hello world",
+          "fence_to_transcript_ms": {
+            "max": 20.829,
+            "mean": 20.762,
+            "min": 20.694,
+            "n": 2,
+            "p50": 20.694,
+            "p95": 20.829
+          },
+          "key_up_to_transcript_ms": {
+            "max": 41.005,
+            "mean": 40.924,
+            "min": 40.843,
+            "n": 2,
+            "p50": 40.843,
+            "p95": 41.005
+          },
+          "same_text_every_pass": true,
+          "seconds": 0.96
+        },
+        "librispeech-0": {
+          "chunk_compute_mean_ms": {
+            "max": 22.759,
+            "mean": 22.73,
+            "min": 22.7,
+            "n": 2,
+            "p50": 22.7,
+            "p95": 22.759
+          },
+          "delivered": "After early nightfall, all the yellow lamps would light up here and there the squalid quarter of the brothels.",
+          "fence_to_transcript_ms": {
+            "max": 19.514,
+            "mean": 19.438,
+            "min": 19.362,
+            "n": 2,
+            "p50": 19.362,
+            "p95": 19.514
+          },
+          "key_up_to_transcript_ms": {
+            "max": 39.644,
+            "mean": 39.58,
+            "min": 39.516,
+            "n": 2,
+            "p50": 39.516,
+            "p95": 39.644
+          },
+          "same_text_every_pass": true,
+          "seconds": 6.625
+        },
+        "librispeech-1": {
+          "chunk_compute_mean_ms": {
+            "max": 22.77,
+            "mean": 22.768,
+            "min": 22.766,
+            "n": 2,
+            "p50": 22.766,
+            "p95": 22.77
+          },
+          "delivered": "God as a direct consequence of the sin which man thus punished had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals and to be finally a blessed soul in heaven.",
+          "fence_to_transcript_ms": {
+            "max": 19.786,
+            "mean": 19.681,
+            "min": 19.575,
+            "n": 2,
+            "p50": 19.575,
+            "p95": 19.786
+          },
+          "key_up_to_transcript_ms": {
+            "max": 39.905,
+            "mean": 39.804,
+            "min": 39.703,
+            "n": 2,
+            "p50": 39.703,
+            "p95": 39.905
+          },
+          "same_text_every_pass": true,
+          "seconds": 16.715
+        },
+        "long-69s": {
+          "chunk_compute_mean_ms": {
+            "max": 28.3,
+            "mean": 25.61,
+            "min": 22.92,
+            "n": 2,
+            "p50": 22.92,
+            "p95": 28.3
+          },
+          "delivered": "So I think we should ship it on Friday Hello World Ella Ghost's story kept the kids awake open a new tab in Ghosty and run the tests after early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels God as a direct consequence of the sin which man thus punished had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals and to be finally a blessed soul in heaven I'm so I think we should ship it on Friday Hello World Ella Ghost story kept the kids awake open a new tab in Ghosty and run the tests after early nightfall the yellow lamps would light up here and there the squalid quarter of the brothels God as a direct consequence of the sin which man thus punished had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals and to be finally a blessed soul in heaven.",
+          "fence_to_transcript_ms": {
+            "max": 23.659,
+            "mean": 21.528,
+            "min": 19.397,
+            "n": 2,
+            "p50": 19.397,
+            "p95": 23.659
+          },
+          "key_up_to_transcript_ms": {
+            "max": 44.102,
+            "mean": 41.812,
+            "min": 39.523,
+            "n": 2,
+            "p50": 39.523,
+            "p95": 44.102
+          },
+          "same_text_every_pass": true,
+          "seconds": 69.394
+        },
+        "vocab-control": {
+          "chunk_compute_mean_ms": {
+            "max": 22.351,
+            "mean": 22.291,
+            "min": 22.23,
+            "n": 2,
+            "p50": 22.23,
+            "p95": 22.351
+          },
+          "delivered": "Our ghost story kept the kids awake.",
+          "fence_to_transcript_ms": {
+            "max": 21.357,
+            "mean": 21.356,
+            "min": 21.356,
+            "n": 2,
+            "p50": 21.356,
+            "p95": 21.357
+          },
+          "key_up_to_transcript_ms": {
+            "max": 41.803,
+            "mean": 41.633,
+            "min": 41.463,
+            "n": 2,
+            "p50": 41.463,
+            "p95": 41.803
+          },
+          "same_text_every_pass": true,
+          "seconds": 2.44
+        },
+        "vocabulary": {
+          "chunk_compute_mean_ms": {
+            "max": 22.056,
+            "mean": 22.01,
+            "min": 21.964,
+            "n": 2,
+            "p50": 21.964,
+            "p95": 22.056
+          },
+          "delivered": "Open a new tab in Gusti and run the tests.",
+          "fence_to_transcript_ms": {
+            "max": 19.616,
+            "mean": 19.563,
+            "min": 19.51,
+            "n": 2,
+            "p50": 19.51,
+            "p95": 19.616
+          },
+          "key_up_to_transcript_ms": {
+            "max": 39.734,
+            "mean": 39.68,
+            "min": 39.625,
+            "n": 2,
+            "p50": 39.625,
+            "p95": 39.734
+          },
+          "same_text_every_pass": true,
+          "seconds": 2.95
+        }
+      },
+      "clean_exits": 2,
+      "ep": "cuda",
+      "errors": [],
+      "first_call": {
+        "first_take_key_up_to_transcript_ms": {
+          "max": 40.635,
+          "mean": 40.571,
+          "min": 40.507,
+          "n": 2,
+          "p50": 40.507,
+          "p95": 40.635
+        },
+        "load_ms": {
+          "max": 1394.448,
+          "mean": 1381.454,
+          "min": 1368.46,
+          "n": 2,
+          "p50": 1368.46,
+          "p95": 1394.448
+        },
+        "prewarm_ms": {
+          "max": 228.079,
+          "mean": 223.327,
+          "min": 218.576,
+          "n": 2,
+          "p50": 218.576,
+          "p95": 228.079
+        }
+      },
+      "footprint": {
+        "baseline": {
+          "cpu_pct_of_one_core": 0.0,
+          "gpu_p8_after_s_per_pass": [
+            0.0,
+            0.0
+          ],
+          "gpu_power_w_mean_device": 11.69,
+          "gpu_pstate_device_per_pass": [
+            "P8",
+            "P8"
+          ],
+          "gpu_util_pct_mean_device": 0.0,
+          "note": "process up, no ORT session",
+          "rss_anon_mib_max": 0.609,
+          "rss_file_mib_max": 9.121,
+          "rss_mib_max": 9.727,
+          "rss_mib_mean": 9.692,
+          "vram_mib_max": null
+        },
+        "idle_after": {
+          "cpu_pct_of_one_core": 0.481,
+          "gpu_p8_after_s_per_pass": [
+            15.401,
+            15.768
+          ],
+          "gpu_power_w_mean_device": 14.603,
+          "gpu_pstate_device_per_pass": [
+            "P8",
+            "P8"
+          ],
+          "gpu_util_pct_mean_device": 0.0,
+          "note": "Warm again after the takes",
+          "rss_anon_mib_max": 761.43,
+          "rss_file_mib_max": 347.016,
+          "rss_mib_max": 1179.824,
+          "rss_mib_mean": 1177.731,
+          "vram_mib_max": 2562.0
+        },
+        "idle_warm": {
+          "cpu_pct_of_one_core": 0.044,
+          "gpu_p8_after_s_per_pass": [
+            17.474,
+            16.432
+          ],
+          "gpu_power_w_mean_device": 14.329,
+          "gpu_pstate_device_per_pass": [
+            "P8",
+            "P8"
+          ],
+          "gpu_util_pct_mean_device": 0.0,
+          "note": "model loaded and prewarmed, no take (Warm)",
+          "rss_anon_mib_max": 702.797,
+          "rss_file_mib_max": 347.203,
+          "rss_mib_max": 1121.379,
+          "rss_mib_mean": 1119.193,
+          "vram_mib_max": 2542.0
+        },
+        "takes": {
+          "cpu_pct_of_one_core": 3.285,
+          "gpu_p8_after_s_per_pass": [
+            0.0,
+            0.0
+          ],
+          "gpu_power_w_mean_device": 45.868,
+          "gpu_pstate_device_per_pass": [
+            "P2",
+            "P2"
+          ],
+          "gpu_util_pct_mean_device": 2.451,
+          "note": "paced takes, realtime preview on",
+          "rss_anon_mib_max": 761.43,
+          "rss_file_mib_max": 347.203,
+          "rss_mib_max": 1180.0,
+          "rss_mib_mean": 1165.403,
+          "vram_mib_max": 2562.0
+        }
+      },
+      "footprint_per_pass": [
+        {
+          "baseline": {
+            "cpu_pct_of_one_core": 0.0,
+            "gpu_p8_after_s": 0.0,
+            "gpu_power_w_mean_device": 11.02,
+            "gpu_pstate_device": "P8",
+            "gpu_util_pct_mean_device": 0.0,
+            "note": "process up, no ORT session",
+            "phase_s": 0.0,
+            "rss_anon_mib_max": 0.609,
+            "rss_file_mib_max": 9.047,
+            "rss_mib_max": 9.656,
+            "rss_mib_mean": 9.656,
+            "samples": 14,
+            "vram_mib_max": null
+          },
+          "idle_after": {
+            "cpu_pct_of_one_core": 0.35,
+            "gpu_p8_after_s": 15.401,
+            "gpu_power_w_mean_device": 14.618,
+            "gpu_pstate_device": "P8",
+            "gpu_util_pct_mean_device": 0.0,
+            "note": "Warm again after the takes",
+            "phase_s": 178.665,
+            "rss_anon_mib_max": 757.488,
+            "rss_file_mib_max": 346.828,
+            "rss_mib_max": 1175.695,
+            "rss_mib_mean": 1175.695,
+            "samples": 1799,
+            "vram_mib_max": 2562.0
+          },
+          "idle_warm": {
+            "cpu_pct_of_one_core": 0.044,
+            "gpu_p8_after_s": 17.474,
+            "gpu_power_w_mean_device": 14.3,
+            "gpu_pstate_device": "P8",
+            "gpu_util_pct_mean_device": 0.0,
+            "note": "model loaded and prewarmed, no take (Warm)",
+            "phase_s": 178.603,
+            "rss_anon_mib_max": 698.859,
+            "rss_file_mib_max": 346.77,
+            "rss_mib_max": 1117.008,
+            "rss_mib_mean": 1117.007,
+            "samples": 1794,
+            "vram_mib_max": 2542.0
+          },
+          "takes": {
+            "cpu_pct_of_one_core": 2.983,
+            "gpu_p8_after_s": 0.0,
+            "gpu_power_w_mean_device": 45.676,
+            "gpu_pstate_device": "P2",
+            "gpu_util_pct_mean_device": 2.152,
+            "note": "paced takes, realtime preview on",
+            "phase_s": 106.813,
+            "rss_anon_mib_max": 757.488,
+            "rss_file_mib_max": 346.828,
+            "rss_mib_max": 1175.695,
+            "rss_mib_mean": 1163.208,
+            "samples": 1075,
+            "vram_mib_max": 2562.0
+          }
+        },
+        {
+          "baseline": {
+            "cpu_pct_of_one_core": 0.0,
+            "gpu_p8_after_s": 0.0,
+            "gpu_power_w_mean_device": 12.36,
+            "gpu_pstate_device": "P8",
+            "gpu_util_pct_mean_device": 0.0,
+            "note": "process up, no ORT session",
+            "phase_s": 0.0,
+            "rss_anon_mib_max": 0.605,
+            "rss_file_mib_max": 9.121,
+            "rss_mib_max": 9.727,
+            "rss_mib_mean": 9.727,
+            "samples": 14,
+            "vram_mib_max": null
+          },
+          "idle_after": {
+            "cpu_pct_of_one_core": 0.611,
+            "gpu_p8_after_s": 15.768,
+            "gpu_power_w_mean_device": 14.587,
+            "gpu_pstate_device": "P8",
+            "gpu_util_pct_mean_device": 0.0,
+            "note": "Warm again after the takes",
+            "phase_s": 179.023,
+            "rss_anon_mib_max": 761.43,
+            "rss_file_mib_max": 347.016,
+            "rss_mib_max": 1179.824,
+            "rss_mib_mean": 1179.768,
+            "samples": 1797,
+            "vram_mib_max": 2562.0
+          },
+          "idle_warm": {
+            "cpu_pct_of_one_core": 0.044,
+            "gpu_p8_after_s": 16.432,
+            "gpu_power_w_mean_device": 14.357,
+            "gpu_pstate_device": "P8",
+            "gpu_util_pct_mean_device": 0.0,
+            "note": "model loaded and prewarmed, no take (Warm)",
+            "phase_s": 178.618,
+            "rss_anon_mib_max": 702.797,
+            "rss_file_mib_max": 347.203,
+            "rss_mib_max": 1121.379,
+            "rss_mib_mean": 1121.379,
+            "samples": 1795,
+            "vram_mib_max": 2542.0
+          },
+          "takes": {
+            "cpu_pct_of_one_core": 3.586,
+            "gpu_p8_after_s": 0.0,
+            "gpu_power_w_mean_device": 46.059,
+            "gpu_pstate_device": "P2",
+            "gpu_util_pct_mean_device": 2.75,
+            "note": "paced takes, realtime preview on",
+            "phase_s": 106.551,
+            "rss_anon_mib_max": 761.43,
+            "rss_file_mib_max": 347.203,
+            "rss_mib_max": 1180.0,
+            "rss_mib_mean": 1167.598,
+            "samples": 1075,
+            "vram_mib_max": 2562.0
+          }
+        }
+      ],
+      "metrics": {
+        "chunk_compute_mean_ms": {
+          "max": 28.3,
+          "mean": 23.35,
+          "min": 21.215,
+          "n": 14,
+          "p50": 22.7,
+          "p95": 28.3
+        },
+        "clean_ms": {
+          "max": 0.51,
+          "mean": 0.121,
+          "min": 0.019,
+          "n": 14,
+          "p50": 0.063,
+          "p95": 0.51
+        },
+        "deliver_sim_ms": {
+          "max": 0.004,
+          "mean": 0.002,
+          "min": 0.001,
+          "n": 14,
+          "p50": 0.001,
+          "p95": 0.004
+        },
+        "fence_to_transcript_ms": {
+          "max": 23.659,
+          "mean": 20.381,
+          "min": 19.362,
+          "n": 14,
+          "p50": 19.786,
+          "p95": 23.659
+        },
+        "key_up_to_fence_ms": {
+          "max": 20.448,
+          "mean": 20.191,
+          "min": 20.106,
+          "n": 14,
+          "p50": 20.129,
+          "p95": 20.448
+        },
+        "key_up_to_text_ready_ms": {
+          "max": 44.616,
+          "mean": 40.695,
+          "min": 39.605,
+          "n": 14,
+          "p50": 40.086,
+          "p95": 44.616
+        },
+        "key_up_to_transcript_ms": {
+          "max": 44.102,
+          "mean": 40.572,
+          "min": 39.516,
+          "n": 14,
+          "p50": 39.905,
+          "p95": 44.102
+        },
+        "key_up_to_transcript_warm_ms": {
+          "max": 44.102,
+          "mean": 40.572,
+          "min": 39.516,
+          "n": 12,
+          "p50": 39.734,
+          "p95": 44.102
+        },
+        "press_to_listening_warm_ms": {
+          "max": 0.027,
+          "mean": 0.016,
+          "min": 0.008,
+          "n": 12,
+          "p50": 0.015,
+          "p95": 0.027
+        },
+        "preview_cadence_ms": {
+          "max": 2280.458,
+          "mean": 1136.746,
+          "min": 990.261,
+          "n": 157,
+          "p50": 1130.003,
+          "p95": 1144.508
+        },
+        "preview_lag_ms": {
+          "max": 162.892,
+          "mean": 87.321,
+          "min": 21.248,
+          "n": 171,
+          "p50": 80.713,
+          "p95": 143.559
+        }
+      },
+      "model": "nemotron-en-ort-1120ms-fp32",
+      "passes_completed": 2,
+      "runtime": "ONNX Runtime 1.31.0 (402979a), CUDA EP",
+      "same_text_every_pass": true,
+      "step_on_ep": false,
+      "wer": {
+        "hello": 0.0,
+        "librispeech-0": 0.056,
+        "librispeech-1": 0.0
+      },
+      "what": "CUDA EP encoder, FP32 export; predictor and joint on the CPU EP"
+    }
+  },
+  "budget_eligible": false,
+  "checks": [
+    {
+      "detail": "2/2",
+      "name": "cuda-fp32: every pass completed",
+      "pass": true
+    },
+    {
+      "detail": "2/2",
+      "name": "cuda-fp32: the engine thread ended and the process exited 0",
+      "pass": true
+    },
+    {
+      "detail": "14 takes",
+      "name": "cuda-fp32: every take delivered (Inserted, ExactText, clipboard Restored)",
+      "pass": true
+    },
+    {
+      "detail": "0 fallbacks",
+      "name": "cuda-fp32: no fenced replay",
+      "pass": true
+    },
+    {
+      "detail": "39.523 vs 39.703 ms",
+      "name": "cuda-fp32: release does not grow with take length (long-69s vs librispeech-1 p50, ≤ 2× + 20 ms)",
+      "pass": true
+    }
+  ],
+  "commit": "458d21e",
+  "config": {
+    "arms": [
+      "cuda-fp32"
+    ],
+    "idle_secs": 180,
+    "items": [
+      {
+        "id": "fillers",
+        "seconds": 2.607,
+        "wav": "/home/kristof/.t3/worktrees/Parliq/t3-22c8b274-3dbf2c384c954432/fixtures/e2e/fillers.wav"
+      },
+      {
+        "id": "hello",
+        "seconds": 0.96,
+        "wav": "/home/kristof/.t3/worktrees/Parliq/t3-22c8b274-3dbf2c384c954432/fixtures/e2e/hello.wav"
+      },
+      {
+        "id": "vocab-control",
+        "seconds": 2.44,
+        "wav": "/home/kristof/.t3/worktrees/Parliq/t3-22c8b274-3dbf2c384c954432/fixtures/e2e/vocab-control.wav"
+      },
+      {
+        "id": "vocabulary",
+        "seconds": 2.95,
+        "wav": "/home/kristof/.t3/worktrees/Parliq/t3-22c8b274-3dbf2c384c954432/fixtures/e2e/vocabulary.wav"
+      },
+      {
+        "id": "librispeech-0",
+        "seconds": 6.625,
+        "wav": "/home/kristof/.local/share/Parliq Dev/models/catalog/nemotron-en-ort-1120ms-int8/test_wavs/0.wav"
+      },
+      {
+        "id": "librispeech-1",
+        "seconds": 16.715,
+        "wav": "/home/kristof/.local/share/Parliq Dev/models/catalog/nemotron-en-ort-1120ms-int8/test_wavs/1.wav"
+      },
+      {
+        "id": "long-69s",
+        "seconds": 69.394,
+        "wav": "/home/kristof/.t3/worktrees/Parliq/t3-22c8b274-3dbf2c384c954432/results/perf/1795798025-ort-stream/long.wav"
+      }
+    ],
+    "passes": 2,
+    "results_dir": "/home/kristof/.t3/worktrees/Parliq/t3-22c8b274-3dbf2c384c954432/results/perf/1795798025-ort-stream",
+    "sampling": "/proc/<pid> at 10 Hz; nvidia-smi at 1 Hz (VRAM per pid; utilisation and power are device-wide)"
+  },
+  "host": {
+    "budget_baseline_host": false,
+    "cores": 12,
+    "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+    "cuda_libs": "PARLIQ_CUDA_LIBS",
+    "gpu": "NVIDIA GeForce RTX 3060, 615.78.08, 12288 MiB",
+    "host": "desk-1",
+    "load_avg_start": "2.08 3.21 2.16 1/827 1626646",
+    "mem_gib": 30.222,
+    "os": "Linux 7.2.15-4-omarchy"
+  },
+  "note": "desk-1 functional numbers for M7/M8 groundwork: harness key edges, a fixture-playing mic, delivery into an in-memory target. No 10 §1 budget is judged; M8 sets Linux budgets from xtask perf with real edges.",
+  "pass": true,
+  "scenario": "ort-stream",
+  "schema": "parliq.perf.v1"
+}

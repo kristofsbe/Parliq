@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 /// The execution provider a session runs on (04 §5 per-OS table).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Provider {
-    /// ORT's CPU EP: every OS, and the Linux default (ADR-0XX, desk-1 measurements).
+    /// ORT's CPU EP: every OS, and Linux's fallback when CUDA isn't there (ADR-0XX).
     #[default]
     Cpu,
     /// NVIDIA CUDA EP (Linux, `cuda` feature). Registration fails loudly instead of
@@ -62,8 +62,8 @@ pub struct OrtOptions {
     /// Where the encoder runs.
     pub provider: Provider,
     /// Also run the prediction network and joint on `provider`. Off by default: they run
-    /// once per emitted token, and a device round trip per call costs more than the
-    /// math (desk-1, ADR-0XX).
+    /// once per emitted token, and on desk-1's CUDA EP moving them saved 0.4 ms p50 at
+    /// release for +140 MiB VRAM (`perf ort-stream`, 04 §5).
     pub step_on_provider: bool,
 }
 
