@@ -179,6 +179,8 @@ struct ProcSample {
 #[derive(Clone, Debug)]
 struct GpuSample {
     phase: String,
+    /// Seconds since the child was spawned.
+    t: f64,
     vram_mib: Option<f64>,
     util_pct: Option<f64>,
     power_w: Option<f64>,
@@ -216,7 +218,7 @@ fn nvidia_smi_present() -> bool {
     output_any(&mut cmd("nvidia-smi", &["-L"])).0
 }
 
-fn gpu_sample(pid: u32, phase: &str) -> GpuSample {
+fn gpu_sample(pid: u32, phase: &str, t: f64) -> GpuSample {
     let apps = output_any(&mut cmd(
         "nvidia-smi",
         &[
@@ -243,6 +245,7 @@ fn gpu_sample(pid: u32, phase: &str) -> GpuSample {
     let num = |i: usize| f.get(i).and_then(|v| v.trim().parse::<f64>().ok());
     GpuSample {
         phase: phase.to_owned(),
+        t,
         vram_mib,
         util_pct: num(0),
         power_w: num(1),
@@ -293,12 +296,13 @@ fn drive(mut child: Child, raw: &Path, gpu: bool) -> Result<ChildRun> {
     let phase = Arc::new(Mutex::new(String::from("spawn")));
     let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let gpus = Arc::new(Mutex::new(Vec::new()));
+    let spawned = Instant::now();
     let sampler = gpu.then(|| {
         let (phase, running, gpus) = (phase.clone(), running.clone(), gpus.clone());
         std::thread::spawn(move || {
             while running.load(std::sync::atomic::Ordering::Relaxed) {
                 let p = phase.lock().map(|p| p.clone()).unwrap_or_default();
-                let s = gpu_sample(pid, &p);
+                let s = gpu_sample(pid, &p, spawned.elapsed().as_secs_f64());
                 if let Ok(mut g) = gpus.lock() {
                     g.push(s);
                 }
@@ -418,6 +422,12 @@ fn footprint(run: &ChildRun) -> Value {
             }
         }
         let pstate = pstates.iter().max_by_key(|(_, n)| **n).map(|(p, _)| *p);
+        // How long the card stayed above P8 into the phase (`None`: never reached P8).
+        let p8_after = g.first().and_then(|first| {
+            g.iter()
+                .find(|x| x.pstate.as_deref() == Some("P8"))
+                .map(|x| x.t - first.t)
+        });
         out.insert(
             (*p).to_owned(),
             json!({
@@ -432,6 +442,8 @@ fn footprint(run: &ChildRun) -> Value {
                 "gpu_util_pct_mean_device": r(mean(&util)),
                 "gpu_power_w_mean_device": r(mean(&power)),
                 "gpu_pstate_device": pstate,
+                "gpu_p8_after_s": r(p8_after),
+                "phase_s": r(g.last().zip(g.first()).map(|(l, f)| l.t - f.t)),
             }),
         );
     }
@@ -595,7 +607,13 @@ pub(crate) fn run_ort_stream(o: &PerfOpts) -> Result<()> {
     println!("{md}");
     println!("wrote {}", dir.join("report.json").display());
     if o.record {
-        record(&report, &md, "ort-stream")?;
+        // A non-default idle window is its own record (it answers a different question).
+        let name = if o.idle_secs == 20 {
+            "ort-stream".to_owned()
+        } else {
+            format!("ort-stream-idle{}s", o.idle_secs)
+        };
+        record(&report, &md, &name)?;
     }
     ensure!(
         report["pass"].as_bool() == Some(true),
@@ -719,6 +737,7 @@ fn summarize(
                     "gpu_util_pct_mean_device": meank("gpu_util_pct_mean_device"),
                     "gpu_power_w_mean_device": meank("gpu_power_w_mean_device"),
                     "gpu_pstate_device_per_pass": rows.iter().map(|r| r["gpu_pstate_device"].clone()).collect::<Vec<_>>(),
+                    "gpu_p8_after_s_per_pass": rows.iter().map(|r| r["gpu_p8_after_s"].clone()).collect::<Vec<_>>(),
                 }),
             );
         }
@@ -947,6 +966,12 @@ fn markdown(r: &Value) -> String {
                         .collect::<Vec<_>>()
                         .join(" ")
                 })
+                .unwrap_or_default()
+        }),
+        ("Card back in P8 into idle Warm, per pass (s)", &|a| {
+            a["footprint"]["idle_warm"]["gpu_p8_after_s_per_pass"]
+                .as_array()
+                .map(|v| v.iter().map(cell).collect::<Vec<_>>().join(" "))
                 .unwrap_or_default()
         }),
         ("RSS idle Warm anon / file (MiB, max)", &|a| {
