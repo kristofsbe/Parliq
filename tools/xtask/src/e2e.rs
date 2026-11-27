@@ -182,6 +182,17 @@ impl Session {
         Ok(())
     }
 
+    /// Sends one JSON control line (e.g. `{"bench": "start", …}`).
+    pub(crate) fn send(&mut self, v: &Value) -> Result<()> {
+        writeln!(self.stream, "{v}")?;
+        writeln!(
+            self.log,
+            "{}",
+            json!({ "sent": v, "at_ms": self.t0.elapsed().as_millis() as u64 })
+        )?;
+        Ok(())
+    }
+
     /// Runs the menu's Open Studio action through the harness.
     pub(crate) fn studio_open(&mut self) -> Result<()> {
         self.studio_open_with(&[])

@@ -1,0 +1,1570 @@
+{
+  "schema_version": 2,
+  "run_id": "1795743212-corpus-pinned-mini-m4",
+  "created_at_ms": 1795743212217,
+  "spec": "corpus-pinned",
+  "snapshot": {
+    "corpus_id": "pinned",
+    "snapshot_id": "01M8DA5RNSDBE4PS0377R17G80",
+    "snapshot_sha256": "04d6f5ef1f10545c47a3e3ab6aa498e434b75cd91b496f5d1237027ac05047a9",
+    "item_count": 6,
+    "total_audio_sec": 10.796000000000001
+  },
+  "replay_mode": "offline",
+  "timing_mode": "background",
+  "passes": 1,
+  "host": {
+    "label": "mini-m4",
+    "os": "Darwin 27.2.0",
+    "arch": "aarch64",
+    "cpu": "Apple M4",
+    "logical_cpus": 10,
+    "git_rev": "nogit"
+  },
+  "candidates": [
+    {
+      "model_id": "nemotron-en-v2-1120ms",
+      "model_sha256": "34bff8d1ed923f98567bf43f6ed02e1a5514638f543ccb38856aa570b8466ce7",
+      "adapter_id": "coreml-nemotron-en-v2",
+      "backend": "coreml-ane",
+      "runtime": "Core ML (ANE encoder, Core ML split decoder)",
+      "worker_pid": 17495,
+      "worker_pids": [
+        17495
+      ],
+      "effective_qos": "background",
+      "cleanup": {
+        "style": "light",
+        "lists": null,
+        "stages": {
+          "commands": true,
+          "fillers": true,
+          "repairs": true,
+          "dictionary": true,
+          "lists": true,
+          "snap": true,
+          "numbers": true,
+          "style": true,
+          "join": true
+        }
+      },
+      "scorer": "parliq-labs-metrics/1",
+      "status": "completed",
+      "error": null,
+      "error_tail": null,
+      "resources": {
+        "wall_ms": 918.602458,
+        "audio_sec": 10.796000000000001,
+        "cpu_ms": 323.225833,
+        "energy_mj": 68.238074
+      },
+      "pauses": [],
+      "scorecard": {
+        "take_count": 6,
+        "total_audio_sec": 10.796000000000001,
+        "wer_raw": 0.0,
+        "wer_term_norm": null,
+        "cer": 0.0,
+        "cwer": null,
+        "ner_score": 100.0,
+        "ner_raw_penalty": 0.0,
+        "ner_clean_penalty": 0.0,
+        "ner_cleanup_delta": 0.0,
+        "negation_errors": 0,
+        "number_errors": 0,
+        "term_recall_pct": null,
+        "false_term_insertions": 0,
+        "first_word_recall_warm_pct": null,
+        "first_word_recall_cold_pct": null,
+        "first_word_recall_all_pct": 100.0,
+        "partial_coverage_unmarked": null,
+        "cleanup_first_word_deletions": 0,
+        "enum_comma_recall_pct": null,
+        "explicit_list_hits": null,
+        "false_lists": null,
+        "held_takes_pct": 0.0,
+        "held_patch_rate": null,
+        "token_survival": null,
+        "fallback_rate": 0.0,
+        "sim_keyup_to_text_p50_ms": 90.111,
+        "sim_keyup_to_text_p95_ms": 94.818,
+        "sim_keyup_to_text_max_ms": 94.818,
+        "rtf_median": 0.07569513149764526,
+        "rtfx_median": 13.211115838969965,
+        "cold_load_ms": 38153.677,
+        "warm_reload_ms": null,
+        "cleanup_p95_ms": 0.451,
+        "phys_footprint_peak_mib": 81.76631164550781,
+        "neural_footprint_peak_mib": null,
+        "aned_footprint_delta_mib": null,
+        "process_billed_energy_mj_per_min": 4457.079778464952,
+        "cpu_s_per_audio_min": 1.7963643923675434,
+        "cpu_util_pct": 35.186693676362886,
+        "soc_energy_raw_j_per_min": null,
+        "soc_energy_net_j_per_min": null,
+        "measured_counts": {
+          "cleanup_ms": 6,
+          "cpu_s_per_audio_min": 1,
+          "fallback_rate": 6,
+          "first_word_recall_all_pct": 6,
+          "first_word_recall_cold_pct": 0,
+          "first_word_recall_warm_pct": 0,
+          "held_patch_rate": 0,
+          "held_takes_pct": 6,
+          "ner_score": 6,
+          "phys_footprint_peak_mib": 1,
+          "process_billed_energy_mj_per_min": 1,
+          "rtf": 6,
+          "sim_keyup_to_text": 6,
+          "wer_raw": 6
+        }
+      },
+      "items": [
+        {
+          "id": "01M8D9AMKPCKGVP2F53YJDJX3X",
+          "ordinal": 0,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9AMKPCKGVP2F53YJDJX3X"
+          },
+          "tags": [],
+          "audio_sec": 1.7959375,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 90.11,
+          "compute_ms": 136.506,
+          "frontend_ms": 1.684,
+          "encode_ms": 107.45,
+          "decode_ms": 25.284,
+          "rescore_ms": null,
+          "cleanup_ms": 0.451,
+          "rtf": 0.07600860776057074,
+          "fallback_reason": null,
+          "footprint_mib": 81.73506164550781,
+          "peak_footprint_mib": 81.76631164550781,
+          "completed_at_ms": 1795743251044,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 21760,
+                  "end": 23040
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28735,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1684,
+              "encode_us": 107450,
+              "decode_us": 25284,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9AXZ9WR2MV4J461HE6JER",
+          "ordinal": 1,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9AXZ9WR2MV4J461HE6JER"
+          },
+          "tags": [],
+          "audio_sec": 1.80125,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 90.529,
+          "compute_ms": 134.733,
+          "frontend_ms": 1.629,
+          "encode_ms": 105.592,
+          "decode_ms": 25.212,
+          "rescore_ms": null,
+          "cleanup_ms": 0.20475,
+          "rtf": 0.07479995392088827,
+          "fallback_reason": null,
+          "footprint_mib": 81.73506164550781,
+          "peak_footprint_mib": 81.76631164550781,
+          "completed_at_ms": 1795743251187,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 21760,
+                  "end": 23040
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28820,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1629,
+              "encode_us": 105592,
+              "decode_us": 25212,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9B7AXPKN4XX4227S4NE7P",
+          "ordinal": 2,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9B7AXPKN4XX4227S4NE7P"
+          },
+          "tags": [],
+          "audio_sec": 1.8028125,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 94.818,
+          "compute_ms": 137.988,
+          "frontend_ms": 1.645,
+          "encode_ms": 107.209,
+          "decode_ms": 27.005,
+          "rescore_ms": null,
+          "cleanup_ms": 0.20675000000000002,
+          "rtf": 0.07654042891315653,
+          "fallback_reason": null,
+          "footprint_mib": 81.73506164550781,
+          "peak_footprint_mib": 81.76631164550781,
+          "completed_at_ms": 1795743251333,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 21760,
+                  "end": 23040
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28845,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1645,
+              "encode_us": 107209,
+              "decode_us": 27005,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9BGPGXFVK0D2JA381BCC2",
+          "ordinal": 3,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9BGPGXFVK0D2JA381BCC2"
+          },
+          "tags": [],
+          "audio_sec": 1.805875,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 89.723,
+          "compute_ms": 135.305,
+          "frontend_ms": 1.73,
+          "encode_ms": 106.861,
+          "decode_ms": 24.918,
+          "rescore_ms": null,
+          "cleanup_ms": 0.225417,
+          "rtf": 0.07492528995639233,
+          "fallback_reason": null,
+          "footprint_mib": 81.73506164550781,
+          "peak_footprint_mib": 81.76631164550781,
+          "completed_at_ms": 1795743251476,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 21760,
+                  "end": 23040
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28894,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1730,
+              "encode_us": 106861,
+              "decode_us": 24918,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9BT28ZFERJ7A6Z59AXARH",
+          "ordinal": 4,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9BT28ZFERJ7A6Z59AXARH"
+          },
+          "tags": [],
+          "audio_sec": 1.7914375,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 90.111,
+          "compute_ms": 189.56,
+          "frontend_ms": 1.81,
+          "encode_ms": 155.341,
+          "decode_ms": 30.23,
+          "rescore_ms": null,
+          "cleanup_ms": 0.20675000000000002,
+          "rtf": 0.10581492963053414,
+          "fallback_reason": null,
+          "footprint_mib": 81.73506164550781,
+          "peak_footprint_mib": 81.76631164550781,
+          "completed_at_ms": 1795743251674,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 21760,
+                  "end": 23040
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28663,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1810,
+              "encode_us": 155341,
+              "decode_us": 30230,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9C3DACH8DK1XFB5AWHQA5",
+          "ordinal": 5,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9C3DACH8DK1XFB5AWHQA5"
+          },
+          "tags": [],
+          "audio_sec": 1.7986875,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 94.03,
+          "compute_ms": 135.588,
+          "frontend_ms": 1.691,
+          "encode_ms": 100.449,
+          "decode_ms": 30.586,
+          "rescore_ms": null,
+          "cleanup_ms": 0.208459,
+          "rtf": 0.07538165523471976,
+          "fallback_reason": null,
+          "footprint_mib": 81.73506164550781,
+          "peak_footprint_mib": 81.76631164550781,
+          "completed_at_ms": 1795743251819,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 21760,
+                  "end": 23040
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28779,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1691,
+              "encode_us": 100449,
+              "decode_us": 30586,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        }
+      ]
+    },
+    {
+      "model_id": "nemotron-en-ort-1120ms-int8",
+      "model_sha256": "b428200e06ba18f66f8e8cfaa6d102bd62f2cb8560398ec9706d0e31b1516168",
+      "adapter_id": "ort-nemotron-en-sherpa",
+      "backend": "ort",
+      "runtime": "ONNX Runtime 1.31.0 (402979a), CPU EP",
+      "worker_pid": 17897,
+      "worker_pids": [
+        17897
+      ],
+      "effective_qos": "background",
+      "cleanup": {
+        "style": "light",
+        "lists": null,
+        "stages": {
+          "commands": true,
+          "fillers": true,
+          "repairs": true,
+          "dictionary": true,
+          "lists": true,
+          "snap": true,
+          "numbers": true,
+          "style": true,
+          "join": true
+        }
+      },
+      "scorer": "parliq-labs-metrics/1",
+      "status": "completed",
+      "error": null,
+      "error_tail": null,
+      "resources": {
+        "wall_ms": 1617.3700410000001,
+        "audio_sec": 10.796000000000001,
+        "cpu_ms": 3839.63875,
+        "energy_mj": 7919.088057
+      },
+      "pauses": [],
+      "scorecard": {
+        "take_count": 6,
+        "total_audio_sec": 10.796000000000001,
+        "wer_raw": 0.0,
+        "wer_term_norm": null,
+        "cer": 0.0,
+        "cwer": null,
+        "ner_score": 100.0,
+        "ner_raw_penalty": 0.0,
+        "ner_clean_penalty": 0.0,
+        "ner_cleanup_delta": 0.0,
+        "negation_errors": 0,
+        "number_errors": 0,
+        "term_recall_pct": null,
+        "false_term_insertions": 0,
+        "first_word_recall_warm_pct": null,
+        "first_word_recall_cold_pct": null,
+        "first_word_recall_all_pct": 100.0,
+        "partial_coverage_unmarked": null,
+        "cleanup_first_word_deletions": 0,
+        "enum_comma_recall_pct": null,
+        "explicit_list_hits": null,
+        "false_lists": null,
+        "held_takes_pct": 0.0,
+        "held_patch_rate": null,
+        "token_survival": null,
+        "fallback_rate": 0.0,
+        "sim_keyup_to_text_p50_ms": 154.615,
+        "sim_keyup_to_text_p95_ms": 244.466,
+        "sim_keyup_to_text_max_ms": 244.466,
+        "rtf_median": 0.12886425361014464,
+        "rtfx_median": 7.760829297586511,
+        "cold_load_ms": 3132.542,
+        "warm_reload_ms": null,
+        "cleanup_p95_ms": 0.104959,
+        "phys_footprint_peak_mib": 977.1578750610352,
+        "neural_footprint_peak_mib": null,
+        "aned_footprint_delta_mib": null,
+        "process_billed_energy_mj_per_min": 293776.48365875724,
+        "cpu_s_per_audio_min": 21.339229807336046,
+        "cpu_util_pct": 237.400140516143,
+        "soc_energy_raw_j_per_min": null,
+        "soc_energy_net_j_per_min": null,
+        "measured_counts": {
+          "cleanup_ms": 6,
+          "cpu_s_per_audio_min": 1,
+          "fallback_rate": 6,
+          "first_word_recall_all_pct": 6,
+          "first_word_recall_cold_pct": 0,
+          "first_word_recall_warm_pct": 0,
+          "held_patch_rate": 0,
+          "held_takes_pct": 6,
+          "ner_score": 6,
+          "phys_footprint_peak_mib": 1,
+          "process_billed_energy_mj_per_min": 1,
+          "rtf": 6,
+          "sim_keyup_to_text": 6,
+          "wer_raw": 6
+        }
+      },
+      "items": [
+        {
+          "id": "01M8D9AMKPCKGVP2F53YJDJX3X",
+          "ordinal": 0,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9AMKPCKGVP2F53YJDJX3X"
+          },
+          "tags": [],
+          "audio_sec": 1.7959375,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 154.615,
+          "compute_ms": 233.669,
+          "frontend_ms": 1.54,
+          "encode_ms": 226.376,
+          "decode_ms": 4.928,
+          "rescore_ms": null,
+          "cleanup_ms": 0.104959,
+          "rtf": 0.13011008567948495,
+          "fallback_reason": null,
+          "footprint_mib": 977.1266250610352,
+          "peak_footprint_mib": 977.1266250610352,
+          "completed_at_ms": 1795743255579,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 17920
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 20480,
+                  "end": 21760
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28735,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1540,
+              "encode_us": 226376,
+              "decode_us": 4928,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9AXZ9WR2MV4J461HE6JER",
+          "ordinal": 1,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9AXZ9WR2MV4J461HE6JER"
+          },
+          "tags": [],
+          "audio_sec": 1.80125,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 145.507,
+          "compute_ms": 219.731,
+          "frontend_ms": 1.471,
+          "encode_ms": 212.553,
+          "decode_ms": 4.816,
+          "rescore_ms": null,
+          "cleanup_ms": 0.097167,
+          "rtf": 0.121988133240805,
+          "fallback_reason": null,
+          "footprint_mib": 977.1266250610352,
+          "peak_footprint_mib": 977.1266250610352,
+          "completed_at_ms": 1795743255803,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 17920
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 20480,
+                  "end": 21760
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28820,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1471,
+              "encode_us": 212553,
+              "decode_us": 4816,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9B7AXPKN4XX4227S4NE7P",
+          "ordinal": 2,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9B7AXPKN4XX4227S4NE7P"
+          },
+          "tags": [],
+          "audio_sec": 1.8028125,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 146.182,
+          "compute_ms": 219.549,
+          "frontend_ms": 1.505,
+          "encode_ms": 212.054,
+          "decode_ms": 5.155,
+          "rescore_ms": null,
+          "cleanup_ms": 0.07550000000000001,
+          "rtf": 0.12178170719362108,
+          "fallback_reason": null,
+          "footprint_mib": 977.1422500610352,
+          "peak_footprint_mib": 977.1422500610352,
+          "completed_at_ms": 1795743256026,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 17920
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 20480,
+                  "end": 21760
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28845,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1505,
+              "encode_us": 212054,
+              "decode_us": 5155,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9BGPGXFVK0D2JA381BCC2",
+          "ordinal": 3,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9BGPGXFVK0D2JA381BCC2"
+          },
+          "tags": [],
+          "audio_sec": 1.805875,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 157.969,
+          "compute_ms": 230.462,
+          "frontend_ms": 1.451,
+          "encode_ms": 222.596,
+          "decode_ms": 5.52,
+          "rescore_ms": null,
+          "cleanup_ms": 0.075917,
+          "rtf": 0.12761842154080433,
+          "fallback_reason": null,
+          "footprint_mib": 977.1578750610352,
+          "peak_footprint_mib": 977.1578750610352,
+          "completed_at_ms": 1795743256260,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 17920
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 20480,
+                  "end": 21760
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28894,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1451,
+              "encode_us": 222596,
+              "decode_us": 5520,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9BT28ZFERJ7A6Z59AXARH",
+          "ordinal": 4,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9BT28ZFERJ7A6Z59AXARH"
+          },
+          "tags": [],
+          "audio_sec": 1.7914375,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 214.246,
+          "compute_ms": 337.759,
+          "frontend_ms": 1.874,
+          "encode_ms": 326.31,
+          "decode_ms": 8.922,
+          "rescore_ms": null,
+          "cleanup_ms": 0.094333,
+          "rtf": 0.1885407897289188,
+          "fallback_reason": null,
+          "footprint_mib": 977.1578750610352,
+          "peak_footprint_mib": 977.1578750610352,
+          "completed_at_ms": 1795743256602,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 19200
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 20480,
+                  "end": 21760
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28663,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 1874,
+              "encode_us": 326310,
+              "decode_us": 8922,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        },
+        {
+          "id": "01M8D9C3DACH8DK1XFB5AWHQA5",
+          "ordinal": 5,
+          "pass": 0,
+          "source": {
+            "take": "01M8D9C3DACH8DK1XFB5AWHQA5"
+          },
+          "tags": [],
+          "audio_sec": 1.7986875,
+          "raw_text": "Hello world",
+          "cleaned_text": "Hello world",
+          "patches": {
+            "applied": [],
+            "held_back": []
+          },
+          "reference": "Hello world",
+          "reference_reviewed": false,
+          "ref_word_count": 2,
+          "class_a_ref_count": 0,
+          "wer": {
+            "ref_words": 2,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "cer": {
+            "ref_graphemes": 11,
+            "errors": 0
+          },
+          "cwer": {
+            "critical_ref": 0,
+            "substitutions": 0,
+            "deletions": 0,
+            "insertions": 0
+          },
+          "ner_score": 100.0,
+          "raw_penalty": 0.0,
+          "clean_penalty": 0.0,
+          "cleanup_delta": 0.0,
+          "negation_errors": 0,
+          "number_errors": 0,
+          "term_hits": 0,
+          "term_expected": 0,
+          "false_term_inserts": 0,
+          "held_back_patches": 0,
+          "total_proposed_patches": 0,
+          "held_rules": [],
+          "applied_rules": [],
+          "first_word_raw": true,
+          "first_word_clean": true,
+          "capture_start": "warm",
+          "cleanup_first_word_deleted": false,
+          "sim_keyup_to_text_ms": 244.466,
+          "compute_ms": 352.948,
+          "frontend_ms": 3.196,
+          "encode_ms": 337.586,
+          "decode_ms": 10.975,
+          "rescore_ms": null,
+          "cleanup_ms": 0.09787499999999999,
+          "rtf": 0.19622544216268809,
+          "fallback_reason": null,
+          "footprint_mib": 977.1578750610352,
+          "peak_footprint_mib": 977.1578750610352,
+          "completed_at_ms": 1795743256958,
+          "raw_transcript": {
+            "text": "Hello world",
+            "words": [
+              {
+                "text": "Hello",
+                "byte_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "samples": {
+                  "start": 15360,
+                  "end": 17920
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              },
+              {
+                "text": "world",
+                "byte_range": {
+                  "start": 6,
+                  "end": 11
+                },
+                "samples": {
+                  "start": 20480,
+                  "end": 21760
+                },
+                "confidence": null,
+                "alternates": [],
+                "flags": "FRAME_DERIVED",
+                "speaker": null
+              }
+            ],
+            "language": "en",
+            "audio_end": 28779,
+            "fallback_reason": null,
+            "stats": {
+              "load_us": null,
+              "frontend_us": 3196,
+              "encode_us": 337586,
+              "decode_us": 10975,
+              "rescore_us": null,
+              "replay_us": null,
+              "encoder_frames": 42
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

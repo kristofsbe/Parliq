@@ -2538,11 +2538,13 @@ dependencies = [
  "parliq-deliver",
  "parliq-engine",
  "parliq-ipc",
+ "parliq-labs",
  "parliq-macos",
  "parliq-platform",
  "parliq-store",
  "parliq-ui",
  "rune",
+ "serde",
  "serde_json",
  "tracing",
  "tracing-subscriber",
@@ -2565,6 +2567,7 @@ name = "parliq-backends"
 version = "0.0.1"
 dependencies = [
  "parliq-core",
+ "parliq-coreml",
  "parliq-engine",
  "parliq-ort",
  "serde",
@@ -2668,12 +2671,14 @@ name = "parliq-labs"
 version = "0.0.1"
 dependencies = [
  "parliq-audio",
+ "parliq-clean",
  "parliq-core",
  "parliq-ipc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -5076,6 +5081,7 @@ name = "xtask"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "parliq-audio",
  "parliq-core",
  "parliq-ipc",
  "parliq-labs",
@@ -5085,6 +5091,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

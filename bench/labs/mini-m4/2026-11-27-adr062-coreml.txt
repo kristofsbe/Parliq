@@ -1,0 +1,24 @@
+# ADR-062 re-check on mini-m4: parliq-coreml examples/transcribe (batch, then --stream), worktree based on main 1fdb93e (includes ADR-058), lead_in_ms 160
+
+decoder CoreMlStep: phys_footprint 61.9 MiB, neural 571.5 MiB after load + prewarm
+/Users/kristof/Library/Application Support/Parliq Dev/models/catalog/nemotron-en-ort-1120ms-int8/test_wavs/0.wav: 6.6 s audio in 108.8 ms
+  After early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels
+  stats InferenceStats { load_us: None, frontend_us: Some(1612), encode_us: Some(88508), decode_us: Some(17879), rescore_us: None, replay_us: None, encoder_frames: Some(98) }
+/Users/kristof/Library/Application Support/Parliq Dev/models/catalog/nemotron-en-ort-1120ms-int8/test_wavs/1.wav: 16.7 s audio in 243.1 ms
+  God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven
+  stats InferenceStats { load_us: None, frontend_us: Some(3576), encode_us: Some(192703), decode_us: Some(46065), rescore_us: None, replay_us: None, encoder_frames: Some(224) }
+fixtures/e2e/hello.wav: 1.0 s audio in 27.6 ms
+  Hello world
+  stats InferenceStats { load_us: None, frontend_us: Some(349), encode_us: Some(23599), decode_us: Some(3073), rescore_us: None, replay_us: None, encoder_frames: Some(28) }
+decoder CoreMlStep: phys_footprint 76.0 MiB (peak 76.0), neural 571.5 MiB at exit
+decoder CoreMlStep: phys_footprint 62.0 MiB, neural 571.5 MiB after load + prewarm
+/Users/kristof/Library/Application Support/Parliq Dev/models/catalog/nemotron-en-ort-1120ms-int8/test_wavs/0.wav: 6.6 s audio in 100.1 ms
+  After early nightfall, the yellow lamps would light up here and there the squalid quarter of the brothels
+  stats InferenceStats { load_us: None, frontend_us: Some(1310), encode_us: Some(80814), decode_us: Some(17195), rescore_us: None, replay_us: None, encoder_frames: Some(98) }
+/Users/kristof/Library/Application Support/Parliq Dev/models/catalog/nemotron-en-ort-1120ms-int8/test_wavs/1.wav: 16.7 s audio in 235.1 ms
+  God, as a direct consequence of the sin which man thus punished, had given her a lovely child whose place was on that same dishonoured bosom to connect her parent for ever with the race and descent of mortals, and to be finally a blessed soul in heaven
+  stats InferenceStats { load_us: None, frontend_us: Some(3044), encode_us: Some(187711), decode_us: Some(43727), rescore_us: None, replay_us: None, encoder_frames: Some(224) }
+fixtures/e2e/hello.wav: 1.0 s audio in 27.6 ms
+  Hello world
+  stats InferenceStats { load_us: None, frontend_us: Some(348), encode_us: Some(23614), decode_us: Some(3102), rescore_us: None, replay_us: None, encoder_frames: Some(28) }
+decoder CoreMlStep: phys_footprint 76.0 MiB (peak 76.0), neural 571.5 MiB at exit

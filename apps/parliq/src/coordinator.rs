@@ -367,6 +367,9 @@ pub struct Coordinator {
     deferred: RefCell<Vec<Deferred>>,
     /// A take is active or in flight; startup recovery yields the engine to it.
     busy: Arc<AtomicBool>,
+    /// Called on every busy edge (09 §1 rule 3: the bench guard). Constant time.
+    busy_hook: Option<Box<dyn FnMut(bool) + Send>>,
+    was_busy: bool,
     /// Quit is draining; called once every in-flight take has settled.
     quitting: Option<Box<dyn FnOnce() + Send>>,
     /// Shows or hides the recovered-take indicator (count of recovered drafts).
@@ -412,6 +415,8 @@ impl Coordinator {
             window: HashMap::new(),
             deferred: RefCell::new(Vec::new()),
             busy: Arc::default(),
+            busy_hook: None,
+            was_busy: false,
             quitting: None,
             on_recovered: None,
             live: Default::default(),
@@ -421,6 +426,14 @@ impl Coordinator {
     /// True while a take is active or in flight (startup recovery waits on it).
     pub fn busy_flag(&self) -> Arc<AtomicBool> {
         self.busy.clone()
+    }
+
+    /// `hook(true)` when a gesture starts (the key-down turn) and `hook(false)` once no
+    /// gesture, take or delivery is in flight. It runs on the coordinator thread at the end
+    /// of the turn, so it must be constant-time and non-blocking (the bench guard's
+    /// atomics and an unpark).
+    pub fn set_busy_hook(&mut self, hook: Box<dyn FnMut(bool) + Send>) {
+        self.busy_hook = Some(hook);
     }
 
     /// Called with the number of recovered drafts on offer (0 hides the indicator).
@@ -579,6 +592,12 @@ impl Coordinator {
             || !self.takes.is_empty()
             || !self.delivering.is_empty();
         self.busy.store(busy, Ordering::Release);
+        if busy != self.was_busy {
+            self.was_busy = busy;
+            if let Some(hook) = self.busy_hook.as_mut() {
+                hook(busy);
+            }
+        }
         if self.quitting.is_some() && self.takes.is_empty() && self.delivering.is_empty() {
             self.window.clear();
             self.flush_deferred();

@@ -5,8 +5,11 @@
 //! per candidate, WER-raw, simulated key-up → text, RTF and footprint. Corpus snapshots
 //! from History, CWER/NER, energy and Cleanup A/B come next (09 §2–§5).
 
+pub mod admission;
 pub mod bench;
+pub mod cleanup_ab;
+pub mod metrics;
 pub mod score;
 mod worker;
 
-pub use worker::{LabsError, PauseOutcome, WorkerControl};
+pub use worker::{LabsError, PauseOutcome, WorkerControl, WorkerHandle};

@@ -51,9 +51,10 @@ usage: cargo xtask <command>
   perf [m1|ready-cue|end-to-end-target|residency|long-take] [--gpu-load] [--physical] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
-  bench <spec> [--label <host>] [--timing-mode background|interactive] [--passes N] [--threads N]
-                                 Labs bench through parliq-worker (offline replay); spec from
-                                 bench/specs/<spec>.json; results/bench/<run>/scorecard.{json,md}
+  bench <spec> | --corpus <id> --models <ids> | cleanup-ab …
+                                 Labs bench through parliq-worker (offline replay) over a spec
+                                 (bench/specs/<spec>.json) or a History corpus; 09 scorecard in
+                                 results/bench/<run>/scorecard.{json,md,csv} (`bench --help`)
   model <status|fetch|verify|import> [<id>|<dir>] [--dev] [--adapter <id>] [--root <dir>]
                                  model registry (04 §6): pinned HTTPS fetch, verify, import
   perf physical [--file <path>] [--normal] [--record]

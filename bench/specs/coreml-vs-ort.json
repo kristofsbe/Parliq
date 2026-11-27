@@ -1,0 +1,33 @@
+{
+  "name": "coreml-vs-ort",
+  "description": "M5 Labs and S6: the daily Core ML model (ANE encoder) and the same model through ORT on the CPU, both in fresh parliq-worker processes over the ort-e2e clips (mini-m4 or the M1 Pro).",
+  "candidates": [
+    {
+      "model": "nemotron-en-v2-1120ms"
+    },
+    {
+      "model": "nemotron-en-ort-1120ms-int8"
+    }
+  ],
+  "items": [
+    {
+      "glob": "fixtures/e2e/*.wav",
+      "references": {
+        "hello": "Hello world."
+      }
+    },
+    {
+      "id": "librispeech-0",
+      "from_model": "nemotron-en-ort-1120ms-int8",
+      "path": "test_wavs/0.wav",
+      "reference": "AFTER EARLY NIGHTFALL THE YELLOW LAMPS WOULD LIGHT UP HERE AND THERE THE SQUALID QUARTER OF THE BROTHELS"
+    },
+    {
+      "id": "librispeech-1",
+      "from_model": "nemotron-en-ort-1120ms-int8",
+      "path": "test_wavs/1.wav",
+      "reference": "GOD AS A DIRECT CONSEQUENCE OF THE SIN WHICH MAN THUS PUNISHED HAD GIVEN HER A LOVELY CHILD WHOSE PLACE WAS ON THAT SAME DISHONOURED BOSOM TO CONNECT HER PARENT FOR EVER WITH THE RACE AND DESCENT OF MORTALS AND TO BE FINALLY A BLESSED SOUL IN HEAVEN"
+    }
+  ],
+  "passes": 3
+}

@@ -100,6 +100,30 @@ pub(crate) fn run(
                     sink(event);
                 }
             }
+            Msg::Bench(m) => {
+                let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
+                let result = bench_write(&mut conn, &m.write);
+                drop(span);
+                let event = match &result {
+                    Ok(crate::bench::BenchAck::Done { commit_revision }) => {
+                        dirty = true;
+                        Some(StoreEvent::Committed {
+                            commit_revision: *commit_revision,
+                            kind: "bench",
+                            ids: CommitIds::default(),
+                        })
+                    }
+                    Ok(crate::bench::BenchAck::Duplicate) => None,
+                    Err(error) => {
+                        tracing::warn!(%error, "bench write failed");
+                        None
+                    }
+                };
+                let _ = m.reply.send(result);
+                if let (Some(sink), Some(event)) = (events.as_mut(), event) {
+                    sink(event);
+                }
+            }
             Msg::Edit(edit) => {
                 let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
                 let result = crate::mutate::apply(&mut conn, leases, &edit, crate::now_ms());
@@ -387,6 +411,19 @@ fn save_settings(
     };
     tx.commit()?;
     Ok(out)
+}
+
+fn bench_write(
+    conn: &mut Connection,
+    w: &crate::bench::BenchWrite,
+) -> Result<crate::bench::BenchAck, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !crate::bench::apply(&tx, w, crate::now_ms())? {
+        return Ok(crate::bench::BenchAck::Duplicate);
+    }
+    let commit_revision = bump_commit(&tx)?;
+    tx.commit()?;
+    Ok(crate::bench::BenchAck::Done { commit_revision })
 }
 
 pub(crate) fn bump_commit(tx: &Transaction<'_>) -> Result<u64, StoreError> {

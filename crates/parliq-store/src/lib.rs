@@ -8,6 +8,7 @@
 //! an optional [`StoreEvent`] sink. Queries (Paste Last, recent drafts) use a
 //! separate read-only connection from [`Store::reader`].
 
+pub mod bench;
 mod cmd;
 mod codes;
 pub mod delivery;
@@ -184,6 +185,8 @@ pub(crate) enum Msg {
         reply: SyncSender<Result<MarkReport, StoreError>>,
     },
     SaveSettings(settings::SaveSettings),
+    /// A Labs bench write (02b §Bench schema).
+    Bench(Box<bench::BenchMsg>),
     Edit(mutate::EditMsg),
     Shutdown,
 }
@@ -201,7 +204,7 @@ pub struct Store {
 /// Cheap, `Send + Clone` handle that posts writes without waiting.
 #[derive(Clone)]
 pub struct StoreHandle {
-    tx: SyncSender<Msg>,
+    pub(crate) tx: SyncSender<Msg>,
     quiet: Arc<AtomicBool>,
 }
 

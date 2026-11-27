@@ -6,6 +6,11 @@
 //! inherits only its stdio. The hard stop terminates the exact owned child and reaps it;
 //! `SIGSTOP` suspension (02b's alternative) needs the platform crate and is not built.
 //! Dropping a `WorkerControl` kills and reaps a child that is still running.
+//!
+//! [`WorkerHandle`] is the shareable part (10 §3.1 #8): another thread pauses, resumes or
+//! hard-stops the worker while the bench thread is blocked inside
+//! [`WorkerControl::run_unit`]. The reader thread records each `Paused` acknowledgement in
+//! shared state, so the pausing thread sees it without touching the bench thread's queue.
 
 use parliq_core::{JobId, ReleaseFence, SampleIndex};
 use parliq_ipc::frame::{self, FrameError};
@@ -19,12 +24,16 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Bytes of worker stderr kept for `bench_attempts.error_tail` (09 §1 rule 5).
 const STDERR_TAIL: usize = 4096;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// 09 §1 rule 3 / 02b: overlap-eligible bench input goes in units of at most 1.12 s, so
+/// each backend call (one `push` per `Samples`) is at most one encoder chunk and the next
+/// safe point is near when a press asks for a pause.
+const OVERLAP_FRAMES: usize = 17_920;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LabsError {
@@ -46,6 +55,9 @@ pub enum LabsError {
     Frame(#[from] FrameError),
     #[error("{0}")]
     Input(String),
+    /// The caller asked the bench to stop.
+    #[error("bench stopped")]
+    Stopped,
 }
 
 /// How a pause request ended (02b: cooperative within the grace, else a hard stop).
@@ -67,14 +79,128 @@ enum Event {
 }
 
 pub struct WorkerControl {
-    child: Child,
-    stdin: Option<ChildStdin>,
+    shared: Arc<Shared>,
     rx: Receiver<Event>,
-    /// Replies read while waiting for something else (e.g. a pause acknowledgement).
+    /// Replies read while waiting for something else.
     pending: VecDeque<WorkerResp>,
     ready: WorkerReady,
     stderr: Arc<Mutex<VecDeque<u8>>>,
-    status: Option<ExitStatus>,
+}
+
+/// What the bench thread and a [`WorkerHandle`] share: the child, its stdin, and the last
+/// pause acknowledgement the reader thread saw.
+struct Shared {
+    pid: u32,
+    child: Mutex<Child>,
+    stdin: Mutex<Option<ChildStdin>>,
+    status: Mutex<Option<ExitStatus>>,
+    acks: Mutex<Acks>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct Acks {
+    /// The highest generation acknowledged as `Paused`, with its safe point.
+    paused: Option<(u64, Option<SampleIndex>)>,
+    closed: bool,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic while holding these locks leaves only plain bookkeeping behind.
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl Shared {
+    fn send(&self, cmd: &WorkerCmd) -> Result<(), LabsError> {
+        let mut stdin = lock(&self.stdin);
+        let w = stdin
+            .as_mut()
+            .ok_or_else(|| LabsError::Closed("stdin already closed".into()))?;
+        frame::write(w, cmd).map_err(|e| LabsError::Closed(e.to_string()))
+    }
+
+    fn reap_now(&self) -> Option<ExitStatus> {
+        let mut status = lock(&self.status);
+        if status.is_none() {
+            *lock(&self.stdin) = None;
+            *status = kill_and_reap(&mut lock(&self.child));
+        }
+        *status
+    }
+
+    fn pause(
+        &self,
+        job: JobId,
+        generation: u64,
+        grace: Duration,
+    ) -> Result<PauseOutcome, LabsError> {
+        let t0 = Instant::now();
+        self.send(&WorkerCmd::Pause { job, generation })?;
+        let mut acks = lock(&self.acks);
+        loop {
+            if let Some((g, through)) = acks.paused
+                && g >= generation
+            {
+                return Ok(PauseOutcome::Paused {
+                    through,
+                    after: t0.elapsed(),
+                });
+            }
+            if acks.closed {
+                return Err(LabsError::Closed("worker exited while pausing".into()));
+            }
+            let left = grace.saturating_sub(t0.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            acks = self
+                .cv
+                .wait_timeout(acks, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        drop(acks);
+        self.reap_now();
+        Ok(PauseOutcome::HardStopped {
+            after: t0.elapsed(),
+        })
+    }
+}
+
+/// A `Clone + Send + Sync` handle on one worker for a thread other than the bench thread:
+/// pause within a grace (falling back to the hard stop), resume, or hard-stop at once.
+#[derive(Clone)]
+pub struct WorkerHandle(Arc<Shared>);
+
+impl WorkerHandle {
+    pub fn pid(&self) -> u32 {
+        self.0.pid
+    }
+
+    /// Requests a pause and waits up to `grace` for the safe-point acknowledgement;
+    /// without one, terminates and reaps the worker (02b: 40 ms initial grace).
+    pub fn pause(
+        &self,
+        job: JobId,
+        generation: u64,
+        grace: Duration,
+    ) -> Result<PauseOutcome, LabsError> {
+        self.0.pause(job, generation, grace)
+    }
+
+    pub fn resume(&self, job: JobId, generation: u64) -> Result<(), LabsError> {
+        self.0.send(&WorkerCmd::Resume { job, generation })
+    }
+
+    /// Terminates the owned child at once and reaps it.
+    pub fn hard_stop(&self) {
+        self.0.reap_now();
+    }
+
+    /// The child has exited (hard-stopped, crashed or shut down).
+    pub fn is_gone(&self) -> bool {
+        lock(&self.0.status).is_some() || lock(&self.0.acks).closed
+    }
 }
 
 fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
@@ -130,6 +256,15 @@ impl WorkerControl {
         }
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            pid: child.id(),
+            child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            status: Mutex::new(None),
+            acks: Mutex::new(Acks::default()),
+            cv: Condvar::new(),
+        });
+        let sh = shared.clone();
         std::thread::spawn(move || {
             match frame::read::<_, WorkerReady>(&mut stdout) {
                 Ok(r) => {
@@ -142,19 +277,36 @@ impl WorkerControl {
             }
             loop {
                 let ev = match frame::read::<_, WorkerResp>(&mut stdout) {
+                    // Pause acknowledgements go to the shared state, not the queue: the
+                    // thread that paused waits for them there.
+                    Ok(WorkerResp::Paused {
+                        generation,
+                        through,
+                        ..
+                    }) => {
+                        let mut a = lock(&sh.acks);
+                        if a.paused.is_none_or(|(g, _)| generation >= g) {
+                            a.paused = Some((generation, through));
+                        }
+                        sh.cv.notify_all();
+                        continue;
+                    }
                     Ok(r) => Event::Resp(r),
                     Err(FrameError::Eof) => Event::Closed("stdout closed".into()),
                     Err(e) => Event::Closed(format!("bad frame: {e}")),
                 };
                 let closed = matches!(ev, Event::Closed(_));
+                if closed {
+                    lock(&sh.acks).closed = true;
+                    sh.cv.notify_all();
+                }
                 if tx.send(ev).is_err() || closed {
                     return;
                 }
             }
         });
         let mut me = Self {
-            child,
-            stdin: Some(stdin),
+            shared,
             rx,
             pending: VecDeque::new(),
             ready: WorkerReady {
@@ -165,12 +317,11 @@ impl WorkerControl {
                 pid: 0,
             },
             stderr: tail,
-            status: None,
         };
         let ready = match ready_rx.recv_timeout(HANDSHAKE_TIMEOUT) {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                me.reap_now();
+                me.shared.reap_now();
                 return Err(LabsError::Handshake(format!("{e}: {}", me.stderr_tail())));
             }
             Err(_) => return Err(LabsError::Handshake("no Ready within 10 s".into())),
@@ -183,7 +334,12 @@ impl WorkerControl {
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.shared.pid
+    }
+
+    /// A shareable handle for pausing or stopping this worker from another thread.
+    pub fn handle(&self) -> WorkerHandle {
+        WorkerHandle(self.shared.clone())
     }
 
     /// Adapter ids the worker build can load.
@@ -198,11 +354,7 @@ impl WorkerControl {
     }
 
     pub fn send(&mut self, cmd: &WorkerCmd) -> Result<(), LabsError> {
-        let w = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| LabsError::Closed("stdin already closed".into()))?;
-        frame::write(w, cmd).map_err(|e| LabsError::Closed(e.to_string()))
+        self.shared.send(cmd)
     }
 
     /// The next reply, waiting at most `timeout`.
@@ -265,17 +417,38 @@ impl WorkerControl {
         pcm: &[i16],
         timeout: Duration,
     ) -> Result<WorkerResult, LabsError> {
+        self.run_unit_gated(unit, input, pcm, timeout, &mut |_| Ok(false))
+    }
+
+    /// [`run_unit`](Self::run_unit) with an admission gate (09 §1 rule 3): `gate` runs
+    /// before every `Samples` frame and on every idle quarter second while waiting for the
+    /// worker. It may block (dictation is active) and resume the worker; it returns true
+    /// when it waited, which restarts the unit's `timeout`.
+    pub fn run_unit_gated(
+        &mut self,
+        unit: WorkUnit,
+        input: WorkInput,
+        pcm: &[i16],
+        timeout: Duration,
+        gate: &mut dyn FnMut(&WorkerHandle) -> Result<bool, LabsError>,
+    ) -> Result<WorkerResult, LabsError> {
+        const TICK: Duration = Duration::from_millis(250);
+        let handle = self.handle();
         if pcm.len() as u64 != input.audio_samples {
             return Err(LabsError::Input("PCM length differs from the input".into()));
         }
         self.send(&WorkerCmd::Start { unit, input })?;
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         let (mut credit, mut sent, mut ended) = (0usize, 0usize, false);
         let mut staging: Option<ResultAssembler> = None;
         loop {
             while credit > 0 && sent < pcm.len() {
+                if gate(&handle)? {
+                    deadline = Instant::now() + timeout;
+                }
                 let n = credit
                     .min(MAX_SAMPLES_FRAMES as usize)
+                    .min(OVERLAP_FRAMES)
                     .min(pcm.len() - sent);
                 let cmd = Self::samples_cmd(unit, sent as u64, &pcm[sent..sent + n])?;
                 self.send(&cmd)?;
@@ -296,7 +469,16 @@ impl WorkerControl {
                 ended = true;
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            match self.recv(left)? {
+            let reply = match self.recv(left.min(TICK)) {
+                Err(LabsError::Timeout(_)) if !left.is_zero() => {
+                    if gate(&handle)? {
+                        deadline = Instant::now() + timeout;
+                    }
+                    continue;
+                }
+                r => r?,
+            };
+            match reply {
                 WorkerResp::Credit { frames, .. } => credit += frames as usize,
                 WorkerResp::Progress { .. } | WorkerResp::Paused { .. } => {}
                 WorkerResp::ResultBegin { length, digest, .. } => {
@@ -325,41 +507,14 @@ impl WorkerControl {
     }
 
     /// Requests a pause and waits up to `grace` for the safe-point acknowledgement;
-    /// without one, hard-stops the worker (02b: 40 ms initial grace). Other replies that
-    /// arrive meanwhile stay queued for [`recv`](Self::recv).
+    /// without one, hard-stops the worker (02b: 40 ms initial grace).
     pub fn pause(
         &mut self,
         job: JobId,
         generation: u64,
         grace: Duration,
     ) -> Result<PauseOutcome, LabsError> {
-        let t0 = Instant::now();
-        self.send(&WorkerCmd::Pause { job, generation })?;
-        loop {
-            let left = grace.saturating_sub(t0.elapsed());
-            if left.is_zero() {
-                break;
-            }
-            match self.rx.recv_timeout(left) {
-                Ok(Event::Resp(WorkerResp::Paused {
-                    generation: g,
-                    through,
-                    ..
-                })) if g == generation => {
-                    return Ok(PauseOutcome::Paused {
-                        through,
-                        after: t0.elapsed(),
-                    });
-                }
-                Ok(Event::Resp(other)) => self.pending.push_back(other),
-                Ok(Event::Closed(why)) => return Err(LabsError::Closed(why)),
-                Err(_) => break,
-            }
-        }
-        self.hard_stop();
-        Ok(PauseOutcome::HardStopped {
-            after: t0.elapsed(),
-        })
+        self.shared.pause(job, generation, grace)
     }
 
     pub fn resume(&mut self, job: JobId, generation: u64) -> Result<(), LabsError> {
@@ -369,41 +524,33 @@ impl WorkerControl {
     /// Terminates the owned child at once and reaps it. The caller retries from the last
     /// committed unit with a fresh worker.
     pub fn hard_stop(&mut self) {
-        self.stdin = None;
-        self.reap_now();
-    }
-
-    fn reap_now(&mut self) {
-        if self.status.is_none() {
-            self.status = kill_and_reap(&mut self.child);
-        }
+        self.shared.reap_now();
     }
 
     /// The child's exit status, once reaped.
     pub fn exit_status(&self) -> Option<ExitStatus> {
-        self.status
+        *lock(&self.shared.status)
     }
 
     /// Asks the worker to exit and reaps it, killing it after `grace`.
-    pub fn shutdown(mut self, grace: Duration) -> Option<ExitStatus> {
-        let _ = self.send(&WorkerCmd::Shutdown);
-        self.stdin = None;
+    pub fn shutdown(self, grace: Duration) -> Option<ExitStatus> {
+        let _ = self.shared.send(&WorkerCmd::Shutdown);
+        *lock(&self.shared.stdin) = None;
         let t0 = Instant::now();
         while t0.elapsed() < grace {
-            if let Ok(Some(s)) = self.child.try_wait() {
-                self.status = Some(s);
-                return self.status;
+            let exited = lock(&self.shared.child).try_wait();
+            if let Ok(Some(s)) = exited {
+                *lock(&self.shared.status) = Some(s);
+                return Some(s);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.reap_now();
-        self.status
+        self.shared.reap_now()
     }
 }
 
 impl Drop for WorkerControl {
     fn drop(&mut self) {
-        self.stdin = None;
-        self.reap_now();
+        self.shared.reap_now();
     }
 }

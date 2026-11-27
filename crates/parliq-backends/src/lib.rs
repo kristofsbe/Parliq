@@ -23,6 +23,8 @@ pub fn adapters() -> Vec<&'static str> {
     let mut v = vec![synthetic::ADAPTER_ID];
     #[cfg(feature = "backend-ort")]
     v.push(parliq_ort::ADAPTER_ID);
+    #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
+    v.push(parliq_coreml::nemotron::ADAPTER_ID);
     v
 }
 
@@ -32,6 +34,8 @@ pub fn backend_of(adapter_id: &str) -> Option<&'static str> {
         synthetic::ADAPTER_ID => Some("synthetic"),
         #[cfg(feature = "backend-ort")]
         parliq_ort::ADAPTER_ID => Some("ort"),
+        #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
+        parliq_coreml::nemotron::ADAPTER_ID => Some("coreml-ane"),
         _ => None,
     }
 }
@@ -52,6 +56,10 @@ pub fn load(
                 no_prepacking: false,
             },
         )?)),
+        #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
+        parliq_coreml::nemotron::ADAPTER_ID => Ok(Rc::new(
+            parliq_coreml::nemotron::NemotronEngine::load(root, manifest_lead_in(root)?)?,
+        )),
         other => {
             let _ = opts;
             Err(EngineError::Load(format!(
@@ -62,11 +70,29 @@ pub fn load(
     }
 }
 
+/// `audio.lead_in_ms` from the verified root's `manifest.json` (04: the manifest's
+/// deterministic lead-in, the same the agent passes on every path).
+#[cfg(all(feature = "backend-coreml", target_os = "macos"))]
+fn manifest_lead_in(root: &Path) -> Result<u32, EngineError> {
+    let text = std::fs::read_to_string(root.join("manifest.json"))
+        .map_err(|e| EngineError::Load(format!("manifest.json: {e}")))?;
+    let v: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| EngineError::Load(format!("manifest.json: {e}")))?;
+    v["audio"]["lead_in_ms"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| EngineError::Load("manifest.json lacks audio.lead_in_ms".into()))
+}
+
 /// A short description of the runtime behind `adapter_id`, for scorecards.
 pub fn runtime_info(adapter_id: &str) -> String {
     match adapter_id {
         #[cfg(feature = "backend-ort")]
         parliq_ort::ADAPTER_ID => parliq_ort::runtime_version(),
+        #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
+        parliq_coreml::nemotron::ADAPTER_ID => {
+            "Core ML (ANE encoder, Core ML split decoder)".into()
+        }
         _ => String::new(),
     }
 }

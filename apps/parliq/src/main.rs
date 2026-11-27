@@ -4,6 +4,12 @@
 //! this is the only place outside platform crates where the target OS is named.
 
 // Used by the macOS agent today; the Linux and Windows agents arrive in M7/M8.
+// Started and stopped by the dev harness until Studio's Labs IPC calls it.
+#[cfg_attr(
+    any(not(target_os = "macos"), not(feature = "dev-harness")),
+    allow(dead_code)
+)]
+mod bench;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod cleanup;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -615,6 +621,9 @@ fn start_dictation(
     #[allow(unused_mut)]
     let mut observer: Box<dyn coordinator::Observer> =
         Box::new(ipc::StatusObserver(status.clone()));
+    // The Labs bench thread (09 §1): pre-empted by every gesture through the busy edge.
+    let bench = Arc::new(bench::BenchHost::default());
+    coord.set_busy_hook(bench.busy_hook());
     // Cleanup's user rules (07 §6.2.3): only the harness's `--user-rule` until Settings ›
     // Vocabulary writes rule revisions. History's re-run and apply compile the same ones.
     #[allow(unused_mut)]
@@ -622,12 +631,24 @@ fn start_dictation(
     #[cfg(feature = "dev-harness")]
     if let Some(sock) = arg_value(args, "--harness") {
         let d = drain.clone();
+        let b = bench.clone();
         let obs = harness::serve(
             std::path::Path::new(&sock),
             coord.mailbox(),
             now_ns,
             Box::new(move || quit_drained(d.clone())),
             Box::new(|extra: &[String]| open_studio_with(extra)),
+            Box::new(move |v| match v.get("bench").and_then(|c| c.as_str()) {
+                Some("start") => match serde_json::from_value(v.clone()) {
+                    Ok(spec) => match b.start(spec) {
+                        Ok(()) => serde_json::json!({ "bench": "started" }),
+                        Err(e) => serde_json::json!({ "bench": "error", "error": e }),
+                    },
+                    Err(e) => serde_json::json!({ "bench": "error", "error": e.to_string() }),
+                },
+                Some("stop") => serde_json::json!({ "bench": "stopped", "summary": b.stop() }),
+                _ => serde_json::json!({ "bench": "status", "summary": b.status() }),
+            }),
         )?;
         observer = Box::new(ipc::Tee(Box::new(obs), observer));
         // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
