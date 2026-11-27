@@ -137,6 +137,7 @@ flowchart LR
 - **Objective:** Validate `parliq-decode` shadow-trie biasing (`04` §8.1) on Kristof's 30 EN dumps and 50 term-free clips.
 - **Timebox:** 1 day.
 - **Pass criteria:** Lifts custom-term recall **≥ +25% relative** with **0 false term insertions** on the 50 term-free clips and **≤ 1.10×** decoder time.
+- **Result (M3, desk-1 ORT on 80 `say` clips, [bench/spikes/s2c.md](../../../bench/spikes/s2c.md)):** recall 4/36 → 19/36 (+375 %), 0 false insertions, 1.084× decoder time: **pass**. The personal-corpus run on the M1 Pro is still owed.
 - **Bounded fallback:** If shadow-trie triggers false insertions or exceeds 1.15× decode time, tighten logit window / lower `boost_nats` (2.5 → 2.0) or rely on `parliq-clean` S5 + S6 in v1 while iterating on biasing in Labs. *(Streaming post-decode acoustic forward rescoring stays staged until S2c baseline is measured.)*
 
 ---
