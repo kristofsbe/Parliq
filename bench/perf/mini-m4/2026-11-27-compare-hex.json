@@ -1,0 +1,680 @@
+{
+  "blocks": [
+    {
+      "app": "parliq",
+      "block": 0,
+      "hex_memory_footprint_bytes_self_reported": null,
+      "hex_model": null,
+      "takes": [
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 105.048
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 109.487
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 107.047
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 97.109
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 90.243
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 105.304
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 110.12
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 102.818
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 103.874
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 104.461
+        }
+      ],
+      "warmup": {
+        "inserted": "Hello world",
+        "outcome": "inserted",
+        "recording_signal": "listening",
+        "release_to_text_observed_ms": 91.637
+      },
+      "windows": [
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 0.025,
+          "lifetime_max_phys_footprint_mib": 69.173,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "launched, settled 10 s, no take yet",
+          "own_footprint_mib": 21.204,
+          "phys_footprint_mib": 21.204,
+          "secs": 20.001,
+          "wakeups_per_s": 4.55,
+          "window": "idle_at_launch"
+        },
+        {
+          "ane_share_mib": 572.0,
+          "cpu_pct_one_core": 3.061,
+          "lifetime_max_phys_footprint_mib": 668.517,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 572.0,
+          "note": "measured takes incl. playback and gaps",
+          "own_footprint_mib": 96.485,
+          "phys_footprint_mib": 668.485,
+          "secs": 40.197,
+          "wakeups_per_s": 43.038,
+          "window": "takes"
+        },
+        {
+          "ane_share_mib": 0.063,
+          "cpu_pct_one_core": 0.273,
+          "lifetime_max_phys_footprint_mib": 668.517,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.063,
+          "note": "12 s after the last take",
+          "own_footprint_mib": 96.673,
+          "phys_footprint_mib": 96.735,
+          "secs": 20.004,
+          "wakeups_per_s": 18.546,
+          "window": "idle_after_takes"
+        }
+      ]
+    },
+    {
+      "app": "hex",
+      "block": 1,
+      "hex_memory_footprint_bytes_self_reported": 122570480,
+      "hex_model": {
+        "backend": null,
+        "downloaded_bytes": 0,
+        "error": null,
+        "fallback": null,
+        "id": "parakeet_unified_en",
+        "installed": true,
+        "language": "en",
+        "name": "Parakeet Unified English",
+        "preparing": null
+      },
+      "takes": [
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 450.652
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 453.833
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 476.821
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 450.593
+        },
+        {
+          "inserted": " Hello, World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 500.029
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 451.611
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 462.499
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 462.538
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 459.757
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 465.044
+        }
+      ],
+      "warmup": {
+        "inserted": "Hello World",
+        "outcome": null,
+        "recording_signal": "listening",
+        "release_to_text_observed_ms": 488.872
+      },
+      "windows": [
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 1.516,
+          "lifetime_max_phys_footprint_mib": 472.049,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "launched, settled 10 s, no take yet",
+          "own_footprint_mib": 150.267,
+          "phys_footprint_mib": 150.267,
+          "secs": 20.004,
+          "wakeups_per_s": 256.442,
+          "window": "idle_at_launch"
+        },
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 11.475,
+          "lifetime_max_phys_footprint_mib": 472.049,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "measured takes incl. playback and gaps",
+          "own_footprint_mib": 118.142,
+          "phys_footprint_mib": 118.142,
+          "secs": 45.118,
+          "wakeups_per_s": 325.769,
+          "window": "takes"
+        },
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 1.715,
+          "lifetime_max_phys_footprint_mib": 472.049,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "12 s after the last take",
+          "own_footprint_mib": 116.877,
+          "phys_footprint_mib": 116.877,
+          "secs": 20.001,
+          "wakeups_per_s": 289.636,
+          "window": "idle_after_takes"
+        }
+      ]
+    },
+    {
+      "app": "parliq",
+      "block": 2,
+      "hex_memory_footprint_bytes_self_reported": null,
+      "hex_model": null,
+      "takes": [
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 104.515
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 107.209
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 105.555
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 100.437
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 99.754
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 107.335
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 106.956
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 109.014
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 107.661
+        },
+        {
+          "inserted": "Hello world",
+          "outcome": "inserted",
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 108.327
+        }
+      ],
+      "warmup": {
+        "inserted": "Hello world",
+        "outcome": "inserted",
+        "recording_signal": "listening",
+        "release_to_text_observed_ms": 91.93
+      },
+      "windows": [
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 0.151,
+          "lifetime_max_phys_footprint_mib": 69.657,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "launched, settled 10 s, no take yet",
+          "own_footprint_mib": 21.329,
+          "phys_footprint_mib": 21.329,
+          "secs": 20.005,
+          "wakeups_per_s": 4.099,
+          "window": "idle_at_launch"
+        },
+        {
+          "ane_share_mib": 572.0,
+          "cpu_pct_one_core": 3.065,
+          "lifetime_max_phys_footprint_mib": 668.126,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 572.0,
+          "note": "measured takes incl. playback and gaps",
+          "own_footprint_mib": 96.11,
+          "phys_footprint_mib": 668.11,
+          "secs": 40.134,
+          "wakeups_per_s": 46.569,
+          "window": "takes"
+        },
+        {
+          "ane_share_mib": 0.063,
+          "cpu_pct_one_core": 0.204,
+          "lifetime_max_phys_footprint_mib": 668.126,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.063,
+          "note": "12 s after the last take",
+          "own_footprint_mib": 96.282,
+          "phys_footprint_mib": 96.345,
+          "secs": 20.005,
+          "wakeups_per_s": 18.346,
+          "window": "idle_after_takes"
+        }
+      ]
+    },
+    {
+      "app": "hex",
+      "block": 3,
+      "hex_memory_footprint_bytes_self_reported": 120866568,
+      "hex_model": {
+        "backend": null,
+        "downloaded_bytes": 0,
+        "error": null,
+        "fallback": null,
+        "id": "parakeet_unified_en",
+        "installed": true,
+        "language": "en",
+        "name": "Parakeet Unified English",
+        "preparing": null
+      },
+      "takes": [
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 451.43
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 443.312
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 455.144
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 445.78
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 446.988
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 451.535
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 437.665
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 439.222
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 454.366
+        },
+        {
+          "inserted": " Hello World",
+          "outcome": null,
+          "recording_signal": "listening",
+          "release_to_text_observed_ms": 464.843
+        }
+      ],
+      "warmup": {
+        "inserted": "Hello World",
+        "outcome": null,
+        "recording_signal": "listening",
+        "release_to_text_observed_ms": 464.612
+      },
+      "windows": [
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 1.452,
+          "lifetime_max_phys_footprint_mib": 317.033,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "launched, settled 10 s, no take yet",
+          "own_footprint_mib": 148.564,
+          "phys_footprint_mib": 148.564,
+          "secs": 20.002,
+          "wakeups_per_s": 250.325,
+          "window": "idle_at_launch"
+        },
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 11.461,
+          "lifetime_max_phys_footprint_mib": 317.033,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "measured takes incl. playback and gaps",
+          "own_footprint_mib": 116.705,
+          "phys_footprint_mib": 116.705,
+          "secs": 45.001,
+          "wakeups_per_s": 366.68,
+          "window": "takes"
+        },
+        {
+          "ane_share_mib": 0.0,
+          "cpu_pct_one_core": 1.476,
+          "lifetime_max_phys_footprint_mib": 317.033,
+          "neural_footprint_mib": null,
+          "neural_in_phys_mib": 0.0,
+          "note": "12 s after the last take",
+          "own_footprint_mib": 115.252,
+          "phys_footprint_mib": 115.252,
+          "secs": 20.004,
+          "wakeups_per_s": 287.487,
+          "window": "idle_after_takes"
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "detail": "0 takes whose text never reached the target",
+      "name": "every_take_observed",
+      "pass": true
+    }
+  ],
+  "commit": "15f2a64",
+  "config": {
+    "blocks_per_app": 2,
+    "fixture": "fixtures/e2e/hello.wav",
+    "idle_secs": 20,
+    "input": "BlackHole 2ch (default input)",
+    "takes_per_block": 10
+  },
+  "hex": {
+    "app": "/Users/kristof/Code/t/hex/target/app/Hex Test.app",
+    "binary_sha256": "23683a8a5cf1b9a64d8a45a62ea0a5f29664d3ccae52ec31f0b4c7a2e184f0ef",
+    "build": "HEX_TEST_BUILD=1 scripts/build-app.sh (Hex Test.app, ad-hoc signed, updates compiled out)",
+    "model": "parakeet-unified-en-0.6b-Q8_0.gguf",
+    "release": "POST /control {command: dictation, action: stop} (pastes)",
+    "repo": "https://github.com/anomalyco/hex.git",
+    "rev": "4c07a743dabbf999fad02ff882b428378067753e",
+    "settings": "as shipped, except hotkey F19, sounds off, onboarding done"
+  },
+  "host": {
+    "budget_baseline_host": false,
+    "chip": "Apple M4",
+    "host": "mini-m4",
+    "input_device": "BlackHole 2ch",
+    "load_avg_start": [
+      5.01,
+      2.59,
+      1.86
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "Mac16,10",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "label": "mini-m4 (Apple M4): preliminary, not the M1 Pro; both apps driven by their control channels (harness edges, not physical keys)",
+  "method": "alternating blocks, one app at a time; release stamped by xtask on the Mach clock before the release command; text observed by the target app on the same clock; phys_footprint from proc_pid_rusage of each app's process",
+  "parliq": {
+    "app": "/Users/kristof/Applications/Parliq Dev.app",
+    "build": "dev bundle with dev-harness (xtask bundle --dev --harness)",
+    "release": "harness socket edge `up`"
+  },
+  "pass": true,
+  "rows": [
+    {
+      "claim": "Parliq faster",
+      "hex": {
+        "max": 500.029,
+        "mean": 456.183,
+        "min": 437.665,
+        "n": 20,
+        "p50": 451.611,
+        "p95": 476.821
+      },
+      "hex_block_p50": [
+        459.757,
+        446.988
+      ],
+      "metric": "release_to_text_observed_ms",
+      "parliq": {
+        "max": 110.12,
+        "mean": 104.614,
+        "min": 90.243,
+        "n": 20,
+        "p50": 105.304,
+        "p95": 109.487
+      },
+      "parliq_block_p50": [
+        104.461,
+        106.956
+      ],
+      "unit": "ms",
+      "what": "Release → text observed in the target"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        150.267,
+        148.564
+      ],
+      "metric": "idle_at_launch.phys_footprint_mib",
+      "parliq_blocks": [
+        21.204,
+        21.329
+      ],
+      "unit": "MiB",
+      "what": "Idle after launch: phys_footprint"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        1.516,
+        1.452
+      ],
+      "metric": "idle_at_launch.cpu_pct_one_core",
+      "parliq_blocks": [
+        0.025,
+        0.151
+      ],
+      "unit": "% of one core",
+      "what": "Idle after launch: CPU"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        256.442,
+        250.325
+      ],
+      "metric": "idle_at_launch.wakeups_per_s",
+      "parliq_blocks": [
+        4.55,
+        4.099
+      ],
+      "unit": "/s",
+      "what": "Idle after launch: wakeups"
+    },
+    {
+      "claim": "Hex lighter",
+      "hex_blocks": [
+        472.049,
+        317.033
+      ],
+      "metric": "takes.lifetime_max_phys_footprint_mib",
+      "parliq_blocks": [
+        668.517,
+        668.126
+      ],
+      "unit": "MiB",
+      "what": "Dictating: peak phys_footprint"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        11.475,
+        11.461
+      ],
+      "metric": "takes.cpu_pct_one_core",
+      "parliq_blocks": [
+        3.061,
+        3.065
+      ],
+      "unit": "% of one core",
+      "what": "Dictating: CPU (takes and gaps)"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        116.877,
+        115.252
+      ],
+      "metric": "idle_after_takes.phys_footprint_mib",
+      "parliq_blocks": [
+        96.735,
+        96.345
+      ],
+      "unit": "MiB",
+      "what": "Idle after takes: phys_footprint"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        1.715,
+        1.476
+      ],
+      "metric": "idle_after_takes.cpu_pct_one_core",
+      "parliq_blocks": [
+        0.273,
+        0.204
+      ],
+      "unit": "% of one core",
+      "what": "Idle after takes: CPU"
+    },
+    {
+      "claim": "Parliq lighter",
+      "hex_blocks": [
+        289.636,
+        287.487
+      ],
+      "metric": "idle_after_takes.wakeups_per_s",
+      "parliq_blocks": [
+        18.546,
+        18.346
+      ],
+      "unit": "/s",
+      "what": "Idle after takes: wakeups"
+    }
+  ],
+  "scenario": "compare-hex",
+  "schema": "parliq.perf.compare-hex.v1",
+  "started_unix": 1795791361
+}
