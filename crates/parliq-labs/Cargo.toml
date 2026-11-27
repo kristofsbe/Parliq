@@ -11,12 +11,21 @@ parliq-core.workspace = true
 parliq-audio.workspace = true
 parliq-ipc.workspace = true
 parliq-clean.workspace = true
-parliq-store.workspace = true
+# Store-backed runs, views and exports (`run`, `views`, `export`): SQLite's C build stays out
+# of `xtask check-portable`'s cross checks, which build the portable core only.
+parliq-store = { workspace = true, optional = true }
 unicode-segmentation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[features]
+store = ["dep:parliq-store"]
+
+[[test]]
+name = "stored_run"
+required-features = ["store"]
 
 [dev-dependencies]
 ulid.workspace = true

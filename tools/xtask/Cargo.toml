@@ -12,7 +12,7 @@ parliq-core.workspace = true
 parliq-store = { workspace = true, features = ["download"] }
 parliq-platform.workspace = true
 # `bench`: the worker client and scorecards (the worker itself is a separate binary).
-parliq-labs.workspace = true
+parliq-labs = { workspace = true, features = ["store"] }
 parliq-audio.workspace = true
 parliq-ipc.workspace = true
 # `e2e retention` ages takes in the stopped dev agent's DB and reads the verdict back.

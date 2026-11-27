@@ -2764,6 +2764,7 @@ dependencies = [
  "parliq-audio",
  "parliq-core",
  "parliq-ipc",
+ "parliq-labs",
  "parliq-store",
  "parliq-ui",
  "rune",

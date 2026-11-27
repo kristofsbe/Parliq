@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod studio_labs;
+
 pub(crate) const SOCK: &str = "/tmp/parliq-e2e.sock";
 
 struct Check {
@@ -1109,7 +1111,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, vocabulary";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1180,7 +1182,13 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     // typed defaults, so a run that changed one (settings-live) can't leak into the next.
     // Only `settings-live` needs IPC; the others go on without it (an agent without
     // History, e.g. on a store migrated by a newer build, serves no socket).
-    let needs_ipc = ["settings-live", "per-app-style", "studio-actions"].contains(&scenario);
+    let needs_ipc = [
+        "settings-live",
+        "per-app-style",
+        "studio-actions",
+        "studio-labs",
+    ]
+    .contains(&scenario);
     let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
     let mut ipc = match IpcClient::connect(&crate::ipc::socket_path(profile)?, ipc_wait) {
         Ok(mut c) => {
@@ -1207,7 +1215,14 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     let mut expected_board: Option<String> = None;
     let result = (|| -> Result<()> {
         set_clipboard(&sentinel)?;
-        if !["draft-secure-field", "recover-after-kill", "quit-drain"].contains(&scenario) {
+        if ![
+            "draft-secure-field",
+            "recover-after-kill",
+            "quit-drain",
+            "studio-labs",
+        ]
+        .contains(&scenario)
+        {
             open_textedit(&dir)?;
         }
         match scenario {
@@ -1402,6 +1417,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
                 per_app_style(&mut s, ipc, &fillers, &mut checks, &mut takes)?;
             }
+            "studio-labs" => studio_labs::run(&mut s, &dir, &mut checks)?,
             "studio-actions" => {
                 studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
                 expected_board = Some(checks_board(&checks));

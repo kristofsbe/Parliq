@@ -8,10 +8,13 @@
 pub mod admission;
 pub mod bench;
 pub mod cleanup_ab;
+#[cfg(feature = "store")]
 pub mod export;
 pub mod metrics;
+#[cfg(feature = "store")]
 pub mod run;
 pub mod score;
+#[cfg(feature = "store")]
 pub mod views;
 mod worker;
 

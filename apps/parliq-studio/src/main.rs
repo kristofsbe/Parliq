@@ -18,6 +18,9 @@ mod backend;
 #[cfg(feature = "dev-harness")]
 mod harness;
 mod ipc_client;
+mod labs;
+mod labs_link;
+mod labs_present;
 mod present;
 mod search;
 mod view;
@@ -83,6 +86,25 @@ fn main() -> anyhow::Result<()> {
             )),
         }
     };
+    // Labs: the agent's bench over IPC, else stored runs read-only (13 §3.3.5).
+    let labs_source: (Box<dyn labs_link::LabsSource>, bool) = match (&agent, arg("--data-dir")) {
+        (Some((client, _)), _) => (Box::new(labs_link::IpcLabs(client.clone())), true),
+        (None, Some(dir)) => {
+            match parliq_store::StoreReader::open_read_only(std::path::Path::new(&dir)) {
+                Ok(r) => (Box::new(labs_link::LocalLabs(r)), false),
+                Err(e) => (
+                    Box::new(labs_link::NoLabs(format!("History unavailable: {e}"))),
+                    false,
+                ),
+            }
+        }
+        (None, None) => (
+            Box::new(labs_link::NoLabs(
+                "no History: open Studio from Parliq's menu".into(),
+            )),
+            false,
+        ),
+    };
     let (source, link): (Box<dyn HistorySource>, Box<dyn AgentLink>) = match agent {
         Some((client, agent)) => (Box::new(IpcHistory(client)), Box::new(agent)),
         None => (
@@ -125,6 +147,12 @@ fn main() -> anyhow::Result<()> {
         })
         .init(move || {
             let mut s = Studio::new(tab, backend, link, export);
+            let (src, connected) = labs_source;
+            s.labs = labs::Labs::new(if headless {
+                labs_link::LabsLink::inline(src, connected)
+            } else {
+                labs_link::LabsLink::thread(src, connected)
+            });
             if let Some(saved) = s.link.saved_state() {
                 s.restore(saved, given_tab.is_some());
             }

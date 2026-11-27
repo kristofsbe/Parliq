@@ -17,28 +17,28 @@ const ROW_H: f32 = 28.0;
 const LABEL_W: f32 = 112.0;
 
 /// Body and dictated text: Space Grotesk 15/22 (13 §5.4).
-const BODY: TextStyle = TextStyle::new(15.0, 400.0)
+pub(crate) const BODY: TextStyle = TextStyle::new(15.0, 400.0)
     .family(Family::Named(fonts::SANS))
     .lh(22.0);
 /// UI small: Space Grotesk 13/18, 500.
-const UI: TextStyle = TextStyle::new(13.0, 500.0)
+pub(crate) const UI: TextStyle = TextStyle::new(13.0, 500.0)
     .family(Family::Named(fonts::SANS))
     .lh(18.0);
 /// List rows: Space Grotesk 13, 400.
-const ROW_TEXT: TextStyle = TextStyle::new(13.0, 400.0)
+pub(crate) const ROW_TEXT: TextStyle = TextStyle::new(13.0, 400.0)
     .family(Family::Named(fonts::SANS))
     .lh(18.0);
 
 /// Role colours for one appearance, as Rune colours.
 #[derive(Clone, Copy)]
-struct Ink {
-    bg: Color,
-    fg: Color,
-    muted: Color,
-    accent: Color,
-    rule: Color,
-    hover: Color,
-    border: Color,
+pub(crate) struct Ink {
+    pub bg: Color,
+    pub fg: Color,
+    pub muted: Color,
+    pub accent: Color,
+    pub rule: Color,
+    pub hover: Color,
+    pub border: Color,
 }
 
 impl Ink {
@@ -60,12 +60,12 @@ impl Ink {
     }
 }
 
-fn mono(s: impl Into<String>, c: Color) -> El {
+pub(crate) fn mono(s: impl Into<String>, c: Color) -> El {
     text(s).font(MONO_11).color(c).single_line()
 }
 
 /// `── title ─────` (13 §5.5): the rule fills the width in `rule`.
-fn section(title: &str, ink: Ink) -> El {
+pub(crate) fn section(title: &str, ink: Ink) -> El {
     row()
         .w_full()
         .gap(8.0)
@@ -79,7 +79,7 @@ fn label(s: &str, ink: Ink) -> El {
 }
 
 /// A 24 pt button with a mono key hint: `[R re-run]` (13 §5.5).
-fn button(key: &str, hint: &str, what: &str, ink: Ink) -> El {
+pub(crate) fn button(key: &str, hint: &str, what: &str, ink: Ink) -> El {
     row()
         .key(key)
         .h(24.0)
@@ -114,6 +114,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 .child(rail(s, ink))
                 .child(match s.tab {
                     Tab::History => history(s, ink),
+                    Tab::Labs => crate::labs::view(s, ink),
                     other => placeholder(other, ink),
                 }),
         )
@@ -121,6 +122,8 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 
 fn header(s: &Studio, ink: Ink) -> El {
     let status = match s.link.status() {
+        // 13 §3.3.1: `bench 33/50` while a Labs run goes.
+        Some(_) if s.labs.header().is_some() => s.labs.header().unwrap_or_default(),
         Some(st) => st.line,
         None => {
             let n = s.rows.len();

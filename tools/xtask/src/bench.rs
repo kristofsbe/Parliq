@@ -41,9 +41,10 @@ usage: cargo xtask bench <spec> [options]
                          [--a-lists …] [--b-lists …]
   <spec>        a name under bench/specs/ (e.g. `ort-e2e`) or a path to a spec JSON
   --corpus      History corpus: `pinned` (last 50 pinned takes), `golden`, or any corpus with
-                bench_corpus_takes rows; or `fixtures:reference-clips` (the --models' pinned
-                reference clips), stored in History too. Needs the agent stopped (instance
-                lock); Studio › Labs runs the same code inside the agent.
+                bench_corpus_takes rows; or `fixtures:reference-clips` (every installed
+                model's pinned reference clips), stored in History too (a fresh --history is
+                created). Needs the agent stopped (instance lock); Studio › Labs runs the
+                same code inside the agent.
   --history     History directory (default: the profile's data directory)
   options: [--label <host>] [--timing-mode background|interactive] [--passes N] [--threads N]
            [--cleanup off|verbatim|light|as_i_type] [--no-warmup] [--normal] [--root <dir>]
@@ -307,12 +308,14 @@ struct History {
 }
 
 impl History {
-    fn open(dir: &Path) -> Result<Self> {
+    /// `create`: a fixture-corpus run may start a fresh History (it needs no takes).
+    fn open(dir: &Path, create: bool) -> Result<Self> {
         ensure!(
-            dir.join(parliq_store::DB_FILE).exists(),
+            create || dir.join(parliq_store::DB_FILE).exists(),
             "no History at {}",
             dir.display()
         );
+        std::fs::create_dir_all(dir)?;
         let lock = std::fs::File::create(dir.join("agent.lock"))?;
         if lock.try_lock().is_err() {
             bail!(
@@ -473,7 +476,7 @@ pub fn bench(rest: &[String]) -> Result<()> {
     };
 
     let history = match corpus {
-        Some(_) => Some(History::open(&history_dir(rest)?)?),
+        Some(c) => Some(History::open(&history_dir(rest)?, c == REFERENCE_CLIPS)?),
         None => None,
     };
     let (items, frozen, name) = match (&spec, corpus, &history) {
@@ -483,10 +486,20 @@ pub fn bench(rest: &[String]) -> Result<()> {
             s.name.clone(),
         ),
         (None, Some(c), Some(_)) if c == REFERENCE_CLIPS => {
-            let models: Vec<_> = model_ids
+            // Every installed model's clips, as the agent freezes them (not only the
+            // candidates'), so the same corpus id means the same snapshot.
+            let mut ids: Vec<String> = models::catalog::all().map(|m| m.id.to_string()).collect();
+            ids.extend(
+                model_ids
+                    .iter()
+                    .filter(|m| !ids.contains(m))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+            let models: Vec<_> = ids
                 .iter()
-                .map(|id| resolver.resolve(id))
-                .collect::<Result<_>>()?;
+                .filter_map(|id| resolver.resolve(id).ok())
+                .collect();
             let mut f = run::reference_clips(&models).map_err(anyhow::Error::msg)?;
             (
                 std::mem::take(&mut f.items),
@@ -666,7 +679,7 @@ fn cleanup_ab_cmd(rest: &[String]) -> Result<()> {
                 (items, format!("{} · {}", r.spec, c.model_id))
             }
             (None, Some(c)) => {
-                let h = History::open(&history_dir(rest)?)?;
+                let h = History::open(&history_dir(rest)?, false)?;
                 let f = history_items(&h, c, false)?;
                 let items = f
                     .items
@@ -776,7 +789,7 @@ fn pin_cmd(rest: &[String]) -> Result<()> {
         .map(str::parse)
         .transpose()?
         .unwrap_or(20);
-    let h = History::open(&history_dir(rest)?)?;
+    let h = History::open(&history_dir(rest)?, false)?;
     let rows = h
         .store
         .reader()?

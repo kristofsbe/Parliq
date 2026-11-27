@@ -80,6 +80,13 @@ pub enum LinkEvent {
     Gone(TakeId),
     /// Menu › Open Studio while Studio runs: switch tab, then acknowledge.
     Navigate(StudioTab),
+    /// A Labs run's progress (02b `BenchProgress`).
+    Bench {
+        run: String,
+        state: parliq_ipc::bench::BenchProgressView,
+    },
+    /// Bench rows changed in the store: re-read the runs list.
+    BenchChanged,
     /// The agent went away.
     Lost,
 }
@@ -136,7 +143,7 @@ impl IpcAgent {
         let sub = client.call(
             IpcRequest::Subscribe {
                 after_status_revision: status.as_ref().map(|s| s.status_revision),
-                topics: vec![Topic::History, Topic::Status],
+                topics: vec![Topic::History, Topic::Status, Topic::Bench],
             },
             CALL_TIMEOUT,
         )?;
@@ -315,6 +322,12 @@ impl AgentLink for IpcAgent {
                     out.push(LinkEvent::HistoryChanged { take: None });
                 }
                 IpcEvent::StatusChanged { delta, .. } => self.apply_delta(&delta),
+                IpcEvent::BenchProgress { run, state, .. } => {
+                    out.push(LinkEvent::Bench { run, state });
+                }
+                IpcEvent::StoreChanged { topics, .. } if topics.contains(&Topic::Bench) => {
+                    out.push(LinkEvent::BenchChanged);
+                }
                 IpcEvent::Navigate { ticket, tab } => {
                     self.ack(ticket);
                     out.push(LinkEvent::Navigate(tab));
