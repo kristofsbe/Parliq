@@ -74,8 +74,9 @@ const PORTABLE_GRAPH_ALLOW: &[(&str, &str)] = &[
 ];
 
 /// HTTP clients (AGENTS.md privacy rule). Only parliq-store's optional `download`
-/// feature (04 §6.3) and xtask may depend on one; no portable crate and no agent
-/// graph may contain one until the in-app model download lands (ADR-049).
+/// feature (04 §6.3) and xtask may depend on one; no portable crate may contain one. The
+/// agent's graph may contain [`AGENT_HTTP`] only, and only through parliq-store's
+/// `download` (onboarding's in-app model fetch, AC-17.1).
 const HTTP_CLIENTS: &[&str] = &[
     "ureq",
     "reqwest",
@@ -86,6 +87,8 @@ const HTTP_CLIENTS: &[&str] = &[
     "surf",
 ];
 const HTTP_ALLOWED: &[&str] = &["parliq-store", "xtask"];
+/// The one HTTP client the agent may link (parliq-store `download`, pinned HTTPS).
+const AGENT_HTTP: &str = "ureq";
 
 /// Optional inference runtimes the macOS agent must never link (04 §5: on macOS they
 /// belong to `parliq-worker` only, behind cargo features).
@@ -286,7 +289,8 @@ fn check_agent_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
     ];
     for (target, banned) in cases {
         for dep in tree(root, "parliq", target)? {
-            if banned.contains(&dep.as_str()) || HTTP_CLIENTS.contains(&dep.as_str()) {
+            let http = HTTP_CLIENTS.contains(&dep.as_str()) && dep != AGENT_HTTP;
+            if banned.contains(&dep.as_str()) || http {
                 problems.push(format!("agent ({target}) links `{dep}`"));
             }
         }

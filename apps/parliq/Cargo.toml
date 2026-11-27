@@ -24,7 +24,9 @@ parliq-ipc.workspace = true
 # the worker is a separate binary.
 parliq-labs.workspace = true
 serde.workspace = true
-parliq-store.workspace = true
+# `download`: onboarding's in-app model fetch (04 §6.3, AC-17.1): pinned HTTPS URLs,
+# SHA-256 checked, on its own thread after an explicit user action.
+parliq-store = { workspace = true, features = ["download"] }
 parliq-ui.workspace = true
 anyhow.workspace = true
 tracing.workspace = true

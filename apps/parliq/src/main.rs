@@ -28,6 +28,8 @@ mod lifecycle_tests;
 mod live_settings;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod recovery;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod setup;
 #[cfg(target_os = "macos")]
 mod sui2;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -225,9 +227,11 @@ fn open_studio_with(extra: &[String]) {
     let mut args = vec![
         "--data-dir".to_owned(),
         history_dir().to_string_lossy().into_owned(),
-        "--tab".to_owned(),
-        "history".to_owned(),
     ];
+    // A caller's `--tab` (onboarding) wins: Studio reads the first one.
+    if !extra.iter().any(|a| a == "--tab") {
+        args.extend(["--tab".to_owned(), "history".to_owned()]);
+    }
     if IPC.get().is_some()
         && let Ok(path) = parliq_macos::ipc::socket_path(profile)
     {
@@ -352,7 +356,7 @@ impl coordinator::OutputSink for MacSink {
 /// What must outlive the dictation loop's setup.
 #[cfg(target_os = "macos")]
 struct Agent {
-    _tap: std::sync::Arc<parliq_macos::hotkey::TapHotkey>,
+    _tap: std::sync::Arc<std::sync::Mutex<parliq_macos::hotkey::TapHotkey>>,
     /// The spool and store, taken by the Quit drain.
     drain: std::sync::Arc<std::sync::Mutex<Option<Drain>>>,
     mailbox: coordinator::Mailbox,
@@ -605,11 +609,29 @@ fn start_dictation(
     // 04 §7.3 rule 1: an inherited background policy would clamp the engine to E-cores.
     let policy = parliq_macos::residency::clear_background_policy();
     tracing::info!(?policy, "process policy at startup");
-    let installed = installed_model()?;
+    // A fresh account has no model yet: the agent still starts (onboarding fetches it,
+    // 13 §2.10 step 5) with the catalogue's pinned identity, and each load resolves the
+    // registry again until the model is installed (ADR: agent starts without a model).
+    let installed = installed_model()
+        .map_err(|e| tracing::warn!(error = %e, "no verified model yet; onboarding offers it"))
+        .ok();
+    let pinned = parliq_store::models::catalog::get(&parliq_store::models::default_model())
+        .ok_or_else(|| anyhow::anyhow!("the default model isn't in the catalogue"))?;
     // `--warm-dwell-ms` (dev harness) pins the dwell; otherwise `engine.warm_dwell` decides.
     let dwell_override = warm_dwell_override(args);
-    let (model, manifest) = (installed.model_ref(), installed.manifest_json());
-    let (models, lead_in_ms) = (installed.dir, installed.manifest.audio.lead_in_ms);
+    let (model, manifest, lead_in_ms) = match &installed {
+        Some(m) => (
+            m.model_ref(),
+            m.manifest_json(),
+            m.manifest.audio.lead_in_ms,
+        ),
+        None => (
+            pinned.model_ref(),
+            serde_json::to_value(&pinned).unwrap_or_default(),
+            pinned.audio.lead_in_ms,
+        ),
+    };
+    let models = std::sync::Mutex::new(installed.map(|m| m.dir));
     // e2e `warming-model`: hold every load back so a press lands while it runs.
     #[cfg(feature = "dev-harness")]
     let load_delay = arg_value(args, "--harness-load-delay-ms")
@@ -621,7 +643,19 @@ fn start_dictation(
         if let Some(d) = load_delay {
             std::thread::sleep(d);
         }
-        let e = parliq_coreml::nemotron::NemotronEngine::load(&models, lead_in_ms)?;
+        let dir = match models.lock().map(|g| g.clone()) {
+            Ok(Some(d)) => d,
+            _ => {
+                let m = installed_model().map_err(|e| {
+                    parliq_engine::EngineError::Load(format!("no verified model: {e}"))
+                })?;
+                if let Ok(mut g) = models.lock() {
+                    *g = Some(m.dir.clone());
+                }
+                m.dir
+            }
+        };
+        let e = parliq_coreml::nemotron::NemotronEngine::load(&dir, lead_in_ms)?;
         e.prewarm()?;
         tracing::info!("engine ready");
         Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
@@ -854,7 +888,10 @@ fn start_dictation(
     if let Err(e) = tap.start(Box::new(coord.mailbox())) {
         tracing::error!(error = %e, "talk key unavailable");
     }
-    let tap = Arc::new(tap);
+    // Locked only to start a tap after a late Input Monitoring grant and to set the
+    // gesture flags; the event-tap callback never takes it.
+    let tap = Arc::new(std::sync::Mutex::new(tap));
+    let setup = setup_services(&tap, coord.mailbox(), args);
     // Studio / CLI IPC (02b): only with History, under the instance lock that makes
     // replacing a stale socket safe.
     if let Some(store) = &store {
@@ -878,15 +915,19 @@ fn start_dictation(
                 hub,
                 ops,
                 retention,
+                setup,
             },
+            args,
         );
     }
     let t = tap.clone();
     // Esc only during a gesture, ⌃⌥V only with an eligible payload (06).
     std::thread::spawn(move || {
         for f in flags_rx {
-            t.set_gesture_active(f.gesture_active);
-            t.set_paste_last_eligible(f.paste_last_eligible);
+            if let Ok(t) = t.lock() {
+                t.set_gesture_active(f.gesture_active);
+                t.set_paste_last_eligible(f.paste_last_eligible);
+            }
         }
     });
     std::thread::Builder::new()
@@ -959,18 +1000,118 @@ struct IpcParts {
     hub: std::sync::Arc<ipc::Hub>,
     ops: history_ops::HistoryOps,
     retention: Option<parliq_store::RetentionWake>,
+    setup: setup::SetupIpc,
+}
+
+/// Onboarding's agent side (13 §2.10): live permission probes and requests (the active
+/// tap restarts once Input Monitoring is granted), the inputs CoreAudio offers, and the
+/// model catalogue with pinned downloads.
+#[cfg(target_os = "macos")]
+fn setup_services(
+    tap: &std::sync::Arc<std::sync::Mutex<parliq_macos::hotkey::TapHotkey>>,
+    mailbox: coordinator::Mailbox,
+    #[allow(unused_variables)] args: &[String],
+) -> setup::SetupIpc {
+    use parliq_platform::HotkeySource;
+    let (probe_tap, retry) = (tap.clone(), tap.clone());
+    let board = setup::PermissionBoard::new(
+        Box::new(parliq_macos::permissions::MacPermissions),
+        Box::new(move || probe_tap.lock().is_ok_and(|t| t.running())),
+        std::sync::Arc::new(move || {
+            let Ok(mut t) = retry.lock() else { return };
+            if t.running() {
+                return;
+            }
+            match t.start(Box::new(mailbox.clone())) {
+                Ok(()) => tracing::info!("talk key tap started after a late grant"),
+                Err(e) => tracing::warn!(error = %e, "talk key tap still unavailable"),
+            }
+        }),
+    );
+    // e2e `onboarding`: walk the checklist on a machine where every grant is given.
+    #[cfg(feature = "dev-harness")]
+    if args.iter().any(|a| a == "--harness-permissions-unasked") {
+        use parliq_ipc::PermissionCapability as P;
+        board.fake_unasked(&[P::Microphone, P::Ax, P::Listen, P::Post]);
+        tracing::info!("harness: permissions reported not asked until requested");
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let models = setup::ModelHost::new(
+        parliq_store::models::Registry::new(&data_dir()),
+        parliq_store::models::default_model(),
+        parliq_coreml::nemotron::ADAPTER_ID,
+        parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
+    );
+    setup::SetupIpc {
+        permissions: Some(std::sync::Arc::new(board)),
+        devices: Some(Box::new(input_devices)),
+        models: Some(std::sync::Arc::new(models)),
+    }
+}
+
+/// 02b `ListInputDevices` from CoreAudio (`selected` is filled from settings by IPC).
+#[cfg(target_os = "macos")]
+fn input_devices() -> Result<Vec<parliq_ipc::InputDeviceView>, String> {
+    use parliq_macos::audio::devices;
+    let default = devices::default_input();
+    let list = devices::input_devices().map_err(|e| e.to_string())?;
+    Ok(list
+        .into_iter()
+        .map(|d| parliq_ipc::InputDeviceView {
+            default: Some(d.id) == default,
+            uid: d.uid,
+            name: d.name,
+            transport: d.transport,
+            bluetooth: d.bluetooth,
+            input_channels: d.input_channels,
+            available: d.alive,
+            selected: false,
+        })
+        .collect())
+}
+
+/// 13 §2.10: on launch, Studio opens straight into onboarding while a checklist grant is
+/// missing or the daily model isn't installed. Probes off main, after launch work.
+#[cfg(target_os = "macos")]
+fn onboard_if_needed(ctx: &std::sync::Arc<ipc::Context>, extra: Vec<String>) {
+    let ctx = ctx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("parliq-onboarding-check".into())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let grants = ctx.setup.permissions.as_ref().is_none_or(|p| p.grants_ok());
+            let model = ctx.setup.models.as_ref().is_none_or(|m| m.daily_ready());
+            tracing::info!(grants, model, "onboarding check");
+            if !(grants && model) {
+                let mut args = vec!["--tab".to_owned(), "onboarding".to_owned()];
+                args.extend(extra);
+                open_studio_with(&args);
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "onboarding check didn't start");
+    }
 }
 
 /// Binds the profile's IPC socket and serves it on its own threads (02b §Studio IPC).
 #[cfg(target_os = "macos")]
-fn start_ipc(store: &parliq_store::Store, mailbox: coordinator::Mailbox, parts: IpcParts) {
+fn start_ipc(
+    store: &parliq_store::Store,
+    mailbox: coordinator::Mailbox,
+    parts: IpcParts,
+    #[allow(unused_variables)] args: &[String],
+) {
     let IpcParts {
         instance_id,
         status,
         hub,
         ops,
         retention,
+        setup,
     } = parts;
+    setup.connect(status.clone());
     let db = store.db_path().to_owned();
     let ctx = std::sync::Arc::new(ipc::Context {
         instance_id,
@@ -1000,6 +1141,7 @@ fn start_ipc(store: &parliq_store::Store, mailbox: coordinator::Mailbox, parts: 
         studio_state: std::sync::Mutex::new(None),
         nav_ticket: Default::default(),
         reruns: Default::default(),
+        setup,
         rerun_gate: Default::default(),
     });
     let profile = parliq_macos::agent::running_profile();
@@ -1009,6 +1151,14 @@ fn start_ipc(store: &parliq_store::Store, mailbox: coordinator::Mailbox, parts: 
         Ok(t) => {
             tracing::info!(path = %t.path().display(), "ipc listening");
             let _ = IPC.set(ctx.clone());
+            #[allow(unused_mut)]
+            let mut studio_extra = Vec::new();
+            // e2e `onboarding`: the onboarding Studio runs the harness's script.
+            #[cfg(feature = "dev-harness")]
+            if let Some(script) = arg_value(args, "--harness-onboarding-script") {
+                studio_extra.extend(["--harness-script".to_owned(), script]);
+            }
+            onboard_if_needed(&ctx, studio_extra);
             if let Err(e) = ipc::spawn(t, ctx) {
                 tracing::error!(error = %e, "ipc thread failed to start");
             }

@@ -259,6 +259,20 @@ impl StatusBoard {
     }
 }
 
+impl crate::setup::Notify for StatusBoard {
+    /// A status-only transition (02b): bumps the status revision and publishes.
+    fn notify(&self, topic: Topic, make: &dyn Fn(u64) -> IpcEvent) {
+        let rev = match self.snap.lock() {
+            Ok(mut s) => {
+                s.status_revision += 1;
+                s.status_revision
+            }
+            Err(_) => return,
+        };
+        self.hub.publish(&[topic], &make(rev));
+    }
+}
+
 /// Feeds the status board from the coordinator's observer hooks.
 pub struct StatusObserver(pub Arc<StatusBoard>);
 
@@ -340,6 +354,8 @@ pub struct Context {
     /// Studio's UI state from its last close (13 §3.3.1), for this agent instance.
     pub studio_state: Mutex<Option<StudioUiState>>,
     pub nav_ticket: AtomicU64,
+    /// Onboarding and Settings: permissions, input devices, models (13 §2.10).
+    pub setup: crate::setup::SetupIpc,
     /// Re-run request IDs admitted in this instance and their digests (02b dedupe for
     /// work that isn't a durable job yet).
     pub reruns: Mutex<HashMap<String, [u8; 32]>>,
@@ -636,6 +652,38 @@ impl Session<'_> {
                 };
                 self.edit_vocabulary(expected_rules, edit.clone(), receipt)
             }
+            IpcRequest::PermissionAction { capability, action } => {
+                match &self.ctx.setup.permissions {
+                    Some(p) => match p.act(capability, action) {
+                        Ok(s) => IpcResponse::Permissions(s),
+                        Err((code, m)) => IpcResponse::error(code, m),
+                    },
+                    None => IpcResponse::error(ErrorCode::Unsupported, "no permission probes"),
+                }
+            }
+            IpcRequest::ListInputDevices => self.list_devices(),
+            IpcRequest::ListModels { .. } => match &self.ctx.setup.models {
+                Some(m) => IpcResponse::Models(PageOf {
+                    items: m.list(),
+                    next_cursor: None,
+                    commit_revision: self.ctx.status.snapshot().map_or(0, |s| s.commit_revision),
+                }),
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::ModelAction {
+                model,
+                expected,
+                action,
+            } => match &self.ctx.setup.models {
+                Some(m) => match m.act(&model, expected, action) {
+                    Ok(()) => IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    },
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
             ref req @ (IpcRequest::SetPin { .. }
             | IpcRequest::DeleteHistory { .. }
             | IpcRequest::Rerun { .. }
@@ -654,6 +702,32 @@ impl Session<'_> {
                 }
             }
         }
+    }
+
+    /// 02b `ListInputDevices`, with `selected` from the current `audio.device`.
+    fn list_devices(&mut self) -> IpcResponse {
+        let Some(list) = &self.ctx.setup.devices else {
+            return IpcResponse::error(ErrorCode::Unsupported, "no device enumeration");
+        };
+        let mut devices = match list() {
+            Ok(d) => d,
+            Err(e) => return IpcResponse::error(ErrorCode::Io, e),
+        };
+        let chosen = self
+            .reader()
+            .ok()
+            .and_then(|r| r.current_settings().ok())
+            .and_then(|c| match c.settings.audio.device {
+                parliq_core::settings::DeviceSelection::Explicit { uid } => Some(uid),
+                parliq_core::settings::DeviceSelection::SystemDefault { .. } => None,
+            });
+        for d in &mut devices {
+            d.selected = match &chosen {
+                Some(uid) => *uid == d.uid,
+                None => d.default,
+            };
+        }
+        IpcResponse::Devices(devices)
     }
 
     fn list_history(
