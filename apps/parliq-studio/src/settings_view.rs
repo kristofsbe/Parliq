@@ -361,11 +361,14 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             .gap(8.0)
             .center_y()
             .child(add)
-            .child(button("app-add", "+", "add as I type", ink).on_press(settings::add_app)),
+            .child(button("app-add", "+", "add as I type", ink).on_press(settings::add_app))
+            .child(
+                button("app-front", "+", "frontmost app", ink).on_press(settings::add_frontmost),
+            ),
     );
     c = c.child(line("PER APP", apps, ink));
     c = c.child(note(
-        "exact bundle IDs only · read at key-down into the take's settings",
+        "exact bundle IDs only · frontmost app = the app you were in before studio · read at key-down into the take's settings",
         ink,
     ));
 

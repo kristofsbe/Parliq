@@ -1244,6 +1244,9 @@ fn setup_services(
         devices: Some(Box::new(input_devices)),
         models: Some(std::sync::Arc::new(models)),
         mic: None,
+        app_behind: Some(Box::new(|| {
+            parliq_macos::activate::app_behind_parliq().map(|d| (d.bundle_id, d.name))
+        })),
     }
 }
 

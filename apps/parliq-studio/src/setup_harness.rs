@@ -12,7 +12,7 @@
 //! `model ask-delete <id>` (shows the confirmation), `model delete <id>` (confirms);
 //! waits `wait model <id> downloading <MB>` (at least that much on disk), `wait model <id>
 //! <paused|missing|ready>`, `wait deleted N`, `wait refused N`.
-//! Per-app rules: `remove-app <bundle>`, `wait no-app <bundle>`.
+//! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
 //! Mic meter (13 §3.3.4): `wait meter <peak>` (levels arrived, the loudest at least that
 //! PCM16 magnitude), `wait meter-off`.
 
@@ -49,6 +49,7 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
             None => tracing::error!(step, "harness: unknown warm window"),
         },
         ["stale"] => s.settings.stale_next = true,
+        ["add-frontmost"] => settings::add_frontmost(s),
         ["remove-app", bundle] => settings::remove_app(s, bundle),
         ["allow", row] => {
             if let Some(c) = Row::from_slug(row).and_then(Row::capability) {

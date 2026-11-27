@@ -262,6 +262,14 @@ pub fn add_app(s: &mut Studio) {
     set_app_style(s, &id, OutputStyle::AsIType);
 }
 
+/// `[+ frontmost app]` (13 §3.3.4): asks the agent which app the user was in before
+/// Studio and adds its exact bundle ID as an As I type rule.
+pub fn add_frontmost(s: &mut Studio) {
+    if !send(s, SetupCall::Frontmost) {
+        s.settings.notice = Some(Notice::Err("frontmost app · needs the agent".into()));
+    }
+}
+
 pub fn edit_output(
     s: &mut Studio,
     what: &str,
@@ -551,6 +559,25 @@ fn apply(s: &mut Studio, r: SetupReply) {
             }
         }
         SetupReply::MeterStopped => {}
+        SetupReply::Frontmost { bundle_id, name } => {
+            tracing::info!(bundle = %bundle_id, %name, "frontmost app");
+            let has = s
+                .settings
+                .shown()
+                .cleanup
+                .per_app_style
+                .contains_key(&bundle_id);
+            if has {
+                s.settings.notice = Some(Notice::Ok(format!(
+                    "{name} ({bundle_id}) already has a rule · change its style below"
+                )));
+            } else {
+                let b = bundle_id.clone();
+                set_cleanup(s, &format!("add {name} ({bundle_id})"), move |c| {
+                    c.per_app_style.insert(b, OutputStyle::AsIType);
+                });
+            }
+        }
         SetupReply::ModelDeleted { model, freed_bytes } => {
             p.deleted += 1;
             p.progress.remove(&model.id);

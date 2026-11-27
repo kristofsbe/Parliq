@@ -731,6 +731,19 @@ impl Session<'_> {
                 },
                 None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
             },
+            IpcRequest::FrontmostApp => match &self.ctx.setup.app_behind {
+                Some(f) => match f() {
+                    Some((bundle_id, name)) => {
+                        tracing::info!(bundle = %bundle_id, "frontmost app for Studio");
+                        IpcResponse::FrontmostApp { bundle_id, name }
+                    }
+                    None => IpcResponse::error(
+                        ErrorCode::Missing,
+                        "no app window behind Studio: click into the app, then back here",
+                    ),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "not on this platform yet"),
+            },
             IpcRequest::StartMicTest { .. } => match &self.ctx.setup.mic {
                 Some(m) => {
                     let lease = m.start();

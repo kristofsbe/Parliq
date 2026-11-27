@@ -272,6 +272,10 @@ pub enum IpcRequest {
     StopMicTest {
         lease: LeaseId,
     },
+    /// Settings › per-app style "add the frontmost app" (13 §3.3.4, 02b "the UI can add a
+    /// verified frontmost bundle ID with one action"): the app the user was in before
+    /// Studio, as the agent sees it. Additive to 02b.
+    FrontmostApp,
 }
 
 impl IpcRequest {
@@ -501,6 +505,11 @@ pub enum IpcResponse {
     Permissions(PermissionSnapshot),
     Devices(Vec<InputDeviceView>),
     Models(PageOf<ModelView>),
+    /// `FrontmostApp`: the running app's exact bundle ID and its display name.
+    FrontmostApp {
+        bundle_id: String,
+        name: String,
+    },
     /// `StartMicTest`: the lease `MicMeter` events carry.
     MicTest {
         lease: LeaseId,
@@ -882,6 +891,7 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "model_action",
         "start_mic_test",
         "stop_mic_test",
+        "frontmost_app",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

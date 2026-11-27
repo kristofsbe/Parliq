@@ -42,6 +42,8 @@ pub enum SetupCall {
     /// Settings › Microphone's live meter while the pane is shown (13 §3.3.4).
     StartMeter(DeviceSelection),
     StopMeter(LeaseId),
+    /// Settings › per-app style: the app the user was in before Studio.
+    Frontmost,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +75,10 @@ pub enum SetupReply {
     Take(Box<TakeDetail>),
     MeterLease(LeaseId),
     MeterStopped,
+    Frontmost {
+        bundle_id: String,
+        name: String,
+    },
     /// The call didn't reach the agent or got an unexpected reply.
     Failed {
         what: String,
@@ -146,6 +152,7 @@ fn what(call: &SetupCall) -> String {
         SetupCall::Model { model, .. } => model.id.to_string(),
         SetupCall::Take(_) => "take".into(),
         SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => "mic meter".into(),
+        SetupCall::Frontmost => "frontmost app".into(),
     }
 }
 
@@ -182,6 +189,7 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         },
         SetupCall::StartMeter(device) => IpcRequest::StartMicTest { device },
         SetupCall::StopMeter(lease) => IpcRequest::StopMicTest { lease },
+        SetupCall::Frontmost => IpcRequest::FrontmostApp,
     };
     let stopping = matches!(request, IpcRequest::StopMicTest { .. });
     let model = match &request {
@@ -205,6 +213,9 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
             revision, settings, ..
         }) => SetupReply::Settings { revision, settings },
         Ok(IpcResponse::MicTest { lease }) => SetupReply::MeterLease(lease),
+        Ok(IpcResponse::FrontmostApp { bundle_id, name }) => {
+            SetupReply::Frontmost { bundle_id, name }
+        }
         Ok(IpcResponse::Ack { .. }) if stopping => SetupReply::MeterStopped,
         Ok(IpcResponse::Ack { revision, .. }) if saving => SetupReply::Saved {
             revision: revision.unwrap_or(0),

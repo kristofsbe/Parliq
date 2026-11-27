@@ -59,8 +59,9 @@ fn status(ipc: &mut IpcClient) -> Result<(String, bool)> {
 /// The first part of `studio-settings` (M4 leftovers, 13 §3.3.4): with the warm window
 /// off and the engine parked, the Settings pane's live meter opens the mic, shows the
 /// fixture's level, and closes the mic with Studio, without starting the warm window,
-/// the engine or a take.
-fn meter(
+/// the engine or a take; `[+ frontmost app]` adds TextEdit (the app behind Studio), then
+/// the rule is removed again.
+fn meter_and_frontmost(
     s: &mut Session,
     ipc: &mut IpcClient,
     dir: &Path,
@@ -75,6 +76,11 @@ fn meter(
         "wait settings",
         "wait meter 800",
         "wait ms 1500",
+        "add-frontmost",
+        "wait app com.apple.TextEdit as_i_type",
+        "wait ms 1500",
+        "remove-app com.apple.TextEdit",
+        "wait no-app com.apple.TextEdit",
         "wait ms 800",
         "close",
     ];
@@ -114,6 +120,13 @@ fn meter(
     std::thread::sleep(Duration::from_millis(500));
     screenshot(dir, "studio-meter.png");
     let _ = player.wait_with_output();
+    let added = wait_step(
+        from,
+        "wait app com.apple.TextEdit as_i_type",
+        Duration::from_secs(30),
+    );
+    checks.push(check("frontmost_app_added", added, ""));
+    screenshot(dir, "studio-frontmost.png");
     let gone = crate::studio::wait_gone(Duration::from_secs(30));
     checks.push(check(
         "meter_studio_closes",
@@ -159,6 +172,11 @@ fn meter(
             && !stopped.contains("reports=0"),
         stopped.trim().to_owned(),
     ));
+    checks.push(check(
+        "frontmost_is_textedit",
+        alog.contains("frontmost app for Studio bundle=com.apple.TextEdit"),
+        "",
+    ));
     let log = crate::studio::log_since(from);
     std::fs::write(dir.join("studio-meter.log"), &log)?;
     Ok(())
@@ -173,7 +191,7 @@ fn steps_has(from: u64, name: &str) -> bool {
     steps(from).iter().any(|l| l.contains(&needle))
 }
 
-/// `studio-settings`: first the live meter (above); then a take
+/// `studio-settings`: first the live meter and `[+ frontmost app]` (above); then a take
 /// into TextEdit is Light (fillers go); Studio's Settings tab then shows a validation
 /// error for a bad bundle ID, a compare-and-set conflict for a stale write, saves
 /// `com.apple.TextEdit → verbatim`, and follows a change made by another client (live
@@ -189,7 +207,7 @@ pub(super) fn studio_settings(
     checks: &mut Vec<Check>,
     takes: &mut Vec<Value>,
 ) -> Result<()> {
-    meter(s, ipc, dir, hello, checks)?;
+    meter_and_frontmost(s, ipc, dir, hello, checks)?;
     let light = held_take(s, fillers, true, 0)?;
     let text = light["text"].as_str().unwrap_or_default().to_owned();
     checks.push(check(

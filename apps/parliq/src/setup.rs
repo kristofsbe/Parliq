@@ -40,7 +40,11 @@ pub struct SetupIpc {
     pub devices: Option<DeviceLister>,
     pub models: Option<Arc<ModelHost>>,
     pub mic: Option<Arc<MicTest>>,
+    /// The app the user was in before Studio: `(bundle id, display name)`.
+    pub app_behind: Option<AppBehind>,
 }
+
+pub type AppBehind = Box<dyn Fn() -> Option<(String, String)> + Send + Sync>;
 
 impl SetupIpc {
     /// Starts publishing changes through `notify` (the status board exists after these).
