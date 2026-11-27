@@ -232,7 +232,7 @@ Settings › Model lists the catalogue:
 - name, size on disk, RAM when warm, languages, speed class;
 - runtime (Core ML, or `labs:<feature>`) and status.
 
-Downloads are resumable and SHA-256 pinned, shown with a dithered progress bar and MB/s; pause and resume are allowed. The one-time ANE compile shows "one-time compile, ~10–30 s `[unverified]`" with the egg animation. The active model switches at the next take, never mid-take. A model whose cargo feature isn't compiled in shows `needs a worker built with backend-… (cargo xtask bundle with that feature, see 08)` with a copy button and can't be selected. Delete asks for confirmation, shows the freed size, and isn't allowed for the active model.
+Downloads are resumable and SHA-256 pinned, shown with a dithered progress bar and MB/s; pause and resume are allowed. Models can also be added from a Hugging Face link (pinned to the commit seen when added) or as a GGUF file from disk (ADR-0XX; see "Models: choose, add, re-run with" below). The one-time ANE compile shows "one-time compile, ~10–30 s `[unverified]`" with the egg animation. The active model switches at the next take, never mid-take. A model whose cargo feature isn't compiled in shows `needs a worker built with backend-… (cargo xtask bundle with that feature, see 08)` with a copy button and can't be selected. Delete asks for confirmation, shows the freed size, and isn't allowed for the active model.
 
 ### 2.12 History review and teach
 
@@ -1328,6 +1328,14 @@ The final HTML docs use the same design language. They must be self-contained: n
 9. **IME (human-only):** in the editor, switch to Japanese – Romaji and type `nihongo`, convert with Space, commit with Return: the preedit is underlined at the caret, the candidate window sits at the caret, and the committed text is one undo step. Repeat with the emoji picker (`⌃⌘Space`) and a dead key (`⌥E` then `e` → `é`). Dictating while a composition is open doesn't break it (the take lands after the commit).
 10. **VoiceOver (human-only):** with VoiceOver on, `⌃⌥E`: VoiceOver can reach the "Parliq editor" dialog and its "Parliq draft" text area (VO-arrows read the text, the caret position is announced); a dictated take is read when VoiceOver's cursor is in the field; `Esc` returns VoiceOver to the previous app. The HUD isn't announced as focusable (click-through panel).
 11. Belgian AZERTY: `⌃⌥Z` is the physical key at the ANSI Z position (labelled W on AZERTY), as `⌃⌥V` uses the physical V; check it doesn't swallow a typed character outside the 60 s window.
+
+## Models: choose, add, re-run with (ADR-0XX, after M6b)
+
+- **Settings › Model (§2.11)** opens with `IN USE` (the daily model's name and id), a `LANGUAGE` row of chips when the model takes a hint and offers more than one choice (`auto` first when it detects the language), and, for a model that doesn't stream, the note `transcribes after you release; long takes take longer`. Then `ADD`: a paste field for a Hugging Face link and `[↵ look up]`, which lists the repository at its commit (`org/repo @ 9dd46e0 · apache-2.0`) and one row per `.gguf` file (`whisper-tiny.en-Q8_0.gguf · 45 MB · q8_0 [↓ add]`); `FROM DISK`: a path field and `[+ add file]`. A non-Hugging Face link says `only Hugging Face links can be added (… isn't huggingface.co); for another source, download the .gguf and add it from disk`.
+- **The model list** (`MODELS`) holds the catalogue, then the user's Hugging Face adds, then disk imports. Under each row a muted line reads `name · family · languages · streams|batch · license · first published figure · how it was added`; clicking it opens every published figure with its source, the speed figure with its source, the card's pinned page, the batch note and what the model needs. Installed runnable models get `[● use]`; the daily row reads `· in use` and `in use · can't delete`; an installed model the daily engine can't run says why (`needs the transcribe.cpp engine (not in this build yet)`, `labs only: ONNX Runtime runs in the bench worker`). `[use]` switches at the next take, never mid-take.
+- **History (§2.12 step 5):** with two or more installed models a `RE-RUN WITH` row offers `model in use` and each other installed model; `R` re-runs with the chosen one (another model runs in a fresh worker).
+- **Labs (§2.13 step 5):** `make active:` lists the bench's models: the daily one reads `· in use`, a runnable one is a `● id` chip (the same `SelectDailyModel`), others say what they need.
+- Not built: an agent-owned native file picker for `FROM DISK` (a typed path for now), per-model RAM-when-warm and speed class from our own measurements, and the GGUF engine itself (the transcribe.cpp branch).
 
 ## M4 leftovers (built after M6b)
 
