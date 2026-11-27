@@ -8,9 +8,12 @@ publish.workspace = true
 
 [features]
 # The worker is the only macOS binary allowed to link optional runtimes (04 §5).
-default = ["backend-ort", "backend-coreml"]
+default = ["backend-ort", "backend-coreml", "backend-transcribe-cpp"]
 backend-ort = ["parliq-backends/backend-ort"]
 backend-coreml = ["parliq-backends/backend-coreml"]
+# transcribe.cpp GGUF models (04 §5): Labs, and the daily worker engine for every model the
+# agent's in-process Core ML adapter doesn't run.
+backend-transcribe-cpp = ["parliq-backends/backend-transcribe-cpp"]
 
 [dependencies]
 parliq-core.workspace = true

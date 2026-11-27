@@ -5,6 +5,8 @@
 //! backend call, so the worker's pause, hard-stop and credit handling can be exercised
 //! (and timed) without a model or a native runtime.
 
+#[cfg(feature = "backend-transcribe-cpp")]
+pub mod gguf;
 pub mod synthetic;
 
 use parliq_engine::{EngineError, SpeechEngine};
@@ -23,6 +25,8 @@ pub fn adapters() -> Vec<&'static str> {
     let mut v = vec![synthetic::ADAPTER_ID];
     #[cfg(feature = "backend-ort")]
     v.push(parliq_ort::ADAPTER_ID);
+    #[cfg(feature = "backend-transcribe-cpp")]
+    v.push(gguf::ADAPTER_ID);
     #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
     v.push(parliq_coreml::nemotron::ADAPTER_ID);
     v
@@ -34,6 +38,8 @@ pub fn backend_of(adapter_id: &str) -> Option<&'static str> {
         synthetic::ADAPTER_ID => Some("synthetic"),
         #[cfg(feature = "backend-ort")]
         parliq_ort::ADAPTER_ID => Some("ort"),
+        #[cfg(feature = "backend-transcribe-cpp")]
+        gguf::ADAPTER_ID => Some(gguf::BACKEND),
         #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
         parliq_coreml::nemotron::ADAPTER_ID => Some("coreml-ane"),
         _ => None,
@@ -56,6 +62,11 @@ pub fn load(
                 ..Default::default()
             },
         )?)),
+        // Batch models decode pause-delimited segments (ADR-0XX) on every path.
+        #[cfg(feature = "backend-transcribe-cpp")]
+        gguf::ADAPTER_ID => Ok(Rc::new(parliq_engine::SegmentedEngine::new(
+            gguf::GgufDecoder::load(root, opts.engine_threads)?,
+        ))),
         #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
         parliq_coreml::nemotron::ADAPTER_ID => Ok(Rc::new(
             parliq_coreml::nemotron::NemotronEngine::load(root, manifest_lead_in(root)?)?,
@@ -89,6 +100,8 @@ pub fn runtime_info(adapter_id: &str) -> String {
     match adapter_id {
         #[cfg(feature = "backend-ort")]
         parliq_ort::ADAPTER_ID => parliq_ort::runtime_version(),
+        #[cfg(feature = "backend-transcribe-cpp")]
+        gguf::ADAPTER_ID => format!("transcribe.cpp {}", transcribe_cpp::version()),
         #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
         parliq_coreml::nemotron::ADAPTER_ID => {
             "Core ML (ANE encoder, Core ML split decoder)".into()

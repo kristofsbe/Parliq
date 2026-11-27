@@ -13,6 +13,9 @@ backend-ort = ["dep:parliq-ort"]
 # Core ML (04 §1, 09 §1 rule 1: Labs benches the daily Core ML model in the worker too).
 # macOS only; elsewhere the feature compiles to nothing.
 backend-coreml = ["dep:parliq-coreml"]
+# transcribe.cpp GGUF models (04 §5, adapter `transcribe-cpp-gguf`): ggml + Metal on macOS,
+# CPU elsewhere. Worker only; `xtask lint` checks the agent graph never contains it.
+backend-transcribe-cpp = ["dep:transcribe-cpp"]
 
 [dependencies]
 parliq-core.workspace = true
@@ -20,9 +23,13 @@ parliq-engine.workspace = true
 parliq-ort = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
+transcribe-cpp = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 parliq-coreml = { workspace = true, optional = true }
+# Metal on Apple silicon (ggml's embedded Metal library: no .metallib lookup at run time).
+transcribe-cpp = { workspace = true, optional = true, features = ["metal"] }
 
 [lints]
 workspace = true

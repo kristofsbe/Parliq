@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "qwen3-asr-0.6b-gguf-q8",
+  "display_name": "Qwen3-ASR 0.6B, Q8_0 (transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "qwen3_asr",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "transcribe.cpp GGUF conversion (handy-computer)"
+  },
+  "source": {
+    "upstream_repo": "Qwen/Qwen3-ASR-0.6B",
+    "upstream_sha": "unpinned",
+    "export_repo": "handy-computer/Qwen3-ASR-0.6B-gguf",
+    "export_sha": "e4e16599b900eb0cb36e524514756bb92eb092b7"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/e4e16599b900eb0cb36e524514756bb92eb092b7/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "zh",
+      "en",
+      "yue",
+      "ar",
+      "de",
+      "fr",
+      "es",
+      "pt",
+      "id",
+      "it",
+      "ko",
+      "ru",
+      "th",
+      "vi",
+      "ja",
+      "tr",
+      "hi",
+      "ms",
+      "nl",
+      "sv",
+      "da",
+      "fi",
+      "pl",
+      "cs",
+      "fil",
+      "fa",
+      "el",
+      "ro",
+      "hu",
+      "mk"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": true,
+    "vocabulary": "none",
+    "emits_token_confidence": false,
+    "emits_alternates": false,
+    "emits_word_timestamps": true,
+    "supports_cadence_switch": false,
+    "concurrent_sessions": 1,
+    "punctuation": "full"
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "qwen3_asr",
+      "variant": "q8_0"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "Qwen3-ASR-0.6B-Q8_0.gguf",
+      "bytes": 850423456,
+      "sha256": "f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8"
+    }
+  ],
+  "root_sha256": "1f9f2ea94af090ed2d8fb3c18af990392ff4d2313358ebc4fa8e717eea109ea1"
+}

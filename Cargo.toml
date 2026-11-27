@@ -80,6 +80,10 @@ cpal = { version = "0.18", default-features = false }
 # Prebuilt runtime fetched at build time by ort's pinned, hash-checked download.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "copy-dylibs", "tls-rustls"] }
 block2 = "0.6"
+# transcribe.cpp (ggml; Metal on macOS) for GGUF models (04 §5): parliq-backends only, behind
+# the worker's `backend-transcribe-cpp` feature. The backend features are chosen per target
+# in parliq-backends, so the default (Metal) never leaks onto Linux or Windows.
+transcribe-cpp = { version = "=0.4.1", default-features = false }
 # build-time C compiler driver for the os_signpost shim (parliq-macos only)
 cc = "1.2"
 
