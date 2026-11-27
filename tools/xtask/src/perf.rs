@@ -572,6 +572,7 @@ fn rusage(pid: i32) -> Option<Rusage> {
         neural_footprint: info.neural_footprint,
         neural_in_phys: None,
         at: Some(Instant::now()),
+        worker: None,
     })
 }
 
