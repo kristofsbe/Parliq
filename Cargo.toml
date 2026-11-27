@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "tools/xtask", "tools/target-app"]
+members = ["crates/*", "apps/*", "tools/xtask", "tools/target-app", "tools/ort-perf"]
 default-members = ["crates/*", "apps/*"]
 
 [workspace.package]
