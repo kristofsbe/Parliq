@@ -118,6 +118,8 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 **Deferred until after M6b (ADR-032):** nl-BE model selection; the `backend-transcribe-cpp` and `backend-whisper-cpp` worker backends (ORT stays in M5); the suggestions inbox, correction watch and experiment cards; re-run versions; the docs egg, nightcap, lab scene, credits scroll and text-size scaling.
 
 ## M7 · Windows port (after M6b; ≈2–3 weeks)
+**Paused by the owner (2026-11-27):** no Windows or Linux work until the macOS app is in daily use on the MacBook Pro. The M8 groundwork below stays as built; nothing more is started.
+
 **Goal:** the same hold-to-paste loop on Windows 11 on desk-1: a KVM/QEMU VM for builds and functional tests (hook, paste, UIA), and the dual-boot Windows drive (bare metal, RTX 3060) for every latency, footprint and DirectML number. macOS budgets stay authoritative; Windows budgets are set here from measurements.
 
 | Work | Docs | Exit criteria |
