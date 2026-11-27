@@ -8,7 +8,8 @@
 //! `--harness-script <file>`: a JSON array of steps:
 //! `select N` (Nth row, newest first), `pin`, `apply`, `rerun`, `delete`, `close`,
 //! `wait pinned`, `wait copied`, `wait versions N`, `wait gone`, `wait navigate`,
-//! `wait ms N`.
+//! `wait ms N`, `polly` (types `polly` into search and presses ⏎), `wait squawk` (the
+//! Squawk Report's numbers arrived), `wait polly gone` (the egg ended by itself).
 
 use crate::app::{Detail, Studio};
 use parliq_core::TakeId;
@@ -85,6 +86,10 @@ impl Script {
                 s.delete();
             }
             (Some("close"), _) => tx.close_window(),
+            (Some("polly"), _) => {
+                s.search = rune::TextEdit::new(crate::polly::TRIGGER);
+                s.submit_search();
+            }
             _ => {}
         }
     }
@@ -123,6 +128,11 @@ impl Script {
                 .deleted
                 .is_some_and(|t| !s.rows.is_empty() && s.rows.iter().all(|r| r.take != t)),
             ["wait", "navigate"] => s.navigated > 0,
+            ["wait", "squawk"] => s
+                .polly
+                .as_ref()
+                .is_some_and(|p| matches!(p.report(), Some(Ok(_)))),
+            ["wait", "polly", "gone"] => s.polly.is_none(),
             ["wait", "ms", ..] => at.elapsed() >= Duration::from_millis(n(2) as u64),
             _ => true,
         }

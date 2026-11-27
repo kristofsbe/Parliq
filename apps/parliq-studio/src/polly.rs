@@ -124,6 +124,17 @@ impl Polly {
         if let Some(rx) = &self.rx
             && let Ok(r) = rx.try_recv()
         {
+            match &r {
+                Ok(q) => tracing::info!(
+                    takes = q.takes,
+                    words = q.words,
+                    kept_as_said = q.kept_as_said,
+                    nots = q.nots_protected,
+                    fastest_ms = ?q.fastest_ms,
+                    "squawk report"
+                ),
+                Err(e) => tracing::warn!(error = %e, "squawk report unavailable"),
+            }
             self.report = Some(r);
             self.rx = None;
             changed = true;
