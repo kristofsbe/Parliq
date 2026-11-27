@@ -434,3 +434,4 @@ All v1 developer commands run via **`cargo xtask`** or **Parliq Studio UI** (the
 ## M5 follow-ups (Labs)
 
 - The agent's looping bench (the harness's `dictation-during-bench` load) keeps one worker for as long as it runs: `RunOptions::repeat` repeats the passes on that worker until the stop, so the model loads once. §1 rules 2 and 3 are unchanged: one candidate, one PID, and a pause or freeze resumes on it; only a hard stop, a kill past the freeze limit or memory pressure respawns it (ADR-0XX loop worker).
+- A running Studio bench shows in the status item's menu as one line, `bench 33/50 · ~3 min left` (`· paused · dictating` while dictation holds it), set when the menu opens (13 §3.4). Time left is this session's admitted time per committed unit × units left; pauses for dictation don't count (`parliq_labs::eta`, ADR-0XX menu bench line).

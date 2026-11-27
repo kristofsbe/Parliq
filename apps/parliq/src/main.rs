@@ -239,6 +239,7 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
             toggle_editor,
             toggle_realtime,
             recover_cancelled,
+            status_line: Box::new(labs::menu_line),
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
@@ -844,6 +845,14 @@ fn start_dictation(
             }),
         )?;
         observer = Box::new(ipc::Tee(Box::new(obs), observer));
+        harness::install_menu(|m| {
+            match m {
+                "open" => parliq_macos::agent::open_menu_for_harness(),
+                "close" => parliq_macos::agent::close_menu_for_harness(),
+                _ => {}
+            }
+            serde_json::json!({ "line": labs::menu_line() })
+        });
         harness::install_hud_stats(
             move || serde_json::json!({ "renderer": measured.renderer(), "presents": measured.presents() }),
         );

@@ -26,6 +26,7 @@ use parliq_ipc::{ErrorCode, IpcEvent, IpcRequest, IpcResponse, MAX_PAGE, Page, P
 use parliq_labs::admission::BenchGuard;
 use parliq_labs::bench::{BenchItem, RunOptions};
 use parliq_labs::cleanup_ab::{self, AbItem};
+use parliq_labs::eta::{self, Eta};
 use parliq_labs::export::StoredRun;
 use parliq_labs::run::{self, AttemptControl, RunCandidate};
 use parliq_labs::views;
@@ -76,6 +77,8 @@ struct Active {
     run_id: String,
     stop: Arc<AtomicBool>,
     progress: Arc<Mutex<BenchProgressView>>,
+    /// Time left for the menu's status line (13 §3.4).
+    eta: Arc<Mutex<Eta>>,
 }
 
 impl LabsHost {
@@ -115,6 +118,20 @@ impl LabsHost {
             Ok(n) => tracing::info!(runs = n, "labs: closed unfinished bench runs"),
             Err(e) => tracing::warn!(error = %e, "labs: unfinished runs not closed"),
         }
+    }
+
+    /// The menu's bench status line (13 §3.4), `None` without a running bench. Read on
+    /// main when the menu opens: two short locks, no store access.
+    pub fn menu_line(&self) -> Option<String> {
+        let a = self.active.lock().ok()?;
+        let a = a.as_ref()?;
+        let p = a.progress.lock().ok()?.clone();
+        let left = a
+            .eta
+            .lock()
+            .ok()
+            .and_then(|e| e.left(Instant::now(), p.done, p.total));
+        eta::status_line(&p, left)
     }
 
     fn progress_of(&self, run_id: &str) -> Option<BenchProgressView> {
@@ -292,11 +309,13 @@ impl LabsHost {
             total,
         }));
         let stop = Arc::new(AtomicBool::new(false));
+        let eta = Arc::new(Mutex::new(Eta::start(Instant::now(), 0)));
         if let Ok(mut a) = self.active.lock() {
             *a = Some(Active {
                 run_id: stored.run_id.clone(),
                 stop: stop.clone(),
                 progress: progress.clone(),
+                eta: eta.clone(),
             });
         }
         tracing::info!(
@@ -324,7 +343,7 @@ impl LabsHost {
         let run_id = stored.run_id.clone();
         let spawned = std::thread::Builder::new()
             .name("parliq-labs-run".into())
-            .spawn(move || host.run(stored, opts, cands, items, guard, stop, progress));
+            .spawn(move || host.run(stored, opts, cands, items, guard, stop, progress, eta));
         if let Err(e) = spawned {
             tracing::error!(error = %e, "labs: run thread failed to start");
             if let Ok(mut a) = self.active.lock() {
@@ -345,6 +364,7 @@ impl LabsHost {
         guard: BenchGuard,
         stop: Arc<AtomicBool>,
         progress: Arc<Mutex<BenchProgressView>>,
+        eta: Arc<Mutex<Eta>>,
     ) {
         let run_id = stored.run_id.clone();
         let emit = |p: &BenchProgressView| {
@@ -357,12 +377,13 @@ impl LabsHost {
         // The ticker: `paused · dictating` while the guard keeps admission closed.
         let ticking = Arc::new(AtomicBool::new(true));
         let ticker = {
-            let (t, g, p, host, id) = (
+            let (t, g, p, host, id, eta) = (
                 ticking.clone(),
                 guard.clone(),
                 progress.clone(),
                 self.clone(),
                 run_id.clone(),
+                eta.clone(),
             );
             std::thread::Builder::new()
                 .name("parliq-labs-tick".into())
@@ -372,6 +393,9 @@ impl LabsHost {
                         let want = if g.admitted() {
                             BenchStage::Running
                         } else {
+                            if let Ok(mut e) = eta.lock() {
+                                e.add_paused(TICK);
+                            }
                             BenchStage::PausedForDictation
                         };
                         let changed = p.lock().ok().and_then(|mut p| {
@@ -705,6 +729,11 @@ fn worker_path() -> PathBuf {
         Some(p) if p.exists() => p,
         _ => dir.join("parliq-worker"),
     }
+}
+
+/// The menu's bench status line (13 §3.4); `None` when no Labs run is going.
+pub fn menu_line() -> Option<String> {
+    HOST.get().and_then(|h| h.menu_line())
 }
 
 /// Serves one Labs request (from `ipc::Session::handle`).

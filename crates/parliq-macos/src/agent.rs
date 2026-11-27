@@ -8,7 +8,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSApplication, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSBundle, NSObjectProtocol, NSString};
 use parliq_core::Profile;
@@ -44,6 +45,9 @@ pub struct MenuActions {
     pub toggle_realtime: Box<dyn Fn()>,
     /// Recover the cancelled take into the editor (13 §2.5, the menu twin of ⌃⌥Z).
     pub recover_cancelled: Box<dyn Fn()>,
+    /// The status line while a bench runs (13 §3.4 `bench 33/50`), read when the menu
+    /// opens (`menuNeedsUpdate:`); `None` hides it. Must be quick: no I/O, short locks.
+    pub status_line: Box<dyn Fn() -> Option<String>>,
 }
 
 define_class!(
@@ -56,6 +60,14 @@ define_class!(
     struct MenuTarget;
 
     unsafe impl NSObjectProtocol for MenuTarget {}
+
+    unsafe impl NSMenuDelegate for MenuTarget {
+        /// 13 §3.4: the status line updates only when the menu opens.
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _menu: &NSMenu) {
+            refresh_status_line(self.ivars());
+        }
+    }
 
     impl MenuTarget {
         #[unsafe(method(pqQuit:))]
@@ -101,8 +113,9 @@ impl MenuTarget {
 /// Main-thread-only menu bar item and its retained menu.
 pub struct MenuBar {
     item: Retained<NSStatusItem>,
-    _menu: Retained<NSMenu>,
+    menu: Retained<NSMenu>,
     recovered: Retained<NSMenuItem>,
+    status: Retained<NSMenuItem>,
     _target: Retained<MenuTarget>,
     glyph: &'static str,
 }
@@ -130,6 +143,10 @@ impl MenuBar {
         let header = format!("{} {}", profile.app_name(), env!("CARGO_PKG_VERSION"));
         menu.addItem(&menu_item(mtm, &header, None, ""));
         menu.addItem(&menu_item(mtm, &format!("build {build_id}"), None, ""));
+        // The status line (13 §3.4): shown only while a bench runs, set on open.
+        let status = menu_item(mtm, "", None, "");
+        status.setHidden(true);
+        menu.addItem(&status);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         // Hidden until startup recovery offers a draft (ADR: recovered takes are shown in
         // the menu bar, not the HUD).
@@ -165,11 +182,13 @@ impl MenuBar {
         // SAFETY: as above.
         unsafe { quit.setTarget(Some(&target)) };
         menu.addItem(&quit);
+        menu.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*target)));
         item.setMenu(Some(&menu));
         Self {
             item,
-            _menu: menu,
+            menu,
             recovered,
+            status,
             _target: target,
             glyph,
         }
@@ -188,6 +207,20 @@ impl MenuBar {
             button.setTitle(&NSString::from_str(&title));
         }
     }
+}
+
+/// Sets the status line from [`MenuActions::status_line`]. **Thread:** main only.
+fn refresh_status_line(actions: &MenuActions) {
+    let line = (actions.status_line)();
+    MENU_BAR.with(|slot| {
+        if let Ok(slot) = slot.try_borrow()
+            && let Some(bar) = slot.as_ref()
+        {
+            bar.status.setHidden(line.is_none());
+            bar.status
+                .setTitle(&NSString::from_str(line.as_deref().unwrap_or("")));
+        }
+    });
 }
 
 fn menu_item(
@@ -240,6 +273,42 @@ pub fn set_recovered(count: usize) {
         MENU_BAR.with(|slot| {
             if let Some(bar) = slot.borrow().as_ref() {
                 bar.show_recovered(mtm, count);
+            }
+        });
+    });
+}
+
+/// Harness only (`{"menu":"open"}`): opens the status item's menu as a click would, so
+/// an e2e recording shows it. The click starts from a run-loop timer, not from this
+/// main-queue block, so the main queue keeps draining while the menu tracks.
+/// **Thread:** any.
+pub fn open_menu_for_harness() {
+    DispatchQueue::main().exec_async(|| {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        MENU_BAR.with(|slot| {
+            if let Some(bar) = slot.borrow().as_ref()
+                && let Some(button) = bar.item.button(mtm)
+            {
+                let none: Option<&AnyObject> = None;
+                // SAFETY: `performClick:` is an NSControl action taking a sender; the
+                // button is retained by the status item for the life of the process.
+                let _: () = unsafe {
+                    msg_send![&*button, performSelector: sel!(performClick:), withObject: none, afterDelay: 0.0f64]
+                };
+            }
+        });
+    });
+}
+
+/// Harness only (`{"menu":"close"}`): closes the menu [`open_menu_for_harness`] opened.
+/// **Thread:** any.
+pub fn close_menu_for_harness() {
+    DispatchQueue::main().exec_async(|| {
+        MENU_BAR.with(|slot| {
+            if let Some(bar) = slot.borrow().as_ref() {
+                bar.menu.cancelTracking();
             }
         });
     });

@@ -10,6 +10,8 @@
 //! `{"mic":true|false}`, and each applied settings revision as `{"settings":N}`.
 //! `{"hud":"stats"}` answers `{"hud_stats":{"renderer":…,"presents":N}}`: the HUD's
 //! committed changes since launch (`perf idle-ui` gates idle windows on none).
+//! `{"menu":"open"|"close"|"line"}` opens or closes the status item's menu, or answers
+//! `{"menu":"line","reply":{"line":…}}` with its bench status line (13 §3.4).
 //!
 //! M6b: `{"output":{"editor_mode":true,"realtime":false}}` sets editor mode and realtime
 //! (either key may be left out), `{"edge":"toggle_editor"|"toggle_realtime"|"recover"}` are
@@ -35,6 +37,19 @@ type Clients = Arc<Mutex<Vec<UnixStream>>>;
 type HudStats = Box<dyn Fn() -> serde_json::Value + Send + Sync>;
 /// Set once by the agent after the HUD exists ([`install_hud_stats`]).
 static HUD_STATS: std::sync::OnceLock<HudStats> = std::sync::OnceLock::new();
+
+/// What the menu's Open Studio item does, with a fresh Studio's extra arguments.
+type OpenStudio = dyn Fn(&[String]) + Send + Sync;
+
+type MenuHook = Box<dyn Fn(&str) -> serde_json::Value + Send + Sync>;
+/// Set once by the agent where it has a status item ([`install_menu`]).
+static MENU: std::sync::OnceLock<MenuHook> = std::sync::OnceLock::new();
+
+/// What `{"menu":"open"|"close"|"line"}` does: opens or closes the status item's menu (so
+/// a recording shows its bench line), or answers the line it would show.
+pub fn install_menu(f: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static) {
+    let _ = MENU.set(Box::new(f));
+}
 
 /// What `{"hud":"stats"}` answers: the HUD renderer and its presents since launch.
 pub fn install_hud_stats(f: impl Fn() -> serde_json::Value + Send + Sync + 'static) {
@@ -243,13 +258,13 @@ pub fn serve(
     mailbox: Mailbox,
     clock: fn() -> u64,
     quit: Box<dyn Fn() + Send + Sync>,
-    open_studio: Box<dyn Fn(&[String]) + Send + Sync>,
+    open_studio: Box<OpenStudio>,
     bench: Box<dyn Fn(&serde_json::Value) -> serde_json::Value + Send + Sync>,
 ) -> std::io::Result<HarnessObserver> {
     let quit: Arc<dyn Fn() + Send + Sync> = Arc::from(quit);
     let bench: Arc<dyn Fn(&serde_json::Value) -> serde_json::Value + Send + Sync> =
         Arc::from(bench);
-    let open_studio: Arc<dyn Fn(&[String]) + Send + Sync> = Arc::from(open_studio);
+    let open_studio: Arc<OpenStudio> = Arc::from(open_studio);
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     let clients: Clients = Arc::default();
@@ -296,6 +311,11 @@ pub fn serve(
                         // dictation-during-bench). The reply is broadcast as one line.
                         if v.get("bench").is_some() {
                             broadcast(&clients, &bench(&v));
+                            continue;
+                        }
+                        if let Some(m) = v.get("menu").and_then(|m| m.as_str()) {
+                            let r = MENU.get().map(|f| f(m)).unwrap_or_default();
+                            broadcast(&clients, &json!({ "menu": m, "reply": r }));
                             continue;
                         }
                         if v.get("hud").and_then(|h| h.as_str()) == Some("stats") {

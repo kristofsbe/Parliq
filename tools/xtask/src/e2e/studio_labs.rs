@@ -4,7 +4,9 @@
 //! model, cleanup light then off) inside the agent, waits for each scorecard, opens the
 //! per-take drill-down, exports the first run, compares the two runs, runs Cleanup A/B over
 //! the selected run, and closes. A hello take lands while the first bench runs, which the
-//! agent reports as `paused · dictating`. The checks read the run's History: both runs and every
+//! agent reports as `paused · dictating`; the status item's menu is opened before and after
+//! that take and must show the bench line (`bench N/M · …`; `· paused · dictating` while held), and
+//! none once the runs are done. The checks read the run's History: both runs and every
 //! attempt completed, and the exported CSV's rows and numbers are the stored ones.
 
 use super::{Check, agent_log, check, held_take, run_db, words};
@@ -62,9 +64,20 @@ pub(super) fn run(
         running.is_some(),
         format!("{running:?}"),
     ));
+    // The menu's status line while the first bench runs (13 §3.4): open the status item's
+    // menu for the recording, then read the line it shows.
+    std::thread::sleep(Duration::from_secs(6));
+    let running_line = menu(s, "open")?;
+    std::thread::sleep(Duration::from_millis(2500));
+    menu(s, "close")?;
+    checks.push(check(
+        "menu_shows_bench_line",
+        running_line.as_deref().is_some_and(bench_line),
+        format!("{running_line:?}"),
+    ));
+    std::thread::sleep(Duration::from_secs(2));
     // A take while the first bench runs (09 §1 rule 3): the guard pauses or hard-stops the
     // worker, Studio's progress row reads `paused · dictating`, and the take still lands.
-    std::thread::sleep(Duration::from_secs(10));
     let t = held_take(s, hello, true, 0)?;
     checks.push(check(
         "take_during_bench",
@@ -72,6 +85,17 @@ pub(super) fn run(
         format!("{} {}", t["outcome"], t["text"]),
     ));
     takes.push(t);
+    // Right after the take the bench is held for the 5 s quiet interval, so the line
+    // normally ends in `· paused · dictating`; the HUD's outcome hold can use most of that
+    // interval, so either form of the line passes and the detail says which it was.
+    let after_line = menu(s, "open")?;
+    std::thread::sleep(Duration::from_millis(2000));
+    menu(s, "close")?;
+    checks.push(check(
+        "menu_line_after_take",
+        after_line.as_deref().is_some_and(bench_line),
+        format!("{after_line:?}"),
+    ));
     let gone = crate::studio::wait_gone(Duration::from_secs(1500));
     checks.push(check(
         "studio_closes_its_window_and_exits",
@@ -238,9 +262,32 @@ pub(super) fn run(
         md_text.contains(&first) && models.iter().all(|m| md_text.contains(m)),
         format!("{} bytes, models {models:?}", md_text.len()),
     ));
+    let idle_line = menu(s, "line")?;
+    checks.push(check(
+        "menu_line_gone_after_runs",
+        idle_line.is_none(),
+        format!("{idle_line:?}"),
+    ));
     let _ = Command::new("screencapture")
         .args(["-x", "-C"])
         .arg(dir.join("after.png"))
         .status();
     Ok(())
+}
+
+/// `{"menu": action}` through the harness; returns the bench status line it reports.
+fn menu(s: &mut Session, action: &str) -> Result<Option<String>> {
+    s.send(&json!({ "menu": action }))?;
+    let r = s.until("menu reply", |v| v["menu"] == action)?;
+    Ok(r["reply"]["line"].as_str().map(str::to_owned))
+}
+
+/// `bench N/M`, then optional ` · …` parts (13 §3.4).
+fn bench_line(l: &str) -> bool {
+    let Some(rest) = l.strip_prefix("bench ") else {
+        return false;
+    };
+    let head = rest.split(" · ").next().unwrap_or("");
+    head.split_once('/')
+        .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
 }
