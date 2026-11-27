@@ -8,8 +8,10 @@
 //! stopped over the harness socket. Every take is spaced by the same gap in both cohorts;
 //! the gap is longer than the 5 s resume interval, so at each bench-cohort key-down the
 //! bench is computing again. Each press either finds the worker attached (the guard pauses
-//! it within the 40 ms grace or hard-stops it) or finds it between loops (admission is
-//! already closed). The stop summary lists every pause with its outcome.
+//! it within the 40 ms grace, or freezes it with `SIGSTOP`, or hard-stops it if the freeze
+//! fails) or finds it between loops (admission is already closed). The stop summary lists
+//! every pause with its outcome, how long each freeze lasted and how it ended, and whether
+//! the bench lost in-flight work (a hard stop, or a freeze ended by a kill).
 //!
 //! Gate (10 §1.2): `I0–I3` (key-up → text observed) under bench within +10 % p50 and
 //! +15 % p95 of quiet. On mini-m4 with harness edges this is preliminary; the M1 Pro run
@@ -206,7 +208,21 @@ pub(super) fn analyze(take_rows: &[Value], report: &mut Value) -> Vec<Value> {
         pauses.extend(bl["pauses"].as_array().cloned().unwrap_or_default());
     }
     let count = |o: &str| pauses.iter().filter(|p| p["outcome"] == o).count();
-    let (coop, hard, gone) = (count("paused"), count("hard_stopped"), count("worker_gone"));
+    let (coop, frozen, hard, gone) = (
+        count("paused"),
+        count("frozen"),
+        count("hard_stopped"),
+        count("worker_gone"),
+    );
+    let lost = pauses.iter().filter(|p| p["lost_work"] == true).count();
+    let frozen_ms: Vec<f64> = pauses
+        .iter()
+        .filter_map(|p| p["frozen_ms"].as_f64())
+        .collect();
+    let thawed = pauses
+        .iter()
+        .filter(|p| p["freeze_end"] == "thawed")
+        .count();
     let totals: Vec<f64> = pauses
         .iter()
         .filter_map(|p| p["total_ms"].as_f64())
@@ -229,7 +245,11 @@ pub(super) fn analyze(take_rows: &[Value], report: &mut Value) -> Vec<Value> {
     report["pauses"] = json!({
         "bench_presses": presses,
         "cooperative": coop,
+        "frozen": frozen,
+        "frozen_thawed": thawed,
         "hard_stopped": hard,
+        "lost_in_flight_work": lost,
+        "frozen_for_ms": stats(&frozen_ms),
         "worker_gone": gone,
         "no_worker_attached": (presses as usize).saturating_sub(pauses.len()),
         "press_to_settled_ms": stats(&totals),
@@ -254,11 +274,19 @@ pub(super) fn analyze(take_rows: &[Value], report: &mut Value) -> Vec<Value> {
             ),
         ),
         check(
-            "pause_or_hard_stop_succeeds",
-            gone == 0 && (coop + hard) == pauses.len(),
+            "pause_freeze_or_hard_stop_succeeds",
+            gone == 0 && (coop + frozen + hard) == pauses.len(),
             format!(
-                "{coop} cooperative, {hard} hard stops, {gone} found the worker gone, of {} pauses ({presses} bench-cohort presses)",
+                "{coop} cooperative, {frozen} frozen, {hard} hard stops, {gone} found the worker gone, of {} pauses ({presses} bench-cohort presses)",
                 pauses.len()
+            ),
+        ),
+        check(
+            "no_bench_work_lost_to_hard_stops",
+            lost == 0,
+            format!(
+                "{lost} presses threw away the in-flight unit ({hard} hard stops, {} freezes ended by a kill); {thawed} freezes thawed",
+                lost.saturating_sub(hard)
             ),
         ),
         check(
@@ -303,17 +331,22 @@ pub(super) fn markdown(r: &Value) -> String {
     let p = &d["pauses"];
     s += &format!(
         "\nBench vs quiet: I0–I3 p50 {}, p95 {} (budget +10% / +15%); key-up → transcript p50 {}, p95 {}.\n\n\
-         Pauses: {} bench-cohort presses → {} cooperative, {} hard stops, {} with no worker attached, {} found the worker gone. \
-         Press → settled p50 {} ms, p95 {} ms; press → guard wake p50 {} ms. {} bench units ran, {} bench failures.\n",
+         Pauses: {} bench-cohort presses → {} cooperative, {} frozen ({} thawed, frozen p50 {} ms, max {} ms), {} hard stops, {} with no worker attached, {} found the worker gone; \
+         {} presses lost in-flight bench work. Press → settled p50 {} ms, p95 {} ms; press → guard wake p50 {} ms. {} bench units ran, {} bench failures.\n",
         pct(&ra["I0_I3_p50"]),
         pct(&ra["I0_I3_p95"]),
         pct(&ra["key_up_to_transcript_p50"]),
         pct(&ra["key_up_to_transcript_p95"]),
         p["bench_presses"],
         p["cooperative"],
+        p["frozen"],
+        p["frozen_thawed"],
+        f(&p["frozen_for_ms"]["p50"]),
+        f(&p["frozen_for_ms"]["max"]),
         p["hard_stopped"],
         p["no_worker_attached"],
         p["worker_gone"],
+        p["lost_in_flight_work"],
         f(&p["press_to_settled_ms"]["p50"]),
         f(&p["press_to_settled_ms"]["p95"]),
         f(&p["press_to_guard_wake_ms"]["p50"]),
