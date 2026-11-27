@@ -59,7 +59,7 @@ pub const fn roles(a: Appearance) -> Roles {
             rule: ASH.at(0.4),
             hover: INK.at(0.08),
             border: INK.solid(),
-            shadow: INK.at(0.3),
+            shadow: INK.at(shape::SHADOW_ALPHA),
         },
         Appearance::Dark | Appearance::Hud => Roles {
             bg: INK.solid(),
@@ -68,8 +68,8 @@ pub const fn roles(a: Appearance) -> Roles {
             accent: EMBER_DARK.solid(),
             rule: ASH_DARK.at(0.4),
             hover: PAPER.at(0.08),
-            border: PAPER.at(0.18),
-            shadow: INK.at(0.3),
+            border: PAPER.at(tint::FG_18),
+            shadow: INK.at(shape::SHADOW_ALPHA),
         },
     }
 }
@@ -84,9 +84,37 @@ pub mod space {
     pub const S7: f32 = 48.0;
 }
 
+/// Opacity-only tints that aren't a [`Roles`] entry (13 §5.2: the docs' `--pq-tint-18` and
+/// dark code blocks).
+pub mod tint {
+    /// `fg` at this alpha: a quiet fill (the dark `border` role uses the same value).
+    pub const FG_18: f32 = 0.18;
+    /// Dark-appearance code block background: paper at this alpha over ink.
+    pub const CODE_BG_DARK: f32 = 0.06;
+}
+
+/// Borders, focus ring and the hard shadow (13 §5.5). Square corners everywhere we draw.
+pub mod shape {
+    pub const RADIUS: f32 = 0.0;
+    pub const BORDER_W: f32 = 1.0;
+    /// The 1 px focus ring sits this far outside the control.
+    pub const FOCUS_OFFSET: f32 = 1.0;
+    /// The hard offset shadow (2/2/0, ink at 30 %): HUD, popover and editor only.
+    pub const SHADOW_OFFSET: f32 = 2.0;
+    pub const SHADOW_ALPHA: f32 = 0.3;
+}
+
 pub mod motion {
     pub const MICRO_MS: u32 = 120;
     pub const REVEAL_MS: u32 = 240;
+    /// ASCII scramble (13 §5.8): 300 ms at 30 fps, resolving left to right.
+    pub const SCRAMBLE_MS: u32 = 300;
+    pub const SCRAMBLE_FPS: u32 = 30;
+    pub const SCRAMBLE_CHARSET: &str = "░▒▓#/\\|+*·";
+    /// `cubic-bezier(x1, y1, x2, y2)` of the ease-out used by micro and reveal motion.
+    pub const EASE_OUT: [f32; 4] = [0.2, 0.7, 0.2, 1.0];
+    /// Piq's ambient frame rate in Studio.
+    pub const SPRITE_FPS_AMBIENT: u32 = 4;
     pub const SPRITE_FPS_HUD: u32 = 6;
     /// HUD meter present cap (≤ 20 Hz, **initial**; S-UI2 may tune it).
     pub const BAR_HZ: u32 = 20;
@@ -100,6 +128,13 @@ pub mod motion {
 pub mod fonts {
     pub const SANS: &str = "Space Grotesk";
     pub const MONO: &str = "Departure Mono";
+    /// Web-only fallbacks after the bundled faces (13 §5.2, §9: the HTML docs).
+    pub const WEB_SANS_FALLBACK: &str = "\"Helvetica Neue\", Helvetica, Arial, sans-serif";
+    pub const WEB_MONO_FALLBACK: &str = "\"SF Mono\", ui-monospace, Menlo, monospace";
+    /// Departure Mono's advance as a fraction of the font size (it is a monospace on an
+    /// 11 px grid: 7 px at 11 pt). Layout uses it to know whether a HUD line fits;
+    /// `xtask assets` checks it against the font's `hmtx`.
+    pub const MONO_ADVANCE_EM: f32 = 7.0 / 11.0;
     /// The declared fallback for 13 §5.6 glyphs Departure Mono lacks (`✓ ◆ ⌁ ✂ ⌃ …`): a
     /// subset of Adwaita Mono and Noto Sans Symbols 2 (OFL), built by
     /// `tools/convert/parliq_glyphs.py` and checked by `xtask assets --check-glyphs`.
@@ -117,6 +152,60 @@ pub mod fonts {
     ];
     /// The files behind [`MONO_STACK`], in the same order.
     pub const MONO_FILES: &[&str] = &["DepartureMono-Regular.otf", "ParliqGlyphs-Regular.ttf"];
+}
+
+/// The type scale (13 §5.4). Departure Mono only at 11 or 22 pt, so it stays pixel-crisp.
+pub mod typescale {
+    use super::fonts;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Type {
+        pub family: &'static str,
+        pub size: f32,
+        pub line: f32,
+        pub weight: u16,
+    }
+
+    const fn t(family: &'static str, size: f32, line: f32, weight: u16) -> Type {
+        Type {
+            family,
+            size,
+            line,
+            weight,
+        }
+    }
+
+    /// Onboarding, Labs header.
+    pub const DISPLAY: Type = t(fonts::SANS, 28.0, 32.0, 600);
+    /// Tab heading in docs.
+    pub const TITLE: Type = t(fonts::SANS, 20.0, 24.0, 600);
+    /// Body and all dictated text.
+    pub const BODY: Type = t(fonts::SANS, 15.0, 22.0, 400);
+    /// UI small.
+    pub const UI: Type = t(fonts::SANS, 13.0, 18.0, 500);
+    /// Realtime HUD text (UI size, regular weight).
+    pub const REALTIME_HUD: Type = t(fonts::SANS, 13.0, 18.0, 400);
+    /// Section labels, rail, timer, badges, tables.
+    pub const LABEL: Type = t(fonts::MONO, 11.0, 16.0, 400);
+    /// Big numbers (bench).
+    pub const NUM: Type = t(fonts::MONO, 22.0, 24.0, 400);
+    /// Uppercase section labels' tracking, in em.
+    pub const LABEL_TRACKING_EM: f32 = 0.08;
+}
+
+/// 4 × 4 Bayer ordered dither (13 §5.7): build-time scenes, the docs' CSS masks and the
+/// HUD's processing shimmer strip. Never computed at runtime in the app.
+pub mod dither {
+    /// Threshold = value / 16.
+    pub const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+    /// Whether the cell at (`x`, `y`) is on at `percent` coverage (0–100).
+    pub const fn on(x: usize, y: usize, percent: u32) -> bool {
+        (BAYER4[y % 4][x % 4] as u32) * 100 < percent * 16
+    }
+
+    /// The coverages the docs' CSS masks ship (`--pq-dither-25/50/75`).
+    pub const CSS_LEVELS: [u32; 3] = [25, 50, 75];
 }
 
 /// 13 §5.6: the glyph set. There's no icon font; every glyph comes from Departure Mono or

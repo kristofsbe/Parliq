@@ -19,6 +19,7 @@ mod s8;
 mod s9;
 mod sh;
 mod studio;
+mod tokens;
 
 use anyhow::{Result, bail};
 use parliq_core::Profile;
@@ -34,7 +35,13 @@ usage: cargo xtask <command>
   verify <bundle> [--dev]        plists, archs, designated requirements, deep verify
   lint                           fmt, clippy, dependency-boundary checks
   check-portable                 cargo check of portable crates for Windows and Linux
-  assets --check-glyphs          every HUD string and 13 §5.6 glyph is in Departure Mono or Parliq Glyphs
+  assets [--check] [--check-glyphs] [--report]
+                                 Piq atlases (assets/piq/*.piq → piq_hud.png, piq_studio.png, piq.json,
+                                 parliq_core::design::piq); --check: generated files are current;
+                                 --check-glyphs: every HUD string and 13 §5.6 glyph is in Departure
+                                 Mono or Parliq Glyphs; --report: asset sizes against 13 §8
+  tokens [--check]               design tokens → assets/tokens.css (13 §5.2, from parliq_core::design);
+                                 --check: the CSS and 13 §5.2's block match the Rust tokens
   s9 [--request] [--physical-wait <s>] [--normal]
                                  S9 TCC probes from the installed dev agent (macOS)
   deliver [--bundle] [--normal]  delivery probe (paste, 100 cycles, secure field, TextEdit)
@@ -111,6 +118,7 @@ fn run() -> Result<()> {
         "lint" => lint::lint(),
         "check-portable" => lint::check_portable(),
         "assets" => assets::assets(rest),
+        "tokens" => tokens::tokens(rest),
         "s9" => s9::s9(
             flag("--request"),
             rest.iter()
