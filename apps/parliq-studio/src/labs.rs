@@ -30,7 +30,11 @@ use std::time::{Duration, Instant};
 /// Re-read a running run's attempts at most this often from progress events.
 const RUN_REFRESH: Duration = Duration::from_millis(800);
 const COL_W: f32 = 64.0;
-const MODEL_W: f32 = 290.0;
+/// The model column takes what the numeric columns leave, down to this; its label truncates.
+const MODEL_MIN_W: f32 = 160.0;
+/// Space between the model label and the first numeric column, on top of the row gap
+/// (13 §5.5 scale: 8 + 4 = 12 pt).
+const MODEL_GAP: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Card {
@@ -590,6 +594,21 @@ fn cellw(s: impl Into<String>, w: f32, c: rune::Color) -> El {
     mono(s, c).w(w)
 }
 
+/// A scorecard row: the model column flexes, the numeric columns keep `COL_W`.
+fn table_row() -> El {
+    row().w_full().gap(4.0)
+}
+
+/// The model column's cell: grows into the row's spare width, cuts a long label with "…" and
+/// keeps `MODEL_GAP` before the numbers. `min_w` comes last: `truncate` resets it to 0.
+fn model_cell(s: impl Into<String>, c: rune::Color) -> El {
+    mono(s, c)
+        .grow(1.0)
+        .truncate()
+        .mr(MODEL_GAP)
+        .min_w(MODEL_MIN_W)
+}
+
 pub fn view(s: &Studio, ink: Ink) -> El {
     let l = &s.labs;
     let tabs = row()
@@ -624,8 +643,11 @@ pub fn view(s: &Studio, ink: Ink) -> El {
         Card::Bench => bench(l, ink),
         Card::CleanupAb => cleanup_ab(l, ink),
     };
+    // `min_w(0)`: a wide child scrolls or cuts inside the padding instead of widening the
+    // pane past the window's right edge.
     let mut c = col()
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .min_h(0.0)
         .padding(12.0)
@@ -760,7 +782,7 @@ fn bench(l: &Labs, ink: Ink) -> El {
 }
 
 fn table_head(ink: Ink) -> El {
-    let mut r = row().gap(4.0).child(cellw("MODEL", MODEL_W, ink.fg));
+    let mut r = table_row().child(model_cell("MODEL", ink.fg));
     for c in &COLS {
         r = r.child(cellw(c.head, COL_W, ink.fg));
     }
@@ -795,22 +817,18 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
     let mut t = col().key("labs-scorecard").gap(2.0).child(table_head(ink));
     for (i, a) in attempts.iter().enumerate() {
         let sc = a.scorecard.as_deref();
-        let mut r = row().gap(4.0).center_y().child(
-            mono(
-                format!(
-                    "{} {}",
-                    present::row_label(a),
-                    if a.status == "completed" {
-                        String::new()
-                    } else {
-                        format!("({} {}/{})", a.status, a.committed_units, a.total_units)
-                    }
-                ),
-                ink.fg,
-            )
-            .w(MODEL_W)
-            .truncate(),
-        );
+        let mut r = table_row().center_y().child(model_cell(
+            format!(
+                "{} {}",
+                present::row_label(a),
+                if a.status == "completed" {
+                    String::new()
+                } else {
+                    format!("({} {}/{})", a.status, a.committed_units, a.total_units)
+                }
+            ),
+            ink.fg,
+        ));
         for (ci, c) in COLS.iter().enumerate() {
             let v = present::cell(sc, c);
             let on = best[ci] == Some(i);
@@ -826,9 +844,7 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
         );
         // Deltas against the baseline (first) row, and the n/K cohorts.
         if i > 0 {
-            let mut d = row()
-                .gap(4.0)
-                .child(cellw("  Δ vs first", MODEL_W, ink.muted));
+            let mut d = table_row().child(model_cell("  Δ vs first", ink.muted));
             for c in &COLS {
                 d = d.child(cellw(
                     present::delta(base, sc, c).unwrap_or_default(),
@@ -844,7 +860,7 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
                 .map(|c| present::cohort(sc, c).unwrap_or_default())
                 .collect();
             if ns.iter().any(|n| !n.is_empty()) {
-                let mut d = row().gap(4.0).child(cellw("  n/K", MODEL_W, ink.muted));
+                let mut d = table_row().child(model_cell("  n/K", ink.muted));
                 for n in ns {
                     d = d.child(cellw(n, COL_W, ink.muted));
                 }
@@ -863,18 +879,7 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
                 .on_press(|s: &mut Studio| s.labs.export()),
         )
         .child(mono("to", ink.muted))
-        .child(
-            text_input(&l.export_dir, crate::view::UI)
-                .key("labs-export-dir")
-                .single_line()
-                .on_edit(|s: &mut Studio| &mut s.labs.export_dir)
-                .w(280.0)
-                .px(6.0)
-                .py(3.0)
-                .border(1.0, ink.border)
-                .color(ink.fg)
-                .label("Export directory"),
-        )
+        .child(export_dir_box(l, ink))
         .child(
             button("labs-drill", "⏎", "per-take drill-down", ink)
                 .on_press(|s: &mut Studio| s.labs.drill_first()),
@@ -900,6 +905,43 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
     c
 }
 
+/// The export directory: an editable field while it has focus, else the path cut in the middle
+/// ("…" keeps the root and the last folders, as Finder does) so a long path never clips
+/// mid-glyph. A click on the cut path focuses the field through its model.
+fn export_dir_box(l: &Labs, ink: Ink) -> El {
+    const W: f32 = 280.0;
+    if l.export_dir.focused {
+        return text_input(&l.export_dir, crate::view::UI)
+            .key("labs-export-dir")
+            .single_line()
+            .on_edit(|s: &mut Studio| &mut s.labs.export_dir)
+            .w(W)
+            .px(6.0)
+            .py(3.0)
+            .border(1.0, ink.border)
+            .color(ink.fg)
+            .label("Export directory");
+    }
+    let path = l.export_dir.text.clone();
+    row()
+        .key("labs-export-dir-view")
+        .w(W)
+        .px(6.0)
+        .py(3.0)
+        .border(1.0, ink.border)
+        .hover(ink.hover)
+        .role("button")
+        .label(format!("Export directory: {path}"))
+        .child(
+            text(path)
+                .font(crate::view::UI)
+                .color(ink.fg)
+                .grow(1.0)
+                .truncate_middle(),
+        )
+        .on_press(|s: &mut Studio| s.labs.export_dir.focused = true)
+}
+
 fn compare(a: &[BenchAttemptView], bv: &BenchRunView, b: &[BenchAttemptView], ink: Ink) -> El {
     let when = LocalTime::at(bv.summary.created_at_ms);
     let mut t = col()
@@ -917,13 +959,11 @@ fn compare(a: &[BenchAttemptView], bv: &BenchRunView, b: &[BenchAttemptView], in
         ))
         .child(table_head(ink));
     for p in present::compare(a, b) {
-        let mut r = row()
-            .gap(4.0)
-            .child(mono(p.label, ink.fg).w(MODEL_W).truncate());
+        let mut r = table_row().child(model_cell(p.label, ink.fg));
         for c in &COLS {
             r = r.child(cellw(present::cell(p.other, c), COL_W, ink.fg));
         }
-        let mut d = row().gap(4.0).child(cellw("  Δ", MODEL_W, ink.muted));
+        let mut d = table_row().child(model_cell("  Δ", ink.muted));
         for c in &COLS {
             d = d.child(cellw(
                 present::delta(p.this, p.other, c).unwrap_or_else(|| "—".into()),
