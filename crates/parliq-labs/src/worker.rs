@@ -282,6 +282,11 @@ impl WorkerHandle {
         self.0.pause(job, generation, grace, Some(suspend))
     }
 
+    /// Suspends the worker now, without a pause request (one is already pending).
+    pub fn freeze(&self, suspend: &dyn ProcessSuspend) -> std::io::Result<()> {
+        self.0.freeze(suspend)
+    }
+
     /// Continues a frozen worker; the length of the freeze it ended, if it was frozen.
     pub fn thaw(&self, suspend: &dyn ProcessSuspend) -> std::io::Result<Option<Duration>> {
         self.0.thaw(suspend)

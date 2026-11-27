@@ -445,8 +445,41 @@ fn pause_on_press(i: &Inner) {
                 a.generation += 1;
                 Some((a.handle.clone(), a.job, a.generation))
             }
-            // Already paused (an earlier press), or nothing attached yet: the bench
-            // thread checks admission before its next unit or frame.
+            // Thawed at admission, but the bench thread hasn't resumed it yet: its pause
+            // is still pending in the worker, which may be finishing the interrupted
+            // call. Freeze it again at once rather than let that call overlap the take.
+            Some(a)
+                if matches!(a.paused, Some(PauseOutcome::Frozen { .. }))
+                    && a.handle.frozen_since().is_none()
+                    && !a.handle.is_gone() =>
+            {
+                let t0 = Instant::now();
+                let outcome = match i.suspend.as_deref().map(|s| a.handle.freeze(s)) {
+                    Some(Ok(())) => PauseOutcome::Frozen {
+                        after: t0.elapsed(),
+                    },
+                    _ => {
+                        a.handle.hard_stop();
+                        PauseOutcome::HardStopped {
+                            after: t0.elapsed(),
+                        }
+                    }
+                };
+                a.paused = Some(outcome);
+                let mut r = lock(&i.records);
+                r.push(PauseRecord {
+                    press,
+                    pid: a.handle.pid(),
+                    outcome: Some(outcome),
+                    wake_delay: Duration::from_nanos(woke.saturating_sub(pressed)),
+                    frozen_for: None,
+                    freeze_end: None,
+                });
+                a.record = Some(r.len() - 1);
+                None
+            }
+            // Already paused or frozen (an earlier press), or nothing attached yet: the
+            // bench thread checks admission before its next unit or frame.
             _ => None,
         }
     };
