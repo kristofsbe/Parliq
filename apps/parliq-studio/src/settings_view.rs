@@ -468,7 +468,7 @@ fn lists_name(l: ListsSetting) -> &'static str {
 }
 
 /// Size in MB with no decimals (13 §2.11).
-fn mb(bytes: u64) -> String {
+pub(crate) fn mb(bytes: u64) -> String {
     format!("{} MB", bytes / 1_000_000)
 }
 
@@ -495,6 +495,10 @@ pub(crate) fn model_state(s: &Studio, m: &ModelView) -> String {
             ModelStage::Verifying => "verifying…".into(),
             ModelStage::Ready => "installed".into(),
             ModelStage::Failed => format!("failed · {}", p.error.clone().unwrap_or_default()),
+            ModelStage::Paused => match (p.completed_bytes, p.total_bytes) {
+                (Some(d), Some(t)) => format!("paused · {} of {}", mb(d), mb(t)),
+                _ => "paused".into(),
+            },
         };
     }
     match &m.availability {
@@ -503,20 +507,23 @@ pub(crate) fn model_state(s: &Studio, m: &ModelView) -> String {
         ModelAvailability::Partial {
             present_bytes,
             total_bytes,
-        } => format!("partial {} of {}", mb(*present_bytes), mb(*total_bytes)),
+        } => format!("paused · {} of {}", mb(*present_bytes), mb(*total_bytes)),
         ModelAvailability::Missing => "not installed".into(),
         ModelAvailability::Busy => "working…".into(),
     }
 }
 
 fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
-    let busy = s.settings.progress.get(&m.model.id).is_some_and(|p| {
-        matches!(
-            p.stage,
-            ModelStage::Queued | ModelStage::Downloading | ModelStage::Verifying
-        )
-    }) || matches!(m.availability, ModelAvailability::Busy);
+    let stage = s.settings.progress.get(&m.model.id).map(|p| p.stage);
+    let downloading = matches!(stage, Some(ModelStage::Queued | ModelStage::Downloading));
+    let busy = downloading
+        || stage == Some(ModelStage::Verifying)
+        || matches!(m.availability, ModelAvailability::Busy);
     let ready = matches!(m.availability, ModelAvailability::Ready { .. });
+    let partial = match m.availability {
+        ModelAvailability::Partial { present_bytes, .. } => Some(present_bytes),
+        _ => None,
+    };
     let tag = if m.daily {
         " · daily"
     } else if !m.runnable {
@@ -528,27 +535,62 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
         .key(format!("model-{i}"))
         .gap(8.0)
         .center_y()
+        .flex_wrap()
         .child(
             text(format!("{}{tag}", m.model.id))
                 .font(UI)
                 .color(ink.fg)
                 .single_line()
                 .truncate()
-                .w(320.0),
+                .w(280.0),
         )
         .child(mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted).w(170.0))
-        .child(mono(model_state(s, m), ink.fg).key(format!("model-state-{i}")));
-    if !busy {
-        let (act, word) = if ready {
-            (ModelAction::Verify, "verify")
-        } else {
-            (ModelAction::Download, "get")
-        };
-        let v = m.clone();
-        r = r.child(
-            button(&format!("model-act-{i}"), "↓", word, ink)
-                .on_press(move |s: &mut Studio| settings::model_action(s, &v, act)),
+        .child(
+            mono(model_state(s, m), ink.fg)
+                .single_line()
+                .truncate()
+                .min_w(0.0)
+                .key(format!("model-state-{i}")),
         );
+    let act = |key: &str, hint: &str, word: &str, action: ModelAction| {
+        let v = m.clone();
+        button(&format!("model-{key}-{i}"), hint, word, ink)
+            .on_press(move |s: &mut Studio| settings::model_action(s, &v, action))
+    };
+    if s.settings.confirm_delete.as_ref() == Some(&m.model.id) {
+        // 13 §2.11: delete asks, naming the space it frees.
+        let freed = partial.unwrap_or(m.bytes);
+        r = r
+            .child(
+                mono(format!("delete? frees {}", mb(freed)), ink.fg)
+                    .key(format!("model-confirm-{i}")),
+            )
+            .child(act("delete-yes", "⏎", "delete", ModelAction::Delete))
+            .child(
+                button(&format!("model-delete-no-{i}"), "esc", "cancel", ink)
+                    .on_press(|s: &mut Studio| settings::ask_delete(s, None)),
+            );
+        return line(if i == 0 { "CATALOGUE" } else { "" }, r, ink);
+    }
+    if downloading {
+        r = r.child(act("pause", "‖", "pause", ModelAction::Pause));
+    } else if !busy {
+        if ready {
+            r = r.child(act("verify", "✓", "verify", ModelAction::Verify));
+        } else if partial.is_some() || stage == Some(ModelStage::Paused) {
+            r = r.child(act("resume", "↓", "resume", ModelAction::Resume));
+        } else {
+            r = r.child(act("get", "↓", "get", ModelAction::Download));
+        }
+        if m.daily && ready {
+            r = r.child(mono("in use · can't delete", ink.muted));
+        } else if ready || partial.is_some() {
+            let id = m.model.id.clone();
+            r = r.child(
+                button(&format!("model-delete-{i}"), "⌫", "delete", ink)
+                    .on_press(move |s: &mut Studio| settings::ask_delete(s, Some(id.clone()))),
+            );
+        }
     }
     line(if i == 0 { "CATALOGUE" } else { "" }, r, ink)
 }

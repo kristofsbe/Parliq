@@ -368,3 +368,55 @@ fn outdated_pins_are_not_loaded() {
     assert_eq!(reg.status(&old.id), ModelStatus::Outdated);
     assert!(matches!(reg.open(&old.id), Err(ModelError::Outdated(_))));
 }
+
+// 13 §2.11 delete: an installed model and a paused download's prefix both go, with the
+// freed size; only pinned artifacts and the registry's own files are removed, so a file
+// someone else put in the directory stays (and keeps its directory).
+#[test]
+fn remove_deletes_pinned_files_only() {
+    let tmp = TempDir::new();
+    let m = manifest_for("fixture-en", FILES);
+    let reg = Registry::with_catalog(&tmp.0, vec![m.clone()]);
+    let src_dir = tmp.0.join("src");
+    write_tree(&src_dir, FILES);
+    let got = reg
+        .install(
+            &m,
+            Location::Catalog,
+            &m.id,
+            &mut [&mut LocalDir::new(&src_dir)],
+            &mut |_, _| {},
+        )
+        .unwrap();
+    let stray = got.dir.join("nemotron_coreml_1120ms/notes.txt");
+    fs::write(&stray, b"mine").unwrap();
+    let freed = reg.remove(&m.id).unwrap();
+    assert!(freed >= m.total_bytes(), "{freed}");
+    assert_eq!(reg.status(&m.id), ModelStatus::Missing);
+    assert!(stray.is_file(), "a file outside the pins stays");
+    assert!(
+        !got.dir.join("encoder-v2").exists(),
+        "emptied directories go"
+    );
+
+    // A paused download: the prefix in `.partial/` goes too.
+    let mut first = Flaky {
+        files: owned(FILES),
+        upto: Some(1000),
+        resumed_from: vec![],
+    };
+    let _ = reg.install(
+        &m,
+        Location::Catalog,
+        &m.id,
+        &mut [&mut first],
+        &mut |_, _| {},
+    );
+    assert!(matches!(reg.status(&m.id), ModelStatus::Partial { .. }));
+    assert_eq!(reg.remove(&m.id).unwrap(), 1000);
+    assert_eq!(reg.status(&m.id), ModelStatus::Missing);
+    assert!(matches!(
+        reg.remove(&m.id),
+        Err(ModelError::NotInstalled(_))
+    ));
+}

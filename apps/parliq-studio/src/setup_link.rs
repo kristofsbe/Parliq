@@ -62,6 +62,11 @@ pub enum SetupReply {
     Devices(Vec<InputDeviceView>),
     Models(Vec<ModelView>),
     ModelStarted(ModelKey),
+    /// A delete went through: the bytes freed (13 §2.11).
+    ModelDeleted {
+        model: ModelKey,
+        freed_bytes: u64,
+    },
     Take(Box<TakeDetail>),
     /// The call didn't reach the agent or got an unexpected reply.
     Failed {
@@ -198,6 +203,9 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         Ok(IpcResponse::Permissions(s)) => SetupReply::Permissions(s),
         Ok(IpcResponse::Devices(d)) => SetupReply::Devices(d),
         Ok(IpcResponse::Models(m)) => SetupReply::Models(m.items),
+        Ok(IpcResponse::ModelDeleted { model, freed_bytes }) => {
+            SetupReply::ModelDeleted { model, freed_bytes }
+        }
         Ok(IpcResponse::Take { view }) => SetupReply::Take(view),
         Ok(_) => SetupReply::Failed {
             what: w,

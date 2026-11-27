@@ -7,6 +7,8 @@ use super::{ArtifactSource, ModelError, io_err};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// `(artifact path, bytes on disk, pinned bytes)` while a file downloads.
@@ -16,6 +18,9 @@ pub struct HttpSource {
     agent: ureq::Agent,
     base_url: String,
     on_bytes: OnBytes,
+    /// Set by the owner to pause (13 §2.11): the read loop stops at the next chunk and
+    /// keeps the prefix on disk, so the next fetch resumes it with `Range`.
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl HttpSource {
@@ -37,7 +42,20 @@ impl HttpSource {
             agent,
             base_url,
             on_bytes,
+            stop: None,
         })
+    }
+
+    /// Pauses when `stop` is set: [`ModelError::Paused`] with the prefix kept.
+    pub fn with_stop(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Acquire))
     }
 }
 
@@ -68,6 +86,9 @@ impl ArtifactSource for HttpSource {
         }
         if have == art.bytes {
             return Ok(true);
+        }
+        if self.stopped() {
+            return Err(ModelError::Paused);
         }
         let mut req = self.agent.get(&url);
         if have > 0 {
@@ -101,6 +122,12 @@ impl ArtifactSource for HttpSource {
             if have - last_report >= 16 << 20 || have == art.bytes {
                 (self.on_bytes)(&art.path, have, art.bytes);
                 last_report = have;
+            }
+            if have < art.bytes && self.stopped() {
+                // Paused: keep the prefix for the next attempt to resume (and verify).
+                (self.on_bytes)(&art.path, have, art.bytes);
+                file.sync_all().map_err(io_err(dst))?;
+                return Err(ModelError::Paused);
             }
         }
         file.sync_all().map_err(io_err(dst))?;

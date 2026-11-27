@@ -491,6 +491,11 @@ pub enum IpcResponse {
     Permissions(PermissionSnapshot),
     Devices(Vec<InputDeviceView>),
     Models(PageOf<ModelView>),
+    /// `ModelAction::Delete` (additive to 02b): the bytes the delete freed.
+    ModelDeleted {
+        model: ModelKey,
+        freed_bytes: u64,
+    },
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -699,7 +704,10 @@ pub struct InputDeviceView {
     pub default: bool,
 }
 
-/// 02b `ModelAction`. Pause, resume and delete arrive with the catalogue page (§2.11).
+/// 02b `ModelAction` (13 §2.11). `Resume` continues a paused or interrupted download from
+/// the bytes on disk (every file still SHA-256 checked); `Pause` stops the running one at
+/// its next chunk; `Delete` removes an installed model or a download's prefix (never the
+/// model in use) and answers [`IpcResponse::ModelDeleted`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelAction {
@@ -754,6 +762,8 @@ pub enum ModelStage {
     Verifying,
     Ready,
     Failed,
+    /// Paused by the user (13 §2.11); `completed_bytes` stay on disk for `Resume`.
+    Paused,
 }
 
 /// 02b `ModelProgressView`.

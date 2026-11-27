@@ -290,3 +290,196 @@ pub(super) fn onboarding(
     ));
     Ok(())
 }
+
+/// The profile's model registry the shared dev agent uses (never written by `studio-models`).
+fn profile_models() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library/Application Support/Parliq Dev/models/catalog")
+}
+
+const DAILY: &str = "nemotron-en-v2-1120ms";
+const INT8: &str = "nemotron-en-ort-1120ms-int8";
+const FP32: &str = "nemotron-en-ort-1120ms-fp32";
+
+/// `studio-models`: the run's own registry (`--harness-models-dir`) holds APFS clones of
+/// the daily model and the ORT INT8 model. Settings › Model then downloads the FP32 model
+/// from its pinned URL, pauses it, resumes it from the bytes on disk, pauses again and
+/// deletes the prefix; deletes the installed INT8 model after its confirmation; and the
+/// agent refuses to delete the daily model. Returns the models home to pass at launch.
+pub(super) fn prepare_models_home(dir: &Path) -> Result<std::path::PathBuf> {
+    let home = dir.join("models-home");
+    let cat = home.join("models/catalog");
+    std::fs::create_dir_all(&cat)?;
+    for id in [DAILY, INT8] {
+        let src = profile_models().join(id);
+        anyhow::ensure!(
+            src.join("manifest.json").is_file(),
+            "{id} isn't installed in the dev profile ({}); `cargo xtask model fetch {id} --dev`",
+            src.display()
+        );
+        // APFS clone: no space, and the profile's copy is never touched.
+        crate::sh::run(&mut crate::sh::cmd(
+            "cp",
+            &["-cR", &src.to_string_lossy(), &cat.to_string_lossy()],
+        ))?;
+    }
+    Ok(home)
+}
+
+pub(super) const MODELS_STEPS: [&str; 28] = [
+    "tab settings",
+    "wait settings",
+    "wait ms 2000",
+    // The daily model has no delete; the agent refuses one sent anyway.
+    "model delete nemotron-en-v2-1120ms",
+    "wait refused 1",
+    "model get nemotron-en-ort-1120ms-fp32",
+    "wait model nemotron-en-ort-1120ms-fp32 downloading 40",
+    "wait ms 1200",
+    "model pause nemotron-en-ort-1120ms-fp32",
+    "wait model nemotron-en-ort-1120ms-fp32 paused",
+    "wait ms 2000",
+    "model resume nemotron-en-ort-1120ms-fp32",
+    "wait model nemotron-en-ort-1120ms-fp32 downloading 80",
+    "wait ms 1200",
+    "model pause nemotron-en-ort-1120ms-fp32",
+    "wait model nemotron-en-ort-1120ms-fp32 paused",
+    "model ask-delete nemotron-en-ort-1120ms-fp32",
+    "wait ms 2000",
+    "model delete nemotron-en-ort-1120ms-fp32",
+    "wait deleted 1",
+    "wait model nemotron-en-ort-1120ms-fp32 missing",
+    "model ask-delete nemotron-en-ort-1120ms-int8",
+    "wait ms 2000",
+    "model delete nemotron-en-ort-1120ms-int8",
+    "wait deleted 2",
+    "wait model nemotron-en-ort-1120ms-int8 missing",
+    "wait ms 2500",
+    "close",
+];
+
+pub(super) fn studio_models(
+    s: &mut Session,
+    dir: &Path,
+    home: &Path,
+    hello: &Path,
+    agent_from: usize,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let script = dir.join("studio-script.json");
+    std::fs::write(&script, serde_json::to_string_pretty(&json!(MODELS_STEPS))?)?;
+    let from = crate::studio::log_len();
+    s.studio_open_with(&[
+        "--tab".into(),
+        "settings".into(),
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    for (step, shot) in [
+        ("wait ms 2000", "models-catalogue.png"),
+        (
+            "wait model nemotron-en-ort-1120ms-fp32 downloading 40",
+            "models-downloading.png",
+        ),
+        (
+            "wait model nemotron-en-ort-1120ms-fp32 paused",
+            "models-paused.png",
+        ),
+        (
+            "model ask-delete nemotron-en-ort-1120ms-fp32",
+            "models-confirm.png",
+        ),
+    ] {
+        if wait_step(from, step, Duration::from_secs(120)) {
+            std::thread::sleep(Duration::from_millis(500));
+            screenshot(dir, shot);
+        }
+    }
+    let gone = crate::studio::wait_gone(Duration::from_secs(240));
+    checks.push(check("studio_closes", gone.is_some(), format!("{gone:?}")));
+    all_ok(checks, from, MODELS_STEPS.len());
+    let log = crate::studio::log_since(from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    let alog = super::agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    std::fs::write(dir.join("agent-models.log"), alog)?;
+    let cat = home.join("models/catalog");
+    checks.push(check(
+        "daily_refused_and_kept",
+        log.contains("code=Precondition") && cat.join(DAILY).join("manifest.json").is_file(),
+        "",
+    ));
+    // Resume continued from the paused prefix: the second run's start is the first pause's.
+    let num = |l: &str, key: &str| -> Option<u64> {
+        let at = l.find(key)? + key.len();
+        l[at..]
+            .trim_start_matches("Some(")
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()
+    };
+    let paused: Vec<u64> = alog
+        .lines()
+        .filter(|l| l.contains("model download paused"))
+        .filter_map(|l| num(l, "present="))
+        .collect();
+    let starts: Vec<u64> = alog
+        .lines()
+        .filter(|l| l.contains("model download from"))
+        .filter_map(|l| num(l, "base="))
+        .collect();
+    checks.push(check(
+        "resume_continues_from_prefix",
+        paused.len() == 2
+            && starts.len() == 2
+            && starts[0] == 0
+            && starts[1] == paused[0]
+            && paused[1] > paused[0],
+        format!("paused at {paused:?}, runs started at {starts:?}"),
+    ));
+    checks.push(check(
+        "deleted_from_run_registry",
+        !cat.join(FP32).exists()
+            && !cat
+                .join(format!("{FP32}.partial"))
+                .join("encoder.data")
+                .exists()
+            && !cat.join(INT8).join("manifest.json").exists(),
+        "",
+    ));
+    checks.push(check(
+        "profile_registry_untouched",
+        profile_models().join(INT8).join("manifest.json").is_file()
+            && profile_models().join(DAILY).join("manifest.json").is_file(),
+        profile_models().display().to_string(),
+    ));
+    checks.push(check(
+        "freed_sizes_shown",
+        log.matches("model deleted").count() == 2,
+        log.lines()
+            .filter(|l| l.contains("model deleted"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | "),
+    ));
+    // Dictation is unaffected.
+    let t = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "take_after",
+        t["outcome"] == "inserted"
+            && words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+        format!("{} {:?}", t["outcome"], t["text"]),
+    ));
+    takes.push(t);
+    Ok(())
+}

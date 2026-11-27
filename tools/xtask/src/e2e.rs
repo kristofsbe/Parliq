@@ -1517,7 +1517,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, onboarding, editor-draft, editor-recover, realtime-parity";
+pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, studio-models, stale-grant, onboarding, editor-draft, editor-recover, realtime-parity";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1595,6 +1595,16 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             &onboarding_script,
         ]);
     }
+    // studio-models: Settings › Model on a registry of the run's own (clones).
+    let models_home;
+    let models_arg;
+    if scenario == "studio-models" {
+        models_home = setup::prepare_models_home(&dir)?;
+        models_arg = models_home.to_string_lossy().into_owned();
+        extra.extend(["--harness-models-dir", &models_arg]);
+    } else {
+        models_home = PathBuf::new();
+    }
     let (studio_from, agent_from) = (crate::studio::log_len(), agent_log().len());
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
@@ -1609,6 +1619,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         "studio-labs",
         "studio-vocabulary",
         "studio-settings",
+        "studio-models",
     ]
     .contains(&scenario);
     let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
@@ -1856,6 +1867,17 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "studio-settings" => {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
                 setup::studio_settings(&mut s, ipc, &dir, &fillers, &mut checks, &mut takes)?;
+            }
+            "studio-models" => {
+                setup::studio_models(
+                    &mut s,
+                    &dir,
+                    &models_home,
+                    &hello,
+                    agent_from,
+                    &mut checks,
+                    &mut takes,
+                )?;
             }
             "onboarding" => {
                 setup::onboarding(

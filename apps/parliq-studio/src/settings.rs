@@ -40,6 +40,11 @@ pub struct SettingsPane {
     pub models: Vec<ModelView>,
     pub progress: HashMap<ModelId, ModelProgressView>,
     pub permissions: Option<PermissionSnapshot>,
+    /// Settings › Model: the model whose `[delete]` waits for its confirmation (13 §2.11).
+    pub confirm_delete: Option<ModelId>,
+    /// Deletes and pauses that landed (the dev harness waits on them).
+    pub deleted: u32,
+    pub paused: u32,
     /// Settings › Output › per-app style: the bundle ID to add.
     pub new_app: TextEdit,
     /// Dev harness: send the next write against an older revision (a CAS conflict).
@@ -62,6 +67,9 @@ impl Default for SettingsPane {
             models: Vec::new(),
             progress: HashMap::new(),
             permissions: None,
+            confirm_delete: None,
+            deleted: 0,
+            paused: 0,
             new_app: TextEdit::new(""),
             stale_next: false,
             saved: 0,
@@ -280,27 +288,47 @@ pub fn permission(s: &mut Studio, capability: PermissionCapability, action: Perm
     }
 }
 
-/// `[get]` / `[verify]` on a catalogue model.
+/// `[get]`, `[verify]`, `[pause]`, `[resume]` and the confirmed `[delete]` on a catalogue
+/// model (13 §2.11). The agent does the work; progress and the new list come back.
 pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
+    if action == ModelAction::Delete {
+        s.settings.confirm_delete = None;
+    }
     let call = SetupCall::Model {
         model: view.model.clone(),
         expected: view.revision,
         action,
     };
-    if send(s, call) {
+    if !send(s, call) {
+        s.settings.notice = Some(Notice::Err("model · needs the agent".into()));
+        return;
+    }
+    tracing::info!(model = %view.model.id, ?action, "model action");
+    if matches!(
+        action,
+        ModelAction::Download | ModelAction::Resume | ModelAction::Verify
+    ) {
+        let done = match view.availability {
+            parliq_ipc::ModelAvailability::Partial { present_bytes, .. } => Some(present_bytes),
+            _ => None,
+        };
         s.settings.progress.insert(
             view.model.id.clone(),
             ModelProgressView {
                 stage: ModelStage::Queued,
-                completed_bytes: None,
+                completed_bytes: done,
                 total_bytes: Some(view.bytes),
                 bytes_per_second: None,
                 error: None,
             },
         );
-    } else {
-        s.settings.notice = Some(Notice::Err("model · needs the agent".into()));
     }
+}
+
+/// `[delete]` asks first (13 §2.11: confirmation with the freed size); the model in use
+/// has no delete.
+pub fn ask_delete(s: &mut Studio, id: Option<ModelId>) {
+    s.settings.confirm_delete = id;
 }
 
 /// The onboarding checklist polls permissions at 1 Hz while visible (13 §3.3.6).
@@ -348,7 +376,18 @@ pub fn on_event(s: &mut Studio, e: SetupEvent) {
         }
         SetupEvent::Permissions(p) => s.settings.permissions = Some(p),
         SetupEvent::ModelProgress { model, state } => {
-            let end = matches!(state.stage, ModelStage::Ready | ModelStage::Failed);
+            let end = matches!(
+                state.stage,
+                ModelStage::Ready | ModelStage::Failed | ModelStage::Paused
+            );
+            if state.stage == ModelStage::Paused {
+                s.settings.paused += 1;
+                s.settings.notice = Some(Notice::Ok(format!(
+                    "{} · paused at {} · resume continues from there",
+                    model.id,
+                    crate::settings_view::mb(state.completed_bytes.unwrap_or(0))
+                )));
+            }
             if let Some(e) = &state.error {
                 s.settings.notice = Some(Notice::Err(format!("{} · {e}", model.id)));
             }
@@ -402,6 +441,9 @@ fn apply(s: &mut Studio, r: SetupReply) {
                 }
             };
             tracing::info!(?code, what, "agent refused a setup request");
+            // A refused model job never started: drop its queued placeholder.
+            p.progress
+                .retain(|id, g| !(id.as_str() == what && g.stage == ModelStage::Queued));
             p.notice = Some(Notice::Err(line));
             if code == ErrorCode::Conflict {
                 send(s, SetupCall::GetSettings);
@@ -413,9 +455,12 @@ fn apply(s: &mut Studio, r: SetupReply) {
             // A finished job's progress gives way to the registry state.
             for v in &m {
                 if !matches!(v.availability, parliq_ipc::ModelAvailability::Busy)
-                    && p.progress
-                        .get(&v.model.id)
-                        .is_some_and(|g| matches!(g.stage, ModelStage::Ready | ModelStage::Queued))
+                    && p.progress.get(&v.model.id).is_some_and(|g| {
+                        matches!(
+                            g.stage,
+                            ModelStage::Ready | ModelStage::Queued | ModelStage::Paused
+                        )
+                    })
                 {
                     p.progress.remove(&v.model.id);
                 }
@@ -423,6 +468,17 @@ fn apply(s: &mut Studio, r: SetupReply) {
             p.models = m;
         }
         SetupReply::ModelStarted(m) => tracing::info!(model = %m.id, "model job accepted"),
+        SetupReply::ModelDeleted { model, freed_bytes } => {
+            p.deleted += 1;
+            p.progress.remove(&model.id);
+            tracing::info!(model = %model.id, freed_bytes, "model deleted");
+            p.notice = Some(Notice::Ok(format!(
+                "deleted {} · {} freed",
+                model.id,
+                crate::settings_view::mb(freed_bytes)
+            )));
+            send(s, SetupCall::Models);
+        }
         SetupReply::Take(d) => {
             if let Some(o) = s.onboarding.as_mut() {
                 o.try_detail(d);

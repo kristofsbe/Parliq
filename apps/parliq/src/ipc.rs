@@ -712,7 +712,10 @@ impl Session<'_> {
                 action,
             } => match &self.ctx.setup.models {
                 Some(m) => match m.act(&model, expected, action) {
-                    Ok(()) => IpcResponse::Ack {
+                    Ok(crate::setup::ModelDone::Deleted { freed_bytes }) => {
+                        IpcResponse::ModelDeleted { model, freed_bytes }
+                    }
+                    Ok(_) => IpcResponse::Ack {
                         entity: None,
                         revision: None,
                     },

@@ -83,6 +83,12 @@ pub enum ModelError {
     NoDownload(ModelId),
     #[error("{url}: {reason}")]
     Http { url: String, reason: String },
+    /// The owner paused the download; the `.partial` prefix stays for a resume.
+    #[error("paused")]
+    Paused,
+    /// `remove` refused: the model is in use (13 §2.11: never the active model).
+    #[error("{0} is in use")]
+    InUse(ModelId),
     #[error(transparent)]
     BadId(#[from] parliq_core::IdError),
 }
@@ -448,11 +454,14 @@ impl Registry {
     /// Downloads a catalog model over HTTPS from its pinned URLs, resuming an interrupted
     /// attempt and reusing verified files from `seeds` (e.g. [`legacy_s1_dirs`]) first.
     #[cfg(feature = "download")]
+    /// `stop` pauses it (13 §2.11): [`ModelError::Paused`], with the verified files and
+    /// the current file's prefix kept in `.partial/` for the next fetch to resume.
     pub fn fetch(
         &self,
         id: &ModelId,
         seeds: &[PathBuf],
         on_bytes: download::OnBytes,
+        stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
         progress: &mut dyn FnMut(&Artifact, Step<'_>),
     ) -> Result<InstalledModel, ModelError> {
         let pinned = self
@@ -463,6 +472,9 @@ impl Registry {
         }
         let mut locals: Vec<LocalDir> = seeds.iter().map(LocalDir::new).collect();
         let mut http = HttpSource::new(&pinned, on_bytes)?;
+        if let Some(stop) = stop {
+            http = http.with_stop(stop);
+        }
         let mut sources: Vec<&mut dyn ArtifactSource> = locals
             .iter_mut()
             .map(|l| l as &mut dyn ArtifactSource)
@@ -532,6 +544,55 @@ impl Registry {
             manifest: manifest.clone(),
             rehashed: true,
         })
+    }
+
+    /// Deletes an installed model or a paused download (13 §2.11) and returns the bytes
+    /// freed. Only the manifest's pinned artifacts and the registry's own files
+    /// (`manifest.json`, the receipt) are removed, then the directories they leave empty:
+    /// anything else someone put there stays. The caller refuses the model in use.
+    pub fn remove(&self, id: &ModelId) -> Result<u64, ModelError> {
+        let _lock = self.lock()?;
+        let (_, pinned, dir) = self.locate(id);
+        let installed = read_manifest(&dir.join(MANIFEST_FILE)).ok();
+        let Some(m) = installed.clone().or(pinned) else {
+            return Err(ModelError::NotInstalled(id.clone()));
+        };
+        let staging = partial_dir(&dir);
+        let mut freed = 0u64;
+        for root in [&dir, &staging] {
+            let mut files: Vec<PathBuf> = m.artifacts.iter().map(|a| root.join(&a.path)).collect();
+            files.push(root.join(MANIFEST_FILE));
+            files.push(root.join(RECEIPT_FILE));
+            for f in &files {
+                if let Ok(md) = fs::symlink_metadata(f)
+                    && md.is_file()
+                {
+                    fs::remove_file(f).map_err(io_err(f))?;
+                    freed += md.len();
+                }
+            }
+            // Directories the artifacts lived in, deepest first; a non-empty one stays.
+            let mut dirs: Vec<PathBuf> = files
+                .iter()
+                .flat_map(|f| {
+                    f.ancestors()
+                        .skip(1)
+                        .map(Path::to_path_buf)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|d| d.starts_with(root))
+                .collect();
+            dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+            dirs.dedup();
+            for d in dirs {
+                let _ = fs::remove_dir(&d);
+            }
+        }
+        if freed == 0 {
+            return Err(ModelError::NotInstalled(id.clone()));
+        }
+        tracing::info!(model = %id, freed, "model removed");
+        Ok(freed)
     }
 
     fn lock(&self) -> Result<File, ModelError> {

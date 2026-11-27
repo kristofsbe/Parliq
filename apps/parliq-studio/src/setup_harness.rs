@@ -8,12 +8,16 @@
 //! Waits: `wait settings`, `wait saved N`, `wait refused`, `wait conflict`, `wait app
 //! <bundle> <style>`, `wait warm <value>`, `wait onboarding`, `wait unasked <row>`,
 //! `wait row <row>`, `wait text`, `wait finished`.
+//! Models (13 §2.11, `e2e studio-models`): `model <get|pause|resume|verify> <id>`,
+//! `model ask-delete <id>` (shows the confirmation), `model delete <id>` (confirms);
+//! waits `wait model <id> downloading <MB>` (at least that much on disk), `wait model <id>
+//! <paused|missing|ready>`, `wait deleted N`, `wait refused N`.
 
 use crate::app::{Studio, Tab};
 use crate::onboarding::{Row, cap};
 use crate::settings;
 use parliq_core::settings::{OutputStyle, WarmWindow};
-use parliq_ipc::{GrantState, PermissionAction};
+use parliq_ipc::{GrantState, ModelAction, ModelAvailability, ModelStage, PermissionAction};
 use rune::{TextEdit, Tx};
 
 fn style(s: &str) -> Option<OutputStyle> {
@@ -61,7 +65,57 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
             }
         }
         ["finish"] => crate::onboarding_view::finish(s),
+        ["model", what, id] => {
+            let Some(v) = s
+                .settings
+                .models
+                .iter()
+                .find(|m| m.model.id.as_str() == *id)
+                .cloned()
+            else {
+                tracing::error!(step, "harness: no such model in the list");
+                return;
+            };
+            let action = match *what {
+                "get" => Some(ModelAction::Download),
+                "pause" => Some(ModelAction::Pause),
+                "resume" => Some(ModelAction::Resume),
+                "verify" => Some(ModelAction::Verify),
+                "delete" => Some(ModelAction::Delete),
+                "ask-delete" => {
+                    settings::ask_delete(s, Some(v.model.id.clone()));
+                    None
+                }
+                _ => None,
+            };
+            if let Some(a) = action {
+                settings::model_action(s, &v, a);
+            }
+        }
         _ => {}
+    }
+}
+
+/// A model's state for the `wait model` steps.
+fn model_is(s: &Studio, id: &str, what: &str, mb: u64) -> bool {
+    let Some(m) = s.settings.models.iter().find(|m| m.model.id.as_str() == id) else {
+        return false;
+    };
+    let progress = s.settings.progress.get(&m.model.id);
+    match what {
+        "downloading" => progress.is_some_and(|p| {
+            p.stage == ModelStage::Downloading && p.completed_bytes.unwrap_or(0) >= mb * 1_000_000
+        }),
+        "paused" => {
+            progress.is_none_or(|p| p.stage == ModelStage::Paused)
+                && matches!(m.availability, ModelAvailability::Partial { .. })
+        }
+        "missing" => progress.is_none() && m.availability == ModelAvailability::Missing,
+        "ready" => {
+            progress.is_none_or(|p| p.stage == ModelStage::Ready)
+                && matches!(m.availability, ModelAvailability::Ready { .. })
+        }
+        _ => false,
     }
 }
 
@@ -92,6 +146,10 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
             _ => false,
         },
         ["wait", "finished"] => s.onboarding.is_none(),
+        ["model", ..] => p.confirm_delete.is_some() || !w.contains(&"ask-delete"),
+        ["wait", "model", id, what, ..] => model_is(s, id, what, n(4) as u64),
+        ["wait", "deleted", ..] => p.deleted >= n(2),
+        ["wait", "refused", _] => p.refused >= n(2),
         // "try it" shows the take's final text (not its pending first commit).
         ["wait", "text"] => s
             .onboarding

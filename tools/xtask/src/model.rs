@@ -116,7 +116,7 @@ pub fn model(rest: &[String]) -> Result<()> {
                 println!("  download {path}: {} / {} MB", have >> 20, total >> 20);
             });
             let m = reg
-                .fetch(&id, &seeds, on_bytes, &mut report)
+                .fetch(&id, &seeds, on_bytes, None, &mut report)
                 .with_context(|| {
                     format!("fetch {id} (staged files are kept; run again to resume)")
                 })?;

@@ -1210,12 +1210,28 @@ fn setup_services(
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let models = setup::ModelHost::new(
-        parliq_store::models::Registry::new(&data_dir()),
-        parliq_store::models::default_model(),
-        parliq_coreml::nemotron::ADAPTER_ID,
+    #[allow(unused_mut)] // reassigned by the dev harness
+    let (mut models_home, mut seeds) = (
+        data_dir(),
         parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
     );
+    // e2e `studio-models`: Settings › Model works on a registry of the run's own (the
+    // shared dev models stay untouched), downloading only from the pinned URLs.
+    #[cfg(feature = "dev-harness")]
+    if let Some(dir) = arg_value(args, "--harness-models-dir") {
+        models_home = PathBuf::from(dir);
+        seeds.clear();
+        tracing::info!(dir = %models_home.display(), "harness: Settings models in their own registry");
+    }
+    let models = setup::ModelHost::new(
+        parliq_store::models::Registry::new(&models_home),
+        parliq_store::models::default_model(),
+        parliq_coreml::nemotron::ADAPTER_ID,
+        seeds,
+    )
+    .with_in_use(Box::new(|_| {
+        labs::menu_line().map(|_| "a Labs bench is running; stop it first".to_owned())
+    }));
     setup::SetupIpc {
         permissions: Some(std::sync::Arc::new(board)),
         devices: Some(Box::new(input_devices)),

@@ -18,7 +18,7 @@ use parliq_platform::{Capability, Grant, Permissions};
 use parliq_store::models::{self, ModelStatus, Registry};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -290,7 +290,23 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 struct Job {
     id: ModelId,
     state: ModelProgressView,
+    /// Set by `Pause`: the download stops at its next chunk and keeps its prefix.
+    stop: Arc<AtomicBool>,
 }
+
+/// What a [`ModelHost::act`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelDone {
+    /// A download, resume or verification started; progress follows as events.
+    Started,
+    /// The running download will stop at its next chunk (then `ModelStage::Paused`).
+    Pausing,
+    /// The files are gone; this many bytes were freed.
+    Deleted { freed_bytes: u64 },
+}
+
+/// Says why a model may not be deleted now (a Labs bench using it), or `None`.
+pub type InUse = Box<dyn Fn(&ModelId) -> Option<String> + Send + Sync>;
 
 /// The model catalogue and the one download or verification at a time (04 §6.3).
 pub struct ModelHost {
@@ -303,6 +319,7 @@ pub struct ModelHost {
     job: Arc<Mutex<Option<Job>>>,
     revision: Arc<AtomicU64>,
     notify: OnceLock<Arc<dyn Notify>>,
+    in_use: Option<InUse>,
 }
 
 impl ModelHost {
@@ -320,7 +337,14 @@ impl ModelHost {
             job: Arc::default(),
             revision: Arc::new(AtomicU64::new(1)),
             notify: OnceLock::new(),
+            in_use: None,
         }
+    }
+
+    /// Refuses deletes while `in_use` names a reason (a running Labs bench).
+    pub fn with_in_use(mut self, in_use: InUse) -> Self {
+        self.in_use = Some(in_use);
+        self
     }
 
     /// The daily model is installed (no hashing).
@@ -381,8 +405,14 @@ impl ModelHost {
             .collect()
     }
 
-    /// 02b `ModelAction`: starts a download or verification on its own thread.
-    pub fn act(&self, model: &ModelKey, expected: u64, action: ModelAction) -> Result<(), Refusal> {
+    /// 02b `ModelAction` (13 §2.11): starts a download, resume or verification on its own
+    /// thread, pauses the running download, or deletes a model that isn't in use.
+    pub fn act(
+        &self,
+        model: &ModelKey,
+        expected: u64,
+        action: ModelAction,
+    ) -> Result<ModelDone, Refusal> {
         let manifest = models::catalog::get(&model.id)
             .filter(|m| m.root_sha256 == model.sha256)
             .ok_or_else(|| {
@@ -391,6 +421,10 @@ impl ModelHost {
                     format!("{} isn't in this build's catalogue", model.id),
                 )
             })?;
+        // Pause acts on the running job, whatever list revision the client saw.
+        if action == ModelAction::Pause {
+            return self.pause(&model.id);
+        }
         let current = self.revision.load(Ordering::Acquire);
         if expected != current {
             return Err((
@@ -398,12 +432,10 @@ impl ModelHost {
                 format!("model list revision {current} is current"),
             ));
         }
-        if !matches!(action, ModelAction::Download | ModelAction::Verify) {
-            return Err((
-                ErrorCode::Unsupported,
-                format!("{action:?} arrives with the model catalogue page (13 §2.11)"),
-            ));
+        if action == ModelAction::Delete {
+            return self.delete(&model.id);
         }
+        let stop = Arc::new(AtomicBool::new(false));
         {
             let mut job = self
                 .job
@@ -415,6 +447,7 @@ impl ModelHost {
             *job = Some(Job {
                 id: model.id.clone(),
                 state: progress(ModelStage::Queued, None, Some(manifest.total_bytes())),
+                stop: stop.clone(),
             });
         }
         self.bump();
@@ -425,6 +458,7 @@ impl ModelHost {
             revision: self.revision.clone(),
             notify: self.notify.get().cloned(),
             key: model.clone(),
+            stop,
         };
         let total = manifest.total_bytes();
         let spawned = std::thread::Builder::new()
@@ -437,7 +471,58 @@ impl ModelHost {
             return Err((ErrorCode::Io, e.to_string()));
         }
         tracing::info!(model = %model.id, ?action, "model job started");
-        Ok(())
+        Ok(ModelDone::Started)
+    }
+
+    fn pause(&self, id: &ModelId) -> Result<ModelDone, Refusal> {
+        let job = self
+            .job
+            .lock()
+            .map_err(|_| (ErrorCode::Io, "poisoned".into()))?;
+        match job.as_ref() {
+            Some(j)
+                if &j.id == id
+                    && matches!(j.state.stage, ModelStage::Queued | ModelStage::Downloading) =>
+            {
+                j.stop.store(true, Ordering::Release);
+                tracing::info!(model = %id, "model download pausing");
+                Ok(ModelDone::Pausing)
+            }
+            _ => Err((ErrorCode::Precondition, format!("{id} isn't downloading"))),
+        }
+    }
+
+    /// Never the daily model (the engine runs it), never one a job or a bench is using.
+    fn delete(&self, id: &ModelId) -> Result<ModelDone, Refusal> {
+        if id == &self.daily {
+            return Err((
+                ErrorCode::Precondition,
+                format!("{id} is the model in use; it can't be deleted"),
+            ));
+        }
+        if let Some(why) = self.in_use.as_ref().and_then(|f| f(id)) {
+            return Err((ErrorCode::Busy, why));
+        }
+        let job = self
+            .job
+            .lock()
+            .map_err(|_| (ErrorCode::Io, "poisoned".into()))?;
+        if job.as_ref().is_some_and(|j| &j.id == id) {
+            return Err((
+                ErrorCode::Busy,
+                format!("{id} is downloading; pause it first"),
+            ));
+        }
+        // Holding the job lock: no download of it can start while the files go.
+        let freed = self.registry.remove(id).map_err(|e| match e {
+            models::ModelError::NotInstalled(_) => (ErrorCode::Missing, e.to_string()),
+            models::ModelError::Busy(_) => (ErrorCode::Busy, e.to_string()),
+            _ => (ErrorCode::Io, e.to_string()),
+        })?;
+        drop(job);
+        self.bump();
+        tracing::info!(model = %id, freed, "model deleted from Settings");
+        Ok(ModelDone::Deleted { freed_bytes: freed })
     }
 
     fn bump(&self) {
@@ -463,6 +548,7 @@ struct JobCtx {
     revision: Arc<AtomicU64>,
     notify: Option<Arc<dyn Notify>>,
     key: ModelKey,
+    stop: Arc<AtomicBool>,
 }
 
 impl JobCtx {
@@ -500,6 +586,14 @@ impl JobCtx {
                 tracing::info!(model = %id, "model ready");
                 progress(ModelStage::Ready, Some(total), Some(total))
             }
+            Err(models::ModelError::Paused) => {
+                let present = match self.registry.status(&id) {
+                    ModelStatus::Partial { present_bytes, .. } => Some(present_bytes),
+                    _ => None,
+                };
+                tracing::info!(model = %id, present = ?present, "model download paused");
+                progress(ModelStage::Paused, present, Some(total))
+            }
             Err(e) => {
                 tracing::warn!(model = %id, error = %e, "model job failed");
                 ModelProgressView {
@@ -520,6 +614,11 @@ impl JobCtx {
             last: Option<Instant>,
             started: Instant,
         }
+        // A resumed download starts from what's on disk; the rate counts this run only.
+        let base = match self.registry.status(&self.key.id) {
+            ModelStatus::Partial { present_bytes, .. } => present_bytes,
+            _ => 0,
+        };
         let bytes = Arc::new(Mutex::new(Bytes {
             done: 0,
             current: 0,
@@ -541,7 +640,7 @@ impl JobCtx {
             let completed = b.done + b.current;
             let secs = b.started.elapsed().as_secs_f64().max(0.001);
             let state = ModelProgressView {
-                bytes_per_second: Some((completed as f64 / secs) as u64),
+                bytes_per_second: Some((completed.saturating_sub(base) as f64 / secs) as u64),
                 ..progress(ModelStage::Downloading, Some(completed), Some(total))
             };
             drop(b);
@@ -558,7 +657,8 @@ impl JobCtx {
                 });
             }
         });
-        self.publish(&progress(ModelStage::Downloading, Some(0), Some(total)));
+        tracing::info!(model = %self.key.id, base, "model download from");
+        self.publish(&progress(ModelStage::Downloading, Some(base), Some(total)));
         let mut step = |a: &models::Artifact, s: models::Step<'_>| {
             if let Ok(mut b) = bytes.lock() {
                 b.done += a.bytes;
@@ -567,7 +667,13 @@ impl JobCtx {
             tracing::info!(path = %a.path, from = ?s, "model artifact verified");
         };
         self.registry
-            .fetch(&self.key.id, &self.seeds, on_bytes, &mut step)
+            .fetch(
+                &self.key.id,
+                &self.seeds,
+                on_bytes,
+                Some(self.stop.clone()),
+                &mut step,
+            )
             .map(|_| ())
     }
 }
@@ -680,5 +786,47 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(retried.load(Ordering::SeqCst));
+    }
+
+    // Protects 13 §2.11: delete never removes the model in use (the daily model), waits
+    // for a bench that's running, and needs something installed; pause needs a download.
+    #[test]
+    fn delete_and_pause_refusals() {
+        let dir = std::env::temp_dir().join(format!("parliq-setup-{}", std::process::id()));
+        let daily = models::default_model();
+        let host = ModelHost::new(Registry::new(&dir), daily.clone(), "x", Vec::new());
+        let key = |id: &str| {
+            let m = models::catalog::get(&ModelId::new(id).unwrap()).unwrap();
+            ModelKey {
+                id: m.id.clone(),
+                sha256: m.root_sha256,
+            }
+        };
+        let rev = host.list()[0].revision;
+        let code = |r: Result<ModelDone, Refusal>| r.map_err(|e| e.0);
+        let int8 = key("nemotron-en-ort-1120ms-int8");
+        assert_eq!(
+            code(host.act(&key(daily.as_str()), rev, ModelAction::Delete)),
+            Err(ErrorCode::Precondition)
+        );
+        assert_eq!(
+            code(host.act(&int8, rev, ModelAction::Delete)),
+            Err(ErrorCode::Missing)
+        );
+        assert_eq!(
+            code(host.act(&int8, rev, ModelAction::Pause)),
+            Err(ErrorCode::Precondition)
+        );
+        assert_eq!(
+            code(host.act(&int8, rev + 7, ModelAction::Delete)),
+            Err(ErrorCode::Conflict)
+        );
+        let host = ModelHost::new(Registry::new(&dir), daily, "x", Vec::new())
+            .with_in_use(Box::new(|_| Some("a Labs bench is running".into())));
+        assert_eq!(
+            code(host.act(&int8, rev, ModelAction::Delete)),
+            Err(ErrorCode::Busy)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
