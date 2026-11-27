@@ -23,15 +23,21 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             words,
             onset: true,
             ..
-        } if kind != HudOutcome::Cancelled => {
+        } if !matches!(
+            kind,
+            HudOutcome::Cancelled | HudOutcome::CancelledRecoverable
+        ) =>
+        {
             let glyph = match kind {
                 HudOutcome::Pasted => format!("✓ {words} w"),
                 HudOutcome::Sent | HudOutcome::SentUnverified => format!("→ {words} w"),
-                HudOutcome::Draft => "⌁ draft".into(),
+                HudOutcome::Draft | HudOutcome::DraftInEditor => "⌁ draft".into(),
+                HudOutcome::InEditor => format!("✎ {words} w"),
                 HudOutcome::TooShort
                 | HudOutcome::HeardNothing
                 | HudOutcome::Error
-                | HudOutcome::Cancelled => String::new(),
+                | HudOutcome::Cancelled
+                | HudOutcome::CancelledRecoverable => String::new(),
             };
             format!("{glyph}   {ONSET_GLYPH} {ONSET_TEXT}")
                 .trim_start()
@@ -57,12 +63,15 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             HudOutcome::Sent => format!("→ sent · {words} w"),
             HudOutcome::SentUnverified => "→ sent · couldn't verify · ⌃⌥V".into(),
             HudOutcome::Draft => "⌁ kept as draft · ⌃⌥V".into(),
+            // 13 §2.7 step 2: the editor holds it; ⌘↩ sends it.
+            HudOutcome::DraftInEditor => "⌁ kept as draft · ⌘↩ insert".into(),
+            HudOutcome::InEditor => format!("✎ in editor · {words} w"),
             HudOutcome::TooShort => "too short · discarded".into(),
             HudOutcome::HeardNothing => "heard nothing".into(),
             HudOutcome::Error => "! couldn't transcribe".into(),
-            // 13 §2.5 reads `cancelled · ⌃⌥Z recover`; recovery arrives with the editor
-            // (M6b), and the HUD never offers a dead shortcut (ADR-053).
+            // 13 §2.5: the shortcut shows only when recovery can run (ADR-053).
             HudOutcome::Cancelled => "cancelled".into(),
+            HudOutcome::CancelledRecoverable => "cancelled · ⌃⌥Z recover".into(),
         },
         _ => String::new(),
     }
@@ -85,9 +94,14 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
             ..
         } => ms(600),
         HudPhase::Outcome {
-            kind: HudOutcome::Cancelled,
+            kind: HudOutcome::Cancelled | HudOutcome::CancelledRecoverable,
             ..
         } => ms(2_000),
+        // 13 §2.7 step 2: `kept as draft · ⌘↩ insert` for 3 s.
+        HudPhase::Outcome {
+            kind: HudOutcome::DraftInEditor,
+            ..
+        } => ms(3_000),
         HudPhase::Outcome {
             kind: HudOutcome::Error,
             ..
@@ -287,8 +301,8 @@ fn run(level: &MeterLevel, ctl: &TickerCtl, on_change: &dyn Fn(u64, Heights, u64
 mod tests {
     use super::*;
 
-    // Protects 13 §2.1 edge states and §2.5 as built (ADR-053): `warming model` while the
-    // model loads, `cancelled` with no recover shortcut until M6b builds it, and the in-take
+    // Protects 13 §2.1 edge states and §2.5 (ADR-053): `warming model` while the model
+    // loads, `cancelled` offering ⌃⌥Z only when the take is recoverable, and the in-take
     // onset warning only on that take's `listening` bubble, for 2 s.
     #[test]
     fn warming_cancel_and_onset_copy() {
@@ -302,6 +316,15 @@ mod tests {
         };
         assert_eq!(status_text(cancelled, false), "cancelled");
         assert_eq!(outcome_hold(cancelled), ms(2_000));
+        let recoverable = HudPhase::Outcome {
+            kind: HudOutcome::CancelledRecoverable,
+            words: 0,
+            partial: false,
+            onset: false,
+            held: 0,
+        };
+        assert_eq!(status_text(recoverable, false), "cancelled · ⌃⌥Z recover");
+        assert_eq!(outcome_hold(recoverable), ms(2_000));
 
         let t0 = Instant::now();
         let mut w = OnsetWarning::default();
@@ -359,6 +382,13 @@ mod tests {
                 "⌁ kept as draft · ⌃⌥V",
                 900,
             ),
+            // 13 §2.7 step 2 (M6b): the editor holds the draft, 3 s.
+            (
+                out(HudOutcome::DraftInEditor, false, 0),
+                "⌁ kept as draft · ⌘↩ insert",
+                3_000,
+            ),
+            (out(HudOutcome::InEditor, false, 0), "✎ in editor · 12 w", 900),
             (out(HudOutcome::Pasted, false, 0), "✓ pasted · 12 w", 900),
         ] {
             assert_eq!(status_text(phase, false), text);
