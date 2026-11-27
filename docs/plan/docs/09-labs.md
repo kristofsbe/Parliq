@@ -256,7 +256,7 @@ pub struct Scorecard {
 }
 ```
 
-**As built (M5, ADR-0XX "M5 Labs as built"):** the struct lives in `parliq_labs::bench::Scorecard` with the fields above, plus `cleanup_p95_ms`. Still `None` until their inputs exist: `wer_term_norm` (needs the active vocabulary), `token_survival` (G8 survival isn't exposed by `parliq-clean`), the punctuation floors, `partial_coverage_unmarked`, `neural_footprint_peak_mib`, `aned_footprint_delta_mib`, `warm_reload_ms` and the `powermetrics` fields (S6). `cer` uses `unicode-segmentation` graphemes. CWER and NER score the delivered (`cleaned_text`) side; WER-raw scores `raw_text`.
+**As built (M5, ADR-068):** the struct lives in `parliq_labs::bench::Scorecard` with the fields above, plus `cleanup_p95_ms`. Still `None` until their inputs exist: `wer_term_norm` (needs the active vocabulary), `token_survival` (G8 survival isn't exposed by `parliq-clean`), the punctuation floors, `partial_coverage_unmarked`, `neural_footprint_peak_mib`, `aned_footprint_delta_mib`, `warm_reload_ms` and the `powermetrics` fields (S6). `cer` uses `unicode-segmentation` graphemes. CWER and NER score the delivered (`cleaned_text`) side; WER-raw scores `raw_text`.
 
 **Aggregation rule (R2b):** every aggregate is computed over **measured values only**. A per-take metric that doesn't apply (no key-up in an offline or text-only run, no encode or decode step in a cleanup-only run, no rescoring, no audio for RTF) is stored as `NULL` in `bench_take_results` ([02b](02b-data-ipc.md), mirrored in §2.2) and excluded, never written as `0`. Each aggregate reports its cohort count in `measured_counts`, and the scorecard UI and exports show `n/K` next to it. An aggregate with `n = 0` is `None`, shown as `—`.
 
