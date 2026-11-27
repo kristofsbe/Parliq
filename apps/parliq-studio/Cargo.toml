@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 parliq-core.workspace = true
 parliq-audio.workspace = true
+parliq-ipc.workspace = true
 parliq-store.workspace = true
 parliq-ui.workspace = true
 anyhow.workspace = true

@@ -1,23 +1,28 @@
 //! Parliq Studio: a separate Rune process, started on demand by the agent's menu, that
 //! quits when its window closes (13 §3.3.1, AGENTS.md · Agent stays light).
 //!
-//! `parliq-studio --data-dir <profile store dir> [--tab history|vocabulary|labs|settings]`
+//! `parliq-studio --data-dir <profile store dir> [--socket <agent socket>]
+//!                [--tab history|vocabulary|labs|settings]`
 //!
-//! History is read through a read-only store connection and the sealed spool
-//! ([`backend::LocalStore`]); mutations and live status go to the agent through
-//! [`agent_link::AgentLink`], which IPC fills in (02b). Headless Rune runs (`--snap`,
-//! `--script`, `--tree`) work against the same `--data-dir` for checking the UI on desk-1.
+//! With `--socket` (the agent passes it), History, audio, mutations, live status and tab
+//! switches go through the agent (02b §Studio IPC: [`backend::IpcHistory`],
+//! [`agent_link::IpcAgent`]). Without an agent that answers, Studio reads the store
+//! read-only ([`backend::LocalStore`]) and mutations say they need the agent. Headless
+//! Rune runs (`--snap`, `--script`, `--tree`) read `--data-dir` directly, for checking
+//! the UI on desk-1.
 
 mod agent_link;
 mod app;
 mod audio;
 mod backend;
+mod ipc_client;
 mod present;
 mod search;
 mod view;
 
+use agent_link::{AgentLink, Disconnected, IpcAgent};
 use app::{Studio, Tab};
-use backend::{Backend, HistorySource, LocalStore, Unavailable};
+use backend::{Backend, HistorySource, IpcHistory, LocalStore, Unavailable};
 use parliq_core::design::fonts;
 use rune::{App, AppSpec};
 use std::path::PathBuf;
@@ -38,27 +43,53 @@ fn main() -> anyhow::Result<()> {
             .and_then(|i| extra.get(i + 1))
             .cloned()
     };
-    let tab = arg("--tab")
-        .as_deref()
-        .and_then(Tab::parse)
-        .unwrap_or(Tab::History);
-    let source: Box<dyn HistorySource> = match arg("--data-dir").map(PathBuf::from) {
-        Some(dir) => match LocalStore::open(&dir) {
-            Ok(s) => Box::new(s),
+    let given_tab = arg("--tab").as_deref().and_then(Tab::parse);
+    let tab = given_tab.unwrap_or(Tab::History);
+    let headless = std::env::args().any(|a| HEADLESS.contains(&a.as_str()));
+    // The agent, when it answers: History through it, mutations to it.
+    let agent = match arg("--socket").filter(|_| !headless) {
+        Some(path) => match ipc_client::Client::connect(
+            std::path::Path::new(&path),
+            std::time::Duration::from_secs(2),
+        )
+        .and_then(|c| IpcAgent::start(c.clone()).map(|a| (c, a)))
+        {
+            Ok(pair) => {
+                tracing::info!("connected to the agent");
+                Some(pair)
+            }
             Err(e) => {
-                tracing::warn!(dir = %dir.display(), error = %e, "History unavailable");
-                Box::new(Unavailable(format!("History unavailable: {e}")))
+                tracing::warn!(error = %e, "agent unavailable; History read-only");
+                None
             }
         },
-        None => Box::new(Unavailable(
-            "no History: open Studio from Parliq's menu".into(),
-        )),
+        None => None,
+    };
+    let local = |dir: Option<PathBuf>| -> Box<dyn HistorySource> {
+        match dir {
+            Some(dir) => match LocalStore::open(&dir) {
+                Ok(s) => Box::new(s),
+                Err(e) => {
+                    tracing::warn!(dir = %dir.display(), error = %e, "History unavailable");
+                    Box::new(Unavailable(format!("History unavailable: {e}")))
+                }
+            },
+            None => Box::new(Unavailable(
+                "no History: open Studio from Parliq's menu".into(),
+            )),
+        }
+    };
+    let (source, link): (Box<dyn HistorySource>, Box<dyn AgentLink>) = match agent {
+        Some((client, agent)) => (Box::new(IpcHistory(client)), Box::new(agent)),
+        None => (
+            local(arg("--data-dir").map(PathBuf::from)),
+            Box::new(Disconnected),
+        ),
     };
     let export = audio::ExportDir::create()
         .map_err(|e| tracing::warn!(error = %e, "no audio export directory"))
         .ok();
     let export_path = export.as_ref().map(|d| d.path().to_path_buf());
-    let headless = std::env::args().any(|a| HEADLESS.contains(&a.as_str()));
     let backend = if headless {
         Backend::inline(source, export_path)
     } else {
@@ -88,8 +119,17 @@ fn main() -> anyhow::Result<()> {
             traffic_lights: None,
             drag_regions: false,
         })
-        .init(move || Studio::new(tab, backend, Box::new(agent_link::Disconnected), export))
+        .init(move || {
+            let mut s = Studio::new(tab, backend, link, export);
+            if let Some(saved) = s.link.saved_state() {
+                s.restore(saved, given_tab.is_some());
+            }
+            s
+        })
         .on_close(|s: &mut Studio, _| {
+            // 13 §3.3.1: the agent keeps tab, selection and query for the next launch.
+            let state = s.ui_state();
+            s.link.save_state(state);
             // Remove the WAV export views now; the process is about to exit.
             s.export = None;
         })
@@ -104,7 +144,7 @@ fn placeholder_init() -> Studio {
     Studio::new(
         Tab::History,
         Backend::inline(Box::new(Unavailable("not initialised".into())), None),
-        Box::new(agent_link::Disconnected),
+        Box::new(Disconnected),
         None,
     )
 }
