@@ -9,6 +9,7 @@
 
 use parliq_core::history::{HistoryFilter, HistoryRow, TakeDetail};
 use parliq_core::settings::{OutputStyle, SettingsPatch, SettingsV1};
+use parliq_core::text::{RulesWarning, VocabularyEdit, VocabularyEntry};
 use parliq_core::{
     AudioArtifactId, DraftId, DumpId, LeaseId, ModelId, PatchId, ResidencyState, SampleIndex,
     SettingsRevision, Sha256, TakeId, TranscriptVersionId,
@@ -175,6 +176,15 @@ pub enum IpcRequest {
         state: StudioUiState,
     },
     GetStudioState,
+    /// Settings › Vocabulary (02b): the library, terms then rules, by id.
+    ListVocabulary {
+        page: Page,
+    },
+    /// One edit, compare-and-set on the current rule revision; saves the next revision.
+    EditVocabulary {
+        expected_rules: u64,
+        edit: VocabularyEdit,
+    },
 }
 
 impl IpcRequest {
@@ -187,6 +197,7 @@ impl IpcRequest {
                 | IpcRequest::DeleteHistory { .. }
                 | IpcRequest::Rerun { .. }
                 | IpcRequest::ResolveHeld { .. }
+                | IpcRequest::EditVocabulary { .. }
         )
     }
 }
@@ -348,6 +359,11 @@ pub enum IpcResponse {
         end: bool,
     },
     StudioState(Option<StudioUiState>),
+    Vocabulary(PageOf<VocabularyEntry>),
+    VocabularySaved {
+        rules_revision: u64,
+        warnings: Vec<RulesWarning>,
+    },
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,

@@ -159,6 +159,7 @@ impl Hub {
         }
         let topics: &[Topic] = match kind {
             "settings_saved" => &[Topic::Settings],
+            "vocabulary_saved" => &[Topic::Vocabulary],
             "register_model" => &[Topic::Models],
             "draft_saved" => &[Topic::Drafts, Topic::History],
             _ => &[Topic::History],
@@ -624,6 +625,17 @@ impl Session<'_> {
             IpcRequest::GetStudioState => {
                 IpcResponse::StudioState(self.ctx.studio_state.lock().ok().and_then(|s| s.clone()))
             }
+            IpcRequest::ListVocabulary { page } => self.list_vocabulary(&page),
+            ref req @ IpcRequest::EditVocabulary {
+                expected_rules,
+                ref edit,
+            } => {
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
+                self.edit_vocabulary(expected_rules, edit.clone(), receipt)
+            }
             ref req @ (IpcRequest::SetPin { .. }
             | IpcRequest::DeleteHistory { .. }
             | IpcRequest::Rerun { .. }
@@ -887,12 +899,8 @@ impl Session<'_> {
                         format!("take revision {} is current", inputs.take_revision),
                     ));
                 }
-                let rules = crate::cleanup::compile(&ctx.ops.user_rules).ok_or_else(|| {
-                    OpError(
-                        ErrorCode::Precondition,
-                        "cleanup rules don't compile".into(),
-                    )
-                })?;
+                let vocab = ctx.ops.vocabulary.current();
+                let rules = &vocab.compiled;
                 let (result, held) = match action {
                     HeldEditAction::Dismiss => {
                         let held = inputs
@@ -906,7 +914,7 @@ impl Session<'_> {
                         (None, held)
                     }
                     _ => {
-                        let (v, h) = history_ops::held_override(&inputs, patch, &rules)?;
+                        let (v, h) = history_ops::held_override(&inputs, patch, rules)?;
                         (Some(v), h)
                     }
                 };
@@ -1083,6 +1091,71 @@ impl Session<'_> {
             Err(e) => {
                 self.ctx.hub.unsubscribe(id);
                 IpcResponse::error(ErrorCode::Busy, e.to_string())
+            }
+        }
+    }
+
+    /// 02b `ListVocabulary`: terms then rules by id; the cursor is an offset into that
+    /// order, bound to nothing else (the library is small: ≤ 2,000 terms).
+    fn list_vocabulary(&mut self, page: &parliq_ipc::Page) -> IpcResponse {
+        let (entries, _, commit) = match self.reader().map(|r| r.vocabulary()) {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
+            Err(e) => return e,
+        };
+        let from = match page.cursor.as_deref().map(str::parse::<usize>) {
+            None => 0,
+            Some(Ok(n)) => n,
+            Some(Err(_)) => return IpcResponse::error(ErrorCode::InvalidArgument, "bad cursor"),
+        };
+        let limit = usize::from(page.limit.clamp(1, parliq_ipc::MAX_PAGE));
+        let to = (from + limit).min(entries.len());
+        IpcResponse::Vocabulary(parliq_ipc::PageOf {
+            items: entries.get(from..to).map(<[_]>::to_vec).unwrap_or_default(),
+            next_cursor: (to < entries.len()).then(|| to.to_string()),
+            commit_revision: commit,
+        })
+    }
+
+    /// 02b `EditVocabulary`: one edit as the next rule revision (compare-and-set), then
+    /// published for the next press and for History's cleanup.
+    fn edit_vocabulary(
+        &mut self,
+        expected: u64,
+        edit: parliq_core::text::VocabularyEdit,
+        receipt: RequestReceipt,
+    ) -> IpcResponse {
+        let ctx = self.ctx;
+        let reader = match self.reader() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        match crate::vocabulary::save_and_publish(
+            &ctx.store,
+            reader,
+            &ctx.ops.vocabulary,
+            expected,
+            vec![edit],
+            Some(receipt),
+        ) {
+            Ok(rules_revision) => {
+                let v = ctx.ops.vocabulary.current();
+                let warnings = parliq_clean::Rules::compile(&v.terms, &v.rules)
+                    .map(|(_, w)| w)
+                    .unwrap_or_default();
+                IpcResponse::VocabularySaved {
+                    rules_revision,
+                    warnings,
+                }
+            }
+            Err(StoreError::Conflict { current }) => IpcResponse::Error {
+                code: ErrorCode::Conflict,
+                current_revision: Some(current),
+                message: format!("rule revision {current} is current"),
+            },
+            Err(e) => {
+                let e = history_ops::store_error(e);
+                IpcResponse::error(e.0, e.1)
             }
         }
     }

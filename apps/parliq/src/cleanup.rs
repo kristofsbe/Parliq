@@ -151,25 +151,21 @@ pub struct Cleaned {
     pub summary: CleanSummary,
 }
 
-/// Owns the compiled rules and reusable buffers; lives on the coordinator thread.
+/// Owns the reusable buffers and the style table; lives on the coordinator thread. The
+/// compiled rules come with each take's frozen [`crate::vocabulary::Vocabulary`].
 pub struct Cleaner {
-    rules: Rules,
     scratch: Scratch,
     settings: CleanupSettings,
 }
 
 impl Cleaner {
-    /// No vocabulary until Settings › Vocabulary exists (M3 S2c, M4); user rules come
-    /// only from the dev harness (`--user-rule`) for now.
-    pub fn new(settings: CleanupSettings, user_rules: &[UserRuleSpec]) -> Option<Self> {
-        let rules = compile(user_rules)?;
+    pub fn new(settings: CleanupSettings) -> Self {
         let mut c = Self {
-            rules,
             scratch: Scratch::new(),
             settings,
         };
         c.warm_up();
-        Some(c)
+        c
     }
 
     /// A newly applied settings revision's `cleanup` group (between gestures only: the
@@ -199,18 +195,10 @@ impl Cleaner {
             };
             let _ = clean(
                 &input,
-                &self.rules,
+                &Rules::default(),
                 &CleanConfig::default(),
                 &mut self.scratch,
             );
-        }
-    }
-
-    /// Recompiles with these user rules, keeping the style table. On a compile error the
-    /// current rules stay.
-    pub fn set_user_rules(&mut self, user_rules: &[UserRuleSpec]) {
-        if let Some(rules) = compile(user_rules) {
-            self.rules = rules;
         }
     }
 
@@ -218,12 +206,9 @@ impl Cleaner {
         resolve(&self.settings, bundle)
     }
 
-    pub fn rules_revision(&self) -> u64 {
-        self.rules.revision()
-    }
-
-    /// Cleans the finalized transcript. `id` keys the `clean.pipeline` signpost (gesture).
-    pub fn run(&mut self, tr: &Transcript, take: &TakeCleanup, id: u64) -> Cleaned {
+    /// Cleans the finalized transcript with the take's frozen `rules`. `id` keys the
+    /// `clean.pipeline` signpost (gesture).
+    pub fn run(&mut self, tr: &Transcript, take: &TakeCleanup, rules: &Rules, id: u64) -> Cleaned {
         let input = CleanInput {
             transcript: tr,
             style: take.style,
@@ -237,7 +222,7 @@ impl Cleaner {
         let t0 = Instant::now();
         let r = {
             let _span = SignpostSpan::begin(Name::CleanPipeline, id);
-            clean(&input, &self.rules, &cfg, &mut self.scratch)
+            clean(&input, rules, &cfg, &mut self.scratch)
         };
         let micros = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         let held = r
@@ -279,7 +264,7 @@ impl Cleaner {
         }
         Cleaned {
             text: r.text.to_string(),
-            record: r.to_record(&self.rules),
+            record: r.to_record(rules),
             summary,
         }
     }
