@@ -27,7 +27,9 @@ use crate::codes::{Code, codes};
 use crate::lease::Table as LeaseTable;
 use crate::{AudioLeases, StoreError, StoreHandle, StoreReader};
 use parliq_core::TakeId;
+use parliq_core::settings::{RetentionPeriod, RetentionSettings};
 use rusqlite::{OptionalExtension, Transaction, params};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DAY_MS: i64 = 86_400_000;
@@ -54,16 +56,13 @@ impl Keep {
             Keep::Days(d) => Some(now_ms.saturating_sub(i64::from(d) * DAY_MS)),
         }
     }
+}
 
-    /// Parses `{"type":"days","data":N}` / `{"type":"forever"}` (02b settings wire form).
-    fn from_json(v: &serde_json::Value) -> Option<Keep> {
-        match v.get("type")?.as_str()? {
-            "forever" => Some(Keep::Forever),
-            "days" => {
-                let d = u32::try_from(v.get("data")?.as_u64()?).ok()?;
-                (d > 0).then_some(Keep::Days(d))
-            }
-            _ => None,
+impl From<RetentionPeriod> for Keep {
+    fn from(p: RetentionPeriod) -> Self {
+        match p {
+            RetentionPeriod::Forever => Keep::Forever,
+            RetentionPeriod::Days(d) => Keep::Days(u32::from(d.max(1))),
         }
     }
 }
@@ -86,21 +85,24 @@ impl Default for RetentionPolicy {
 }
 
 impl RetentionPolicy {
-    /// Reads `retention` from a settings document; a missing or unreadable field keeps
-    /// its 02b default (logged), never a shorter window.
-    pub fn from_settings(settings: &serde_json::Value) -> Self {
-        let mut p = Self::default();
-        let r = &settings["retention"];
-        for (key, slot) in [
-            ("audio", &mut p.audio),
-            ("pinned_audio", &mut p.pinned_audio),
-        ] {
-            match Keep::from_json(&r[key]) {
-                Some(k) => *slot = k,
-                None => tracing::warn!(key, "retention setting unreadable; using the default"),
+    /// The typed `retention` group (02b, validated by `SettingsV1::validate`).
+    pub fn from_settings(r: &RetentionSettings) -> Self {
+        Self {
+            audio: r.audio.into(),
+            pinned_audio: r.pinned_audio.into(),
+        }
+    }
+
+    /// The current settings revision's policy. A record this build can't read keeps 02b's
+    /// defaults (logged), never a shorter window.
+    fn current(conn: &rusqlite::Connection) -> Self {
+        match crate::settings::current(conn) {
+            Ok(c) => Self::from_settings(&c.settings.retention),
+            Err(error) => {
+                tracing::warn!(%error, "retention settings unreadable; using the defaults");
+                Self::default()
             }
         }
-        p
     }
 }
 
@@ -146,13 +148,7 @@ pub(crate) fn mark(
     now_ms: i64,
     limit: u32,
 ) -> Result<MarkReport, StoreError> {
-    let settings: String = tx.query_row(
-        "SELECT s.settings_json FROM store_state st
-         JOIN settings_revisions s ON s.id = st.current_settings_id",
-        [],
-        |r| r.get(0),
-    )?;
-    let policy = RetentionPolicy::from_settings(&serde_json::from_str(&settings)?);
+    let policy = RetentionPolicy::current(tx);
     let mut report = MarkReport {
         policy: Some(policy),
         ..MarkReport::default()
@@ -407,7 +403,36 @@ pub struct RetentionJob {
     reader: StoreReader,
     unlink: Unlinker,
     busy: Busy,
+    wake: RetentionWake,
     pub limit: u32,
+}
+
+/// Cuts the job's wait short, so an explicit delete's queued unlink (rule 5) runs within a
+/// second instead of at the next hourly pass. `Clone + Send + Sync`; waking is a flag and a
+/// condvar notify, never blocking.
+#[derive(Clone, Debug, Default)]
+pub struct RetentionWake(Arc<(Mutex<bool>, Condvar)>);
+
+impl RetentionWake {
+    pub fn wake(&self) {
+        let (flag, cv) = &*self.0;
+        if let Ok(mut f) = flag.lock() {
+            *f = true;
+        }
+        cv.notify_one();
+    }
+
+    /// Sleeps up to `d`, or until woken.
+    fn wait(&self, d: Duration) {
+        let (flag, cv) = &*self.0;
+        let Ok(guard) = flag.lock() else {
+            std::thread::sleep(d);
+            return;
+        };
+        if let Ok((mut f, _)) = cv.wait_timeout_while(guard, d, |woken| !*woken) {
+            *f = false;
+        }
+    }
 }
 
 impl RetentionJob {
@@ -417,12 +442,18 @@ impl RetentionJob {
             reader,
             unlink,
             busy,
+            wake: RetentionWake::default(),
             limit: PASS_LIMIT,
         }
     }
 
     /// One bounded pass at wall time `now_ms`: decide, then unlink pending keys (older
     /// crash leftovers included), yielding to dictation before every step.
+    /// A handle that starts the next pass now (after an explicit delete).
+    pub fn waker(&self) -> RetentionWake {
+        self.wake.clone()
+    }
+
     pub fn pass(&mut self, now_ms: i64) -> Result<PassReport, StoreError> {
         let mut report = PassReport::default();
         if (self.busy)() {
@@ -507,7 +538,7 @@ impl RetentionJob {
                             schedule.period
                         }
                     };
-                    std::thread::sleep(wait);
+                    self.wake.wait(wait);
                 }
             })
     }

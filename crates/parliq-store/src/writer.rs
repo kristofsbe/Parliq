@@ -47,7 +47,7 @@ pub(crate) fn run(
                         StoreEvent::Committed {
                             commit_revision: rev,
                             kind,
-                            ids,
+                            ids: with_take_head(&conn, ids),
                         }
                     }
                     Err(error) => {
@@ -100,12 +100,78 @@ pub(crate) fn run(
                     sink(event);
                 }
             }
+            Msg::Edit(edit) => {
+                let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
+                let result = crate::mutate::apply(&mut conn, leases, &edit, crate::now_ms());
+                drop(span);
+                let kind = edit.edit.kind();
+                let event = match &result {
+                    Ok(e) if !e.replayed => {
+                        dirty = true;
+                        Some(StoreEvent::Committed {
+                            commit_revision: e.commit_revision,
+                            kind,
+                            ids: CommitIds {
+                                take: Some(edit.edit.take()),
+                                take_revision: e.take_revision,
+                                dump: e
+                                    .take_revision
+                                    .and_then(|_| dump_of(&conn, edit.edit.take())),
+                                ..CommitIds::default()
+                            },
+                        })
+                    }
+                    Ok(_) => None,
+                    Err(error) => {
+                        tracing::warn!(kind, %error, "history edit refused");
+                        None
+                    }
+                };
+                let _ = edit.reply.send(result);
+                if let (Some(sink), Some(event)) = (events.as_mut(), event) {
+                    sink(event);
+                }
+            }
             Msg::Shutdown => break,
         }
     }
     if dirty {
         checkpoint(&conn);
     }
+}
+
+/// The committed take's revision and Dump, for `TakeCommitted` (02b). One indexed read on
+/// the writer's own connection after commit; `None` when the take is gone.
+fn with_take_head(conn: &Connection, mut ids: CommitIds) -> CommitIds {
+    if let Some(take) = ids.take {
+        let head: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT revision, dump_id FROM takes WHERE id = ?1",
+                [take.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some((rev, dump)) = head {
+            ids.take_revision = Some(rev as u64);
+            if ids.dump.is_none() {
+                ids.dump = crate::recover::parse_id(&dump, parliq_core::DumpId).ok();
+            }
+        }
+    }
+    ids
+}
+
+fn dump_of(conn: &Connection, take: TakeId) -> Option<parliq_core::DumpId> {
+    with_take_head(
+        conn,
+        CommitIds {
+            take: Some(take),
+            ..CommitIds::default()
+        },
+    )
+    .dump
 }
 
 fn checkpoint(conn: &Connection) {
@@ -568,7 +634,7 @@ struct Versioned<'a, T: serde::Serialize> {
     body: &'a T,
 }
 
-fn transcript_stored(tx: &Transaction<'_>, t: &NewTranscript) -> Result<(), StoreError> {
+pub(crate) fn transcript_stored(tx: &Transaction<'_>, t: &NewTranscript) -> Result<(), StoreError> {
     let take = t.take.to_string();
     let raw_text = &t.transcript.text;
     let clean_text = t
@@ -700,7 +766,7 @@ pub(crate) fn outcome_effects(
 /// 02b: keep the current and four previous autosaved draft snapshots.
 const DRAFT_SNAPSHOTS: i64 = 5;
 
-fn draft_saved(tx: &Transaction<'_>, d: &NewDraftRevision) -> Result<(), StoreError> {
+pub(crate) fn draft_saved(tx: &Transaction<'_>, d: &NewDraftRevision) -> Result<(), StoreError> {
     let draft = d.draft.to_string();
     let head: Option<i64> = tx
         .query_row(

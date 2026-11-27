@@ -14,6 +14,7 @@ pub mod delivery;
 mod history;
 mod lease;
 pub mod models;
+mod mutate;
 mod read;
 mod recover;
 pub mod retention;
@@ -33,10 +34,12 @@ pub use history::{
     TakeDetail, VersionDetail,
 };
 pub use lease::{AudioLease, AudioLeases, LeaseHolder, MAX_LEASE_TTL};
+pub use mutate::{DeleteImpact, Edited, HeldEdit, HeldEditAction, HistoryEdit, VersionInputs};
 pub use read::{AudioMeta, DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};
 pub use recover::{RecoveredTake, RecoveryReport};
 pub use retention::{
-    Keep, MarkReport, PassReport, PurgeKey, PurgeKind, RetentionJob, RetentionPolicy, Schedule,
+    Keep, MarkReport, PassReport, PurgeKey, PurgeKind, RetentionJob, RetentionPolicy,
+    RetentionWake, Schedule,
 };
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
 pub use settings::{CurrentSettings, RECEIPT_WINDOW_MS, RequestReceipt, SettingsSaved};
@@ -138,6 +141,9 @@ pub struct CommitIds {
     pub attempt: Option<DeliveryAttemptId>,
     /// The settings revision a `settings_saved` commit made current.
     pub settings: Option<SettingsRevision>,
+    /// The take's row revision after the commit (02b `TakeCommitted`); `None` when the
+    /// command touched no take or the take is gone.
+    pub take_revision: Option<u64>,
 }
 
 /// Called on the writer thread after every command. Keep it cheap and
@@ -178,6 +184,7 @@ pub(crate) enum Msg {
         reply: SyncSender<Result<MarkReport, StoreError>>,
     },
     SaveSettings(settings::SaveSettings),
+    Edit(mutate::EditMsg),
     Shutdown,
 }
 
@@ -341,6 +348,28 @@ impl StoreHandle {
                 settings: Box::new(settings),
                 receipt,
                 reply: tx,
+            }))
+            .map_err(|_| StoreError::Closed)?;
+        rx.recv().map_err(|_| StoreError::Closed)?
+    }
+}
+
+impl StoreHandle {
+    /// Applies one History mutation (02b `SetPin`, `DeleteHistory`, a re-run's version,
+    /// `ResolveHeld`) with its request receipt, after every command posted before it.
+    /// Waits for the writer: **IPC threads only, never the paste path**. The commit is
+    /// reported to the event sink with the take's new revision.
+    pub fn edit_blocking(
+        &self,
+        edit: HistoryEdit,
+        receipt: Option<RequestReceipt>,
+    ) -> Result<Edited, StoreError> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(Msg::Edit(mutate::EditMsg {
+                edit,
+                receipt,
+                reply,
             }))
             .map_err(|_| StoreError::Closed)?;
         rx.recv().map_err(|_| StoreError::Closed)?

@@ -230,17 +230,22 @@ pub enum Sounds {
 
 // ---------------------------------------------------------------- cleanup
 
-/// 07's output style. `parliq_clean::Style` names the same three values.
+/// 07's output style (§6.7), the one definition: `parliq_clean::Style` re-exports it and
+/// 02b's `OutputStyle` is its name on the wire. Snake-case wire names; the PascalCase
+/// names `parliq_clean::Style` serialized before the two were merged still deserialize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputStyle {
+    #[serde(alias = "Light")]
     Light,
+    #[serde(alias = "AsIType")]
     AsIType,
+    #[serde(alias = "Verbatim")]
     Verbatim,
 }
 
-/// `cleanup.lists` (07 §S5L).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `cleanup.lists` (07 §S5L), the one definition (`parliq_clean::Lists` re-exports it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListsSetting {
     #[serde(rename = "off")]
     Off,

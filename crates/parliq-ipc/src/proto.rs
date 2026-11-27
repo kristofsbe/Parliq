@@ -1,13 +1,18 @@
 //! 02b §Studio IPC messages: handshake, request/reply/event envelopes and the typed
 //! enums. Tagged snake-case JSON (`{"type": …, "data": …}`).
 //!
-//! Only the requests the agent serves so far are defined (status, subscribe, settings).
-//! The rest of 02b's `IpcRequest` arrives with its owner (History and drafts with
-//! Studio, bench with Labs); until then a known-but-unserved or unknown request type gets
-//! `Error { code: Unsupported }`, which keeps 1.x clients forward compatible.
+//! Only the requests the agent serves are defined (status, subscribe, settings, History,
+//! audio leases, re-run, held edits, navigation). The rest of 02b's `IpcRequest` arrives
+//! with its owner (drafts with the editor, vocabulary with M3, bench with Labs); until
+//! then an unknown request type gets `Error { code: Unsupported }`, which keeps 1.x
+//! clients forward compatible.
 
-use parliq_core::settings::{SettingsPatch, SettingsV1};
-use parliq_core::{DraftId, DumpId, ResidencyState, SettingsRevision, TakeId};
+use parliq_core::history::{HistoryFilter, HistoryRow, TakeDetail};
+use parliq_core::settings::{OutputStyle, SettingsPatch, SettingsV1};
+use parliq_core::{
+    AudioArtifactId, DraftId, DumpId, LeaseId, ModelId, PatchId, ResidencyState, SampleIndex,
+    SettingsRevision, Sha256, TakeId, TranscriptVersionId,
+};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_MAJOR: u16 = 1;
@@ -16,6 +21,10 @@ pub const PROTOCOL_MINOR: u16 = 0;
 pub const MAX_NONCE: usize = 64;
 /// 02b: initial limit of outstanding requests per connection.
 pub const MAX_OUTSTANDING: usize = 16;
+/// 02b: query page limit.
+pub const MAX_PAGE: u16 = 50;
+/// 02b: `ReadAudio` returns at most this many samples.
+pub const MAX_AUDIO_FRAMES: u32 = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,18 +116,200 @@ pub enum IpcRequest {
         after_status_revision: Option<u64>,
         topics: Vec<Topic>,
     },
+    /// The running Studio took the `Navigate` ticket (02b): the agent drops it from status.
+    AckNavigation {
+        ticket: u64,
+    },
     GetSettings,
     UpdateSettings {
         expected: SettingsRevision,
         patch: Box<SettingsPatch>,
     },
+    ListHistory {
+        query: HistoryFilter,
+        page: Page,
+    },
+    /// One take's detail; its delivery attempts come inside the view (one page).
+    GetTake {
+        take: TakeId,
+        page: Page,
+    },
+    SetPin {
+        entity: HistoryEntity,
+        expected: u64,
+        pinned: bool,
+    },
+    PreviewDelete {
+        entity: HistoryEntity,
+    },
+    DeleteHistory {
+        entity: HistoryEntity,
+        expected: u64,
+        impact: Sha256,
+    },
+    AcquireAudio {
+        take: TakeId,
+    },
+    ReadAudio {
+        lease: LeaseId,
+        start: SampleIndex,
+        frames: u32,
+    },
+    ReleaseLease {
+        lease: LeaseId,
+    },
+    Rerun {
+        take: TakeId,
+        expected: u64,
+        spec: RerunSpec,
+    },
+    /// `expected` is the take's revision (the `TakeView` the client acted on).
+    ResolveHeld {
+        version: TranscriptVersionId,
+        expected: u64,
+        patch: PatchId,
+        action: HeldAction,
+    },
+    /// 13 §3.3.1: Studio's UI state, sent on close, restored at the next launch.
+    SaveStudioState {
+        state: StudioUiState,
+    },
+    GetStudioState,
 }
 
 impl IpcRequest {
     /// Mutating requests carry a dedupe receipt (02b: ID + canonical request digest).
     pub fn is_mutation(&self) -> bool {
-        matches!(self, IpcRequest::UpdateSettings { .. })
+        matches!(
+            self,
+            IpcRequest::UpdateSettings { .. }
+                | IpcRequest::SetPin { .. }
+                | IpcRequest::DeleteHistory { .. }
+                | IpcRequest::Rerun { .. }
+                | IpcRequest::ResolveHeld { .. }
+        )
     }
+}
+
+/// 02b `Page`: an opaque keyset cursor bound to the query, and at most [`MAX_PAGE`] items.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub cursor: Option<String>,
+    pub limit: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PageOf<T> {
+    pub items: Vec<T>,
+    pub next_cursor: Option<String>,
+    pub commit_revision: u64,
+}
+
+/// Delete and pin name their scope (02b). Until append-to-dump ships every Dump has one
+/// Take, and the agent serves `Take` scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum HistoryEntity {
+    Take(TakeId),
+    Dump(DumpId),
+}
+
+/// 02 `ModelKey`: registry slug and content digest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelKey {
+    pub id: ModelId,
+    pub sha256: Sha256,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RerunKind {
+    /// Re-transcribe the take's audio, then clean up.
+    Speech,
+    /// Clean up the stored raw transcript again.
+    CleanupOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsBasis {
+    /// The settings the take was resolved with.
+    Original,
+    /// The current settings (for the take's app).
+    Current,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RerunSpec {
+    pub kind: RerunKind,
+    pub basis: SettingsBasis,
+    pub source_version: Option<TranscriptVersionId>,
+    pub model: Option<ModelKey>,
+    pub style: Option<OutputStyle>,
+}
+
+/// 02b `HeldAction`. History's apply is `Copy`: the override becomes a new version and the
+/// client copies its text (13 §2.6 step 4); nothing is re-pasted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum HeldAction {
+    Dismiss,
+    Copy,
+    NewDraft,
+    Editor {
+        draft: DraftId,
+        expected_head: u64,
+        content_epoch: u64,
+        selection_epoch: u64,
+    },
+}
+
+/// 02b `DeleteImpact`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteImpact {
+    pub entity: HistoryEntity,
+    pub revision: u64,
+    pub drafts: u32,
+    pub takes: u32,
+    pub benches: u32,
+    /// Digest of the resolved dependency IDs; `DeleteHistory` must send it back.
+    pub digest: Sha256,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StudioTab {
+    History,
+    Vocabulary,
+    Labs,
+    Settings,
+    Onboarding,
+    About,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PurgeScope {
+    Audio,
+    Text,
+    Entity,
+}
+
+/// 13 §3.3.1 "state to restore": tab, selection and query. Scroll and column widths join
+/// when Studio has resizable columns.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StudioUiState {
+    pub tab: Option<StudioTab>,
+    pub selected: Option<TakeId>,
+    #[serde(default)]
+    pub query: String,
+}
+
+/// A pending tab switch for the running Studio (02b: kept in status until acknowledged).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Navigation {
+    pub ticket: u64,
+    pub tab: StudioTab,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +329,25 @@ pub enum IpcResponse {
         rules_revision: u64,
         settings: Box<SettingsV1>,
     },
+    History(PageOf<HistoryRow>),
+    Take {
+        view: Box<TakeDetail>,
+    },
+    DeletePreview(DeleteImpact),
+    AudioLease {
+        lease: LeaseId,
+        artifact: AudioArtifactId,
+        end: SampleIndex,
+        /// The sealed canonical digest; `None` for a partial prefix.
+        digest: Option<Sha256>,
+    },
+    AudioChunk {
+        start: SampleIndex,
+        frames: u32,
+        pcm_s16le_base64: String,
+        end: bool,
+    },
+    StudioState(Option<StudioUiState>),
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -162,6 +372,21 @@ pub enum IpcEvent {
         status_revision: u64,
         delta: StatusDelta,
     },
+    /// A take's row changed in a commit (new take, new version, settled output, pin).
+    TakeCommitted {
+        commit_revision: u64,
+        dump: DumpId,
+        take: TakeId,
+        take_revision: u64,
+    },
+    /// An entity was deleted or purged: drop cached copies, including fetched audio.
+    Tombstoned {
+        commit_revision: u64,
+        entity: EntityRef,
+        scope: PurgeScope,
+    },
+    /// Switch the running Studio to `tab` and acknowledge `ticket` (02b).
+    Navigate { ticket: u64, tab: StudioTab },
     /// A committed store change: re-query the named topics (02b invalidations).
     StoreChanged {
         commit_revision: u64,
@@ -185,6 +410,9 @@ pub struct StatusSnapshot {
     pub settings_revision: SettingsRevision,
     /// The input unit is running (warm or capturing): the orange mic dot.
     pub mic_live: bool,
+    /// A tab switch the running Studio hasn't acknowledged yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation: Option<Navigation>,
 }
 
 /// Only the changed groups of a [`StatusSnapshot`].
@@ -218,6 +446,7 @@ pub enum EntityRef {
     Take(TakeId),
     Dump(DumpId),
     Draft(DraftId),
+    Transcript(TranscriptVersionId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,7 +502,25 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
     else {
         return Err(RequestDecodeError::Malformed("missing request.type".into()));
     };
-    let known = ["get_status", "subscribe", "get_settings", "update_settings"];
+    let known = [
+        "get_status",
+        "subscribe",
+        "ack_navigation",
+        "get_settings",
+        "update_settings",
+        "list_history",
+        "get_take",
+        "set_pin",
+        "preview_delete",
+        "delete_history",
+        "acquire_audio",
+        "read_audio",
+        "release_lease",
+        "rerun",
+        "resolve_held",
+        "save_studio_state",
+        "get_studio_state",
+    ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {
             request_id,
@@ -285,6 +532,20 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         request_id,
         code: ErrorCode::InvalidArgument,
         message: e.to_string(),
+    })
+}
+
+/// The opaque `Page.cursor` for History's keyset (`accepted_at_ms`, take ID).
+pub fn encode_history_cursor(c: &parliq_core::history::HistoryCursor) -> String {
+    format!("{}:{}", c.accepted_at_ms, c.take)
+}
+
+/// `None` for a cursor this agent didn't issue (the client resnapshots).
+pub fn decode_history_cursor(s: &str) -> Option<parliq_core::history::HistoryCursor> {
+    let (ms, take) = s.split_once(':')?;
+    Some(parliq_core::history::HistoryCursor {
+        accepted_at_ms: ms.parse().ok()?,
+        take: TakeId(ulid::Ulid::from_string(take).ok()?),
     })
 }
 
@@ -346,6 +607,41 @@ mod tests {
         );
         // The client tells replies from events by shape.
         assert_eq!(serde_json::from_value::<ServerFrame>(v).unwrap(), event);
+
+        // History: a page request with the query's badges, and its keyset cursor.
+        let list: RequestFrame = serde_json::from_value(json!({
+            "request_id": "y",
+            "request": { "type": "list_history", "data": {
+                "query": { "text": ["ship"], "app": null, "badges": ["held", "pinned"] },
+                "page": { "cursor": null, "limit": 50 } } }
+        }))
+        .unwrap();
+        assert!(
+            matches!(list.request, IpcRequest::ListHistory { ref query, .. }
+            if query.badges == [parliq_core::history::HistoryBadge::Held, parliq_core::history::HistoryBadge::Pinned])
+        );
+        let c = parliq_core::history::HistoryCursor {
+            accepted_at_ms: 1_700_000_000_000,
+            take: TakeId::new(),
+        };
+        assert_eq!(decode_history_cursor(&encode_history_cursor(&c)), Some(c));
+        for bad in ["", "12", "x:01JA0000000000000000000000", "12:not-a-ulid"] {
+            assert_eq!(decode_history_cursor(bad), None, "{bad:?}");
+        }
+        let committed = serde_json::to_value(ServerFrame::Event {
+            event: IpcEvent::TakeCommitted {
+                commit_revision: 3,
+                dump: DumpId(ulid::Ulid::nil()),
+                take: TakeId(ulid::Ulid::nil()),
+                take_revision: 2,
+            },
+        })
+        .unwrap();
+        assert_eq!(committed["event"]["type"], "take_committed");
+        assert_eq!(
+            committed["event"]["data"]["take"],
+            "00000000000000000000000000"
+        );
     }
 
     // Protects 02b version negotiation: same major → min minor; another major or an
@@ -373,7 +669,7 @@ mod tests {
     // request ID (the connection stays up); a broken envelope is malformed (close).
     #[test]
     fn request_decoding() {
-        let unknown = br#"{"request_id":"r1","request":{"type":"list_history","data":{}}}"#;
+        let unknown = br#"{"request_id":"r1","request":{"type":"list_drafts","data":{}}}"#;
         assert!(matches!(
             decode_request(unknown),
             Err(RequestDecodeError::Rejected { code: ErrorCode::Unsupported, ref request_id, .. }) if request_id == "r1"

@@ -2,7 +2,8 @@
 //!
 //! A Unix socket that accepts JSON lines `{"edge":"down"}` / `{"edge":"up"}` /
 //! `{"edge":"esc"}` / `{"edge":"chord"}` / `{"edge":"paste_last"}` and injects them as `EdgeSource::Harness` edges (never physical key
-//! timing); `{"edge":"quit"}` runs the menu's Quit drain and `{"studio":"open"}` the menu's Open Studio. It streams the coordinator's HUD phases and finished takes back to every
+//! timing); `{"edge":"quit"}` runs the menu's Quit drain and `{"studio":"open"}` the menu's Open Studio
+//! (`"args"` go to a fresh Studio, e.g. `--harness-script`). It streams the coordinator's HUD phases and finished takes back to every
 //! connected client as JSON lines. `{"pressure":"warn"|"critical"|"normal"}` injects a
 //! memory-pressure event (08 acceptance 4) the way the dispatch source would; engine
 //! residency changes stream back as `{"engine":"parked",…}`, the input unit as
@@ -165,16 +166,17 @@ impl Observer for HarnessObserver {
 
 /// Listens on `path` and returns the observer to install on the coordinator.
 /// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
-/// `open_studio`: what the menu's Open Studio item does (`{"studio":"open"}`).
+/// `open_studio`: what the menu's Open Studio item does (`{"studio":"open"}`), with any
+/// `"args"` passed on to a fresh Studio (e.g. its `--harness-script`).
 pub fn serve(
     path: &Path,
     mailbox: Mailbox,
     clock: fn() -> u64,
     quit: Box<dyn Fn() + Send + Sync>,
-    open_studio: Box<dyn Fn() + Send + Sync>,
+    open_studio: Box<dyn Fn(&[String]) + Send + Sync>,
 ) -> std::io::Result<HarnessObserver> {
     let quit: Arc<dyn Fn() + Send + Sync> = Arc::from(quit);
-    let open_studio: Arc<dyn Fn() + Send + Sync> = Arc::from(open_studio);
+    let open_studio: Arc<dyn Fn(&[String]) + Send + Sync> = Arc::from(open_studio);
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     let clients: Clients = Arc::default();
@@ -203,7 +205,16 @@ pub fn serve(
                     for line in BufReader::new(conn).lines().map_while(Result::ok) {
                         let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
                         if v.get("studio").and_then(|s| s.as_str()) == Some("open") {
-                            open_studio();
+                            let args: Vec<String> = v
+                                .get("args")
+                                .and_then(|a| a.as_array())
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|x| x.as_str().map(str::to_owned))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            open_studio(&args);
                             continue;
                         }
                         if let Some(p) = v.get("pressure").and_then(|p| p.as_str()) {

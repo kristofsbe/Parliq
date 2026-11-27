@@ -6,6 +6,10 @@
 //! states below.
 
 use crate::StoreError;
+/// The persisted row states, defined once in core (History's read model).
+pub use parliq_core::history::{
+    AttemptSource, AudioRowState, OutputRowState, TakeRowState, TranscriptPurpose,
+};
 use parliq_core::{CaptureStart, CoverageCause, OnsetEvidence};
 
 /// A value persisted as one of a fixed set of SQL text codes.
@@ -58,21 +62,6 @@ codes!(OnsetEvidence, "takes.onset_evidence", {
     OnsetEvidence::EarlyFirstWord => "early_first_word",
 });
 
-/// `takes.state`: the capture axis as persisted (not the coordinator's live `TakeState`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TakeRowState {
-    /// Accepted; key not yet released (or the release never got persisted).
-    Capturing,
-    /// Fenced; audio not yet sealed.
-    Pending,
-    /// Fenced and sealed.
-    Complete,
-    /// Capture was interrupted (or recovered after a crash) with a valid prefix.
-    Partial,
-    Cancelled,
-    /// The speech gate heard nothing.
-    Silent,
-}
 codes!(TakeRowState, "takes.state", {
     TakeRowState::Capturing => "capturing",
     TakeRowState::Pending => "pending",
@@ -82,17 +71,6 @@ codes!(TakeRowState, "takes.state", {
     TakeRowState::Silent => "silent",
 });
 
-/// `takes.output_state`: the output axis as persisted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum OutputRowState {
-    Pending,
-    Empty,
-    Inserted,
-    Unconfirmed,
-    Failed,
-    Draft,
-    Cancelled,
-}
 codes!(OutputRowState, "takes.output_state", {
     OutputRowState::Pending => "pending",
     OutputRowState::Empty => "empty",
@@ -103,14 +81,6 @@ codes!(OutputRowState, "takes.output_state", {
     OutputRowState::Cancelled => "cancelled",
 });
 
-/// `takes.audio_state`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AudioRowState {
-    Open,
-    Sealed,
-    Partial,
-    Gone,
-}
 codes!(AudioRowState, "takes.audio_state", {
     AudioRowState::Open => "open",
     AudioRowState::Sealed => "sealed",
@@ -118,18 +88,6 @@ codes!(AudioRowState, "takes.audio_state", {
     AudioRowState::Gone => "gone",
 });
 
-/// `delivery_attempts.source`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AttemptSource {
-    /// The one automatic attempt of a live take (unique per take).
-    Automatic,
-    PasteLast,
-    /// Editor Send.
-    Send,
-    History,
-    /// Written only by startup recovery (unique per take).
-    Recovery,
-}
 codes!(AttemptSource, "delivery_attempts.source", {
     AttemptSource::Automatic => "automatic",
     AttemptSource::PasteLast => "paste_last",
@@ -138,15 +96,6 @@ codes!(AttemptSource, "delivery_attempts.source", {
     AttemptSource::Recovery => "recovery",
 });
 
-/// `transcript_versions.purpose`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TranscriptPurpose {
-    Original,
-    Rerun,
-    CleanupRerun,
-    Kept,
-    HeldOverride,
-}
 codes!(TranscriptPurpose, "transcript_versions.purpose", {
     TranscriptPurpose::Original => "original",
     TranscriptPurpose::Rerun => "rerun",

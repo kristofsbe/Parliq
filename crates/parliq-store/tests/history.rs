@@ -341,3 +341,127 @@ fn read_only_open_refuses_a_missing_database() {
     ));
     assert!(!dir.exists());
 }
+
+// Protects 02b §Studio IPC mutations and §Recovery rule 4: pin compare-and-sets the take
+// revision; a replayed request ID returns the first result and a reused one with another
+// digest is `DuplicateId`; a held override writes a `held_override` version (its
+// `held_overrides` row is removed with the take by the delete's cascade); a delete with a stale impact digest is refused, then deletes and
+// tombstones the take, after which every edit is `Gone`.
+#[test]
+fn history_edits_compare_and_set() -> R {
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("parliq-history-edit-{}", ulid::Ulid::generate())),
+    );
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    let h = store.handle();
+    post(
+        &h,
+        StoreCmd::RegisterModel {
+            model: model()?,
+            manifest: serde_json::json!({}),
+            at_ms: 1,
+        },
+    )?;
+    let src = "I can, sorry, can't make it";
+    let take = write(
+        &h,
+        Take {
+            at_ms: 1_000,
+            app: "TextEdit",
+            text: src,
+            clean: Some(held_record(src)),
+            coverage: StartCoverage::Full,
+            outcome: Some(DeliveryOutcome::Inserted),
+            cancelled: false,
+        },
+    )?;
+    h.flush_blocking()?;
+    let r = StoreReader::open_read_only(&dir.0)?;
+    let rev = r.take_detail(take)?.ok_or("take")?.summary.revision;
+    let receipt = |id: &str, body: &str| Some(RequestReceipt::new(id, body.as_bytes()));
+
+    let pin = HistoryEdit::SetPin {
+        take,
+        expected: rev,
+        pinned: true,
+    };
+    let e = h.edit_blocking(pin.clone(), receipt("r1", "pin"))?;
+    assert_eq!(e.take_revision, Some(rev + 1));
+    assert!(r.take_detail(take)?.ok_or("take")?.pinned);
+    let again = h.edit_blocking(pin.clone(), receipt("r1", "pin"))?;
+    assert!(again.replayed && again.take_revision == Some(rev + 1));
+    assert!(matches!(
+        h.edit_blocking(pin.clone(), receipt("r1", "other")),
+        Err(StoreError::DuplicateId)
+    ));
+    assert!(matches!(
+        h.edit_blocking(pin, receipt("r2", "pin")),
+        Err(StoreError::Conflict { current }) if current == rev + 1
+    ));
+
+    let inputs = r.version_inputs(Some(take), None)?.ok_or("inputs")?;
+    assert_eq!(inputs.transcript.text, src);
+    let held = HeldEdit {
+        take,
+        expected: rev + 1,
+        source: inputs.version,
+        patch: PatchId(3),
+        rule_id: "repair.sorry".into(),
+        held_by: serde_json::json!({ "guard": "G2Negations" }),
+        action: HeldEditAction::Copy,
+        result: Some(NewTranscript {
+            id: TranscriptVersionId::new(),
+            take,
+            purpose: TranscriptPurpose::HeldOverride,
+            parent: Some(inputs.version),
+            created_at_ms: 5_000,
+            model: model()?,
+            transcript: inputs.transcript.clone(),
+            clean: None,
+            timing: serde_json::json!({}),
+        }),
+        draft: None,
+        at_ms: 5_000,
+    };
+    let e = h.edit_blocking(HistoryEdit::Held(Box::new(held)), receipt("r3", "held"))?;
+    assert!(e.version.is_some());
+    let d = r.take_detail(take)?.ok_or("take")?;
+    assert_eq!(d.versions.len(), 2);
+    assert_eq!(
+        d.latest().ok_or("v")?.purpose,
+        TranscriptPurpose::HeldOverride
+    );
+
+    let impact = r.delete_impact(take)?.ok_or("impact")?;
+    assert_eq!((impact.takes, impact.drafts), (1, 0));
+    let stale = HistoryEdit::Delete {
+        take,
+        expected: d.summary.revision,
+        impact: Sha256([0; 32]),
+    };
+    assert!(matches!(
+        h.edit_blocking(stale, None),
+        Err(StoreError::Conflict { .. })
+    ));
+    let del = HistoryEdit::Delete {
+        take,
+        expected: d.summary.revision,
+        impact: impact.digest,
+    };
+    let e = h.edit_blocking(del, receipt("r4", "del"))?;
+    assert_eq!(e.take_revision, None);
+    assert!(r.take_detail(take)?.is_none());
+    assert!(r.tombstoned(take)?);
+    assert!(matches!(
+        h.edit_blocking(
+            HistoryEdit::SetPin {
+                take,
+                expected: d.summary.revision,
+                pinned: false
+            },
+            None
+        ),
+        Err(StoreError::Gone(_))
+    ));
+    Ok(())
+}

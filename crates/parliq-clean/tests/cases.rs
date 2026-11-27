@@ -365,6 +365,13 @@ fn run_case(c: &Case) -> Vec<String> {
             Ok(s) if &s == want => {}
             other => errs.push(format!("render_with {other:?} want {want:?}")),
         }
+        // 02b `ResolveHeld` renders from the stored record, not the live result: the
+        // same override must come out of the persisted `CleanRecord`.
+        let record = res.to_record(&rules);
+        match parliq_clean::render_record_with(&record, &ci, &rules, &cfg, &ids) {
+            Ok(s) if &s == want => {}
+            other => errs.push(format!("render_record_with {other:?} want {want:?}")),
+        }
     }
     errs
 }
