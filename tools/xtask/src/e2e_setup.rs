@@ -313,7 +313,7 @@ pub(super) fn studio_settings(
 }
 
 /// The Studio script the agent hands its onboarding Studio (`onboarding` e2e).
-pub(super) const ONBOARDING_STEPS: [&str; 21] = [
+pub(super) const ONBOARDING_STEPS: [&str; 24] = [
     "wait onboarding",
     "wait unasked mic",
     "wait unasked ax",
@@ -321,6 +321,9 @@ pub(super) const ONBOARDING_STEPS: [&str; 21] = [
     "wait ms 1500",
     "allow mic",
     "wait row mic",
+    // 13 §2.10 step 1: the granted mic row meters (ADR-103) until "try it".
+    "wait meter 0",
+    "wait ms 2500",
     "allow ax",
     "wait row ax",
     "allow listen",
@@ -328,6 +331,7 @@ pub(super) const ONBOARDING_STEPS: [&str; 21] = [
     "keep talk",
     "choose warm 120s",
     "wait row model",
+    "wait meter-off",
     "wait row try",
     "wait text",
     "wait ms 6000",
@@ -369,6 +373,13 @@ pub(super) fn onboarding(
     let asked = wait_step(log_from, "wait unasked listen", Duration::from_secs(30));
     checks.push(check("rows_start_not_asked", asked, ""));
     screenshot(dir, "onboarding-start.png");
+    // The mic row's meter shows the fixture's level, then stops before "try it".
+    let metering = wait_step(log_from, "wait meter 0", Duration::from_secs(30));
+    let player = super::play(hello)?;
+    std::thread::sleep(Duration::from_millis(700));
+    screenshot(dir, "onboarding-meter.png");
+    let _ = player.wait_with_output();
+    checks.push(check("mic_row_meters", metering, ""));
     let ready = wait_step(log_from, "choose warm 120s", Duration::from_secs(60));
     checks.push(check("grants_turn_green", ready, ""));
     std::thread::sleep(Duration::from_secs(2));
@@ -423,6 +434,20 @@ pub(super) fn onboarding(
         "finished_complete",
         log.contains("onboarding finished complete=true"),
         "",
+    ));
+    // The meter's lease ends before the try-it take starts (ADR-103).
+    let at = |needle: &str| log.find(needle);
+    checks.push(check(
+        "mic_row_meter_stops_before_try_it",
+        matches!(
+            (at("mic meter started"), at("mic meter stopped"), at("onboarding: first take")),
+            (Some(a), Some(b), Some(c)) if a < b && b < c
+        ),
+        log.lines()
+            .filter(|l| l.contains("mic meter"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | "),
     ));
     let alog = super::agent_log();
     let alog = &alog[agent_from.min(alog.len())..];
@@ -545,9 +570,18 @@ pub(super) fn studio_models(
             "model ask-delete nemotron-en-ort-1120ms-fp32",
             "models-confirm.png",
         ),
+        ("wait deleted 1", "models-deleted.png"),
+        (
+            "model ask-delete nemotron-en-ort-1120ms-int8",
+            "models-confirm-installed.png",
+        ),
     ] {
         if wait_step(from, step, Duration::from_secs(120)) {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(if step.starts_with("wait deleted") {
+                150
+            } else {
+                500
+            }));
             screenshot(dir, shot);
         }
     }
@@ -610,9 +644,10 @@ pub(super) fn studio_models(
             && profile_models().join(DAILY).join("manifest.json").is_file(),
         profile_models().display().to_string(),
     ));
+    // The row reads `not installed` in the same frame as the `deleted … freed` notice.
     checks.push(check(
         "freed_sizes_shown",
-        log.matches("model deleted").count() == 2,
+        log.matches("model deleted").count() == 2 && log.matches("row_updated=true").count() == 2,
         log.lines()
             .filter(|l| l.contains("model deleted"))
             .map(str::trim)

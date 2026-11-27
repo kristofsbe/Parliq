@@ -490,9 +490,17 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            // 13 §5.5: a row the viewport's edge cuts fades out instead of losing glyph
+            // parts at a hard line; at either end the edge is hard and the content's own
+            // bottom padding shows.
+            .scroll_edge_fade(SCROLL_FADE)
+            .scroll_margin(SCROLL_FADE)
             .child(c),
     )
 }
+
+/// Studio's scroll viewports fade an edge with content under it over this many points.
+pub(crate) const SCROLL_FADE: f32 = 24.0;
 
 /// `[repair…]` for a grant the agent reads as possibly stale, or for any failing one
 /// once `[fix stale grant]` is on, when the agent can reset it (13 §2.10).
@@ -567,7 +575,7 @@ pub(crate) fn repair_confirm(s: &Studio, cap: PermissionCapability, ink: Ink) ->
 const METER_CELLS: usize = 30;
 
 /// `LEVEL  ██████████░░░░░░░░  −18 dB`: the live meter while the pane is shown.
-fn meter(m: &settings::Meter, ink: Ink) -> El {
+pub(crate) fn meter(m: &settings::Meter, ink: Ink) -> El {
     use settings::MeterState;
     let (bar, note) = match &m.state {
         MeterState::On(_) if m.reports > 0 => {
@@ -670,66 +678,87 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
     } else {
         ""
     };
-    let mut r = row()
-        .key(format!("model-{i}"))
-        .gap(8.0)
-        .center_y()
-        .flex_wrap()
-        .child(
-            text(format!("{}{tag}", m.model.id))
-                .font(UI)
-                .color(ink.fg)
-                .single_line()
-                .truncate()
-                .w(280.0),
-        )
-        .child(mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted).w(170.0))
-        .child(
-            mono(model_state(s, m), ink.fg)
+    // Name and size hold fixed columns; state and controls share the control column and
+    // wrap inside it (aligned with the state, never under the name).
+    let cell = |w: f32, c: El| row().w(w).h(24.0).center_y().child(c);
+    let head = |ctl: El| {
+        let r = row()
+            .key(format!("model-{i}"))
+            .w_full()
+            .gap(8.0)
+            .items_start()
+            .child(cell(
+                280.0,
+                text(format!("{}{tag}", m.model.id))
+                    .font(UI)
+                    .color(ink.fg)
+                    .single_line()
+                    .truncate()
+                    .min_w(0.0),
+            ))
+            .child(cell(
+                170.0,
+                mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted),
+            ))
+            .child(ctl.grow(1.0).min_w(0.0));
+        line(if i == 0 { "CATALOGUE" } else { "" }, r, ink)
+    };
+    let state_el = |t: String| {
+        row().h(24.0).center_y().min_w(0.0).child(
+            mono(t, ink.fg)
                 .single_line()
                 .truncate()
                 .min_w(0.0)
                 .key(format!("model-state-{i}")),
-        );
+        )
+    };
+    let mut ctl = row().gaps(4.0, 8.0).items_center().flex_wrap();
     let act = |key: &str, hint: &str, word: &str, action: ModelAction| {
         let v = m.clone();
         button(&format!("model-{key}-{i}"), hint, word, ink)
             .on_press(move |s: &mut Studio| settings::model_action(s, &v, action))
     };
     if s.settings.confirm_delete.as_ref() == Some(&m.model.id) {
-        // 13 §2.11: delete asks, naming the space it frees.
+        // 13 §2.11: delete asks, naming the space it frees, after the state (`·`, 13 §5.9).
         let freed = partial.unwrap_or(m.bytes);
-        r = r
-            .child(
-                mono(format!("delete? frees {}", mb(freed)), ink.fg)
-                    .key(format!("model-confirm-{i}")),
-            )
+        ctl = ctl
+            .child(state_el(format!(
+                "{} · delete? frees {}",
+                model_state(s, m),
+                mb(freed)
+            )))
             .child(act("delete-yes", "⏎", "delete", ModelAction::Delete))
             .child(
                 button(&format!("model-delete-no-{i}"), "esc", "cancel", ink)
                     .on_press(|s: &mut Studio| settings::ask_delete(s, None)),
             );
-        return line(if i == 0 { "CATALOGUE" } else { "" }, r, ink);
+        return head(ctl);
     }
+    ctl = ctl.child(state_el(model_state(s, m)));
     if downloading {
-        r = r.child(act("pause", "‖", "pause", ModelAction::Pause));
+        ctl = ctl.child(act("pause", "‖", "pause", ModelAction::Pause));
     } else if !busy {
         if ready {
-            r = r.child(act("verify", "✓", "verify", ModelAction::Verify));
+            ctl = ctl.child(act("verify", "✓", "verify", ModelAction::Verify));
         } else if partial.is_some() || stage == Some(ModelStage::Paused) {
-            r = r.child(act("resume", "↓", "resume", ModelAction::Resume));
+            ctl = ctl.child(act("resume", "↓", "resume", ModelAction::Resume));
         } else {
-            r = r.child(act("get", "↓", "get", ModelAction::Download));
+            ctl = ctl.child(act("get", "↓", "get", ModelAction::Download));
         }
         if m.daily && ready {
-            r = r.child(mono("in use · can't delete", ink.muted));
+            ctl = ctl.child(state_note("in use · can't delete", ink));
         } else if ready || partial.is_some() {
             let id = m.model.id.clone();
-            r = r.child(
+            ctl = ctl.child(
                 button(&format!("model-delete-{i}"), "⌫", "delete", ink)
                     .on_press(move |s: &mut Studio| settings::ask_delete(s, Some(id.clone()))),
             );
         }
     }
-    line(if i == 0 { "CATALOGUE" } else { "" }, r, ink)
+    head(ctl)
+}
+
+/// A muted note in a control row, on the buttons' 24 pt line.
+fn state_note(t: &str, ink: Ink) -> El {
+    row().h(24.0).center_y().child(mono(t, ink.muted))
 }

@@ -111,6 +111,9 @@ pub struct Onboarding {
     pub flash: Option<(Row, Instant)>,
     /// The "try it" field took focus once the rows above it were settled.
     focused_try: bool,
+    /// The element last scrolled into view: the current step's row, or an open repair
+    /// confirmation.
+    revealed: Option<(String, bool)>,
 }
 
 impl Default for Onboarding {
@@ -127,6 +130,7 @@ impl Default for Onboarding {
             ticked: HashSet::new(),
             flash: None,
             focused_try: false,
+            revealed: None,
         }
     }
 }
@@ -176,6 +180,26 @@ impl Onboarding {
         self.step(pane) > Row::ALL.len()
     }
 
+    /// The microphone row's live meter (13 §2.10 step 1) runs from the grant until the
+    /// checklist reaches "try it", whose take then runs exactly as any other (ADR-103).
+    pub fn meter_wanted(&self, pane: &SettingsPane) -> bool {
+        cap(pane, PermissionCapability::Microphone).is_some_and(CapabilityView::ok)
+            && self.step(pane) < Row::TryIt.number()
+    }
+
+    /// What the list keeps in view: an open repair confirmation, else the current step, and
+    /// once every row is settled the "try it" row (again when its raw and final text land).
+    /// The flag tells two states of one element apart.
+    fn in_view(&self, pane: &SettingsPane) -> Option<(String, bool)> {
+        match pane.confirm_repair {
+            Some(c) => Some((format!("repair-confirm-{c:?}"), false)),
+            None => match Row::ALL.get(self.step(pane).wrapping_sub(1)) {
+                Some(r) => Some((format!("onb-{}", r.slug()), false)),
+                None => Some(("onb-try".to_owned(), self.try_text.is_some())),
+            },
+        }
+    }
+
     /// Logs rows as they turn done and starts their flash. True when the view changed.
     pub fn tick(&mut self, pane: &SettingsPane, tx: &mut Tx) -> bool {
         let mut changed = false;
@@ -195,6 +219,16 @@ impl Onboarding {
         if !self.focused_try && self.step(pane) == Row::TryIt.number() {
             self.focused_try = true;
             tx.focus("onb-try", true);
+            changed = true;
+        }
+        // 13 §3.3.6: the list scrolls (the footer stays put); keep the current step, or
+        // the repair being confirmed, on screen as it changes.
+        let want = self.in_view(pane);
+        if want != self.revealed {
+            if let Some((key, _)) = &want {
+                tx.scroll_into_view_in("onboarding", key.clone());
+            }
+            self.revealed = want;
             changed = true;
         }
         if let Some((_, at)) = self.flash

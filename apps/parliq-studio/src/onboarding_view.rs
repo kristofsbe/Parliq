@@ -6,7 +6,7 @@
 use crate::app::{Studio, Tab};
 use crate::onboarding::{Onboarding, Row, cap, grant_word};
 use crate::settings::{self, Notice, SettingsPane};
-use crate::settings_view::{choices, model_state};
+use crate::settings_view::{SCROLL_FADE, choices, model_state};
 use crate::view::{BODY, Ink, UI, button, mono};
 use parliq_core::settings::{KeyName, WarmWindow};
 use parliq_ipc::{GrantState, ModelAction, ModelAvailability, PermissionAction};
@@ -28,7 +28,7 @@ pub fn onboarding(s: &Studio, ink: Ink) -> El {
     } else {
         format!("[step {step} of {}]", Row::ALL.len())
     };
-    let mut c = col().w_full().max_w(720.0).gap(10.0).pb(24.0);
+    let mut c = col().w_full().max_w(720.0).gap(10.0).pb(12.0);
     c = c.child(mono("░▒▓ piq is hatching ▓▒░", ink.muted));
     c = c.child(
         row()
@@ -53,13 +53,16 @@ pub fn onboarding(s: &Studio, ink: Ink) -> El {
     for r in Row::ALL {
         c = c.child(row_el(s, o, p, r, ink));
     }
+    // The footer stays below the scrolling list, so `finish later` and `something stuck?`
+    // are reachable however tall the rows grow (a repair confirmation, the try-it text).
+    let mut foot = col().w_full().max_w(720.0).gap(10.0).pt(8.0);
     if let Some(Notice::Err(t)) = &p.notice {
-        c = c.child(mono(t.clone(), ink.fg).wrap().key("onboarding-notice"));
+        foot = foot.child(mono(t.clone(), ink.fg).wrap().key("onboarding-notice"));
     }
     let complete = o.complete(p);
     if !complete {
         // 13 §3.3.6: `something stuck? → [fix stale permissions]`.
-        c = c.child(
+        foot = foot.child(
             row()
                 .gap(8.0)
                 .center_y()
@@ -71,8 +74,8 @@ pub fn onboarding(s: &Studio, ink: Ink) -> El {
                 ),
         );
     }
-    c = c.child(rule(1.0, ink.rule));
-    c = c.child(
+    foot = foot.child(rule(1.0, ink.rule));
+    foot = foot.child(
         row()
             .gap(8.0)
             .center_y()
@@ -94,17 +97,25 @@ pub fn onboarding(s: &Studio, ink: Ink) -> El {
                 ink.muted,
             )),
     );
-    col().w_full().grow(1.0).min_h(0.0).padding(16.0).child(
-        col()
-            .key("onboarding")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(c),
-    )
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .padding(16.0)
+        .child(
+            col()
+                .key("onboarding")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_edge_fade(SCROLL_FADE)
+                .scroll_margin(SCROLL_FADE)
+                .child(c),
+        )
+        .child(foot.key("onboarding-foot"))
 }
 
 /// `done` / `finish later`: back to the tabs (History).
@@ -213,12 +224,26 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                 }
                 actions = actions.child(skip(r));
             }
+            // 13 §2.10 step 1: a level meter for the chosen device once the mic is granted.
+            let metering = r == Row::Microphone && o.meter_wanted(p);
+            if metering {
+                actions = actions.child(crate::settings_view::meter(&p.meter, ink));
+            }
             let line = match r {
                 Row::Microphone => "parliq hears you only while you hold the key",
                 Row::Accessibility => "lets parliq paste and read the caret context",
                 _ => "lets parliq hear the talk key in every app",
             };
             help.push(mono(line, ink.muted));
+            if metering {
+                help.push(
+                    mono(
+                        "the meter opens the mic only during setup, until try it · it never starts the warm window",
+                        ink.muted,
+                    )
+                    .wrap(),
+                );
+            }
             if r == Row::InputMonitoring {
                 let tap = cap(p, parliq_ipc::PermissionCapability::ActiveTap);
                 if o.done(r, p) && !cap(p, c).is_some_and(|v| v.ok()) {

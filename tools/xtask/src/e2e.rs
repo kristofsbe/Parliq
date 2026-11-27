@@ -1594,7 +1594,8 @@ fn vocabulary_used_and_import(
     let plan = find("wait import-plan");
     checks.push(check(
         "import_preview_dedupes_and_validates",
-        plan.contains("5 rows · 2 new · 0 add spellings · 2 already there · 1 errors"),
+        plan.contains("5 rows · 2 new · 0 add spellings · 2 already there · 1 error")
+            && !plan.contains("1 errors"),
         plan,
     ));
     let conn = rusqlite::Connection::open_with_flags(
