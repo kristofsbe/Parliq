@@ -113,6 +113,10 @@ pub struct Studio {
     /// (counted for the dev harness's waits and the log).
     pub copied: u32,
     pub navigated: u32,
+    /// The Polly easter egg while it plays (13 §7.1).
+    pub polly: Option<crate::polly::Polly>,
+    /// Rune's clock at the latest `poll`, in seconds (simulated in headless runs).
+    pub clock: f64,
     #[cfg(feature = "dev-harness")]
     pub harness: Option<crate::harness::Script>,
 }
@@ -147,6 +151,8 @@ impl Studio {
             stale: None,
             copied: 0,
             navigated: 0,
+            polly: None,
+            clock: 0.0,
             #[cfg(feature = "dev-harness")]
             harness: None,
         };
@@ -591,6 +597,13 @@ impl Studio {
             tx.wake_after(Duration::from_millis(100));
             changed = true;
         }
+        if let Some(p) = self.polly.as_mut() {
+            let (redraw, playing) = p.tick(self.clock, tx);
+            changed |= redraw || !playing;
+            if !playing {
+                self.polly = None;
+            }
+        }
         #[cfg(feature = "dev-harness")]
         if let Some(mut h) = self.harness.take() {
             h.tick(self, tx);
@@ -602,6 +615,10 @@ impl Studio {
 
     /// 13 §4.4 Studio keys. Keys reach here when the focused control didn't take them.
     pub fn on_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
+        // Any key dismisses the Polly egg (13 §7.1) and does nothing else.
+        if self.polly.take().is_some() {
+            return true;
+        }
         let in_search = tx.focused() == Some("search");
         if e.mods.cmd {
             match &e.key {
@@ -627,7 +644,10 @@ impl Studio {
             Key::Up => self.step(-1, tx),
             Key::Down => self.step(1, tx),
             Key::Escape if in_search => tx.blur(),
-            Key::Enter if in_search => tx.blur(),
+            Key::Enter if in_search => {
+                self.submit_search();
+                tx.blur();
+            }
             _ if in_search => return false,
             Key::Text(t) if t == " " => self.toggle_play(tx),
             Key::Text(t) if t.eq_ignore_ascii_case("r") => self.rerun(),
@@ -636,6 +656,17 @@ impl Studio {
             _ => return false,
         }
         true
+    }
+}
+
+impl Studio {
+    /// ⏎ in History search: `polly` starts the easter egg (13 §7.1) and clears the box, so
+    /// History is as it was once the egg is dismissed.
+    pub fn submit_search(&mut self) {
+        if crate::polly::triggered(&self.search.text) {
+            self.search = TextEdit::new("");
+            self.polly = Some(crate::polly::Polly::start(self.clock));
+        }
     }
 }
 

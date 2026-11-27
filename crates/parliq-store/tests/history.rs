@@ -45,11 +45,23 @@ fn held_record(source: &str) -> CleanRecord {
         reason: Reason::Filler,
         evidence: None,
     };
+    // A dictionary term put back (S5), for the Squawk Report's most-mangled name.
+    let term = Patch {
+        id: PatchId(1),
+        span: 0..1,
+        replacement: "omarchy".into(),
+        stage: Stage::S5Dictionary,
+        rule: RuleId::borrowed("term.omarchy"),
+        class: PatchClass::Lexical,
+        authority: Authority::Rule,
+        reason: Reason::Filler,
+        evidence: None,
+    };
     CleanRecord {
         source: source.into(),
         text: source.into(),
         path: CleanPath::Patched,
-        applied: vec![],
+        applied: vec![term],
         held_back: vec![HeldBack {
             patch,
             by: HeldBy::Guard(GuardId::G2Negations),
@@ -158,7 +170,10 @@ fn write(h: &StoreHandle, t: Take<'_>) -> R<TakeId> {
                 stats: InferenceStats::default(),
             },
             clean: t.clean,
-            timing: serde_json::json!({ "key_up_to_text_ms": 61 }),
+            timing: serde_json::json!({
+                "key_up_to_text_ms": 61,
+                "key_up_to_transcript_ns": 60_000_000 + t.at_ms * 1_000,
+            }),
         })),
     )?;
     if let Some(outcome) = t.outcome {
@@ -327,6 +342,22 @@ fn history_lists_searches_and_details_takes() -> R {
     assert!(d.timing.is_object());
     assert_eq!(v.timing["key_up_to_text_ms"], 61);
     assert!(r.take_detail(TakeId::new())?.is_none());
+
+    // 13 §7 Polly: the Squawk Report from the same read-only connection, one query. The
+    // cancelled take has no text or timing; the held negation repair counts twice (a
+    // "not" protected and an edit kept as said).
+    assert_eq!(
+        r.squawk()?,
+        SquawkReport {
+            takes: 3,
+            words: 8,
+            most_mangled: Some(("omarchy".into(), 1)),
+            nots_protected: 1,
+            kept_as_said: 1,
+            fastest_ms: Some(61),
+            median_ms: Some(61),
+        }
+    );
     Ok(())
 }
 

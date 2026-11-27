@@ -21,6 +21,7 @@ mod recover;
 pub mod retention;
 mod schema;
 mod settings;
+mod squawk;
 pub mod vocab;
 mod writer;
 
@@ -45,6 +46,7 @@ pub use retention::{
 };
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
 pub use settings::{CurrentSettings, RECEIPT_WINDOW_MS, RequestReceipt, SettingsSaved};
+pub use squawk::SquawkReport;
 pub use vocab::{Compile, Dictionary, RuleRevision, VocabularySaved};
 
 use parliq_core::{

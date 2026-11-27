@@ -18,6 +18,7 @@ mod backend;
 #[cfg(feature = "dev-harness")]
 mod harness;
 mod ipc_client;
+mod polly;
 mod present;
 mod search;
 mod view;
@@ -46,6 +47,7 @@ fn main() -> anyhow::Result<()> {
             .cloned()
     };
     let given_tab = arg("--tab").as_deref().and_then(Tab::parse);
+    polly::set_data_dir(arg("--data-dir").map(PathBuf::from));
     #[cfg(feature = "dev-harness")]
     let harness_script = arg("--harness-script");
     let tab = given_tab.unwrap_or(Tab::History);
@@ -105,7 +107,10 @@ fn main() -> anyhow::Result<()> {
         fonts: parliq_ui::agent::load_fonts(fonts_dir().as_deref()),
         families: (fonts::SANS, fonts::MONO_STACK),
         setup: Some(|s: &mut Studio, waker| s.set_waker(waker)),
-        poll: Some(|s: &mut Studio, _, tx| s.poll(tx)),
+        poll: Some(|s: &mut Studio, t, tx| {
+            s.clock = t;
+            s.poll(tx)
+        }),
         on_key: Some(|s: &mut Studio, e, tx| s.on_key(e, tx)),
         ..AppSpec::new(
             "Parliq Studio",

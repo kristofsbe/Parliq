@@ -2764,6 +2764,7 @@ dependencies = [
  "parliq-ipc",
  "parliq-store",
  "parliq-ui",
+ "png",
  "rune",
  "serde_json",
  "thiserror 2.0.21",
