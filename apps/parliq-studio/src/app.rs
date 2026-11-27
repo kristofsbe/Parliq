@@ -113,6 +113,8 @@ pub struct Studio {
     /// (counted for the dev harness's waits and the log).
     pub copied: u32,
     pub navigated: u32,
+    /// Studio › Labs (13 §3.3.5).
+    pub labs: crate::labs::Labs,
     #[cfg(feature = "dev-harness")]
     pub harness: Option<crate::harness::Script>,
 }
@@ -147,6 +149,10 @@ impl Studio {
             stale: None,
             copied: 0,
             navigated: 0,
+            labs: crate::labs::Labs::new(crate::labs_link::LabsLink::inline(
+                Box::new(crate::labs_link::NoLabs("Labs isn't connected".into())),
+                false,
+            )),
             #[cfg(feature = "dev-harness")]
             harness: None,
         };
@@ -191,6 +197,7 @@ impl Studio {
     pub fn set_waker(&mut self, waker: rune::Waker) {
         self.backend.set_waker(waker.clone());
         self.link.set_waker(waker.clone());
+        self.labs.link.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -355,6 +362,8 @@ impl Studio {
                     self.tab = Tab::from_ipc(tab);
                     self.navigated += 1;
                 }
+                LinkEvent::Bench { run, state } => self.labs.on_progress(run, state),
+                LinkEvent::BenchChanged => self.labs.on_store_changed(),
                 LinkEvent::Lost => {
                     self.notice = Some("the agent went away; History is read-only".into());
                 }
@@ -574,6 +583,7 @@ impl Studio {
         let mut changed = self.link_events();
         self.refresh();
         changed |= self.pump();
+        changed |= crate::labs::poll(self);
         self.copy_pending(tx);
         if self.search.text != self.query {
             self.query = self.search.text.clone();
@@ -603,6 +613,9 @@ impl Studio {
     /// 13 §4.4 Studio keys. Keys reach here when the focused control didn't take them.
     pub fn on_key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let in_search = tx.focused() == Some("search");
+        if self.tab == Tab::Labs && crate::labs::on_key(self, e, tx) {
+            return true;
+        }
         if e.mods.cmd {
             match &e.key {
                 Key::Command('1') => self.tab = Tab::History,

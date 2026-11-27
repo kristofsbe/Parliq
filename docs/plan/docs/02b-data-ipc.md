@@ -903,3 +903,11 @@ Normal Labs jobs only admit work when dictation is idle and run at background Qo
 - `takes` gains `start_coverage_cause` (incl. `unknown` for recovery) and `onset_evidence`; coverage is mandatory once audio is sealed or the take is finished. `◆ cold start` becomes the ash `✂?` glyph.
 - Bench `cleanup_ms` is nullable (cleanup-off candidates).
 - `ClientKind::Ctl` and the `control_edge` request specify Linux control edges; the worker protocol gains a generation-tagged `FirstWordTiming` message.
+
+## M5 changes (Studio Labs IPC)
+
+As built in `parliq_ipc::bench` (ADR-073); the agent serves them, Studio only reads and asks.
+- Served: `ListBenchCorpora` (answers `Corpora(BenchChoices)`: corpora with live sizes **and** the installed models, so the pickers need one round trip; `ListModels` stays unserved), `ListBenchRuns`, `StartBench`, `GetBenchRun` (run view with `progress?` while this agent runs it, attempts with their typed `Scorecard`), `GetBenchResults` (pages of 25, text excerpts ≤ 1200 bytes), `ControlBench` (`Cancel`; `Pause`/`Resume`/`RetryFailed` answer `Unsupported`: the bench pauses only for dictation), `ExportBench` + `ReadExport` (an in-memory export lease, 5 min, chunks ≤ 96 KiB base64; the client checks the SHA-256 and writes the file where the user chose; DTOs carry a suggested file name, never a path), and the new `RunCleanupAb { spec: CleanupAbSpec }` → `CleanupAb(CleanupAbView)` (text-only, answered inline).
+- `BenchSpec` = corpus key, `CorpusFilter { limit?, reviewed_only, tag? }`, candidates `{ model, cleanup: Option<OutputStyle> (None = off), lists? }`, passes 1–7, timing mode; replay is `offline`. `ExportFormat` gains `ScorecardCsv` beside `Csv` (per unit) and `Markdown`.
+- Event `BenchProgress { status_revision, run, state: BenchProgressView { stage, candidate, candidates, model, done, total } }` to `Topic::Bench`, after each committed unit and whenever the guard closes or reopens admission (`PausedForDictation`). Bench writer commits now invalidate `Topic::Bench` (they used to fall through to `History`). `StatusSnapshot` doesn't carry a bench summary yet; Studio's header derives `bench N/M` from the events.
+- IDs are the store's ULID strings; `expected` revisions on `ControlBench`/`ExportBench` are accepted but not checked yet (0 = any).

@@ -15,22 +15,19 @@
 
 use crate::sh::{cmd, git_rev, output, output_any, run};
 use anyhow::{Context, Result, bail, ensure};
-use parliq_audio::spool::SpoolReader;
-use parliq_core::{JobId, ModelId, Profile, SampleIndex, TakeId, Transcript};
-use parliq_ipc::worker::{TimingMode, VerifiedModelInput, pcm_sha256};
+use parliq_core::{ModelId, Profile, SampleIndex, Transcript};
+use parliq_ipc::bench::{BenchProgressView, CorpusFilter, REFERENCE_CLIPS};
+use parliq_ipc::worker::{TimingMode, VerifiedModelInput};
 use parliq_labs::bench::{
-    BenchItem, BenchReport, Candidate, CandidateReport, CleanupSpec, CleanupStyle, HostStamp,
-    ItemSource, REPORT_SCHEMA, ResultSink, RunControl, RunOptions, SnapshotStamp, TakeResult,
-    load_wav_i16, run_candidate_with,
+    BenchItem, BenchReport, Candidate, CleanupSpec, CleanupStyle, HostStamp, REPORT_SCHEMA,
+    RunControl, RunOptions, SnapshotStamp, load_wav_i16, run_candidate_with,
 };
 use parliq_labs::cleanup_ab::{self, AbItem};
-use parliq_store::bench::{
-    AttemptEnd, BenchWrite, NewAttempt, NewRun, ResultRow, SnapshotItem, snapshot_sha256,
-};
+use parliq_labs::run::{self, Frozen};
 use parliq_store::models::{self, Registry};
-use parliq_store::{LeaseHolder, MAX_LEASE_TTL, Store, StoreHandle, StoreOptions};
+use parliq_store::{Store, StoreHandle, StoreOptions};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -44,7 +41,10 @@ usage: cargo xtask bench <spec> [options]
                          [--a-lists …] [--b-lists …]
   <spec>        a name under bench/specs/ (e.g. `ort-e2e`) or a path to a spec JSON
   --corpus      History corpus: `pinned` (last 50 pinned takes), `golden`, or any corpus with
-                bench_corpus_takes rows. Needs the agent stopped (instance lock).
+                bench_corpus_takes rows; or `fixtures:reference-clips` (every installed
+                model's pinned reference clips), stored in History too (a fresh --history is
+                created). Needs the agent stopped (instance lock); Studio › Labs runs the
+                same code inside the agent.
   --history     History directory (default: the profile's data directory)
   options: [--label <host>] [--timing-mode background|interactive] [--passes N] [--threads N]
            [--cleanup off|verbatim|light|as_i_type] [--no-warmup] [--normal] [--root <dir>]
@@ -308,12 +308,14 @@ struct History {
 }
 
 impl History {
-    fn open(dir: &Path) -> Result<Self> {
+    /// `create`: a fixture-corpus run may start a fresh History (it needs no takes).
+    fn open(dir: &Path, create: bool) -> Result<Self> {
         ensure!(
-            dir.join(parliq_store::DB_FILE).exists(),
+            create || dir.join(parliq_store::DB_FILE).exists(),
             "no History at {}",
             dir.display()
         );
+        std::fs::create_dir_all(dir)?;
         let lock = std::fs::File::create(dir.join("agent.lock"))?;
         if lock.try_lock().is_err() {
             bail!(
@@ -341,159 +343,24 @@ fn history_dir(rest: &[String]) -> Result<PathBuf> {
     })
 }
 
-fn corpus_kind(id: &str) -> &'static str {
-    match id {
-        "pinned" => "pinned",
-        "golden" => "golden",
-        _ => "external",
-    }
-}
-
-/// Items, their snapshot rows and their newest raw transcripts.
-type Frozen = (Vec<BenchItem>, Vec<SnapshotItem>, Vec<Option<Transcript>>);
-
-/// Reads a History corpus into frozen items: sealed audio only, each read under a lease
-/// and checked against the digest the store recorded.
+/// Reads a History corpus into frozen items (`parliq_labs::run`, shared with the agent).
 fn history_items(h: &History, corpus: &str, with_audio: bool) -> Result<Frozen> {
-    let reader = h.store.reader()?;
-    let leases = h.store.leases();
-    let members = reader.bench_corpus(corpus)?;
-    let (mut items, mut snap, mut raws) = (Vec::new(), Vec::new(), Vec::new());
-    let mut skipped = 0;
-    for m in members {
-        let mut pcm = Vec::new();
-        if with_audio {
-            if !m.sealed {
-                skipped += 1;
-                continue;
-            }
-            let lease = match leases.lease_audio(&reader, m.take, LeaseHolder::Bench, MAX_LEASE_TTL)
-            {
-                Ok(l) => l,
-                Err(e) => {
-                    eprintln!("  skip {}: {e}", m.take);
-                    skipped += 1;
-                    continue;
-                }
-            };
-            let read = (|| -> Result<Vec<i16>> {
-                leases.check(lease.id)?;
-                let mut r =
-                    SpoolReader::open(&h.dir.join("takes").join(m.take.to_string()), lease.digest)
-                        .map_err(|e| anyhow::anyhow!("spool: {e}"))?;
-                r.range(SampleIndex(0)..lease.end)
-                    .map_err(|e| anyhow::anyhow!("spool: {e}"))
-            })();
-            leases.release(lease.id);
-            match read {
-                Ok(p) => pcm = p,
-                Err(e) => {
-                    eprintln!("  skip {}: {e}", m.take);
-                    skipped += 1;
-                    continue;
-                }
-            }
-        }
-        let raw: Option<Transcript> = m
-            .raw_transcript_json
-            .as_deref()
-            .and_then(|j| serde_json::from_str(j).ok());
-        let id = m.take.to_string();
-        snap.push(SnapshotItem {
-            take: Some(m.take),
-            external_asset_id: None,
-            audio_sha256: if with_audio {
-                pcm_sha256(&pcm).to_string()
-            } else {
-                String::new()
-            },
-            audio_samples: pcm.len() as u64,
-            key_up_offset_ms: m.key_up_sample.map(|s| s as f64 / 16.0),
-            key_up_offset_kind: if m.key_up_sample.is_some() {
-                "recorded"
-            } else if with_audio {
-                "synthetic_end"
-            } else {
-                "none"
-            },
-            reference_version_id: m.reference_version_id.clone(),
-            reference_text: m.reference_text.clone(),
-            reference_reviewed_at_ms: m.reference_reviewed_at_ms,
-            expected_terms: m.expected_terms.clone(),
-            tags: m.tags.clone(),
-        });
-        items.push(BenchItem {
-            id,
-            source: ItemSource::Take(m.take.to_string()),
-            pcm,
-            reference: Some(m.reference_text),
-            reference_reviewed: m.reference_reviewed_at_ms.is_some(),
-            expected_terms: m.expected_terms,
-            tags: m.tags,
-            capture_start: m.capture_start,
-        });
-        raws.push(raw);
+    let f = run::history_corpus(
+        &h.store.reader()?,
+        &h.store.leases(),
+        &h.dir.join("takes"),
+        corpus,
+        &CorpusFilter::default(),
+        with_audio,
+    )
+    .map_err(anyhow::Error::msg)?;
+    if f.skipped > 0 {
+        println!(
+            "  {} take(s) skipped (audio not sealed, expired or unreadable)",
+            f.skipped
+        );
     }
-    if skipped > 0 {
-        println!("  {skipped} take(s) skipped (audio not sealed, expired or unreadable)");
-    }
-    ensure!(!items.is_empty(), "corpus {corpus:?} has no usable takes");
-    Ok((items, snap, raws))
-}
-
-/// Commits each unit to `bench_take_results` through the writer (09: once per unit).
-struct StoreSink {
-    h: StoreHandle,
-    attempt: String,
-    committed: BTreeSet<(u32, u16)>,
-}
-
-impl ResultSink for StoreSink {
-    fn committed(&self) -> BTreeSet<(u32, u16)> {
-        self.committed.clone()
-    }
-
-    fn commit(&mut self, r: &TakeResult) -> Result<(), String> {
-        let (take, external) = match &r.source {
-            ItemSource::Take(t) => (t.parse().ok().map(TakeId), None),
-            ItemSource::External(a) => (None, Some(a.clone())),
-        };
-        self.h
-            .bench_blocking(BenchWrite::CommitResult(Box::new(ResultRow {
-                attempt_id: self.attempt.clone(),
-                snapshot_ordinal: r.ordinal,
-                take,
-                external_asset_id: external,
-                pass_index: r.pass,
-                raw_text: r.raw_text.clone(),
-                cleaned_text: r.cleaned_text.clone(),
-                patches_json: r.patches.to_string(),
-                ref_word_count: r.ref_word_count,
-                class_a_ref_count: r.class_a_ref_count,
-                wer: r.wer.and_then(|w| w.wer()),
-                cwer: r.cwer.and_then(|c| c.cwer()),
-                ner_score: r.ner_score,
-                raw_penalty: r.raw_penalty,
-                clean_penalty: r.clean_penalty,
-                negation_errors: r.negation_errors,
-                number_errors: r.number_errors,
-                term_hits: r.term_hits,
-                term_expected: r.term_expected,
-                false_term_inserts: r.false_term_inserts,
-                held_back_patches: r.held_back_patches,
-                total_proposed_patches: r.total_proposed_patches,
-                sim_keyup_to_text_ms: r.sim_keyup_to_text_ms,
-                encode_ms: r.encode_ms,
-                decode_ms: r.decode_ms,
-                rescore_ms: r.rescore_ms,
-                cleanup_ms: r.cleanup_ms,
-                rtf: r.rtf,
-                fallback_reason: r.fallback_reason.clone(),
-                completed_at_ms: r.completed_at_ms as i64,
-            })))
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
+    Ok(f)
 }
 
 fn cleanup_arg(v: Option<&str>, lists: Option<&str>, default: CleanupStyle) -> Result<CleanupSpec> {
@@ -609,18 +476,40 @@ pub fn bench(rest: &[String]) -> Result<()> {
     };
 
     let history = match corpus {
-        Some(_) => Some(History::open(&history_dir(rest)?)?),
+        Some(c) => Some(History::open(&history_dir(rest)?, c == REFERENCE_CLIPS)?),
         None => None,
     };
-    let (items, snapshot_items, name) = match (&spec, corpus, &history) {
+    let (items, frozen, name) = match (&spec, corpus, &history) {
         (Some(s), _, _) => (
             load_items(&root, s, &|id| Ok(resolver.resolve(id)?.dir))?,
             None,
             s.name.clone(),
         ),
+        (None, Some(c), Some(_)) if c == REFERENCE_CLIPS => {
+            // Every installed model's clips, as the agent freezes them (not only the
+            // candidates'), so the same corpus id means the same snapshot.
+            let mut ids: Vec<String> = models::catalog::all().map(|m| m.id.to_string()).collect();
+            ids.extend(
+                model_ids
+                    .iter()
+                    .filter(|m| !ids.contains(m))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+            let models: Vec<_> = ids
+                .iter()
+                .filter_map(|id| resolver.resolve(id).ok())
+                .collect();
+            let mut f = run::reference_clips(&models).map_err(anyhow::Error::msg)?;
+            (
+                std::mem::take(&mut f.items),
+                Some(f),
+                "reference-clips".into(),
+            )
+        }
         (None, Some(c), Some(h)) => {
-            let (items, snap, _) = history_items(h, c, true)?;
-            (items, Some(snap), format!("corpus-{c}"))
+            let mut f = history_items(h, c, true)?;
+            (std::mem::take(&mut f.items), Some(f), format!("corpus-{c}"))
         }
         _ => bail!("unreachable: spec or corpus"),
     };
@@ -651,108 +540,75 @@ pub fn bench(rest: &[String]) -> Result<()> {
     let host = host(value(rest, "--label"));
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
     let run_id = format!("{}-{}-{}", now.as_secs(), name, host.label);
+    let cands: Vec<run::RunCandidate> = model_ids
+        .iter()
+        .map(|id| {
+            Ok(run::RunCandidate {
+                candidate: resolver.candidate(id)?,
+                cleanup: cleanup.clone(),
+            })
+        })
+        .collect::<Result<_>>()?;
 
-    // History runs store the snapshot, run and attempts (02b).
-    let mut snapshot_stamp = None;
-    let db_run = JobId::new().to_string();
-    if let (Some(h), Some(snap), Some(c)) = (&history, &snapshot_items, corpus) {
-        let sid = JobId::new().to_string();
-        let hd = h.handle();
-        hd.bench_blocking(BenchWrite::FreezeSnapshot {
-            snapshot_id: sid.clone(),
-            corpus_id: c.to_owned(),
-            corpus_kind: corpus_kind(c),
-            items: snap.clone(),
-        })?;
-        hd.bench_blocking(BenchWrite::CreateRun(NewRun {
-            run_id: db_run.clone(),
-            snapshot_id: sid.clone(),
-            replay_mode: "offline",
-            timing_mode: match timing_mode {
-                TimingMode::Background => "background",
-                TimingMode::Interactive => "interactive",
-            },
-            passes_k: passes,
-            env_stamp_json: serde_json::to_string(&host)?,
-        }))?;
-        snapshot_stamp = Some(SnapshotStamp {
-            corpus_id: c.to_owned(),
-            snapshot_id: Some(sid),
-            snapshot_sha256: snapshot_sha256(snap).to_string(),
-            item_count: snap.len() as u32,
-            total_audio_sec: items.iter().map(|i| i.pcm.len() as f64 / 16_000.0).sum(),
-        });
-    }
-
-    let mut candidates: Vec<CandidateReport> = Vec::new();
-    for (ordinal, id) in model_ids.iter().enumerate() {
-        let cand = resolver.candidate(id)?;
-        println!(
-            "== candidate {} ({})",
-            cand.model.model, cand.model.adapter_id
-        );
-        let report = match &history {
-            Some(h) => {
-                let attempt = JobId::new().to_string();
-                h.handle()
-                    .bench_blocking(BenchWrite::StartAttempt(NewAttempt {
-                        attempt_id: attempt.clone(),
-                        run_id: db_run.clone(),
-                        candidate_ordinal: ordinal as u32,
-                        model_id: cand.model.model.to_string(),
-                        model_sha256: cand.model.root_sha256.to_string(),
-                        adapter_id: cand.model.adapter_id.clone(),
-                        backend: cand.backend.clone(),
-                        cleanup_style: cleanup.style.name().into(),
-                        cleanup_config_json: serde_json::to_string(&cleanup)?,
-                        vocab_enabled: false,
-                        vocab_revision: 0,
-                        vocab_sha256: String::new(),
-                    }))?;
-                let mut sink = StoreSink {
-                    h: h.handle(),
-                    attempt: attempt.clone(),
-                    committed: BTreeSet::new(),
-                };
-                let r = run_candidate_with(
-                    &opts,
-                    &cand,
-                    &items,
-                    RunControl {
-                        sink: Some(&mut sink),
-                        ..RunControl::default()
-                    },
-                );
-                h.handle()
-                    .bench_blocking(BenchWrite::FinishAttempt(AttemptEnd {
-                        attempt_id: attempt,
-                        status: match r.status.as_str() {
-                            "completed" => "completed",
-                            "cancelled" => "cancelled",
-                            _ => "failed",
-                        },
-                        worker_pid: r.worker_pid,
-                        completed_passes: if r.status == "completed" { passes } else { 0 },
-                        scorecard_json: Some(serde_json::to_string(&r.scorecard)?),
-                        error_tail: r.error_tail.clone().or(r.error.clone()),
-                    }))?;
-                r
-            }
-            None => run_candidate_with(&opts, &cand, &items, RunControl::default()),
-        };
-        if let Some(e) = &report.error {
-            eprintln!("  failed: {e}");
+    // History runs store the snapshot, run, attempts and units (02b), as the agent does.
+    let (candidates, snapshot_stamp) = match (&history, frozen) {
+        (Some(h), Some(mut f)) => {
+            let stored = run::admit(
+                &h.handle(),
+                &f,
+                timing_mode,
+                passes,
+                serde_json::to_string(&host)?,
+            )
+            .map_err(anyhow::Error::msg)?;
+            f.items = items;
+            let progress = |p: &BenchProgressView| {
+                if p.done == 0 || p.stage.finished() {
+                    println!("== {} {}/{} {:?}", p.model, p.done, p.total, p.stage);
+                }
+            };
+            let reports = run::run_attempts(
+                &h.handle(),
+                &stored,
+                &opts,
+                &cands,
+                &f.items,
+                run::AttemptControl {
+                    progress: Some(&progress),
+                    ..run::AttemptControl::default()
+                },
+            )
+            .map_err(anyhow::Error::msg)?;
+            println!(
+                "== stored bench run {} in {}",
+                stored.run_id,
+                h.dir.display()
+            );
+            let stamp = SnapshotStamp {
+                corpus_id: f.corpus_id.clone(),
+                snapshot_id: Some(stored.snapshot_id),
+                snapshot_sha256: stored.snapshot_sha256,
+                item_count: f.snapshot.len() as u32,
+                total_audio_sec: f.audio_sec(),
+            };
+            (reports, Some(stamp))
         }
-        candidates.push(report);
-    }
-    if let Some(h) = &history {
-        let all_ok = candidates.iter().all(|c| c.status == "completed");
-        h.handle().bench_blocking(BenchWrite::FinishRun {
-            run_id: db_run.clone(),
-            status: if all_ok { "completed" } else { "partial" },
-        })?;
-        println!("== stored bench run {db_run} in {}", h.dir.display());
-    }
+        _ => {
+            let mut reports = Vec::new();
+            for c in &cands {
+                println!(
+                    "== candidate {} ({})",
+                    c.candidate.model.model, c.candidate.model.adapter_id
+                );
+                let r = run_candidate_with(&opts, &c.candidate, &items, RunControl::default());
+                if let Some(e) = &r.error {
+                    eprintln!("  failed: {e}");
+                }
+                reports.push(r);
+            }
+            (reports, None)
+        }
+    };
 
     let report = BenchReport {
         schema_version: REPORT_SCHEMA,
@@ -823,11 +679,12 @@ fn cleanup_ab_cmd(rest: &[String]) -> Result<()> {
                 (items, format!("{} · {}", r.spec, c.model_id))
             }
             (None, Some(c)) => {
-                let h = History::open(&history_dir(rest)?)?;
-                let (items, _, raws) = history_items(&h, c, false)?;
-                let items = items
+                let h = History::open(&history_dir(rest)?, false)?;
+                let f = history_items(&h, c, false)?;
+                let items = f
+                    .items
                     .into_iter()
-                    .zip(raws)
+                    .zip(f.raws)
                     .filter_map(|(item, raw)| Some(AbItem { item, raw: raw? }))
                     .collect();
                 (items, format!("corpus {c}"))
@@ -932,7 +789,7 @@ fn pin_cmd(rest: &[String]) -> Result<()> {
         .map(str::parse)
         .transpose()?
         .unwrap_or(20);
-    let h = History::open(&history_dir(rest)?)?;
+    let h = History::open(&history_dir(rest)?, false)?;
     let rows = h
         .store
         .reader()?

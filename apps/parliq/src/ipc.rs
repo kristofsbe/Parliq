@@ -89,7 +89,7 @@ impl Hub {
     }
 
     /// Never blocks: a full queue marks a gap (the client resnapshots).
-    fn publish(&self, topics: &[Topic], event: &IpcEvent) {
+    pub(crate) fn publish(&self, topics: &[Topic], event: &IpcEvent) {
         self.publish_to(None, topics, event);
     }
 
@@ -162,6 +162,7 @@ impl Hub {
             "vocabulary_saved" => &[Topic::Vocabulary],
             "register_model" => &[Topic::Models],
             "draft_saved" => &[Topic::Drafts, Topic::History],
+            "bench" => &[Topic::Bench],
             _ => &[Topic::History],
         };
         self.publish(
@@ -464,6 +465,7 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
             "rerun",
             "held",
             "navigate",
+            "bench",
         ]
         .map(String::from)
         .to_vec(),
@@ -636,6 +638,18 @@ impl Session<'_> {
                 };
                 self.edit_vocabulary(expected_rules, edit.clone(), receipt)
             }
+            req @ (IpcRequest::ListBenchCorpora { .. }
+            | IpcRequest::ListBenchRuns { .. }
+            | IpcRequest::StartBench { .. }
+            | IpcRequest::GetBenchRun { .. }
+            | IpcRequest::GetBenchResults { .. }
+            | IpcRequest::ControlBench { .. }
+            | IpcRequest::ExportBench { .. }
+            | IpcRequest::ReadExport { .. }
+            | IpcRequest::RunCleanupAb { .. }) => match self.reader() {
+                Ok(r) => crate::labs::handle(req, r),
+                Err(e) => e,
+            },
             ref req @ (IpcRequest::SetPin { .. }
             | IpcRequest::DeleteHistory { .. }
             | IpcRequest::Rerun { .. }

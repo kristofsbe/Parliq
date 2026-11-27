@@ -147,6 +147,181 @@ impl StoreReader {
         Ok(rows)
     }
 
+    /// Runs, newest first, for Studio's past-runs list: at most `limit`, created before
+    /// `before_ms` when given (keyset on `(created_at_ms, run_id)`).
+    pub fn bench_runs(
+        &self,
+        before: Option<(i64, &str)>,
+        limit: u32,
+    ) -> Result<Vec<RunRow>, StoreError> {
+        let (ms, id) = before.unwrap_or((i64::MAX, ""));
+        let mut st = self.conn().prepare(&format!(
+            "{RUN_SELECT} WHERE (r.created_at_ms < ?1 OR (r.created_at_ms = ?1 AND r.run_id < ?2))
+             ORDER BY r.created_at_ms DESC, r.run_id DESC LIMIT ?3"
+        ))?;
+        let rows = st
+            .query_map(params![ms, id, limit], run_row)?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn bench_run(&self, run_id: &str) -> Result<Option<RunRow>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("{RUN_SELECT} WHERE r.run_id = ?1"),
+                [run_id],
+                run_row,
+            )
+            .optional()?)
+    }
+
+    /// Corpora with explicit History membership (`bench_corpus_takes`), by id.
+    pub fn bench_corpus_ids(&self) -> Result<Vec<String>, StoreError> {
+        let mut st = self
+            .conn()
+            .prepare("SELECT DISTINCT corpus_id FROM bench_corpus_takes ORDER BY 1")?;
+        let rows = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Runs left `queued`, `running` or `paused` (an agent that stopped mid-run).
+    pub fn bench_unfinished_runs(&self) -> Result<Vec<String>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT run_id FROM bench_runs WHERE status IN ('queued', 'running', 'paused')",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// A run's attempts in candidate order, with how many units each committed.
+    pub fn bench_attempts(&self, run_id: &str) -> Result<Vec<AttemptRow>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT a.attempt_id, a.candidate_ordinal, a.model_id, a.model_sha256, a.adapter_id,
+                    a.backend, a.cleanup_style, a.status, a.worker_pid, a.completed_passes,
+                    a.scorecard_json, a.error_tail, a.started_at_ms, a.completed_at_ms,
+                    (SELECT count(*) FROM bench_take_results t WHERE t.attempt_id = a.attempt_id)
+             FROM bench_attempts a WHERE a.run_id = ?1 ORDER BY a.candidate_ordinal",
+        )?;
+        let rows = st
+            .query_map([run_id], |r| {
+                Ok(AttemptRow {
+                    attempt_id: r.get(0)?,
+                    candidate_ordinal: r.get(1)?,
+                    model_id: r.get(2)?,
+                    model_sha256: r.get(3)?,
+                    adapter_id: r.get(4)?,
+                    backend: r.get(5)?,
+                    cleanup_style: r.get(6)?,
+                    status: r.get(7)?,
+                    worker_pid: r.get(8)?,
+                    completed_passes: r.get(9)?,
+                    scorecard_json: r.get(10)?,
+                    error_tail: r.get(11)?,
+                    started_at_ms: r.get(12)?,
+                    completed_at_ms: r.get(13)?,
+                    committed_units: r.get(14)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// The run an attempt belongs to.
+    pub fn bench_attempts_run(&self, attempt_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT run_id FROM bench_attempts WHERE attempt_id = ?1",
+                [attempt_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// An attempt's committed units in `(ordinal, pass)` order, after `after` when given.
+    pub fn bench_results(
+        &self,
+        attempt_id: &str,
+        after: Option<(u32, u16)>,
+        limit: u32,
+    ) -> Result<Vec<ResultRow>, StoreError> {
+        let (o, p) = after.map_or((-1, -1), |(o, p)| (i64::from(o), i64::from(p)));
+        let mut st = self.conn().prepare(
+            "SELECT attempt_id, snapshot_ordinal, take_id, external_asset_id, pass_index,
+                    raw_text, cleaned_text, patches_json, ref_word_count, class_a_ref_count,
+                    wer, cwer, ner_score, raw_penalty, clean_penalty, negation_errors,
+                    number_errors, term_hits, term_expected, false_term_inserts,
+                    held_back_patches, total_proposed_patches, sim_keyup_to_text_ms, encode_ms,
+                    decode_ms, rescore_ms, cleanup_ms, rtf, fallback_reason, completed_at_ms
+             FROM bench_take_results
+             WHERE attempt_id = ?1
+               AND (snapshot_ordinal > ?2 OR (snapshot_ordinal = ?2 AND pass_index > ?3))
+             ORDER BY snapshot_ordinal, pass_index LIMIT ?4",
+        )?;
+        let rows = st
+            .query_map(params![attempt_id, o, p, limit], |r| {
+                let take: Option<String> = r.get(2)?;
+                Ok(ResultRow {
+                    attempt_id: r.get(0)?,
+                    snapshot_ordinal: r.get(1)?,
+                    take: take.and_then(|t| t.parse().ok()).map(TakeId),
+                    external_asset_id: r.get(3)?,
+                    pass_index: r.get(4)?,
+                    raw_text: r.get(5)?,
+                    cleaned_text: r.get(6)?,
+                    patches_json: r.get(7)?,
+                    ref_word_count: r.get(8)?,
+                    class_a_ref_count: r.get(9)?,
+                    wer: r.get(10)?,
+                    cwer: r.get(11)?,
+                    ner_score: r.get(12)?,
+                    raw_penalty: r.get(13)?,
+                    clean_penalty: r.get(14)?,
+                    negation_errors: r.get(15)?,
+                    number_errors: r.get(16)?,
+                    term_hits: r.get(17)?,
+                    term_expected: r.get(18)?,
+                    false_term_inserts: r.get(19)?,
+                    held_back_patches: r.get(20)?,
+                    total_proposed_patches: r.get(21)?,
+                    sim_keyup_to_text_ms: r.get(22)?,
+                    encode_ms: r.get(23)?,
+                    decode_ms: r.get(24)?,
+                    rescore_ms: r.get(25)?,
+                    cleanup_ms: r.get(26)?,
+                    rtf: r.get(27)?,
+                    fallback_reason: r.get(28)?,
+                    completed_at_ms: r.get(29)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// A snapshot's references by ordinal (drill-down and exports).
+    pub fn bench_snapshot_refs(&self, snapshot_id: &str) -> Result<Vec<SnapshotRef>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT ordinal, take_id, external_asset_id, reference_text,
+                    reference_reviewed_at_ms IS NOT NULL, audio_samples
+             FROM bench_corpus_snapshot_items WHERE snapshot_id = ?1 ORDER BY ordinal",
+        )?;
+        let rows = st
+            .query_map([snapshot_id], |r| {
+                let take: Option<String> = r.get(1)?;
+                Ok(SnapshotRef {
+                    ordinal: r.get(0)?,
+                    take: take.and_then(|t| t.parse().ok()).map(TakeId),
+                    external_asset_id: r.get(2)?,
+                    reference_text: r.get(3)?,
+                    reviewed: r.get(4)?,
+                    audio_samples: r.get::<_, i64>(5)? as u64,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// `(status, scorecard_json)` of an attempt, for reports.
     pub fn bench_attempt_status(
         &self,
@@ -161,6 +336,81 @@ impl StoreReader {
             )
             .optional()?)
     }
+}
+
+const RUN_SELECT: &str = "SELECT r.run_id, r.created_at_ms, r.completed_at_ms, r.snapshot_id,
+        r.replay_mode, r.timing_mode, r.passes_k, r.env_stamp_json, r.status, s.corpus_id,
+        s.snapshot_sha256, s.item_count, s.total_audio_sec,
+        (SELECT count(*) FROM bench_attempts a WHERE a.run_id = r.run_id)
+     FROM bench_runs r JOIN bench_corpus_snapshots s ON s.snapshot_id = r.snapshot_id";
+
+fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RunRow> {
+    Ok(RunRow {
+        run_id: r.get(0)?,
+        created_at_ms: r.get(1)?,
+        completed_at_ms: r.get(2)?,
+        snapshot_id: r.get(3)?,
+        replay_mode: r.get(4)?,
+        timing_mode: r.get(5)?,
+        passes_k: r.get(6)?,
+        env_stamp_json: r.get(7)?,
+        status: r.get(8)?,
+        corpus_id: r.get(9)?,
+        snapshot_sha256: r.get(10)?,
+        item_count: r.get(11)?,
+        total_audio_sec: r.get(12)?,
+        attempt_count: r.get(13)?,
+    })
+}
+
+/// A stored run with its snapshot's identity (09 `bench_runs` ⋈ `bench_corpus_snapshots`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunRow {
+    pub run_id: String,
+    pub created_at_ms: i64,
+    pub completed_at_ms: Option<i64>,
+    pub snapshot_id: String,
+    pub replay_mode: String,
+    pub timing_mode: String,
+    pub passes_k: u16,
+    pub env_stamp_json: String,
+    pub status: String,
+    pub corpus_id: String,
+    pub snapshot_sha256: String,
+    pub item_count: u32,
+    pub total_audio_sec: f64,
+    pub attempt_count: u32,
+}
+
+/// A stored attempt (09 `bench_attempts`) and how many units it committed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttemptRow {
+    pub attempt_id: String,
+    pub candidate_ordinal: u32,
+    pub model_id: String,
+    pub model_sha256: String,
+    pub adapter_id: String,
+    pub backend: String,
+    pub cleanup_style: String,
+    pub status: String,
+    pub worker_pid: Option<u32>,
+    pub completed_passes: u16,
+    pub scorecard_json: Option<String>,
+    pub error_tail: Option<String>,
+    pub started_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+    pub committed_units: u32,
+}
+
+/// One frozen item's reference (09 `bench_corpus_snapshot_items`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SnapshotRef {
+    pub ordinal: u32,
+    pub take: Option<TakeId>,
+    pub external_asset_id: Option<String>,
+    pub reference_text: String,
+    pub reviewed: bool,
+    pub audio_samples: u64,
 }
 
 /// One item of a snapshot being frozen (09 `bench_corpus_snapshot_items`).

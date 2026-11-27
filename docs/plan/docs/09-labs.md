@@ -422,3 +422,11 @@ All v1 developer commands run via **`cargo xtask`** or **Parliq Studio UI** (the
 
 - `cleanup-full`/`cleanup-fast` are generated from 07; no re-listed case IDs.
 - The fast path uses `backend-ort` in M0–M6; `transcribe-cpp` GGUF arrives after M6b (ADR-032). Stale rapid-start count fixed.
+
+## M5 changes (Studio Labs)
+
+- Studio › Labs drives the bench through the agent (13 §2.13): `StartBench` freezes the corpus and stores the run in the agent, which runs each candidate in a fresh worker under the same `BenchGuard` the busy edge feeds, so §1 rule 3 holds for Studio runs (ADR-073). Runs left unfinished by a stopped agent are marked `cancelled` at the next launch (no resume yet).
+- New built-in corpus `fixtures:reference-clips` (kind `external`): every installed model's pinned `reference_audio` clips with their `reference_text` lines, references unreviewed. Stored as a snapshot like a History corpus (`external_asset_id = <model>:<path>`), so fixture runs appear in past runs and exports. `cargo xtask bench --corpus fixtures:reference-clips` runs the same code.
+- History corpora take filters at admission: the newest `limit` members, reviewed references only, one tag.
+- Exports render only from stored rows: Markdown (run, snapshot, host stamp, each candidate's scorecard rows and per-unit table), a per-unit CSV (`bench_take_results` columns, floats in shortest round-trip form so cells parse back to the stored `REAL`), and the per-metric scorecard CSV.
+- Cleanup A/B can replay a stored attempt's raw texts (pass 0; the store keeps text, not word timings) as well as a History corpus.

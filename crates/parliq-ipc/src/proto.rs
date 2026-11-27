@@ -7,6 +7,10 @@
 //! then an unknown request type gets `Error { code: Unsupported }`, which keeps 1.x
 //! clients forward compatible.
 
+use crate::bench::{
+    BenchAction, BenchAttemptView, BenchChoices, BenchProgressView, BenchRunSummary, BenchRunView,
+    BenchSpec, BenchTakeResultView, CleanupAbSpec, CleanupAbView, ExportFormat,
+};
 use parliq_core::history::{HistoryFilter, HistoryRow, TakeDetail};
 use parliq_core::settings::{OutputStyle, SettingsPatch, SettingsV1};
 use parliq_core::text::{RulesWarning, VocabularyEdit, VocabularyEntry};
@@ -185,6 +189,47 @@ pub enum IpcRequest {
         expected_rules: u64,
         edit: VocabularyEdit,
     },
+    /// Labs (09, 13 §3.3.5): the corpora and models a bench can use now.
+    ListBenchCorpora {
+        page: Page,
+    },
+    ListBenchRuns {
+        page: Page,
+    },
+    /// Freezes the corpus and starts the run in the agent's bench thread (09 §1).
+    StartBench {
+        spec: BenchSpec,
+    },
+    /// A run, its attempts (one page) and live progress.
+    GetBenchRun {
+        run: String,
+        page: Page,
+    },
+    GetBenchResults {
+        attempt: String,
+        page: Page,
+    },
+    /// `expected` is the run's commit revision when the client last read it; 0 = any.
+    ControlBench {
+        run: String,
+        expected: u64,
+        action: BenchAction,
+    },
+    /// Renders an export of the stored run; read it with `ReadExport`.
+    ExportBench {
+        run: String,
+        expected: u64,
+        format: ExportFormat,
+    },
+    ReadExport {
+        lease: LeaseId,
+        offset: u64,
+        limit: u32,
+    },
+    /// 09 §5.1 over frozen raw transcripts; text-only, answered inline.
+    RunCleanupAb {
+        spec: CleanupAbSpec,
+    },
 }
 
 impl IpcRequest {
@@ -198,6 +243,8 @@ impl IpcRequest {
                 | IpcRequest::Rerun { .. }
                 | IpcRequest::ResolveHeld { .. }
                 | IpcRequest::EditVocabulary { .. }
+                | IpcRequest::StartBench { .. }
+                | IpcRequest::ControlBench { .. }
         )
     }
 }
@@ -364,6 +411,28 @@ pub enum IpcResponse {
         rules_revision: u64,
         warnings: Vec<RulesWarning>,
     },
+    Corpora(BenchChoices),
+    BenchRuns(PageOf<BenchRunSummary>),
+    BenchAccepted {
+        run: String,
+    },
+    BenchRun {
+        run: Box<BenchRunView>,
+        attempts: PageOf<BenchAttemptView>,
+    },
+    BenchResults(PageOf<BenchTakeResultView>),
+    ExportLease {
+        lease: LeaseId,
+        suggested_name: String,
+        length: u64,
+        digest: Sha256,
+    },
+    ExportChunk {
+        offset: u64,
+        bytes_base64: String,
+        next_offset: Option<u64>,
+    },
+    CleanupAb(Box<CleanupAbView>),
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -407,6 +476,12 @@ pub enum IpcEvent {
     StoreChanged {
         commit_revision: u64,
         topics: Vec<Topic>,
+    },
+    /// A bench run's progress (coalescible; the store has the durable results).
+    BenchProgress {
+        status_revision: u64,
+        run: String,
+        state: BenchProgressView,
     },
     /// Events were dropped (slow client): re-query everything from these revisions.
     Resnapshot {
@@ -536,6 +611,15 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "resolve_held",
         "save_studio_state",
         "get_studio_state",
+        "list_bench_corpora",
+        "list_bench_runs",
+        "start_bench",
+        "get_bench_run",
+        "get_bench_results",
+        "control_bench",
+        "export_bench",
+        "read_export",
+        "run_cleanup_ab",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

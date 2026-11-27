@@ -267,6 +267,92 @@ impl AbReport {
     }
 }
 
+/// Takes kept for one rule's drill-down even when A and B agree on them.
+const EXAMPLES_PER_RULE: usize = 3;
+/// Drill-down items in one view (a frame holds them as excerpts).
+const MAX_VIEW_ITEMS: usize = 60;
+
+/// The 02b view of a report for Studio's Cleanup A/B card: per-rule counts on both sides
+/// and a drill-down of takes that differ, had something held back, or are one of a rule's
+/// first examples.
+pub fn view(report: &AbReport, title: &str) -> parliq_ipc::bench::CleanupAbView {
+    use parliq_ipc::bench::{AbItemView, AbRuleCounts, AbRuleView, CleanupAbView, excerpt};
+    let counts = |c: Option<&RuleCounts>| {
+        c.map(|c| AbRuleCounts {
+            applied: c.applied,
+            held: c.held,
+            held_by: c.held_by.iter().map(|(g, n)| (g.clone(), *n)).collect(),
+        })
+        .unwrap_or_default()
+    };
+    let mut names: Vec<&String> = report.a.rules.keys().chain(report.b.rules.keys()).collect();
+    names.sort();
+    names.dedup();
+    let rules: Vec<AbRuleView> = names
+        .iter()
+        .map(|r| AbRuleView {
+            rule: (*r).clone(),
+            a: counts(report.a.rules.get(*r)),
+            b: counts(report.b.rules.get(*r)),
+        })
+        .collect();
+    let pairs: Vec<_> = report.a.items.iter().zip(&report.b.items).collect();
+    let fired = |x: &TakeResult, rule: &str| {
+        x.applied_rules.iter().any(|r| r == rule) || x.held_rules.iter().any(|(r, _)| r == rule)
+    };
+    let mut keep: Vec<bool> = pairs
+        .iter()
+        .map(|(a, b)| {
+            a.cleaned_text != b.cleaned_text || !a.held_rules.is_empty() || !b.held_rules.is_empty()
+        })
+        .collect();
+    for r in &names {
+        for (i, _) in pairs
+            .iter()
+            .enumerate()
+            .filter(|(_, (a, b))| fired(a, r) || fired(b, r))
+            .take(EXAMPLES_PER_RULE)
+        {
+            keep[i] = true;
+        }
+    }
+    let items = pairs
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .take(MAX_VIEW_ITEMS)
+        .map(|((a, b), _)| AbItemView {
+            id: a.id.clone(),
+            take: match &a.source {
+                crate::bench::ItemSource::Take(t) => t.parse().ok().map(parliq_core::TakeId),
+                crate::bench::ItemSource::External(_) => None,
+            },
+            reference: excerpt(a.reference.as_deref().unwrap_or("")),
+            raw: excerpt(&a.raw_text),
+            a: excerpt(&a.cleaned_text),
+            b: excerpt(&b.cleaned_text),
+            a_rules: a.applied_rules.clone(),
+            b_rules: b.applied_rules.clone(),
+            a_held: a.held_rules.clone(),
+            b_held: b.held_rules.clone(),
+            differs: a.cleaned_text != b.cleaned_text,
+        })
+        .collect();
+    CleanupAbView {
+        title: title.to_owned(),
+        a_label: report.a.label.clone(),
+        b_label: report.b.label.clone(),
+        takes: report.a.items.len() as u32,
+        a: Box::new(report.a.scorecard.clone()),
+        b: Box::new(report.b.scorecard.clone()),
+        cwer_delta: report.cwer_delta,
+        ner_cleanup_delta_delta: report.ner_cleanup_delta_delta,
+        rules,
+        differing: report.diffs.len() as u32,
+        items,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

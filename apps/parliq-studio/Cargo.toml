@@ -16,6 +16,7 @@ dev-harness = []
 parliq-core.workspace = true
 parliq-audio.workspace = true
 parliq-ipc.workspace = true
+parliq-labs = { workspace = true, features = ["store"] }
 parliq-store.workspace = true
 parliq-ui.workspace = true
 anyhow.workspace = true

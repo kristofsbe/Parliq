@@ -1,15 +1,21 @@
 //! Labs bench (09): the worker client ([`WorkerControl`]), scoring ([`score`]) and the
 //! minimal bench runner and scorecard behind `cargo xtask bench` ([`bench`]).
 //!
-//! Built in M5 so far: offline replay of external clips through a fresh `parliq-worker`
-//! per candidate, WER-raw, simulated key-up → text, RTF and footprint. Corpus snapshots
-//! from History, CWER/NER, energy and Cleanup A/B come next (09 §2–§5).
+//! Built in M5: offline replay through a fresh `parliq-worker` per candidate, corpus
+//! snapshots from History or the fixture clips stored as runs ([`run`]), the 09 scorer,
+//! rusage energy, Cleanup A/B, and exports of stored runs ([`export`]).
 
 pub mod admission;
 pub mod bench;
 pub mod cleanup_ab;
+#[cfg(feature = "store")]
+pub mod export;
 pub mod metrics;
+#[cfg(feature = "store")]
+pub mod run;
 pub mod score;
+#[cfg(feature = "store")]
+pub mod views;
 mod worker;
 
 pub use worker::{LabsError, PauseOutcome, WorkerControl, WorkerHandle};

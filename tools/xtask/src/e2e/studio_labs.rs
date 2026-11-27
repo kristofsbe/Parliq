@@ -1,0 +1,246 @@
+//! e2e `studio-labs` (14 M5 exit: one click → scorecard → Markdown/CSV export; Cleanup A/B
+//! per rule; 13 §2.13, §3.3.5): Studio, opened from the agent with a harness script, runs
+//! two short benches over the fixture corpus (`fixtures:reference-clips`, every installed
+//! model, cleanup light then off) inside the agent, waits for each scorecard, opens the
+//! per-take drill-down, exports the first run, compares the two runs, runs Cleanup A/B over
+//! the selected run, and closes. A hello take lands while the first bench runs, which the
+//! agent reports as `paused · dictating`. The checks read the run's History: both runs and every
+//! attempt completed, and the exported CSV's rows and numbers are the stored ones.
+
+use super::{Check, agent_log, check, held_take, run_db, words};
+use crate::e2e::Session;
+use anyhow::Result;
+use serde_json::json;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+/// `(attempt_id, ordinal, pass, wer, ner_score)` of one stored unit.
+type StoredUnit = (String, i64, i64, Option<f64>, Option<f64>);
+
+pub(super) fn run(
+    s: &mut Session,
+    dir: &Path,
+    hello: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<serde_json::Value>,
+) -> Result<()> {
+    let exports = dir.join("exports");
+    let script = dir.join("studio-script.json");
+    let steps = json!([
+        "tab labs",
+        "labs corpus fixtures:reference-clips",
+        "labs models all",
+        "labs cleanup light",
+        "labs run",
+        "wait labs-done 1",
+        "labs drill",
+        "wait ms 2500",
+        format!("labs export {}", exports.display()),
+        "labs cleanup off",
+        "labs run",
+        "wait labs-done 2",
+        "labs compare 1",
+        "wait ms 2500",
+        "labs card ab",
+        "labs ab",
+        "labs ab-rule first",
+        "wait ms 3000",
+        "close"
+    ]);
+    let n_steps = steps.as_array().map_or(0, Vec::len);
+    std::fs::write(&script, serde_json::to_string_pretty(&steps)?)?;
+    let log_from = crate::studio::log_len();
+    let agent_from = agent_log().len();
+    s.studio_open_with(&[
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    // A take while the first bench runs (09 §1 rule 3): the guard pauses or hard-stops the
+    // worker, Studio's progress row reads `paused · dictating`, and the take still lands.
+    std::thread::sleep(Duration::from_secs(10));
+    let t = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "take_during_bench",
+        words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+        format!("{} {}", t["outcome"], t["text"]),
+    ));
+    takes.push(t);
+    let gone = crate::studio::wait_gone(Duration::from_secs(1500));
+    checks.push(check(
+        "studio_closes_its_window_and_exits",
+        gone.is_some(),
+        format!("{gone:?}"),
+    ));
+    let log = crate::studio::log_since(log_from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    checks.push(check(
+        "studio_connected_over_ipc",
+        log.contains("connected to the agent"),
+        "",
+    ));
+    let steps: Vec<&str> = log.lines().filter(|l| l.contains("harness step")).collect();
+    checks.push(check(
+        "every_script_step_ok",
+        steps.len() == n_steps && steps.iter().all(|l| l.contains("ok=true")),
+        steps.join(" | "),
+    ));
+    for (name, line) in [
+        ("studio_scorecard_loaded", "labs: run finished"),
+        ("studio_drill_down_loaded", "labs: drill-down loaded"),
+        ("studio_export_written", "labs: export written"),
+        ("studio_cleanup_ab_loaded", "labs: cleanup a/b loaded"),
+    ] {
+        let found: Vec<&str> = log
+            .lines()
+            .filter(|l| l.contains(line))
+            .map(str::trim)
+            .collect();
+        checks.push(check(name, !found.is_empty(), found.join(" | ")));
+    }
+    let alog = agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    let lines: Vec<&str> = alog
+        .lines()
+        .filter(|l| l.contains("labs:"))
+        .map(str::trim)
+        .collect();
+    let paused: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.contains("stage=PausedForDictation"))
+        .collect();
+    checks.push(check(
+        "bench_paused_for_dictation",
+        !paused.is_empty(),
+        paused.join(" | "),
+    ));
+    checks.push(check(
+        "agent_ran_the_benches",
+        alog.matches("labs: bench started").count() == 2
+            && alog.matches("labs: bench finished").count() == 2,
+        lines.join(" | "),
+    ));
+
+    // What the agent stored, read from the run's History.
+    let c = rusqlite::Connection::open_with_flags(
+        run_db(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let runs: Vec<(String, String, i64)> = c
+        .prepare(
+            "SELECT r.run_id, r.status, s.item_count FROM bench_runs r
+             JOIN bench_corpus_snapshots s ON s.snapshot_id = r.snapshot_id
+             WHERE s.corpus_id = 'fixtures:reference-clips' ORDER BY r.created_at_ms",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    checks.push(check(
+        "two_runs_completed",
+        runs.len() == 2 && runs.iter().all(|r| r.1 == "completed" && r.2 >= 2),
+        format!("{runs:?}"),
+    ));
+    let attempts: Vec<(String, String, String, String, i64)> = c
+        .prepare(
+            "SELECT a.run_id, a.model_id, a.cleanup_style, a.status,
+                    (SELECT count(*) FROM bench_take_results t WHERE t.attempt_id = a.attempt_id)
+             FROM bench_attempts a JOIN bench_runs r ON r.run_id = a.run_id
+             ORDER BY r.created_at_ms, a.candidate_ordinal",
+        )?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let items = runs.first().map_or(0, |r| r.2);
+    checks.push(check(
+        "every_attempt_completed_with_all_units",
+        attempts.len() >= 2
+            && attempts.iter().all(|a| a.3 == "completed" && a.4 == items)
+            && attempts.iter().any(|a| a.2 == "light")
+            && attempts.iter().any(|a| a.2 == "off"),
+        format!("{attempts:?}"),
+    ));
+
+    // The export: three files for the first run, the CSV holding exactly its stored rows.
+    let files: Vec<String> = std::fs::read_dir(&exports)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let has = |suffix: &str| files.iter().find(|f| f.ends_with(suffix)).cloned();
+    let (md, csv, sc) = (has(".md"), has("-takes.csv"), has("-scorecard.csv"));
+    checks.push(check(
+        "export_files_exist",
+        md.is_some() && csv.is_some() && sc.is_some() && files.len() == 3,
+        format!("{files:?}"),
+    ));
+    let first = runs.first().map(|r| r.0.clone()).unwrap_or_default();
+    let csv_text = csv
+        .map(|f| std::fs::read_to_string(exports.join(f)).unwrap_or_default())
+        .unwrap_or_default();
+    let mut rdr = csv_text.lines();
+    let header: Vec<&str> = rdr.next().unwrap_or("").split(',').collect();
+    let col = |name: &str| header.iter().position(|h| *h == name);
+    let stored: Vec<StoredUnit> = c
+        .prepare(
+            "SELECT t.attempt_id, t.snapshot_ordinal, t.pass_index, t.wer, t.ner_score
+             FROM bench_take_results t JOIN bench_attempts a ON a.attempt_id = t.attempt_id
+             WHERE a.run_id = ?1 ORDER BY a.candidate_ordinal, t.snapshot_ordinal, t.pass_index",
+        )?
+        .query_map([&first], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    // Dictated text can hold commas; the leading numeric columns never do.
+    let rows: Vec<Vec<&str>> = csv_text
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    let num = |v: &str| (!v.is_empty()).then(|| v.parse::<f64>().ok()).flatten();
+    let matches = rows.len() == stored.len()
+        && rows.iter().zip(&stored).all(|(r, s)| {
+            let get = |n: &str| col(n).and_then(|i| r.get(i).copied()).unwrap_or("");
+            get("run_id") == first
+                && get("attempt_id") == s.0
+                && get("snapshot_ordinal") == s.1.to_string()
+                && get("pass_index") == s.2.to_string()
+                && num(get("wer")) == s.3
+                && num(get("ner_score")) == s.4
+        });
+    checks.push(check(
+        "export_csv_matches_store",
+        matches && !stored.is_empty(),
+        format!(
+            "{} csv rows, {} stored rows for run {first}",
+            rows.len(),
+            stored.len()
+        ),
+    ));
+    let md_text = md
+        .map(|f| std::fs::read_to_string(exports.join(f)).unwrap_or_default())
+        .unwrap_or_default();
+    let models: Vec<&str> = attempts
+        .iter()
+        .filter(|a| a.0 == first)
+        .map(|a| a.1.as_str())
+        .collect();
+    checks.push(check(
+        "export_markdown_names_run_and_models",
+        md_text.contains(&first) && models.iter().all(|m| md_text.contains(m)),
+        format!("{} bytes, models {models:?}", md_text.len()),
+    ));
+    let _ = Command::new("screencapture")
+        .args(["-x", "-C"])
+        .arg(dir.join("after.png"))
+        .status();
+    Ok(())
+}

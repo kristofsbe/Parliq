@@ -2676,10 +2676,12 @@ dependencies = [
  "parliq-core",
  "parliq-ipc",
  "parliq-platform",
+ "parliq-store",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "ulid",
  "unicode-segmentation",
 ]
 
@@ -2763,6 +2765,7 @@ dependencies = [
  "parliq-audio",
  "parliq-core",
  "parliq-ipc",
+ "parliq-labs",
  "parliq-store",
  "parliq-ui",
  "rune",

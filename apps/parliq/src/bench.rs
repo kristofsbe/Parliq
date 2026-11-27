@@ -8,9 +8,9 @@
 //! hard-stops it without one; the worker is thawed and the bench resumes 5 s after the
 //! last take. Memory pressure kills a frozen worker ([`BenchHost::pressure_hook`]).
 //!
-//! The guard thread exists only once a bench has started. Today the harness starts and
-//! stops the bench (`xtask perf dictation-during-bench`); Studio's Labs tab will call the
-//! same [`BenchHost::start`] over IPC.
+//! The guard thread exists only once a bench has started. The harness starts and stops
+//! this looping bench (`xtask perf dictation-during-bench`); Studio's Labs runs go through
+//! `labs::LabsHost`, which takes the same guard ([`BenchHost::labs_guard`]).
 
 use parliq_core::PressureLevel;
 use parliq_ipc::worker::{TimingMode, VerifiedModelInput};
@@ -187,6 +187,22 @@ impl BenchHost {
         });
         tracing::info!("bench started");
         Ok(())
+    }
+
+    /// The guard for a Studio Labs run (`labs::LabsHost`): the one the busy hook feeds, so
+    /// dictation pre-empts that run the same way.
+    pub fn labs_guard(&self) -> Result<BenchGuard, String> {
+        if let Some(g) = self.guard.get() {
+            return Ok(g.clone());
+        }
+        let g = BenchGuard::new().map_err(|e| e.to_string())?;
+        let _ = self.guard.set(g.clone());
+        Ok(self.guard.get().cloned().unwrap_or(g))
+    }
+
+    /// The harness's looping bench is running (one bench at a time).
+    pub fn looping(&self) -> bool {
+        self.run.lock().map(|r| r.is_some()).unwrap_or(true)
     }
 
     /// Stops the loop (a unit in flight is cancelled at its next gate) and summarises it.

@@ -4,6 +4,7 @@
 //! `IpcTransport`; this crate works over any byte stream. [`worker`] is the 02b worker
 //! protocol over the same frames.
 
+pub mod bench;
 pub mod frame;
 pub mod proto;
 pub mod worker;
