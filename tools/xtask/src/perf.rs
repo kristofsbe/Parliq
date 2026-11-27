@@ -77,6 +77,8 @@ pub struct PerfOpts {
     pub takes_given: bool,
     /// `suite --rejudge <summary.json>`.
     pub rejudge: Option<PathBuf>,
+    /// `compare-hex --parliq-only`: the Parliq blocks alone, a harness check (never recorded).
+    pub parliq_only: bool,
 }
 
 impl PerfOpts {
@@ -144,6 +146,7 @@ impl PerfOpts {
             check_hex: rest.iter().any(|a| a == "--check-hex"),
             takes_given: rest.iter().any(|a| a == "--takes"),
             rejudge: val("--rejudge").map(PathBuf::from),
+            parliq_only: rest.iter().any(|a| a == "--parliq-only"),
         })
     }
 }

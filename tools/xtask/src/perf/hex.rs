@@ -284,10 +284,23 @@ impl HexApi {
 }
 
 /// Waits until Hex reports its model loaded and its permissions ready.
+/// A model file placed by hand is installed but not verified: Hex checks it against its
+/// pin and writes its receipt on `model use` (its "Enable" path), once.
 fn hex_ready(api: &HexApi, bound: Duration) -> Result<Value> {
     let deadline = Instant::now() + bound;
+    let mut asked = false;
     loop {
         let st = api.status().unwrap_or(Value::Null);
+        if !asked
+            && st["model"]["installed"] == true
+            && st["permissions"]["transcription_model"] == false
+            && st["model"]["preparing"].is_null()
+        {
+            asked = true;
+            let reply =
+                api.control(json!({ "command": "model-use", "model": "parakeet_unified_en" }))?;
+            println!("Hex verifies its model: {reply}");
+        }
         let ready = st["permissions"]["ready"] == true && st["model"]["preparing"].is_null();
         if ready || Instant::now() >= deadline {
             return Ok(st);
@@ -679,6 +692,10 @@ pub(super) fn compare(o: &PerfOpts) -> Result<()> {
     );
     let h = hex_opts(o);
     let root = crate::root();
+    ensure!(
+        !(o.parliq_only && o.record),
+        "--parliq-only checks the harness; it never records a comparison"
+    );
     let hex_app = ensure_hex(&h.hex_dir)?;
     let hex_data = h.hex_dir.join("data");
     seed_hex_data(&hex_data)?;
@@ -686,7 +703,8 @@ pub(super) fn compare(o: &PerfOpts) -> Result<()> {
         launch_hex(&hex_app, &hex_data, false)?;
         println!(
             "\nACTION NEEDED on {}: Hex's setup window is open. Grant Microphone with its \
-             button (then Allow in the macOS dialog) and Accessibility (its button, or System \
+             Allow button (then Allow in the macOS dialog) and \"Device Control and Data Access\" \
+             (Accessibility: its Allow button, or System \
              Settings → Privacy & Security → Accessibility → + → {}). Don't use its reset or \
              login-item steps. Confirm with `cargo xtask mini perf compare-hex --check-hex`.",
             output(&mut cmd("hostname", &["-s"])).unwrap_or_default(),
@@ -737,7 +755,12 @@ pub(super) fn compare(o: &PerfOpts) -> Result<()> {
     };
     let mut blocks = Vec::new();
     for i in 0..h.blocks {
-        for app in [App::Parliq, App::Hex] {
+        let apps: &[App] = if o.parliq_only {
+            &[App::Parliq]
+        } else {
+            &[App::Parliq, App::Hex]
+        };
+        for &app in apps {
             let n = blocks.len();
             blocks.push(
                 block(app, n, &h, &ctx).with_context(|| format!("block {i} {}", app.name()))?,
