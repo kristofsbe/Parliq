@@ -13,6 +13,9 @@ const MANIFESTS: &[&str] = &[
     // The same model through ONNX Runtime: the worker's Labs backend on macOS and the
     // Windows/Linux daily engine candidate (M5, M7 P1).
     include_str!("../../catalog/nemotron-en-ort-1120ms-int8.json"),
+    // The same export unquantized: the CUDA EP candidate on Linux (M8), because the INT8
+    // graph's quantize/integer-matmul nodes stay on the CPU under CUDA (ADR-0XX).
+    include_str!("../../catalog/nemotron-en-ort-1120ms-fp32.json"),
 ];
 
 /// Adapters some build implements (AC-15.5): imports for other adapters are refused.
