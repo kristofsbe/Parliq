@@ -20,6 +20,7 @@ mod recover;
 pub mod retention;
 mod schema;
 mod settings;
+pub mod vocab;
 mod writer;
 
 pub use cmd::{
@@ -43,6 +44,7 @@ pub use retention::{
 };
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION, default_settings_v1, migrate};
 pub use settings::{CurrentSettings, RECEIPT_WINDOW_MS, RequestReceipt, SettingsSaved};
+pub use vocab::{Compile, Dictionary, RuleRevision, VocabularySaved};
 
 use parliq_core::{
     DeliveryAttemptId, DraftId, DumpId, Profile, SettingsRevision, SettingsV1, TakeId,
@@ -144,6 +146,8 @@ pub struct CommitIds {
     /// The take's row revision after the commit (02b `TakeCommitted`); `None` when the
     /// command touched no take or the take is gone.
     pub take_revision: Option<u64>,
+    /// The `rule_revisions` id a `vocabulary_saved` commit made current.
+    pub rules: Option<u64>,
 }
 
 /// Called on the writer thread after every command. Keep it cheap and
@@ -185,6 +189,7 @@ pub(crate) enum Msg {
     },
     SaveSettings(settings::SaveSettings),
     Edit(mutate::EditMsg),
+    SaveVocabulary(vocab::SaveVocabulary),
     Shutdown,
 }
 
@@ -346,6 +351,31 @@ impl StoreHandle {
             .send(Msg::SaveSettings(settings::SaveSettings {
                 expected,
                 settings: Box::new(settings),
+                receipt,
+                reply: tx,
+            }))
+            .map_err(|_| StoreError::Closed)?;
+        rx.recv().map_err(|_| StoreError::Closed)?
+    }
+
+    /// Applies `edits` to the vocabulary library if rule revision `expected` is still
+    /// current (02b compare-and-set), runs `compile` on the result and writes the next
+    /// complete `rule_revisions` snapshot, all in one transaction. A compile error is
+    /// `Invalid` and writes nothing. Waits for the writer: **IPC, Studio and startup
+    /// only, never the paste path**. Reported to the event sink as `vocabulary_saved`.
+    pub fn save_vocabulary_blocking(
+        &self,
+        expected: u64,
+        edits: Vec<parliq_core::text::VocabularyEdit>,
+        compile: Compile,
+        receipt: Option<RequestReceipt>,
+    ) -> Result<VocabularySaved, StoreError> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(Msg::SaveVocabulary(vocab::SaveVocabulary {
+                expected,
+                edits,
+                compile,
                 receipt,
                 reply: tx,
             }))

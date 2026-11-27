@@ -22,6 +22,93 @@ pub struct TermId(pub u32);
 #[serde(transparent)]
 pub struct UserRuleId(pub u32);
 
+// ── Vocabulary (07 §6.2.3, 02b `terms` / `user_rules`) ──────────────────────────────
+
+/// One vocabulary term (02b `terms`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermSpec {
+    pub id: TermId,
+    /// e.g. "T3 Code".
+    pub canonical: String,
+    /// As-I-type form, e.g. "t3code".
+    pub typed: Option<String>,
+    /// At most 8, e.g. ["t three code", "tea three code"].
+    pub sounds_like: Vec<String>,
+    /// Emit exactly `canonical` in every style.
+    pub keep_case: bool,
+    /// The user marks this term's spellings as risky.
+    pub force_risky: bool,
+}
+
+/// A whole-word, case-insensitive user replacement rule (02b `user_rules`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserRuleSpec {
+    pub id: UserRuleId,
+    pub from: String,
+    pub to: String,
+}
+
+/// A term as the user enters it: [`TermSpec`] without the store-assigned id (02b `NewTerm`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewTerm {
+    pub canonical: String,
+    pub typed: Option<String>,
+    pub sounds_like: Vec<String>,
+    pub keep_case: bool,
+    pub force_risky: bool,
+}
+
+impl NewTerm {
+    pub fn with_id(self, id: TermId) -> TermSpec {
+        TermSpec {
+            id,
+            canonical: self.canonical,
+            typed: self.typed,
+            sounds_like: self.sounds_like,
+            keep_case: self.keep_case,
+            force_risky: self.force_risky,
+        }
+    }
+}
+
+/// One change to the vocabulary library (02b `VocabularyEdit`). Every saved batch of
+/// edits writes one new `rule_revisions` snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum VocabularyEdit {
+    AddTerm(NewTerm),
+    UpdateTerm(TermSpec),
+    DeleteTerm(TermId),
+    AddRule { from: String, to: String },
+    UpdateRule(UserRuleSpec),
+    DeleteRule(UserRuleId),
+}
+
+/// A library row with its own revision (02b `VocabularyEntry`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum VocabularyEntry {
+    Term { term: TermSpec, revision: u64 },
+    Rule { rule: UserRuleSpec, revision: u64 },
+}
+
+/// Who a compiled vocabulary key belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Owner {
+    Term(TermId),
+    UserRule(UserRuleId),
+}
+
+/// A vocabulary entry that compiles but deserves a look (07 §6.2.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RulesWarning {
+    RiskySpelling { term: TermId, spelling: String },
+    ContainsNegation { owner: Owner, key: String },
+    ContainsNumber { owner: Owner, key: String },
+    ChangesPronoun { owner: Owner, key: String },
+    ChangesQuantifier { owner: Owner, key: String },
+}
+
 /// Index of a patch in emission order within one take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

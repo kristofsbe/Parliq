@@ -11,35 +11,7 @@ use crate::phonetic;
 use crate::tokenize::fold_word;
 use crate::wordlists::{CommonWords, NEG, PRONOUNS, QUANTIFIERS, has};
 
-/// One vocabulary term (02b `terms`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TermSpec {
-    pub id: TermId,
-    /// e.g. "T3 Code".
-    pub canonical: String,
-    /// As-I-type form, e.g. "t3code".
-    pub typed: Option<String>,
-    /// At most 8, e.g. ["t three code", "tea three code"].
-    pub sounds_like: Vec<String>,
-    /// Emit exactly `canonical` in every style.
-    pub keep_case: bool,
-    /// The user marks this term's spellings as risky.
-    pub force_risky: bool,
-}
-
-/// A whole-word, case-insensitive user replacement rule (02b `user_rules`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct UserRuleSpec {
-    pub id: UserRuleId,
-    pub from: String,
-    pub to: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Owner {
-    Term(TermId),
-    UserRule(UserRuleId),
-}
+pub use parliq_core::text::{Owner, RulesWarning, TermSpec, UserRuleSpec};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RulesError {
@@ -59,15 +31,6 @@ pub enum RulesError {
     TooMany { terms: usize },
     #[error("could not build the matcher: {0}")]
     Automaton(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum RulesWarning {
-    RiskySpelling { term: TermId, spelling: String },
-    ContainsNegation { owner: Owner, key: String },
-    ContainsNumber { owner: Owner, key: String },
-    ChangesPronoun { owner: Owner, key: String },
-    ChangesQuantifier { owner: Owner, key: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

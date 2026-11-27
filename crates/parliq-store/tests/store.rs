@@ -790,3 +790,115 @@ fn settings_compare_and_set_and_receipts() -> R {
     assert!(now.commit_revision >= 1);
     Ok(())
 }
+
+// Protects 02b §Settings and precedence for vocabulary: an edit is a compare-and-set on
+// `current_rules_id` that writes the library rows and one complete `rule_revisions`
+// snapshot in the same transaction; a library that doesn't compile writes nothing; a
+// request ID replays; an old revision stays readable after the term is deleted, so a
+// take's `rule_revision_id` still names the vocabulary it used.
+#[test]
+fn vocabulary_edits_write_rule_revisions() -> R {
+    use parliq_core::text::{NewTerm, TermId, VocabularyEdit, VocabularyEntry};
+    let dir = TempDir::new();
+    let (commit_tx, commits) = mpsc::channel();
+    let events: EventSink = Box::new(move |e| {
+        if let StoreEvent::Committed { kind, ids, .. } = e {
+            let _ = commit_tx.send((kind, ids.rules));
+        }
+    });
+    let (store, _) = Store::open(
+        &dir.0,
+        StoreOptions {
+            events: Some(events),
+            ..StoreOptions::default()
+        },
+    )?;
+    let reader = store.reader()?;
+    let boot = reader.current_rules()?;
+    assert_eq!(
+        (boot.id, boot.dictionary.clone()),
+        (1, Dictionary::default())
+    );
+    let ok = || -> Compile { Box::new(|_| Ok("test-compiler/1".to_owned())) };
+    let parliq = NewTerm {
+        canonical: "Parliq".into(),
+        typed: None,
+        sounds_like: vec!["par lick".into()],
+        keep_case: true,
+        force_risky: false,
+    };
+    let h = store.handle();
+    let receipt = RequestReceipt::new("01JREQUEST00000000000000VB", b"add parliq");
+    let saved = h.save_vocabulary_blocking(
+        1,
+        vec![
+            VocabularyEdit::AddTerm(parliq.clone()),
+            VocabularyEdit::AddRule {
+                from: "friday".into(),
+                to: "5".into(),
+            },
+        ],
+        ok(),
+        Some(receipt.clone()),
+    )?;
+    assert_eq!((saved.rules_revision, saved.replayed), (2, false));
+    assert_eq!(commits.recv()?, ("vocabulary_saved", Some(2)));
+    let rev2 = reader.current_rules()?;
+    assert_eq!(
+        rev2.dictionary.terms,
+        vec![parliq.clone().with_id(TermId(1))]
+    );
+    assert_eq!(rev2.dictionary.rules.len(), 1);
+    assert_eq!(rev2.compiler_version, "test-compiler/1");
+    assert_ne!(rev2.sha256, boot.sha256);
+
+    // The same request again replays; a stale expected revision loses.
+    let again = h.save_vocabulary_blocking(1, vec![], ok(), Some(receipt))?;
+    assert_eq!((again.rules_revision, again.replayed), (2, true));
+    assert!(matches!(
+        h.save_vocabulary_blocking(1, vec![VocabularyEdit::DeleteTerm(TermId(1))], ok(), None),
+        Err(StoreError::Conflict { current: 2 })
+    ));
+    // The compiler refuses: neither the row nor a revision is written.
+    let refuse: Compile = Box::new(|d| {
+        assert_eq!(d.terms.len(), 2, "the compiler sees the edited library");
+        Err("key \"par lick\" is claimed twice".to_owned())
+    });
+    assert!(matches!(
+        h.save_vocabulary_blocking(
+            2,
+            vec![VocabularyEdit::AddTerm(parliq.clone())],
+            refuse,
+            None
+        ),
+        Err(StoreError::Invalid(_))
+    ));
+    assert!(matches!(
+        h.save_vocabulary_blocking(2, vec![VocabularyEdit::DeleteTerm(TermId(9))], ok(), None),
+        Err(StoreError::NotFound("term"))
+    ));
+    let (entries, current, _) = reader.vocabulary()?;
+    assert_eq!((entries.len(), current), (2, 2));
+
+    // Update bumps the row revision; delete leaves revision 3's snapshot readable.
+    let mut renamed = parliq.clone().with_id(TermId(1));
+    renamed.typed = Some("parliq".into());
+    h.save_vocabulary_blocking(
+        2,
+        vec![VocabularyEdit::UpdateTerm(renamed.clone())],
+        ok(),
+        None,
+    )?;
+    let (entries, _, _) = reader.vocabulary()?;
+    assert!(matches!(&entries[0], VocabularyEntry::Term { term, revision: 2 } if *term == renamed));
+    let gone =
+        h.save_vocabulary_blocking(3, vec![VocabularyEdit::DeleteTerm(TermId(1))], ok(), None)?;
+    assert_eq!(gone.rules_revision, 4);
+    assert!(reader.current_rules()?.dictionary.terms.is_empty());
+    assert_eq!(reader.rule_revision(3)?.dictionary.terms, vec![renamed]);
+    assert!(matches!(
+        reader.rule_revision(9),
+        Err(StoreError::NotFound("rule revision"))
+    ));
+    Ok(())
+}

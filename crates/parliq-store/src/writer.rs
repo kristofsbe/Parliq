@@ -3,7 +3,7 @@
 use crate::cmd::*;
 use crate::codes::{AttemptSource, Code};
 use crate::delivery::DeliveryOutcome;
-use crate::{AudioLeases, CommitIds, EventSink, Msg, StoreError, StoreEvent, sha256};
+use crate::{AudioLeases, CommitIds, EventSink, Msg, StoreError, StoreEvent, sha256, vocab};
 use parliq_core::{DeliveryAttemptId, StartCoverage, TakeId};
 use parliq_platform::signpost::{DISK_ID, Name, SignpostSpan};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -128,6 +128,36 @@ pub(crate) fn run(
                     }
                 };
                 let _ = edit.reply.send(result);
+                if let (Some(sink), Some(event)) = (events.as_mut(), event) {
+                    sink(event);
+                }
+            }
+            Msg::SaveVocabulary(save) => {
+                let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
+                let vocab::SaveVocabulary {
+                    expected,
+                    edits,
+                    compile,
+                    receipt,
+                    reply,
+                } = save;
+                let result = save_vocabulary(&mut conn, expected, &edits, compile, receipt);
+                drop(span);
+                let event = match &result {
+                    Ok(saved) if !saved.replayed => {
+                        dirty = true;
+                        Some(StoreEvent::Committed {
+                            commit_revision: saved.commit_revision,
+                            kind: "vocabulary_saved",
+                            ids: CommitIds {
+                                rules: Some(saved.rules_revision),
+                                ..CommitIds::default()
+                            },
+                        })
+                    }
+                    _ => None,
+                };
+                let _ = reply.send(result);
                 if let (Some(sink), Some(event)) = (events.as_mut(), event) {
                     sink(event);
                 }
@@ -380,6 +410,42 @@ fn save_settings(
                 tx.query_row("SELECT commit_revision FROM store_state", [], |r| r.get(0))?;
             crate::SettingsSaved {
                 revision,
+                commit_revision: commit as u64,
+                replayed: true,
+            }
+        }
+    };
+    tx.commit()?;
+    Ok(out)
+}
+
+fn save_vocabulary(
+    conn: &mut Connection,
+    expected: u64,
+    edits: &[parliq_core::text::VocabularyEdit],
+    compile: vocab::Compile,
+    receipt: Option<crate::RequestReceipt>,
+) -> Result<crate::VocabularySaved, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved = vocab::save(
+        &tx,
+        expected,
+        edits,
+        compile,
+        receipt.as_ref(),
+        crate::now_ms(),
+    )?;
+    let out = match saved {
+        vocab::Saved::New(rules_revision) => crate::VocabularySaved {
+            rules_revision,
+            commit_revision: bump_commit(&tx)?,
+            replayed: false,
+        },
+        vocab::Saved::Replayed(rules_revision) => {
+            let commit: i64 =
+                tx.query_row("SELECT commit_revision FROM store_state", [], |r| r.get(0))?;
+            crate::VocabularySaved {
+                rules_revision,
                 commit_revision: commit as u64,
                 replayed: true,
             }
