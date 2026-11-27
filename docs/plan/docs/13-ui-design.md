@@ -1271,3 +1271,41 @@ The final HTML docs use the same design language. They must be self-contained: n
 5. ⌘F focuses search; `is:partial` keeps only `✂?` rows; clearing the box restores the list.
 6. With the agent running, ⌘B pins (▣), A applies the first held edit and copies it, R adds a re-run version, ⌫⌫ deletes the take; with the agent quit, they show `needs the agent`. ⌘C copies the final text.
 7. Light and dark appearance both follow the system, with no colour besides ink, paper, ash and ember.
+
+## M6b changes
+
+- **The floating editor is built** (`parliq_ui::editor::RuneEditor`, ADR-0XX "M6b editor as built"): a Rune overlay with a `rune-kit` `TextArea` (no syntax feature), registered before `try_run` with `prewarm: false`, `release_gpu_when_hidden()`, `KeyPolicy::OnDemand`, `OverlayInput::All` and the floating window level (3), bottom right, 520 × 360 pt, 24 pt from the edges. Other threads feed it owned messages through `parliq_platform::EditorSurface`; it answers with `EditorEvent`s (autosave, Send, copy, visibility).
+- **Draft surface (§2.7).** A take whose delivery posted nothing (`Draft`, `Failed` with text) is appended to the editor's draft as its own paragraph and the editor shows without focus. The HUD says `⌁ kept as draft · ⌘↩ insert` for 3 s. `Unconfirmed` never reaches it. Without a usable editor (the overlay reported `Unavailable`), the M1 path stays: a History draft, `⌁ kept as draft · ⌃⌥V`.
+- **Editor mode (§2.8).** `⌃⌥E`, the menu item or Settings › Output `destination = editor` turn it on; the frontmost app is frozen as the destination (`→ <name>`). Each take is cleaned against the editor's own text before the caret (S9) and inserted there as one undo step; nothing is posted; the HUD says `✎ in editor · N w`. A take never replaces a selection: it lands after it.
+- **Recovered and cancelled takes (§2.5, AC-21.2).** Startup recovery's drafts are inserted into the editor (shown), never pasted. An accepted take cancelled with Esc shows `cancelled · ⌃⌥Z recover` when History and the spool exist; `⌃⌥Z` (consumed only for 60 s) or Menu › Recover cancelled take re-reads its spool through the engine (the recovery path, same zero lead-in) into the editor.
+- **One draft.** The editor's document is one `drafts` row with `reason = editor`, autosaved 2 s after the last edit and after each take, with every inserted take as a `draft_sources` row (so a recovered take's `Unconfirmed` still marks Paste Last as possibly duplicate). `⌘⌫` discards with `discarded · ↶ undo (⌘Z)` for 5 s, then tombstones the row (`DraftClosed { Discarded }`). `⌘N` starts a new draft and leaves the old one in History. An unsent editor draft reopens, hidden, at the next launch.
+- **Send (`⌘↩`).** Saves, hides the editor, activates the destination (the one activation Parliq performs: `yieldActivationToApplication:` then `activateWithOptions:` with no options, ≤ 500 ms for it to be frontmost), then runs the ordinary delivery transaction with a fresh target. `Inserted`/`Unconfirmed` close the draft as sent (`sent_at_ms`; it stays a Paste Last candidate) and start a new one; anything else keeps the draft and shows the editor again with `couldn't send · kept`. With no destination (a draft opened without one), the app the user is in is still frontmost, because the editor never activates Parliq, and Send delivers there. The running-apps destination picker (`→ <destination> ▾`) isn't built: the title shows the destination only.
+- **Realtime (§2.9).** `⌃⌥R`, the menu item or Settings › Output `realtime_visible`. The engine thread builds a preview by reading what the session has decoded (`EngineSession::preview`), at most every 160 ms and only while subscribed; the HUD (Core Animation) grows to 420 × 84 pt around its bottom centre with two wrapped lines, stable in paper and tentative in ash, plus the ember `▌`; in editor mode the editor shows the same line between the document and the footer. It is never part of the document, its undo or autosave. Not built: the 600 ms "final text" beat before the outcome line (step 4); the outcome line follows directly.
+- **Differences from §3.2:** the preview is a line under the text, not an overlay at the caret rect; the text is Space Grotesk 15 on rune-kit's fixed 13 × 1.35 line (17.5 pt), not 22; the HUD `ED`/`RT` chips aren't built (the HUD is a click-through Core Animation panel on macOS, ADR-040), so the shortcuts and the menu are the toggles. The toggles change the mode for the session; Settings › Output holds the default across launches.
+
+**Flow coverage (14 M6b exit: every flow in §2 has a fixture or a manual checklist entry).**
+
+| Flow | Covered by |
+|---|---|
+| §2.1 hold-to-talk, edge states | M1–M5 e2e (`hello`, `first-word-*`, `onset-cold`, `warming-model`, …); unchanged |
+| §2.2 latched | `parliq-deliver` hold reducer fixtures; physical double-tap on the MBP (S8 checklist) |
+| §2.3 append | not built (M2 continuation is reducer-only); in editor mode the editor is the dump (`editor-draft`) |
+| §2.5 cancel and recover | `e2e cancel`, `e2e editor-recover` (Esc → `cancelled · ⌃⌥Z recover` → editor); `parliq-platform` HUD copy test |
+| §2.6 kept as said | `e2e cleanup-fillers`, `studio-actions` |
+| §2.7 draft | `e2e editor-draft` (secure field → editor, copy), `draft-secure-field` (no editor path stays), `parliq-deliver` `route` table (Unconfirmed never a draft) |
+| §2.8 long dump | `e2e editor-draft` (editor mode take at the caret, Send), `parliq-ui` `editor::doc` tests (one undo step per take, S9 join, no selection replaced, autosave revisions); manual list below for typing, IME, VoiceOver, keys |
+| §2.9 realtime | `e2e realtime-parity`, `parliq-coreml` `realtime_parity` (preview reads never change the transcript) |
+| §2.10–2.13 | Studio agents' scenarios (M4/M5) |
+
+**Manual checklist (editor and realtime; mini-m4 over Screen Sharing or the MBP, the dev bundle; IME and VoiceOver are human-only):**
+1. `⌃⌥E` with TextEdit in front: the editor appears bottom right without taking focus (TextEdit keeps the caret and typing goes there); the title reads `→ textedit`. `⌃⌥E` again hides it.
+2. Hold ⌥R and speak twice: each take appears at the editor's caret; click into the editor and `⌘Z` removes the last take whole, `⇧⌘Z` brings it back. Typing between takes works; the next take joins with one space.
+3. Select a word in the editor and dictate: the selection stays, the take lands after it.
+4. `⌘⇧C` copies the whole draft (the footer flashes `copied`); `Esc` hides the editor and TextEdit is key again.
+5. `⌘↩` in the editor: it hides, TextEdit comes forward and receives the draft once; the editor reopens empty next time. Quit TextEdit first and repeat: the draft stays and the footer says `couldn't send · kept`.
+6. `⌘⌫`: `discarded · ↶ undo (⌘Z)`; `⌘Z` within 5 s restores the text; after 5 s it's gone and ⌃⌥V no longer offers it.
+7. Kill the agent (`pkill -9 -f "Parliq Dev"`) with text in the editor; relaunch, `⌃⌥E`: the text is back.
+8. `⌃⌥R`, then dictate 10 s: the bubble grows and shows two lines of live text, stable in paper and the last word in ash; the bubble shrinks back for the outcome line; the pasted text matches what the same take gives with `⌃⌥R` off.
+9. **IME (human-only):** in the editor, switch to Japanese – Romaji and type `nihongo`, convert with Space, commit with Return: the preedit is underlined at the caret, the candidate window sits at the caret, and the committed text is one undo step. Repeat with the emoji picker (`⌃⌘Space`) and a dead key (`⌥E` then `e` → `é`). Dictating while a composition is open doesn't break it (the take lands after the commit).
+10. **VoiceOver (human-only):** with VoiceOver on, `⌃⌥E`: VoiceOver can reach the "Parliq editor" dialog and its "Parliq draft" text area (VO-arrows read the text, the caret position is announced); a dictated take is read when VoiceOver's cursor is in the field; `Esc` returns VoiceOver to the previous app. The HUD isn't announced as focusable (click-through panel).
+11. Belgian AZERTY: `⌃⌥Z` is the physical key at the ANSI Z position (labelled W on AZERTY), as `⌃⌥V` uses the physical V; check it doesn't swallow a typed character outside the 60 s window.
