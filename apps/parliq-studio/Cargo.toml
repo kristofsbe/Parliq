@@ -18,6 +18,7 @@ parliq-audio.workspace = true
 parliq-ipc.workspace = true
 parliq-labs = { workspace = true, features = ["store"] }
 parliq-store.workspace = true
+parliq-clean.workspace = true
 parliq-ui.workspace = true
 anyhow.workspace = true
 rune.workspace = true

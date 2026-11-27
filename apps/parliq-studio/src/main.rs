@@ -25,6 +25,8 @@ mod polly;
 mod present;
 mod search;
 mod view;
+mod vocab;
+mod vocab_view;
 
 use agent_link::{AgentLink, Disconnected, IpcAgent};
 use app::{Studio, Tab};
@@ -141,6 +143,7 @@ fn main() -> anyhow::Result<()> {
             view::view,
         )
     };
+    let data_dir = arg("--data-dir").map(PathBuf::from);
     tracing::info!(?tab, headless, "studio starting");
     // No `keep_running`: closing the window ends the event loop and the process (13 §3.3.1).
     App::new(spec)
@@ -158,6 +161,7 @@ fn main() -> anyhow::Result<()> {
             } else {
                 labs_link::LabsLink::thread(src, connected)
             });
+            s.vocab.connect(s.link.client(), data_dir.as_deref());
             if let Some(saved) = s.link.saved_state() {
                 s.restore(saved, given_tab.is_some());
             }

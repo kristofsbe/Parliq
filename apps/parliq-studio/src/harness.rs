@@ -14,9 +14,15 @@
 //! <bench|ab>`, `labs ab`, `labs ab-rule first` (if any), `labs compare N` (the Nth past run).
 //! Polly (`e2e studio-polly`): `polly` (types `polly` into search and presses ⏎), `wait squawk` (the
 //! Squawk Report's numbers arrived), `wait polly gone` (the egg ended by itself).
+//! Vocabulary (13 §3.3.3): `tab vocabulary|history`, `teach <heard> => <should be>` (on
+//! the selected take), `wait preview`, `teach-save`, `add-term Name|sounds|…`,
+//! `edit-term Name|sounds|…`, `delete-term Name`, `test <sentence>`, `wait saves N`,
+//! `wait terms N`.
 
-use crate::app::{Detail, Studio};
+use crate::app::{Detail, Studio, Tab};
+use crate::vocab::PreviewState;
 use parliq_core::TakeId;
+use rune::TextEdit;
 use rune::Tx;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -80,6 +86,8 @@ impl Script {
                 ok = done,
                 ms = at.elapsed().as_millis() as u64,
                 notice = s.notice.as_deref().unwrap_or(""),
+                vocab = s.vocab.notice.as_deref().unwrap_or(""),
+                detail = %vocab_detail(&step, s),
                 "harness step"
             );
             self.current = None;
@@ -105,6 +113,7 @@ impl Script {
                 s.search = rune::TextEdit::new(crate::polly::TRIGGER);
                 s.submit_search();
             }
+            (Some(w), _) => vocab_start(w, step, s),
             _ => {}
         }
     }
@@ -185,6 +194,19 @@ impl Script {
                 }
                 s.labs.compare_run.is_some()
             }
+            ["wait", "preview"] => s
+                .vocab
+                .teach
+                .as_ref()
+                .is_some_and(|t| matches!(t.preview, PreviewState::Ready(_))),
+            ["wait", "saves", ..] => s.vocab.saves as usize >= n(2),
+            ["wait", "terms", ..] => s
+                .vocab
+                .library
+                .as_ref()
+                .is_some_and(|l| l.terms.len() == n(2)),
+            ["teach", ..] => s.vocab.teach.is_some(),
+            ["test", ..] => s.vocab.test_out.is_some(),
             _ => true,
         }
     }
@@ -221,5 +243,75 @@ impl Script {
             }
             _ => {}
         }
+    }
+}
+
+/// Starts a Vocabulary step through the handlers the keys and buttons call.
+fn vocab_start(word: &str, step: &str, s: &mut Studio) {
+    let rest = step.split_once(' ').map_or("", |(_, r)| r).trim();
+    let parts: Vec<&str> = rest.split('|').map(str::trim).collect();
+    match word {
+        "tab" => s.tab = Tab::parse(rest).unwrap_or(s.tab),
+        "teach" => {
+            let (heard, canonical) = rest.split_once("=>").unwrap_or((rest, rest));
+            if let Some(take) = s.detail().map(|d| d.summary.take) {
+                s.open_teach_with(take, heard.trim(), canonical.trim());
+            }
+        }
+        "teach-save" => s.vocab.save_teach(),
+        "add-term" | "edit-term" => {
+            let existing = s.vocab.library.as_ref().and_then(|l| {
+                l.terms
+                    .iter()
+                    .find(|t| t.canonical.eq_ignore_ascii_case(parts[0]))
+                    .cloned()
+            });
+            if word == "edit-term" && existing.is_none() {
+                return;
+            }
+            s.vocab
+                .open_form(existing.as_ref().filter(|_| word == "edit-term"));
+            s.vocab.form_canonical = TextEdit::new(parts[0]);
+            s.vocab.form_sounds = TextEdit::new(parts[1..].join(", "));
+            s.vocab.save_form();
+        }
+        "delete-term" => {
+            let id = s.vocab.library.as_ref().and_then(|l| {
+                l.terms
+                    .iter()
+                    .find(|t| t.canonical.eq_ignore_ascii_case(rest))
+                    .map(|t| t.id)
+            });
+            if id.is_some() {
+                s.vocab.selected = id;
+                // ⌫ asks, the second ⌫ deletes.
+                s.vocab.delete_selected();
+                s.vocab.delete_selected();
+            }
+        }
+        "test" => s.vocab.test = TextEdit::new(rest),
+        _ => {}
+    }
+}
+
+/// What a finished step shows, for the verdict: the preview's count and the taught take.
+fn vocab_detail(step: &str, s: &Studio) -> String {
+    match step {
+        "wait preview" => match s.vocab.teach.as_ref().map(|t| &t.preview) {
+            Some(PreviewState::Ready(p)) => format!(
+                "matches={} scanned={} focus_after={:?}",
+                p.matches,
+                p.scanned,
+                p.focus.as_ref().map_or("", |f| f.after.as_str())
+            ),
+            _ => String::new(),
+        },
+        _ if step.starts_with("test ") => s
+            .vocab
+            .test_out
+            .as_ref()
+            .map(|o| format!("out={:?}", o.text))
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }

@@ -319,6 +319,11 @@ impl Rules {
         ))
     }
 
+    /// The common-word list these rules judge risky spellings and the S6 gate with.
+    pub fn common(&self) -> &CommonWords {
+        &self.common
+    }
+
     /// Stored in History with each take.
     pub fn revision(&self) -> u64 {
         self.revision

@@ -14,7 +14,7 @@ use rune::{
 const RAIL_W: f32 = 120.0;
 const HEADER_H: f32 = 32.0;
 const ROW_H: f32 = 28.0;
-const LABEL_W: f32 = 112.0;
+pub(crate) const LABEL_W: f32 = 112.0;
 
 /// Body and dictated text: Space Grotesk 15/22 (13 §5.4).
 pub(crate) const BODY: TextStyle = TextStyle::new(15.0, 400.0)
@@ -42,7 +42,7 @@ pub(crate) struct Ink {
 }
 
 impl Ink {
-    fn new(dark: bool) -> Self {
+    pub(crate) fn new(dark: bool) -> Self {
         let r: Roles = roles(if dark {
             Appearance::Dark
         } else {
@@ -74,7 +74,7 @@ pub(crate) fn section(title: &str, ink: Ink) -> El {
         .child(rule(1.0, ink.rule).grow(1.0))
 }
 
-fn label(s: &str, ink: Ink) -> El {
+pub(crate) fn label(s: &str, ink: Ink) -> El {
     mono(s, ink.muted).w(LABEL_W)
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn button(key: &str, hint: &str, what: &str, ink: Ink) -> El {
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let ink = Ink::new(cx.env().system_dark);
-    col()
+    let root = col()
         .w_full()
         .h_full()
         .fill(ink.bg)
@@ -120,9 +120,14 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                         cx.system_reduced_motion(),
                     ),
                     Tab::Labs => crate::labs::view(s, ink),
+                    Tab::Vocabulary => crate::vocab_view::vocabulary(s, ink),
                     other => placeholder(other, ink),
                 }),
-        )
+        );
+    match crate::vocab_view::teach_sheet(s, ink, RAIL_W, HEADER_H) {
+        Some(sheet) => root.child(sheet),
+        None => root,
+    }
 }
 
 fn header(s: &Studio, ink: Ink) -> El {
@@ -388,7 +393,7 @@ fn detail(s: &Studio, ink: Ink) -> El {
         .child(body.w_full().py(4.0).gap(10.0))
 }
 
-fn field(name: &str, content: El, ink: Ink) -> El {
+pub(crate) fn field(name: &str, content: El, ink: Ink) -> El {
     row()
         .w_full()
         .gap(8.0)
@@ -441,6 +446,7 @@ fn take_detail(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
             .gap(8.0)
             .pl(LABEL_W + 8.0)
             .child(button("act-rerun", "R", "re-run", ink).on_press(|s: &mut Studio| s.rerun()))
+            .child(button("act-teach", "T", "teach", ink).on_press(|s: &mut Studio| s.open_teach()))
             .child(
                 button("act-copy", "⌘C", "copy", ink)
                     .on_press_tx(|s: &mut Studio, tx| s.copy_final(tx)),
@@ -462,6 +468,7 @@ fn final_text(d: &TakeDetail, v: Option<&VersionDetail>, ink: Ink) -> El {
         .color(c)
         .wrap()
         .selectable(true)
+        .on_selection_change(crate::vocab_view::heard_selection)
         .key("final")
 }
 
@@ -493,7 +500,10 @@ fn marked(m: Marked, ink: Ink) -> El {
 
 fn raw_clean(v: &VersionDetail, ink: Ink) -> El {
     match &v.clean {
-        CleanData::Record(r) => marked(present::diff(r), ink).key("diff"),
+        CleanData::Record(r) => marked(present::diff(r), ink)
+            .selectable(true)
+            .on_selection_change(crate::vocab_view::heard_selection)
+            .key("diff"),
         CleanData::Absent => col()
             .gap(2.0)
             .child(text(v.raw_text.clone()).font(BODY).color(ink.fg).wrap())

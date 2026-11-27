@@ -230,6 +230,17 @@ pub enum IpcRequest {
     RunCleanupAb {
         spec: CleanupAbSpec,
     },
+    /// 13 §2.12 teach preview: replays stored raw transcripts through cleanup with the
+    /// library at `expected_rules` plus `edit`, and pages the takes whose text changes.
+    /// `focus` (additive to 02b): the take being taught from, returned whole whether it
+    /// changes or not.
+    TeachPreview {
+        edit: VocabularyEdit,
+        expected_rules: u64,
+        page: Page,
+        #[serde(default)]
+        focus: Option<TakeId>,
+    },
 }
 
 impl IpcRequest {
@@ -363,6 +374,16 @@ pub struct StudioUiState {
     pub query: String,
 }
 
+/// 02b `TeachChange`: one take a teach edit changes, with before/after excerpts (the
+/// focus take's are whole). `before` is the take cleaned with the current rules.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeachChange {
+    pub take: TakeId,
+    pub version: TranscriptVersionId,
+    pub before: String,
+    pub after: String,
+}
+
 /// A pending tab switch for the running Studio (02b: kept in status until acknowledged).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Navigation {
@@ -433,6 +454,18 @@ pub enum IpcResponse {
         next_offset: Option<u64>,
     },
     CleanupAb(Box<CleanupAbView>),
+    /// `matches`: takes whose cleaned text the edit changes, of `scanned` replayed (the
+    /// newest takes with stored text, up to the agent's bound). Cleanup only: the engine's
+    /// decoder bias needs audio and isn't replayed.
+    TeachPreview {
+        matches: u64,
+        changes: PageOf<TeachChange>,
+        warnings: Vec<RulesWarning>,
+        #[serde(default)]
+        scanned: u64,
+        #[serde(default)]
+        focus: Option<Box<TeachChange>>,
+    },
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -620,6 +653,9 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "export_bench",
         "read_export",
         "run_cleanup_ab",
+        "list_vocabulary",
+        "edit_vocabulary",
+        "teach_preview",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

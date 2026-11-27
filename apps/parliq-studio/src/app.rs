@@ -119,6 +119,8 @@ pub struct Studio {
     pub polly: Option<crate::polly::Polly>,
     /// Rune's clock at the latest `poll`, in seconds (simulated in headless runs).
     pub clock: f64,
+    /// Studio › Vocabulary and the teach sheet (13 §3.3.3).
+    pub vocab: crate::vocab::VocabState,
     #[cfg(feature = "dev-harness")]
     pub harness: Option<crate::harness::Script>,
 }
@@ -159,6 +161,7 @@ impl Studio {
             )),
             polly: None,
             clock: 0.0,
+            vocab: Default::default(),
             #[cfg(feature = "dev-harness")]
             harness: None,
         };
@@ -204,6 +207,7 @@ impl Studio {
         self.backend.set_waker(waker.clone());
         self.link.set_waker(waker.clone());
         self.labs.link.set_waker(waker.clone());
+        self.vocab.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -370,6 +374,7 @@ impl Studio {
                 }
                 LinkEvent::Bench { run, state } => self.labs.on_progress(run, state),
                 LinkEvent::BenchChanged => self.labs.on_store_changed(),
+                LinkEvent::VocabularyChanged => self.vocab.reload(),
                 LinkEvent::Lost => {
                     self.notice = Some("the agent went away; History is read-only".into());
                 }
@@ -590,6 +595,7 @@ impl Studio {
         self.refresh();
         changed |= self.pump();
         changed |= crate::labs::poll(self);
+        changed |= self.poll_vocab(tx);
         self.copy_pending(tx);
         if self.search.text != self.query {
             self.query = self.search.text.clone();
@@ -628,6 +634,9 @@ impl Studio {
         // Any key dismisses the Polly egg (13 §7.1) and does nothing else.
         if self.polly.take().is_some() {
             return true;
+        }
+        if let Some(handled) = crate::vocab::on_key(self, e, tx) {
+            return handled;
         }
         let in_search = tx.focused() == Some("search");
         if self.tab == Tab::Labs && crate::labs::on_key(self, e, tx) {

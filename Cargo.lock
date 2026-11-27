@@ -2763,6 +2763,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "parliq-audio",
+ "parliq-clean",
  "parliq-core",
  "parliq-ipc",
  "parliq-labs",

@@ -268,3 +268,22 @@ pub(crate) fn current(conn: &Connection) -> Result<RuleRevision, StoreError> {
     )?;
     revision(conn, id as u64)
 }
+
+impl crate::StoreReader {
+    /// The takes a teach preview replays (13 §2.12): newest first, at most `limit`, only
+    /// those whose text is still stored. Their inputs come from `version_inputs`.
+    pub fn teach_takes(&self, limit: u32) -> Result<Vec<parliq_core::TakeId>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT t.id FROM takes t
+             WHERE t.text_purged_at_ms IS NULL
+               AND EXISTS (SELECT 1 FROM transcript_versions v WHERE v.take_id = t.id)
+             ORDER BY t.accepted_at_ms DESC, t.id DESC LIMIT ?1",
+        )?;
+        let ids: Vec<String> = st
+            .query_map([limit], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        ids.iter()
+            .map(|id| crate::recover::parse_id(id, parliq_core::TakeId))
+            .collect()
+    }
+}

@@ -1203,6 +1203,212 @@ fn studio_actions(
     Ok(())
 }
 
+/// e2e `studio-vocabulary` (13 §2.12, §3.3.3; 01 AC-14.1; the M4 teach row): the S2c
+/// clip t19 dictated untaught (the model writes "Ghosty") and its near-miss control; then
+/// Studio, opened from the agent with a harness script, teaches the misheard word from the
+/// t19 take (the preview must change that take only and show it fixed), saves it, and
+/// adds, edits and deletes a second term in the Vocabulary tab, with the test field. The
+/// same clip dictated after Studio closes pastes the taught term (no restart), the control
+/// stays as said, and nothing already stored was rewritten.
+fn studio_vocabulary(
+    s: &mut Session,
+    dir: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let root = crate::root();
+    let vocab = root.join("fixtures/e2e/vocabulary.wav");
+    let control = root.join("fixtures/e2e/vocab-control.wav");
+    let a = held_take(s, &vocab, true, 0)?;
+    let raw = a["raw_text"].as_str().unwrap_or_default().to_owned();
+    // The misheard spelling as the model wrote it, the word after "in" ("Open a new tab in
+    // X and run the tests"): unbiased Core ML has written "Ghosty" and "Gusti".
+    let raw_words: Vec<&str> = raw
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let heard = raw_words
+        .iter()
+        .position(|w| w.eq_ignore_ascii_case("in"))
+        .and_then(|i| raw_words.get(i + 1))
+        .copied()
+        .unwrap_or("Ghosty")
+        .to_owned();
+    checks.push(check(
+        "untaught_take_misheard",
+        a["outcome"] == "inserted" && !raw.contains("Ghostty"),
+        format!("{} {raw:?} → heard {heard:?}", a["outcome"]),
+    ));
+    let b = held_take(s, &control, true, 0)?;
+    checks.push(check(
+        "control_take",
+        words(b["text"].as_str().unwrap_or_default())
+            == ["our", "ghost", "story", "kept", "the", "kids", "awake"],
+        b["text"].to_string(),
+    ));
+    takes.extend([a, b]);
+    close_textedit();
+    std::thread::sleep(Duration::from_secs(1));
+
+    let script = dir.join("studio-script.json");
+    let steps = json!([
+        "select 1",
+        format!("teach {heard} => Ghostty"),
+        "wait preview",
+        "wait ms 2500",
+        "teach-save",
+        "wait saves 1",
+        "wait ms 1000",
+        "tab vocabulary",
+        "add-term Nemotron|nema tron",
+        "wait saves 2",
+        "wait terms 2",
+        "edit-term Nemotron|nema tron|nemo tron",
+        "wait saves 3",
+        "wait ms 1000",
+        format!("test I opened {} and nema tron", heard.to_lowercase()),
+        "wait ms 2500",
+        "delete-term Nemotron",
+        "wait saves 4",
+        "wait terms 1",
+        "wait ms 1500",
+        "close"
+    ]);
+    let n_steps = steps.as_array().map_or(0, Vec::len);
+    std::fs::write(&script, serde_json::to_string_pretty(&steps)?)?;
+    let log_from = crate::studio::log_len();
+    let agent_from = agent_log().len();
+    s.studio_open_with(&[
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    std::thread::sleep(Duration::from_secs(6));
+    let _ = Command::new("screencapture")
+        .args(["-x", "-C"])
+        .arg(dir.join("studio.png"))
+        .status();
+    let gone = crate::studio::wait_gone(Duration::from_secs(120));
+    checks.push(check(
+        "studio_closes_its_window_and_exits",
+        gone.is_some(),
+        format!("{gone:?}"),
+    ));
+    let log = crate::studio::log_since(log_from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    let steps: Vec<&str> = log.lines().filter(|l| l.contains("harness step")).collect();
+    checks.push(check(
+        "every_script_step_ok",
+        steps.len() == n_steps && steps.iter().all(|l| l.contains("ok=true")),
+        steps.join(" | "),
+    ));
+    // The preview: only the t19 take changes, and the taught take shows the term.
+    let preview = steps
+        .iter()
+        .find(|l| l.contains("step=wait preview"))
+        .copied()
+        .unwrap_or("");
+    checks.push(check(
+        "teach_preview_changes_one_take",
+        preview.contains("matches=1 ") && preview.contains("scanned=2"),
+        preview.trim().to_owned(),
+    ));
+    checks.push(check(
+        "teach_preview_fixes_taught_take",
+        preview.contains("focus_after=") && preview.contains("Ghostty"),
+        preview.trim().to_owned(),
+    ));
+    let test = steps
+        .iter()
+        .find(|l| l.contains("step=test "))
+        .copied()
+        .unwrap_or("");
+    checks.push(check(
+        "test_field_uses_library",
+        test.contains("Ghostty") && test.contains("Nemotron"),
+        test.trim().to_owned(),
+    ));
+    let alog = agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    checks.push(check(
+        "agent_served_preview_and_saves",
+        alog.contains("teach preview") && alog.matches("vocabulary saved over IPC").count() == 4,
+        alog.lines()
+            .filter(|l| l.contains("teach preview") || l.contains("vocabulary"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | "),
+    ));
+
+    // The next take uses the taught term: no restart.
+    open_textedit(dir)?;
+    let c = held_take(s, &vocab, true, 0)?;
+    let text = c["text"].as_str().unwrap_or_default().to_owned();
+    checks.push(check(
+        "pasted_taught_term",
+        c["outcome"] == "inserted"
+            && text.contains("Ghostty")
+            && words(&text)
+                == [
+                    "open", "a", "new", "tab", "in", "ghostty", "and", "run", "the", "tests",
+                ],
+        format!("{text:?} raw {:?}", c["raw_text"]),
+    ));
+    let d = held_take(s, &control, true, 0)?;
+    checks.push(check(
+        "control_unchanged_after_teach",
+        words(d["text"].as_str().unwrap_or_default())
+            == ["our", "ghost", "story", "kept", "the", "kids", "awake"],
+        format!("{:?} raw {:?}", d["text"], d["raw_text"]),
+    ));
+    takes.extend([c, d]);
+    std::thread::sleep(Duration::from_millis(1000));
+
+    // What the store holds: the current revision is the taught term alone (Nemotron was
+    // added, edited and deleted), the new takes name it, and the old takes keep one
+    // version each (a teach never rewrites History).
+    let db = run_db();
+    let conn =
+        rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let (current, dict): (i64, String) = conn.query_row(
+        "SELECT r.id, r.dictionary_json FROM store_state s
+         JOIN rule_revisions r ON r.id = s.current_rules_id",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let dict: Value = serde_json::from_str(&dict)?;
+    let terms = dict["terms"].as_array().cloned().unwrap_or_default();
+    checks.push(check(
+        "stored_revision_has_taught_term",
+        current == 5
+            && terms.len() == 1
+            && terms[0]["canonical"] == "Ghostty"
+            && terms[0]["sounds_like"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|x| x.as_str() == Some(heard.as_str()))),
+        format!("r{current} {dict}"),
+    ));
+    let mut st = conn.prepare(
+        "SELECT t.rule_revision_id, (SELECT count(*) FROM transcript_versions v
+                                     WHERE v.take_id = t.id)
+         FROM takes t ORDER BY t.accepted_at_ms",
+    )?;
+    let rows: Vec<(i64, i64)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    checks.push(check(
+        "takes_frozen_and_untouched",
+        rows == [(1, 1), (1, 1), (current, 1), (current, 1)],
+        format!("{rows:?}"),
+    ));
+    Ok(())
+}
+
 /// The run's take IDs, oldest first.
 fn take_ids(db: &Path) -> Result<Vec<String>> {
     let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -1219,7 +1425,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1295,6 +1501,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         "per-app-style",
         "studio-actions",
         "studio-labs",
+        "studio-vocabulary",
     ]
     .contains(&scenario);
     let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
@@ -1526,6 +1733,9 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 per_app_style(&mut s, ipc, &fillers, &mut checks, &mut takes)?;
             }
             "studio-labs" => studio_labs::run(&mut s, &dir, &hello, &mut checks, &mut takes)?,
+            "studio-vocabulary" => {
+                studio_vocabulary(&mut s, &dir, &mut checks, &mut takes)?;
+            }
             "studio-actions" => {
                 studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
                 expected_board = Some(checks_board(&checks));
