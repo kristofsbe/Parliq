@@ -3,10 +3,11 @@
 //! two short benches over the fixture corpus (`fixtures:reference-clips`, every installed
 //! model, cleanup light then off) inside the agent, waits for each scorecard, opens the
 //! per-take drill-down, exports the first run, compares the two runs, runs Cleanup A/B over
-//! the selected run, and closes. The checks read the run's History: both runs and every
+//! the selected run, and closes. A hello take lands while the first bench runs, which the
+//! agent reports as `paused · dictating`. The checks read the run's History: both runs and every
 //! attempt completed, and the exported CSV's rows and numbers are the stored ones.
 
-use super::{Check, agent_log, check, run_db};
+use super::{Check, agent_log, check, held_take, run_db, words};
 use crate::e2e::Session;
 use anyhow::Result;
 use serde_json::json;
@@ -17,7 +18,13 @@ use std::time::Duration;
 /// `(attempt_id, ordinal, pass, wer, ner_score)` of one stored unit.
 type StoredUnit = (String, i64, i64, Option<f64>, Option<f64>);
 
-pub(super) fn run(s: &mut Session, dir: &Path, checks: &mut Vec<Check>) -> Result<()> {
+pub(super) fn run(
+    s: &mut Session,
+    dir: &Path,
+    hello: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<serde_json::Value>,
+) -> Result<()> {
     let exports = dir.join("exports");
     let script = dir.join("studio-script.json");
     let steps = json!([
@@ -55,6 +62,16 @@ pub(super) fn run(s: &mut Session, dir: &Path, checks: &mut Vec<Check>) -> Resul
         running.is_some(),
         format!("{running:?}"),
     ));
+    // A take while the first bench runs (09 §1 rule 3): the guard pauses or hard-stops the
+    // worker, Studio's progress row reads `paused · dictating`, and the take still lands.
+    std::thread::sleep(Duration::from_secs(10));
+    let t = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "take_during_bench",
+        words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+        format!("{} {}", t["outcome"], t["text"]),
+    ));
+    takes.push(t);
     let gone = crate::studio::wait_gone(Duration::from_secs(1500));
     checks.push(check(
         "studio_closes_its_window_and_exits",
@@ -94,6 +111,16 @@ pub(super) fn run(s: &mut Session, dir: &Path, checks: &mut Vec<Check>) -> Resul
         .filter(|l| l.contains("labs:"))
         .map(str::trim)
         .collect();
+    let paused: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.contains("stage=PausedForDictation"))
+        .collect();
+    checks.push(check(
+        "bench_paused_for_dictation",
+        !paused.is_empty(),
+        paused.join(" | "),
+    ));
     checks.push(check(
         "agent_ran_the_benches",
         alog.matches("labs: bench started").count() == 2

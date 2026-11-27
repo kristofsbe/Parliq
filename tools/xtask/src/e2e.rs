@@ -1417,7 +1417,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
                 per_app_style(&mut s, ipc, &fillers, &mut checks, &mut takes)?;
             }
-            "studio-labs" => studio_labs::run(&mut s, &dir, &mut checks)?,
+            "studio-labs" => studio_labs::run(&mut s, &dir, &hello, &mut checks, &mut takes)?,
             "studio-actions" => {
                 studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
                 expected_board = Some(checks_board(&checks));
