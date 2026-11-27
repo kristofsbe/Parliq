@@ -8,7 +8,7 @@
 //! `--harness-script <file>`: a JSON array of steps:
 //! `select N` (Nth row, newest first), `pin`, `apply`, `rerun`, `delete`, `close`,
 //! `wait pinned`, `wait copied`, `wait versions N`, `wait gone`, `wait navigate`,
-//! `wait ms N`.
+//! `wait ms N`. Settings and onboarding steps are in [`crate::setup_harness`].
 
 use crate::app::{Detail, Studio};
 use parliq_core::TakeId;
@@ -85,7 +85,7 @@ impl Script {
                 s.delete();
             }
             (Some("close"), _) => tx.close_window(),
-            _ => {}
+            _ => crate::setup_harness::start(step, s, tx),
         }
     }
 
@@ -124,7 +124,7 @@ impl Script {
                 .is_some_and(|t| !s.rows.is_empty() && s.rows.iter().all(|r| r.take != t)),
             ["wait", "navigate"] => s.navigated > 0,
             ["wait", "ms", ..] => at.elapsed() >= Duration::from_millis(n(2) as u64),
-            _ => true,
+            _ => crate::setup_harness::done(step, s),
         }
     }
 }

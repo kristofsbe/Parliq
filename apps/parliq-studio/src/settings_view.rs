@@ -1,0 +1,553 @@
+//! Studio › Settings elements (13 §3.3.4): plain forms, mono rule headers, one control per
+//! line, labels in Departure Mono 11 and values in Space Grotesk 13. Only settings the
+//! agent honours today are editable; every change goes through `settings::edit`.
+
+use crate::app::Studio;
+use crate::onboarding::grant_word;
+use crate::settings::{self, Notice};
+use crate::view::{Ink, LABEL_W, UI, button, label, mono, section};
+use parliq_core::settings::{
+    Destination, DeviceSelection, KeyName, ListsSetting, OutputStyle, RetentionPeriod, Sounds,
+    WarmDwell, WarmWindow,
+};
+use parliq_ipc::{
+    ModelAction, ModelAvailability, ModelStage, ModelView, PermissionAction, PermissionCapability,
+};
+use rune::{El, ScrollSpec, col, row, text, text_input};
+use std::rc::Rc;
+
+/// One choice in a row of options: the chosen one is inverse (13 §3.3.1 selection).
+pub(crate) fn chip(key: String, text_: &str, on: bool, ink: Ink) -> El {
+    let el = row()
+        .key(key)
+        .h(22.0)
+        .px(8.0)
+        .center_y()
+        .border(1.0, ink.border)
+        .role("radio")
+        .label(text_)
+        .child(
+            text(text_.to_owned())
+                .font(UI)
+                .color(if on { ink.bg } else { ink.fg })
+                .single_line(),
+        );
+    if on {
+        el.fill(ink.fg)
+    } else {
+        el.hover(ink.hover)
+    }
+}
+
+/// `label  (•) a  ( ) b  ( ) c`: a row of exclusive options.
+pub(crate) fn choices<T: Copy + PartialEq + 'static>(
+    key: &str,
+    options: &[(T, &str)],
+    current: T,
+    ink: Ink,
+    on: impl Fn(&mut Studio, T) + 'static,
+) -> El {
+    let on = Rc::new(on);
+    let mut r = row().gap(6.0).center_y().flex_wrap();
+    for (i, (v, name)) in options.iter().enumerate() {
+        let (v, f) = (*v, on.clone());
+        r = r.child(
+            chip(format!("{key}-{i}"), name, v == current, ink)
+                .on_press(move |s: &mut Studio| f(s, v)),
+        );
+    }
+    r
+}
+
+fn line(name: &str, content: El, ink: Ink) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .items_start()
+        .child(label(name, ink).pt(4.0))
+        .child(content.grow(1.0).min_w(0.0))
+}
+
+fn note(s: impl Into<String>, ink: Ink) -> El {
+    mono(s, ink.muted).wrap().pl(LABEL_W + 8.0)
+}
+
+pub fn settings(s: &Studio, ink: Ink) -> El {
+    let p = &s.settings;
+    let cur = p.shown();
+    let mut c = col().w_full().gap(10.0).pb(24.0);
+    let status = match (&p.current, s.link.setup().is_some()) {
+        (Some((rev, _)), _) => format!("settings r{}", rev.get()),
+        (None, true) => "loading settings…".into(),
+        (None, false) => {
+            "read-only: settings change through the agent, which isn't connected".into()
+        }
+    };
+    c = c.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(section("settings", ink).grow(1.0))
+            .child(mono(status, ink.muted).key("settings-status")),
+    );
+    if let Some(n) = &p.notice {
+        let (t, color) = match n {
+            Notice::Ok(t) => (t.clone(), ink.muted),
+            Notice::Err(t) => (t.clone(), ink.fg),
+        };
+        c = c.child(mono(t, color).wrap().key("settings-notice"));
+    } else if let Some(w) = &p.pending {
+        c = c.child(mono(format!("{w}: saving…"), ink.muted).key("settings-notice"));
+    }
+
+    // ── talk key
+    c = c.child(section("talk key", ink));
+    c = c.child(line(
+        "KEY",
+        choices(
+            "key",
+            &[
+                (KeyName::RightOption, "right ⌥"),
+                (KeyName::RightCommand, "right ⌘"),
+                (KeyName::RightCtrl, "right ⌃"),
+                (KeyName::RightShift, "right ⇧"),
+            ],
+            cur.input.talk_key.key,
+            ink,
+            settings::set_talk_key,
+        ),
+        ink,
+    ));
+    c = c.child(line(
+        "HOLD",
+        choices(
+            "hold",
+            &[
+                (200u32, "200 ms"),
+                (300, "300 ms"),
+                (400, "400 ms"),
+                (500, "500 ms"),
+            ],
+            cur.input.hold_ms,
+            ink,
+            |s, v| settings::set_input(s, "hold threshold", |i| i.hold_ms = v),
+        ),
+        ink,
+    ));
+    c = c.child(line(
+        "DOUBLE TAP",
+        choices(
+            "dtap",
+            &[(250u32, "250 ms"), (350, "350 ms"), (500, "500 ms")],
+            cur.input.double_tap_ms,
+            ink,
+            |s, v| settings::set_input(s, "latch double-tap window", |i| i.double_tap_ms = v),
+        ),
+        ink,
+    ));
+
+    // ── microphone
+    c = c.child(section("microphone", ink));
+    let chosen = match &cur.audio.device {
+        DeviceSelection::Explicit { uid } => Some(uid.clone()),
+        DeviceSelection::SystemDefault { .. } => None,
+    };
+    let mut devs = col().gap(4.0).items_start().key("devices");
+    devs = devs.child(
+        chip(
+            "dev-default".into(),
+            "system default",
+            chosen.is_none(),
+            ink,
+        )
+        .on_press(|s: &mut Studio| settings::set_device(s, None)),
+    );
+    for (i, d) in p.devices.iter().enumerate() {
+        let uid = d.uid.clone();
+        let bt = if d.bluetooth { " · bluetooth" } else { "" };
+        let name = format!("{}{bt}", d.name);
+        devs = devs.child(
+            chip(
+                format!("dev-{i}"),
+                &name,
+                chosen.as_deref() == Some(&d.uid),
+                ink,
+            )
+            .on_press(move |s: &mut Studio| settings::set_device(s, Some(uid.clone()))),
+        );
+    }
+    c = c.child(line("DEVICE", devs, ink));
+    c = c.child(line(
+        "WARM MIC",
+        choices(
+            "warm",
+            &[
+                (WarmWindow::Off, "off"),
+                (WarmWindow::Secs120, "2 min"),
+                (WarmWindow::Always, "always"),
+            ],
+            cur.audio.warm_window,
+            ink,
+            settings::set_warm,
+        ),
+        ink,
+    ));
+    let warm_note = if p.device().is_some_and(|d| d.bluetooth) {
+        "skipped: bluetooth mic"
+    } else {
+        "macOS shows the orange mic dot while it's warm. nothing is saved until you hold the key."
+    };
+    c = c.child(note(warm_note, ink).key("warm-note"));
+
+    // ── model
+    c = c.child(section("model", ink));
+    if p.models.is_empty() {
+        c = c.child(note("no catalogue yet", ink));
+    }
+    for (i, m) in p.models.iter().enumerate() {
+        c = c.child(model_row(s, i, m, ink));
+    }
+    let dwell: Option<u32> = match cur.engine.warm_dwell {
+        WarmDwell::Ms(ms) => Some(ms),
+        WarmDwell::KeepHot => None,
+    };
+    c = c.child(line(
+        "UNLOAD AFTER",
+        choices(
+            "dwell",
+            &[
+                (Some(60_000u32), "1 min"),
+                (Some(180_000), "3 min"),
+                (Some(300_000), "5 min"),
+                (Some(600_000), "10 min"),
+                (Some(1_800_000), "30 min"),
+                (None, "keep hot"),
+            ],
+            dwell,
+            ink,
+            |s, v| {
+                settings::edit_engine(s, "unload after idle", |e| {
+                    e.warm_dwell = v.map_or(WarmDwell::KeepHot, WarmDwell::Ms);
+                })
+            },
+        ),
+        ink,
+    ));
+
+    // ── output
+    c = c.child(section("output", ink));
+    c = c.child(line(
+        "DEFAULT",
+        choices(
+            "dest",
+            &[
+                (Destination::Paste, "paste"),
+                (Destination::Editor, "editor"),
+            ],
+            cur.output.destination,
+            ink,
+            |s, v| settings::edit_output(s, "output", |o| o.destination = v),
+        ),
+        ink,
+    ));
+    c = c.child(line(
+        "SOUNDS",
+        choices(
+            "sounds",
+            &[
+                (Sounds::Off, "off"),
+                (Sounds::StopAndCancel, "stop + cancel"),
+            ],
+            cur.output.sounds,
+            ink,
+            |s, v| settings::edit_output(s, "sounds", |o| o.sounds = v),
+        ),
+        ink,
+    ));
+
+    // ── cleanup
+    c = c.child(section("cleanup", ink));
+    let styles = [
+        (OutputStyle::Light, "light"),
+        (OutputStyle::AsIType, "as I type"),
+        (OutputStyle::Verbatim, "verbatim"),
+    ];
+    c = c.child(line(
+        "STYLE",
+        choices("style", &styles, cur.cleanup.default_style, ink, |s, v| {
+            settings::set_cleanup(s, "default style", |c| c.default_style = v)
+        }),
+        ink,
+    ));
+    let auto = format!(
+        "by style ({})",
+        lists_name(ListsSetting::default_for(cur.cleanup.default_style))
+    );
+    c = c.child(line(
+        "LISTS",
+        choices(
+            "lists",
+            &[
+                (None, auto.as_str()),
+                (Some(ListsSetting::Off), "off"),
+                (Some(ListsSetting::Labels), "labels"),
+                (Some(ListsSetting::LabelsCommands), "labels+commands"),
+            ],
+            cur.cleanup.lists,
+            ink,
+            |s, v| settings::set_cleanup(s, "lists", |c| c.lists = v),
+        ),
+        ink,
+    ));
+    c = c.child(line(
+        "HELD BADGE",
+        choices(
+            "held",
+            &[(true, "show"), (false, "hide")],
+            cur.cleanup.show_held_badge,
+            ink,
+            |s, v| settings::set_cleanup(s, "held-back badge", |c| c.show_held_badge = v),
+        ),
+        ink,
+    ));
+    let mut apps = col().gap(4.0).key("apps");
+    for (i, (bundle, style)) in cur.cleanup.per_app_style.iter().enumerate() {
+        let b = bundle.clone();
+        let rm = bundle.clone();
+        apps = apps.child(
+            row()
+                .key(format!("app-{bundle}"))
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text(bundle.clone())
+                        .font(UI)
+                        .color(ink.fg)
+                        .single_line()
+                        .truncate()
+                        .w(260.0),
+                )
+                .child(choices(
+                    &format!("app{i}"),
+                    &styles,
+                    *style,
+                    ink,
+                    move |s, v| settings::set_app_style(s, &b, v),
+                ))
+                .child(
+                    button(&format!("app-rm-{i}"), "−", "remove", ink)
+                        .on_press(move |s: &mut Studio| settings::remove_app(s, &rm)),
+                ),
+        );
+    }
+    let add = text_input(&p.new_app, UI)
+        .key("new-app")
+        .single_line()
+        .on_edit(|s: &mut Studio| &mut s.settings.new_app)
+        .w(260.0)
+        .px(8.0)
+        .py(4.0)
+        .border(1.0, ink.border)
+        .color(ink.fg)
+        .label("Bundle ID to add");
+    apps = apps.child(
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(add)
+            .child(button("app-add", "+", "add as I type", ink).on_press(settings::add_app)),
+    );
+    c = c.child(line("PER APP", apps, ink));
+    c = c.child(note(
+        "exact bundle IDs only · read at key-down into the take's settings",
+        ink,
+    ));
+
+    // ── retention
+    c = c.child(section("retention", ink));
+    let periods = |extra_week: bool| {
+        let mut v = Vec::new();
+        if extra_week {
+            v.push((RetentionPeriod::Days(7), "7 d"));
+        }
+        v.extend([
+            (RetentionPeriod::Days(30), "30 d"),
+            (RetentionPeriod::Days(90), "90 d"),
+            (RetentionPeriod::Days(180), "180 d"),
+            (RetentionPeriod::Days(365), "365 d"),
+            (RetentionPeriod::Forever, "forever"),
+        ]);
+        v
+    };
+    c = c.child(line(
+        "TEXT",
+        choices(
+            "ret-text",
+            &periods(false),
+            cur.retention.text,
+            ink,
+            |s, v| settings::edit_retention(s, "text retention", |r| r.text = v),
+        ),
+        ink,
+    ));
+    c = c.child(line(
+        "AUDIO",
+        choices(
+            "ret-audio",
+            &periods(true),
+            cur.retention.audio,
+            ink,
+            |s, v| settings::edit_retention(s, "audio retention", |r| r.audio = v),
+        ),
+        ink,
+    ));
+    c = c.child(note(
+        "bench-pinned takes keep text and audio · cancelled takes go after 24 h",
+        ink,
+    ));
+
+    // ── permissions
+    c = c.child(section("permissions", ink));
+    for cap in PermissionCapability::ALL {
+        let v = p.permissions.as_ref().and_then(|x| x.get(cap));
+        let name = match cap {
+            PermissionCapability::Microphone => "MICROPHONE",
+            PermissionCapability::Ax => "ACCESSIBILITY",
+            PermissionCapability::Listen => "INPUT MON.",
+            PermissionCapability::ActiveTap => "ACTIVE TAP",
+            PermissionCapability::Post => "POST EVENTS",
+        };
+        let mut r = row().gap(8.0).center_y().child(
+            mono(grant_word(v), ink.fg)
+                .w(90.0)
+                .key(format!("perm-{cap:?}")),
+        );
+        if let Some(reason) = v.and_then(|v| v.reason.clone()) {
+            r = r.child(mono(reason, ink.muted));
+        }
+        if cap != PermissionCapability::ActiveTap && !v.is_some_and(|v| v.ok()) {
+            r = r.child(
+                button(&format!("perm-open-{cap:?}"), "↗", "open settings", ink).on_press(
+                    move |s: &mut Studio| {
+                        settings::permission(s, cap, PermissionAction::OpenSettings)
+                    },
+                ),
+            );
+        }
+        c = c.child(line(name, r, ink));
+    }
+
+    // ── advanced
+    c = c.child(section("advanced", ink));
+    c = c.child(line(
+        "LOGS",
+        mono("~/Library/Logs/Parliq/agent.log · studio.log", ink.muted),
+        ink,
+    ));
+
+    col().grow(1.0).h_full().min_h(0.0).padding(12.0).child(
+        col()
+            .key("settings")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(c),
+    )
+}
+
+fn lists_name(l: ListsSetting) -> &'static str {
+    match l {
+        ListsSetting::Off => "off",
+        ListsSetting::Labels => "labels",
+        ListsSetting::LabelsCommands => "labels+commands",
+    }
+}
+
+/// Size in MB with no decimals (13 §2.11).
+fn mb(bytes: u64) -> String {
+    format!("{} MB", bytes / 1_000_000)
+}
+
+/// What a model's state reads as: progress while a job runs, else the registry state.
+pub(crate) fn model_state(s: &Studio, m: &ModelView) -> String {
+    if let Some(p) = s.settings.progress.get(&m.model.id) {
+        let rate = p
+            .bytes_per_second
+            .map(|r| format!(" · {:.1} MB/s", r as f64 / 1e6))
+            .unwrap_or_default();
+        return match p.stage {
+            ModelStage::Queued => "queued…".into(),
+            ModelStage::Downloading => match (p.completed_bytes, p.total_bytes) {
+                (Some(d), Some(t)) if t > 0 => {
+                    format!(
+                        "downloading {}% · {} of {}{rate}",
+                        d * 100 / t,
+                        mb(d),
+                        mb(t)
+                    )
+                }
+                _ => "downloading…".into(),
+            },
+            ModelStage::Verifying => "verifying…".into(),
+            ModelStage::Ready => "installed".into(),
+            ModelStage::Failed => format!("failed · {}", p.error.clone().unwrap_or_default()),
+        };
+    }
+    match &m.availability {
+        ModelAvailability::Ready { .. } => "installed".into(),
+        ModelAvailability::Outdated => "outdated: get the pinned version".into(),
+        ModelAvailability::Partial {
+            present_bytes,
+            total_bytes,
+        } => format!("partial {} of {}", mb(*present_bytes), mb(*total_bytes)),
+        ModelAvailability::Missing => "not installed".into(),
+        ModelAvailability::Busy => "working…".into(),
+    }
+}
+
+fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
+    let busy = s.settings.progress.get(&m.model.id).is_some_and(|p| {
+        matches!(
+            p.stage,
+            ModelStage::Queued | ModelStage::Downloading | ModelStage::Verifying
+        )
+    }) || matches!(m.availability, ModelAvailability::Busy);
+    let ready = matches!(m.availability, ModelAvailability::Ready { .. });
+    let tag = if m.daily {
+        " · daily"
+    } else if !m.runnable {
+        " · labs only"
+    } else {
+        ""
+    };
+    let mut r = row()
+        .key(format!("model-{i}"))
+        .gap(8.0)
+        .center_y()
+        .child(
+            text(format!("{}{tag}", m.model.id))
+                .font(UI)
+                .color(ink.fg)
+                .single_line()
+                .w(240.0),
+        )
+        .child(mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted).w(170.0))
+        .child(mono(model_state(s, m), ink.fg).key(format!("model-state-{i}")));
+    if !busy {
+        let (act, word) = if ready {
+            (ModelAction::Verify, "verify")
+        } else {
+            (ModelAction::Download, "get")
+        };
+        let v = m.clone();
+        r = r.child(
+            button(&format!("model-act-{i}"), "↓", word, ink)
+                .on_press(move |s: &mut Studio| settings::model_action(s, &v, act)),
+        );
+    }
+    line(if i == 0 { "CATALOGUE" } else { "" }, r, ink)
+}

@@ -1,0 +1,97 @@
+//! Dev-harness steps for Settings and onboarding (`e2e studio-settings`, `e2e
+//! onboarding`), run through the same functions the controls call. Steps the History
+//! harness doesn't know come here (see [`crate::harness`]).
+//!
+//! Actions: `tab settings`, `style <bundle> <light|as_i_type|verbatim>`, `add-app <id>`,
+//! `warm <off|120s|always>`, `stale` (the next write uses an older revision), `allow
+//! <mic|ax|listen>`, `keep talk`, `choose warm <off|120s|always>`, `finish`.
+//! Waits: `wait settings`, `wait saved N`, `wait refused`, `wait conflict`, `wait app
+//! <bundle> <style>`, `wait warm <value>`, `wait onboarding`, `wait unasked <row>`,
+//! `wait row <row>`, `wait finished`.
+
+use crate::app::{Studio, Tab};
+use crate::onboarding::{Row, cap};
+use crate::settings;
+use parliq_core::settings::{OutputStyle, WarmWindow};
+use parliq_ipc::{GrantState, PermissionAction};
+use rune::{TextEdit, Tx};
+
+fn style(s: &str) -> Option<OutputStyle> {
+    serde_json::from_value(serde_json::Value::from(s)).ok()
+}
+
+fn warm(s: &str) -> Option<WarmWindow> {
+    serde_json::from_value(serde_json::Value::from(s)).ok()
+}
+
+/// Starts an action step. Unknown steps do nothing (their wait decides).
+pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
+    let w: Vec<&str> = step.split_whitespace().collect();
+    match w.as_slice() {
+        ["tab", "settings"] => s.tab = Tab::Settings,
+        ["style", bundle, st] => match style(st) {
+            Some(v) => settings::set_app_style(s, bundle, v),
+            None => tracing::error!(step, "harness: unknown style"),
+        },
+        ["add-app", id] => {
+            s.settings.new_app = TextEdit::new(*id);
+            settings::add_app(s);
+        }
+        ["warm", v] => match warm(v) {
+            Some(v) => settings::set_warm(s, v),
+            None => tracing::error!(step, "harness: unknown warm window"),
+        },
+        ["stale"] => s.settings.stale_next = true,
+        ["allow", row] => {
+            if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
+                settings::permission(s, c, PermissionAction::Request);
+            }
+        }
+        ["keep", "talk"] => {
+            if let Some(o) = s.onboarding.as_mut() {
+                o.talk_ok = true;
+            }
+        }
+        ["choose", "warm", v] => {
+            if let Some(v) = warm(v) {
+                settings::set_warm(s, v);
+                if let Some(o) = s.onboarding.as_mut() {
+                    o.warm_ok = true;
+                }
+            }
+        }
+        ["finish"] => crate::onboarding_view::finish(s),
+        _ => {}
+    }
+}
+
+/// Whether a step has completed. Action steps complete at once, except writes, which
+/// complete when the agent answered (saved or refused).
+pub fn done(step: &str, s: &mut Studio) -> bool {
+    let w: Vec<&str> = step.split_whitespace().collect();
+    let n = |i: usize| w.get(i).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+    let p = &s.settings;
+    let cur = p.current.as_ref().map(|c| &c.1);
+    match w.as_slice() {
+        ["style", ..] | ["add-app", _] | ["warm", _] | ["choose", "warm", _] => p.pending.is_none(),
+        ["wait", "settings"] => cur.is_some(),
+        ["wait", "saved", ..] => p.saved >= n(2),
+        ["wait", "refused"] => p.refused >= 1,
+        ["wait", "conflict"] => p.conflicts >= 1 && p.pending.is_none(),
+        ["wait", "app", bundle, st] => {
+            cur.is_some_and(|c| c.cleanup.per_app_style.get(*bundle).copied() == style(st))
+        }
+        ["wait", "warm", v] => cur.is_some_and(|c| Some(c.audio.warm_window) == warm(v)),
+        ["wait", "onboarding"] => s.onboarding.is_some() && p.permissions.is_some(),
+        ["wait", "unasked", row] => Row::from_slug(row)
+            .and_then(Row::capability)
+            .and_then(|c| cap(p, c))
+            .is_some_and(|v| v.grant == GrantState::NotAsked),
+        ["wait", "row", row] => match (Row::from_slug(row), s.onboarding.as_ref()) {
+            (Some(r), Some(o)) => o.done(r, p),
+            _ => false,
+        },
+        ["wait", "finished"] => s.onboarding.is_none(),
+        _ => true,
+    }
+}

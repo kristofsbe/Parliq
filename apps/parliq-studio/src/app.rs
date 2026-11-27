@@ -113,6 +113,10 @@ pub struct Studio {
     /// (counted for the dev harness's waits and the log).
     pub copied: u32,
     pub navigated: u32,
+    /// Settings (13 §3.3.4) and the replies it shares with onboarding.
+    pub settings: crate::settings::SettingsPane,
+    /// Onboarding (13 §3.3.6), shown in place of the tabs while `Some`.
+    pub onboarding: Option<crate::onboarding::Onboarding>,
     #[cfg(feature = "dev-harness")]
     pub harness: Option<crate::harness::Script>,
 }
@@ -147,6 +151,8 @@ impl Studio {
             stale: None,
             copied: 0,
             navigated: 0,
+            settings: Default::default(),
+            onboarding: None,
             #[cfg(feature = "dev-harness")]
             harness: None,
         };
@@ -339,6 +345,9 @@ impl Studio {
                     });
                 }
                 LinkEvent::HistoryChanged { take } => {
+                    if let Some(t) = take {
+                        crate::settings::take_committed(self, t);
+                    }
                     // One re-read per frame, however many commits arrived.
                     self.stale = Some(match self.stale {
                         None => take,
@@ -352,9 +361,13 @@ impl Studio {
                 }
                 LinkEvent::Navigate(tab) => {
                     tracing::info!(?tab, "navigate");
+                    if tab == StudioTab::Onboarding && self.onboarding.is_none() {
+                        self.onboarding = Some(Default::default());
+                    }
                     self.tab = Tab::from_ipc(tab);
                     self.navigated += 1;
                 }
+                LinkEvent::Setup(e) => crate::settings::on_event(self, e),
                 LinkEvent::Lost => {
                     self.notice = Some("the agent went away; History is read-only".into());
                 }
@@ -574,6 +587,7 @@ impl Studio {
         let mut changed = self.link_events();
         self.refresh();
         changed |= self.pump();
+        changed |= crate::settings::poll(self, tx);
         self.copy_pending(tx);
         if self.search.text != self.query {
             self.query = self.search.text.clone();

@@ -6,6 +6,7 @@
 //! says so instead of pretending.
 
 use crate::ipc_client::{CALL_TIMEOUT, Client, refused};
+use crate::setup_link::SetupEvent;
 use parliq_core::{PatchId, TakeId, TranscriptVersionId};
 use parliq_ipc::{
     EntityRef, HeldAction, HistoryEntity, IpcEvent, IpcRequest, IpcResponse, RerunKind, RerunSpec,
@@ -82,6 +83,8 @@ pub enum LinkEvent {
     Navigate(StudioTab),
     /// The agent went away.
     Lost,
+    /// Settings and onboarding events (settings revisions, permissions, model progress).
+    Setup(crate::setup_link::SetupEvent),
 }
 
 pub trait AgentLink {
@@ -102,6 +105,10 @@ pub trait AgentLink {
     fn save_state(&mut self, _state: StudioUiState) {}
     /// Agent events wake the UI through this.
     fn set_waker(&mut self, _waker: rune::Waker) {}
+    /// Settings and onboarding calls, when connected.
+    fn setup(&self) -> Option<&crate::setup_link::SetupClient> {
+        None
+    }
 }
 
 /// No agent connection (dev runs against a seeded database, or the agent isn't running).
@@ -124,6 +131,7 @@ pub struct IpcAgent {
     done: Arc<Mutex<VecDeque<LinkEvent>>>,
     status: Option<StatusSnapshot>,
     lost: bool,
+    setup: crate::setup_link::SetupClient,
 }
 
 impl IpcAgent {
@@ -136,7 +144,13 @@ impl IpcAgent {
         let sub = client.call(
             IpcRequest::Subscribe {
                 after_status_revision: status.as_ref().map(|s| s.status_revision),
-                topics: vec![Topic::History, Topic::Status],
+                topics: vec![
+                    Topic::History,
+                    Topic::Status,
+                    Topic::Settings,
+                    Topic::Permissions,
+                    Topic::Models,
+                ],
             },
             CALL_TIMEOUT,
         )?;
@@ -159,12 +173,14 @@ impl IpcAgent {
                 }
             })
             .map_err(|e| e.to_string())?;
+        let setup = crate::setup_link::SetupClient::start(client.clone())?;
         let a = Self {
             client,
             work,
             done,
             status,
             lost: false,
+            setup,
         };
         // A navigation still pending from before this Studio connected is for it.
         if let Some(n) = a.status.as_ref().and_then(|s| s.navigation) {
@@ -314,6 +330,15 @@ impl AgentLink for IpcAgent {
                     }
                     out.push(LinkEvent::HistoryChanged { take: None });
                 }
+                IpcEvent::StoreChanged { topics, .. } if topics.contains(&Topic::Settings) => {
+                    out.push(LinkEvent::Setup(SetupEvent::SettingsChanged));
+                }
+                IpcEvent::PermissionChanged { snapshot, .. } => {
+                    out.push(LinkEvent::Setup(SetupEvent::Permissions(snapshot)));
+                }
+                IpcEvent::ModelProgress { model, state, .. } => {
+                    out.push(LinkEvent::Setup(SetupEvent::ModelProgress { model, state }));
+                }
                 IpcEvent::StatusChanged { delta, .. } => self.apply_delta(&delta),
                 IpcEvent::Navigate { ticket, tab } => {
                     self.ack(ticket);
@@ -331,6 +356,10 @@ impl AgentLink for IpcAgent {
 
     fn set_waker(&mut self, waker: rune::Waker) {
         self.client.set_waker(waker);
+    }
+
+    fn setup(&self) -> Option<&crate::setup_link::SetupClient> {
+        (!self.lost).then_some(&self.setup)
     }
 
     fn saved_state(&mut self) -> Option<StudioUiState> {
