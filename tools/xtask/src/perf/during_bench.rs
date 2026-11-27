@@ -24,9 +24,6 @@ use std::time::{Duration, Instant};
 
 /// The bench candidate (pinned in the catalog, ADR-061).
 pub(super) const MODEL: &str = "nemotron-en-ort-1120ms-int8";
-/// Between takes in both cohorts: the 5 s resume interval plus time for the bench to be
-/// back inside a backend call.
-const GAP: Duration = Duration::from_millis(6_500);
 /// After `bench start`: worker spawn, model load and prewarm (~1–2 s on mini-m4).
 const BENCH_WARM: Duration = Duration::from_secs(10);
 /// 10 §1.2 `dictation-during-bench` budget.
@@ -86,6 +83,10 @@ pub(super) fn drive(
     focus_target(target);
     let _ = crate::sh::cmd("screencapture", &["-x", &shot.to_string_lossy()]).status();
     let per_block = (o.takes / 2).max(1);
+    // Between takes in both cohorts (`--gap-ms`, default 6.5 s): the 5 s resume interval
+    // plus time for the bench to be back at work. Longer gaps let the respawned worker
+    // finish loading, so presses land mid-compute instead of mid-load.
+    let gap = Duration::from_millis(o.gap_ms);
     let mut takes = Vec::new();
     let mut windows = Vec::new();
     let mut blocks = Vec::new();
@@ -112,7 +113,7 @@ pub(super) fn drive(
             t["cohort"] = json!(cohort);
             t["block"] = json!(bi);
             takes.push(t);
-            std::thread::sleep(GAP);
+            std::thread::sleep(gap);
         }
         let b = sample_end(pid);
         windows.push(window(
@@ -155,7 +156,7 @@ pub(super) fn drive(
         report: json!({
             "candidate": MODEL,
             "clips": wavs,
-            "gap_ms": GAP.as_millis() as u64,
+            "gap_ms": o.gap_ms,
             "blocks": blocks,
         }),
     })

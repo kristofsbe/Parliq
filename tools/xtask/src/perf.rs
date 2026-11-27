@@ -62,6 +62,8 @@ pub struct PerfOpts {
     pub gpu_load: bool,
     /// `long-take` with the owner's own key presses and voice (M1 Pro gate run).
     pub physical: bool,
+    /// `dictation-during-bench`: the gap after every take (default 6.5 s).
+    pub gap_ms: u64,
 }
 
 impl PerfOpts {
@@ -86,6 +88,7 @@ impl PerfOpts {
                 "--idle-secs",
                 "--dwell-ms",
                 "--cycles",
+                "--gap-ms",
             ]
             .contains(&a.as_str())
             {
@@ -112,6 +115,7 @@ impl PerfOpts {
             idle_secs: num("--idle-secs", 20)?,
             dwell_ms: num("--dwell-ms", 45_000)?,
             cycles: num("--cycles", 6)? as usize,
+            gap_ms: num("--gap-ms", 6_500)?,
             scenario,
             no_bundle: rest.iter().any(|a| a == "--no-bundle"),
             record: rest.iter().any(|a| a == "--record"),
@@ -1401,6 +1405,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "takes": o.takes, "trials_per_cohort": o.trials, "idle_secs": o.idle_secs,
             "dwell_ms": (o.scenario == "residency").then_some(o.dwell_ms),
             "cycles": (o.scenario == "residency").then_some(o.cycles),
+            "gap_ms": (o.scenario == "dictation-during-bench").then_some(o.gap_ms),
             "fixture": if long.is_empty() { json!("fixtures/e2e/hello.wav") } else {
                 json!(long.iter().map(|f| json!({"label": f.label, "wav": f.wav, "sha256": f.sha256})).collect::<Vec<_>>())
             },
@@ -1454,7 +1459,12 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             (false, true) => "-gpu-load",
             (false, false) => "",
         };
-        let base = out.join(format!("{date}-{}{arm}", o.scenario));
+        let gap = if o.scenario == "dictation-during-bench" && o.gap_ms != 6_500 {
+            format!("-gap{}ms", o.gap_ms)
+        } else {
+            String::new()
+        };
+        let base = out.join(format!("{date}-{}{arm}{gap}", o.scenario));
         std::fs::write(
             base.with_extension("json"),
             serde_json::to_string_pretty(&report)?,
