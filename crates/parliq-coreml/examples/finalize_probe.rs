@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut trials, mut gap_ms, mut spin) = (10usize, 2500u64, 0usize);
     let (mut wake, mut ui, mut kind) = (false, true, DecoderKind::CoreMlStep);
     let (mut lead_ms, mut spin_qos, mut rt) = (None::<u64>, 0x21u32, false);
+    let mut lead_threads = 1usize;
     let mut wav = None;
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or(format!("{a} needs a value"));
@@ -59,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "--rt" => rt = true,
+            "--lead-threads" => lead_threads = val()?.parse()?,
             "--decoder" => {
                 kind = match val()?.as_str() {
                     "accelerate" => DecoderKind::Accelerate,
@@ -116,17 +118,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let blocks = audio.len().div_ceil(block);
         let lead_blocks = lead_ms.map(|l| (l * 1000 / 10_625) as usize);
         let window_stop = Arc::new(AtomicBool::new(false));
-        let mut window: Option<std::thread::JoinHandle<()>> = None;
+        let mut window: Option<Vec<std::thread::JoinHandle<()>>> = None;
         for (i, b) in audio.chunks(block).enumerate() {
             if window.is_none() && lead_blocks.is_some_and(|l| i + l >= blocks) {
-                let stop = window_stop.clone();
-                window = Some(std::thread::spawn(move || {
-                    // SAFETY: affects only this thread's scheduling class.
-                    unsafe { pthread_set_qos_class_self_np(spin_qos, 0) };
-                    while !stop.load(Ordering::Relaxed) {
-                        std::hint::spin_loop();
-                    }
-                }));
+                window = Some(
+                    (0..lead_threads)
+                        .map(|_| {
+                            let stop = window_stop.clone();
+                            std::thread::spawn(move || {
+                                // SAFETY: affects only this thread's scheduling class.
+                                unsafe { pthread_set_qos_class_self_np(spin_qos, 0) };
+                                while !stop.load(Ordering::Relaxed) {
+                                    std::hint::spin_loop();
+                                }
+                            })
+                        })
+                        .collect(),
+                );
             }
             let due = start + pace * i as u32;
             if let Some(d) = due.checked_duration_since(Instant::now()) {
@@ -149,7 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })?;
         let f = t.elapsed().as_secs_f64() * 1e3;
         window_stop.store(true, Ordering::Relaxed);
-        if let Some(h) = window {
+        for h in window.into_iter().flatten() {
             let _ = h.join();
         }
         println!(
@@ -171,7 +179,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         v[v.len() / 2]
     };
     println!(
-        "summary gap {gap_ms} ms spin {spin} lead {lead_ms:?} spin-qos {spin_qos:#x} rt {rt} wake {wake} qos-ui {ui}: finalize p50 {:.1} ms, \
+        "summary gap {gap_ms} ms spin {spin} lead {lead_ms:?} x{lead_threads} spin-qos {spin_qos:#x} rt {rt} wake {wake} qos-ui {ui}: finalize p50 {:.1} ms, \
          in-hold chunk p50 {:.1} ms",
         p50(&mut fin),
         p50(&mut push_max)

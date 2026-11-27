@@ -157,10 +157,15 @@ pub fn sync_to_mini() -> Result<()> {
     let root = crate::root();
     let src = format!("{}/", root.display());
     let dst = format!("{MINI_HOST}:{}/", mini_dir());
+    // `--checksum` without `-t`: only changed files are sent, and they land with the
+    // mini's current mtime. Preserving desk-1 mtimes (`-a`) let an edit made while an
+    // older copy was building look older than its artifacts there, so cargo kept the
+    // stale crate.
     run(&mut cmd(
         "rsync",
         &[
-            "-az",
+            "-rlpDz",
+            "--checksum",
             "--delete",
             "--exclude",
             "/target",

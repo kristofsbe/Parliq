@@ -1,0 +1,1275 @@
+{
+  "budget_eligible": false,
+  "checks": [
+    {
+      "detail": "0 of 40 trials without signposts",
+      "name": "cue_signposts_present",
+      "pass": true
+    },
+    {
+      "detail": "0 trials whose sample_ready_us sign disagrees with the intended cohort",
+      "name": "cue_cohorts_as_intended",
+      "pass": true
+    },
+    {
+      "detail": "0 trials with ready_cue_us < sample_ready_us (10 §3.1 #3b)",
+      "name": "ready_cue_not_before_sample_ready",
+      "pass": true
+    },
+    {
+      "detail": "0 of 20 takes released while the target was not key and active",
+      "name": "target_frontmost_at_key_up",
+      "pass": true
+    },
+    {
+      "detail": "0 of 20 takes where signpost key-up→transcript is missing or differs from the harness report",
+      "name": "signposts_match_harness",
+      "pass": true
+    },
+    {
+      "detail": "0 of 20 takes not \"hello world\"",
+      "name": "take_text",
+      "pass": true
+    },
+    {
+      "detail": "243 disk.* intervals in the run",
+      "name": "disk_signposts_present",
+      "pass": true
+    },
+    {
+      "detail": "20 pasted takes checked; started between key-up and paste: []; running at key-up (not failed): 0",
+      "name": "no_disk_wait_on_paste_path",
+      "pass": true
+    },
+    {
+      "detail": "20 of 20 delivered takes observed in the target",
+      "name": "text_observed_in_target",
+      "pass": true
+    }
+  ],
+  "clock": "Mach host ns from os_signpost payloads (t_ns), agent and target on one clock",
+  "commit": "6d35bed",
+  "config": {
+    "cycles": null,
+    "dwell_ms": null,
+    "fixture": "fixtures/e2e/hello.wav",
+    "gap_ms": null,
+    "hud": "core-animation (ADR-040)",
+    "idle_secs": 20,
+    "input": "BlackHole 2ch (default input)",
+    "load_avg": "{ 8.10 6.47 5.46 }",
+    "load_avg_start": "{ 5.43 4.87 4.81 }",
+    "takes": 20,
+    "trials_per_cohort": 20
+  },
+  "cue_trials": [
+    {
+      "cohort": "cold",
+      "gesture": 1,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 2.168,
+      "press_to_ready_cue_ms": 55.158,
+      "sample_ready_us": 17418
+    },
+    {
+      "cohort": "cold",
+      "gesture": 2,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.604,
+      "press_to_ready_cue_ms": 44.638,
+      "sample_ready_us": 16433
+    },
+    {
+      "cohort": "cold",
+      "gesture": 3,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.653,
+      "press_to_ready_cue_ms": 43.394,
+      "sample_ready_us": 16887
+    },
+    {
+      "cohort": "cold",
+      "gesture": 4,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.688,
+      "press_to_ready_cue_ms": 44.962,
+      "sample_ready_us": 17436
+    },
+    {
+      "cohort": "cold",
+      "gesture": 5,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.605,
+      "press_to_ready_cue_ms": 39.866,
+      "sample_ready_us": 17059
+    },
+    {
+      "cohort": "cold",
+      "gesture": 6,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.583,
+      "press_to_ready_cue_ms": 42.03,
+      "sample_ready_us": 16735
+    },
+    {
+      "cohort": "cold",
+      "gesture": 7,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.71,
+      "press_to_ready_cue_ms": 44.8,
+      "sample_ready_us": 17173
+    },
+    {
+      "cohort": "cold",
+      "gesture": 8,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.582,
+      "press_to_ready_cue_ms": 40.09,
+      "sample_ready_us": 14964
+    },
+    {
+      "cohort": "cold",
+      "gesture": 9,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.606,
+      "press_to_ready_cue_ms": 41.33,
+      "sample_ready_us": 16562
+    },
+    {
+      "cohort": "cold",
+      "gesture": 10,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.656,
+      "press_to_ready_cue_ms": 42.853,
+      "sample_ready_us": 17223
+    },
+    {
+      "cohort": "cold",
+      "gesture": 11,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.59,
+      "press_to_ready_cue_ms": 45.195,
+      "sample_ready_us": 17454
+    },
+    {
+      "cohort": "cold",
+      "gesture": 12,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.578,
+      "press_to_ready_cue_ms": 44.969,
+      "sample_ready_us": 17153
+    },
+    {
+      "cohort": "cold",
+      "gesture": 13,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.678,
+      "press_to_ready_cue_ms": 46.143,
+      "sample_ready_us": 17881
+    },
+    {
+      "cohort": "cold",
+      "gesture": 14,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.605,
+      "press_to_ready_cue_ms": 39.7,
+      "sample_ready_us": 16507
+    },
+    {
+      "cohort": "cold",
+      "gesture": 15,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.613,
+      "press_to_ready_cue_ms": 41.75,
+      "sample_ready_us": 16257
+    },
+    {
+      "cohort": "cold",
+      "gesture": 16,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.642,
+      "press_to_ready_cue_ms": 45.484,
+      "sample_ready_us": 17039
+    },
+    {
+      "cohort": "cold",
+      "gesture": 17,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.625,
+      "press_to_ready_cue_ms": 40.339,
+      "sample_ready_us": 16634
+    },
+    {
+      "cohort": "cold",
+      "gesture": 18,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.607,
+      "press_to_ready_cue_ms": 40.355,
+      "sample_ready_us": 17030
+    },
+    {
+      "cohort": "cold",
+      "gesture": 19,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.899,
+      "press_to_ready_cue_ms": 45.433,
+      "sample_ready_us": 16582
+    },
+    {
+      "cohort": "cold",
+      "gesture": 20,
+      "observed_capture_start": "cold",
+      "press_to_hud_first_frame_ms": 1.624,
+      "press_to_ready_cue_ms": 39.483,
+      "sample_ready_us": 15295
+    },
+    {
+      "cohort": "warm",
+      "gesture": 41,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.863,
+      "press_to_ready_cue_ms": 1.162,
+      "sample_ready_us": -300010
+    },
+    {
+      "cohort": "warm",
+      "gesture": 42,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.795,
+      "press_to_ready_cue_ms": 0.926,
+      "sample_ready_us": -300021
+    },
+    {
+      "cohort": "warm",
+      "gesture": 43,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.812,
+      "press_to_ready_cue_ms": 0.949,
+      "sample_ready_us": -300005
+    },
+    {
+      "cohort": "warm",
+      "gesture": 44,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.938,
+      "press_to_ready_cue_ms": 1.067,
+      "sample_ready_us": -300015
+    },
+    {
+      "cohort": "warm",
+      "gesture": 45,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.969,
+      "press_to_ready_cue_ms": 1.073,
+      "sample_ready_us": -300020
+    },
+    {
+      "cohort": "warm",
+      "gesture": 46,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.823,
+      "press_to_ready_cue_ms": 0.955,
+      "sample_ready_us": -300009
+    },
+    {
+      "cohort": "warm",
+      "gesture": 47,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.342,
+      "press_to_ready_cue_ms": 1.543,
+      "sample_ready_us": -300013
+    },
+    {
+      "cohort": "warm",
+      "gesture": 48,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.321,
+      "press_to_ready_cue_ms": 1.505,
+      "sample_ready_us": -300013
+    },
+    {
+      "cohort": "warm",
+      "gesture": 49,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.366,
+      "press_to_ready_cue_ms": 1.549,
+      "sample_ready_us": -300006
+    },
+    {
+      "cohort": "warm",
+      "gesture": 50,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.284,
+      "press_to_ready_cue_ms": 1.474,
+      "sample_ready_us": -300015
+    },
+    {
+      "cohort": "warm",
+      "gesture": 51,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.292,
+      "press_to_ready_cue_ms": 1.483,
+      "sample_ready_us": -300021
+    },
+    {
+      "cohort": "warm",
+      "gesture": 52,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.375,
+      "press_to_ready_cue_ms": 1.567,
+      "sample_ready_us": -300017
+    },
+    {
+      "cohort": "warm",
+      "gesture": 53,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.297,
+      "press_to_ready_cue_ms": 1.499,
+      "sample_ready_us": -300019
+    },
+    {
+      "cohort": "warm",
+      "gesture": 54,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 0.729,
+      "press_to_ready_cue_ms": 0.908,
+      "sample_ready_us": -300013
+    },
+    {
+      "cohort": "warm",
+      "gesture": 55,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.639,
+      "press_to_ready_cue_ms": 1.989,
+      "sample_ready_us": -300013
+    },
+    {
+      "cohort": "warm",
+      "gesture": 56,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.587,
+      "press_to_ready_cue_ms": 1.905,
+      "sample_ready_us": -300007
+    },
+    {
+      "cohort": "warm",
+      "gesture": 57,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.674,
+      "press_to_ready_cue_ms": 2.039,
+      "sample_ready_us": -300016
+    },
+    {
+      "cohort": "warm",
+      "gesture": 58,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.596,
+      "press_to_ready_cue_ms": 1.912,
+      "sample_ready_us": -300013
+    },
+    {
+      "cohort": "warm",
+      "gesture": 59,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.698,
+      "press_to_ready_cue_ms": 2.011,
+      "sample_ready_us": -300019
+    },
+    {
+      "cohort": "warm",
+      "gesture": 60,
+      "observed_capture_start": "warm",
+      "press_to_hud_first_frame_ms": 1.38,
+      "press_to_ready_cue_ms": 1.631,
+      "sample_ready_us": -300013
+    }
+  ],
+  "dictation_during_bench": null,
+  "edges": "harness (stamped on arrival at the agent; not physical key timing)",
+  "gpu_load": null,
+  "host": {
+    "budget_baseline_host": false,
+    "chip": "Apple M4",
+    "host": "mini-m4",
+    "input_device": "BlackHole 2ch",
+    "load_avg_start": [
+      5.43,
+      4.87,
+      4.81
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "Mac16,10",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "label": "functional/preliminary: mini-m4 (Apple M4), harness edges; never passes a 10 budget (M1 Pro, physical keys only)",
+  "load_avg_end": [
+    8.1,
+    6.47,
+    5.46
+  ],
+  "metrics": {
+    "by_length": {},
+    "clean_pipeline_ms": {
+      "max": 0.054,
+      "mean": 0.03,
+      "min": 0.025,
+      "n": 20,
+      "p50": 0.027,
+      "p95": 0.036
+    },
+    "fence_ready_to_transcript_ms_I1": {
+      "max": 51.744,
+      "mean": 39.306,
+      "min": 18.372,
+      "n": 20,
+      "p50": 41.55,
+      "p95": 46.235
+    },
+    "i1_split_ms": {
+      "ane_chunk_in_hold": {
+        "max": 28.329,
+        "mean": 17.502,
+        "min": 15.968,
+        "n": 20,
+        "p50": 16.253,
+        "p95": 20.604
+      },
+      "ane_terminal": {
+        "max": 34.395,
+        "mean": 26.351,
+        "min": 13.764,
+        "n": 20,
+        "p50": 29.296,
+        "p95": 30.286
+      },
+      "decode": {
+        "max": 15.407,
+        "mean": 10.677,
+        "min": 3.462,
+        "n": 20,
+        "p50": 11.257,
+        "p95": 13.808
+      },
+      "handoff": {
+        "max": 0.025,
+        "mean": 0.016,
+        "min": 0.009,
+        "n": 20,
+        "p50": 0.014,
+        "p95": 0.024
+      },
+      "mel": {
+        "max": 1.708,
+        "mean": 0.708,
+        "min": 0.158,
+        "n": 20,
+        "p50": 0.589,
+        "p95": 1.667
+      },
+      "pickup": {
+        "max": 16.045,
+        "mean": 0.841,
+        "min": 0.008,
+        "n": 20,
+        "p50": 0.012,
+        "p95": 0.509
+      },
+      "reply": {
+        "max": 0.09,
+        "mean": 0.075,
+        "min": 0.045,
+        "n": 20,
+        "p50": 0.076,
+        "p95": 0.089
+      }
+    },
+    "key_up_to_fence_ready_ms_I0": {
+      "max": 25.548,
+      "mean": 23.698,
+      "min": 20.437,
+      "n": 20,
+      "p50": 23.894,
+      "p95": 25.532
+    },
+    "key_up_to_paste_dispatched_ms_I0_I2": {
+      "max": 79.493,
+      "mean": 65.299,
+      "min": 44.192,
+      "n": 20,
+      "p50": 67.675,
+      "p95": 70.535
+    },
+    "key_up_to_text_observed_ms_I0_I3": {
+      "max": 94.589,
+      "mean": 69.244,
+      "min": 46.541,
+      "n": 20,
+      "p50": 70.128,
+      "p95": 82.509
+    },
+    "key_up_to_transcript_ms": {
+      "max": 77.297,
+      "mean": 63.008,
+      "min": 42.268,
+      "n": 20,
+      "p50": 65.699,
+      "p95": 68.39
+    },
+    "press_to_hud_first_frame_ms": {
+      "cold": {
+        "max": 2.168,
+        "mean": 1.666,
+        "min": 1.578,
+        "n": 20,
+        "p50": 1.613,
+        "p95": 1.899
+      },
+      "warm": {
+        "max": 1.698,
+        "mean": 1.239,
+        "min": 0.729,
+        "n": 20,
+        "p50": 1.297,
+        "p95": 1.674
+      }
+    },
+    "press_to_ready_cue_ms": {
+      "cold": {
+        "max": 55.158,
+        "mean": 43.399,
+        "min": 39.483,
+        "n": 20,
+        "p50": 42.853,
+        "p95": 46.143
+      },
+      "warm": {
+        "max": 2.039,
+        "mean": 1.457,
+        "min": 0.908,
+        "n": 20,
+        "p50": 1.499,
+        "p95": 2.011
+      }
+    },
+    "press_to_sample_ready_ms": {
+      "cold": {
+        "max": 17.881,
+        "mean": 16.786,
+        "min": 14.964,
+        "n": 20,
+        "p50": 16.887,
+        "p95": 17.454
+      },
+      "warm": {
+        "max": -300.005,
+        "mean": -300.014,
+        "min": -300.021,
+        "n": 20,
+        "p50": -300.013,
+        "p95": -300.006
+      }
+    },
+    "transcript_to_paste_dispatched_ms_I2": {
+      "max": 5.972,
+      "mean": 2.291,
+      "min": 1.728,
+      "n": 20,
+      "p50": 1.975,
+      "p95": 4.198
+    }
+  },
+  "pass": true,
+  "paths": {
+    "dir": "/Users/kristof/Code/t/speed/results/perf/1795798041-m1",
+    "events": "/Users/kristof/Code/t/speed/results/perf/1795798041-m1/events.jsonl",
+    "signposts": "/Users/kristof/Code/t/speed/results/perf/1795798041-m1/signposts.ndjson",
+    "target": "/Users/kristof/Code/t/speed/results/perf/1795798041-m1/target.jsonl"
+  },
+  "process": [
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.033,
+      "lifetime_max_phys_footprint_mib": 69.22,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "launched Parked (no ASR weights; the first take loads them), mic off, HUD hidden",
+      "own_footprint_mib": 21.157,
+      "phys_footprint_mib": 21.157,
+      "secs": 20.005,
+      "wakeups_per_s": 5.149,
+      "window": "idle_before_takes"
+    },
+    {
+      "ane_share_mib": 572.0,
+      "cpu_pct_one_core": 3.457,
+      "lifetime_max_phys_footprint_mib": 668.642,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 572.0,
+      "note": "whole take loop incl. playback gaps and outcome holds",
+      "own_footprint_mib": 96.579,
+      "phys_footprint_mib": 668.579,
+      "secs": 51.321,
+      "wakeups_per_s": 49.161,
+      "window": "takes_phase"
+    },
+    {
+      "ane_share_mib": 0.063,
+      "cpu_pct_one_core": 0.257,
+      "lifetime_max_phys_footprint_mib": 668.673,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.063,
+      "note": "inside the 120 s warm window after the last accepted take: input unit live, ring only, HUD hidden",
+      "own_footprint_mib": 96.814,
+      "phys_footprint_mib": 96.876,
+      "secs": 20.002,
+      "wakeups_per_s": 17.749,
+      "window": "warm_mic_window_after_takes"
+    },
+    {
+      "ane_share_mib": 0.063,
+      "cpu_pct_one_core": 3.188,
+      "lifetime_max_phys_footprint_mib": 668.673,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.063,
+      "note": "launch (after the control socket came up) to the end of the run",
+      "own_footprint_mib": 96.814,
+      "phys_footprint_mib": 96.876,
+      "secs": 151.699,
+      "wakeups_per_s": 25.709,
+      "window": "whole_run"
+    }
+  ],
+  "residency": null,
+  "scenario": "m1",
+  "schema": "parliq.perf.v1",
+  "started_unix": 1795798041,
+  "takes": [
+    {
+      "capture_start": "cold",
+      "clean_pipeline_ms": 0.054,
+      "cohort": null,
+      "coverage": "partial",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 38.625,
+      "gesture": 21,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 28.329,
+        "ane_terminal": 28.673,
+        "decode": 8.861,
+        "handoff": 0.024,
+        "mel": 0.753,
+        "pickup": 0.024,
+        "reply": 0.09
+      },
+      "key_up_to_fence_ready_ms": 25.52,
+      "key_up_to_paste_dispatched_ms": 70.123,
+      "key_up_to_text_observed_ms": 94.589,
+      "key_up_to_transcript_ms": 64.15,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": 19834,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 5.972,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.027,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.796,
+      "gesture": 22,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 15.968,
+        "ane_terminal": 29.296,
+        "decode": 11.622,
+        "handoff": 0.013,
+        "mel": 0.608,
+        "pickup": 0.012,
+        "reply": 0.08
+      },
+      "key_up_to_fence_ready_ms": 21.029,
+      "key_up_to_paste_dispatched_ms": 64.671,
+      "key_up_to_text_observed_ms": 67.823,
+      "key_up_to_transcript_ms": 62.829,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300016,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.843,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.028,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.55,
+      "gesture": 23,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.406,
+        "ane_terminal": 29.671,
+        "decode": 11.044,
+        "handoff": 0.013,
+        "mel": 0.581,
+        "pickup": 0.011,
+        "reply": 0.064
+      },
+      "key_up_to_fence_ready_ms": 24.478,
+      "key_up_to_paste_dispatched_ms": 68.142,
+      "key_up_to_text_observed_ms": 70.128,
+      "key_up_to_transcript_ms": 66.032,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300009,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.11,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.027,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.734,
+      "gesture": 24,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.224,
+        "ane_terminal": 29.603,
+        "decode": 11.257,
+        "handoff": 0.013,
+        "mel": 0.618,
+        "pickup": 0.011,
+        "reply": 0.059
+      },
+      "key_up_to_fence_ready_ms": 20.437,
+      "key_up_to_paste_dispatched_ms": 64.027,
+      "key_up_to_text_observed_ms": 66.202,
+      "key_up_to_transcript_ms": 62.175,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300017,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.852,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.026,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 43.426,
+      "gesture": 25,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.347,
+        "ane_terminal": 13.937,
+        "decode": 3.698,
+        "handoff": 0.013,
+        "mel": 0.512,
+        "pickup": 16.045,
+        "reply": 0.083
+      },
+      "key_up_to_fence_ready_ms": 22.91,
+      "key_up_to_paste_dispatched_ms": 70.535,
+      "key_up_to_text_observed_ms": 74.141,
+      "key_up_to_transcript_ms": 66.337,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300010,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 4.198,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.028,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 18.372,
+      "gesture": 26,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.016,
+        "ane_terminal": 13.764,
+        "decode": 3.462,
+        "handoff": 0.015,
+        "mel": 0.5,
+        "pickup": 0.509,
+        "reply": 0.045
+      },
+      "key_up_to_fence_ready_ms": 23.894,
+      "key_up_to_paste_dispatched_ms": 44.192,
+      "key_up_to_text_observed_ms": 46.541,
+      "key_up_to_transcript_ms": 42.268,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300015,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.924,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.027,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 43.092,
+      "gesture": 27,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.736,
+        "ane_terminal": 30.088,
+        "decode": 12.123,
+        "handoff": 0.02,
+        "mel": 0.602,
+        "pickup": 0.011,
+        "reply": 0.083
+      },
+      "key_up_to_fence_ready_ms": 24.753,
+      "key_up_to_paste_dispatched_ms": 70.407,
+      "key_up_to_text_observed_ms": 73.001,
+      "key_up_to_transcript_ms": 67.851,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300016,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.557,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.026,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 42.864,
+      "gesture": 28,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.181,
+        "ane_terminal": 30.116,
+        "decode": 11.879,
+        "handoff": 0.019,
+        "mel": 0.589,
+        "pickup": 0.016,
+        "reply": 0.071
+      },
+      "key_up_to_fence_ready_ms": 23.737,
+      "key_up_to_paste_dispatched_ms": 68.645,
+      "key_up_to_text_observed_ms": 72.831,
+      "key_up_to_transcript_ms": 66.606,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300010,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.039,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.033,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 51.744,
+      "gesture": 29,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.253,
+        "ane_terminal": 34.395,
+        "decode": 15.407,
+        "handoff": 0.023,
+        "mel": 1.496,
+        "pickup": 0.02,
+        "reply": 0.082
+      },
+      "key_up_to_fence_ready_ms": 25.548,
+      "key_up_to_paste_dispatched_ms": 79.493,
+      "key_up_to_text_observed_ms": 82.509,
+      "key_up_to_transcript_ms": 77.297,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300005,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.196,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.033,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 29.29,
+      "gesture": 30,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 20.604,
+        "ane_terminal": 16.597,
+        "decode": 11.959,
+        "handoff": 0.025,
+        "mel": 0.422,
+        "pickup": 0.017,
+        "reply": 0.079
+      },
+      "key_up_to_fence_ready_ms": 25.532,
+      "key_up_to_paste_dispatched_ms": 56.623,
+      "key_up_to_text_observed_ms": 59.589,
+      "key_up_to_transcript_ms": 54.827,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300008,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.796,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.035,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 46.235,
+      "gesture": 31,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 20.392,
+        "ane_terminal": 30.286,
+        "decode": 13.808,
+        "handoff": 0.019,
+        "mel": 1.667,
+        "pickup": 0.02,
+        "reply": 0.084
+      },
+      "key_up_to_fence_ready_ms": 22.152,
+      "key_up_to_paste_dispatched_ms": 70.39,
+      "key_up_to_text_observed_ms": 73.289,
+      "key_up_to_transcript_ms": 68.39,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300017,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.0,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.031,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 43.681,
+      "gesture": 32,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 17.954,
+        "ane_terminal": 29.222,
+        "decode": 12.285,
+        "handoff": 0.021,
+        "mel": 1.708,
+        "pickup": 0.022,
+        "reply": 0.073
+      },
+      "key_up_to_fence_ready_ms": 22.016,
+      "key_up_to_paste_dispatched_ms": 67.675,
+      "key_up_to_text_observed_ms": 71.273,
+      "key_up_to_transcript_ms": 65.699,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300004,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.975,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.036,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 29.056,
+      "gesture": 33,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 18.732,
+        "ane_terminal": 19.491,
+        "decode": 8.841,
+        "handoff": 0.021,
+        "mel": 0.409,
+        "pickup": 0.021,
+        "reply": 0.08
+      },
+      "key_up_to_fence_ready_ms": 25.064,
+      "key_up_to_paste_dispatched_ms": 55.89,
+      "key_up_to_text_observed_ms": 58.87,
+      "key_up_to_transcript_ms": 54.124,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300009,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.767,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.027,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 25.262,
+      "gesture": 34,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.335,
+        "ane_terminal": 16.114,
+        "decode": 8.796,
+        "handoff": 0.012,
+        "mel": 0.158,
+        "pickup": 0.009,
+        "reply": 0.089
+      },
+      "key_up_to_fence_ready_ms": 22.261,
+      "key_up_to_paste_dispatched_ms": 49.256,
+      "key_up_to_text_observed_ms": 51.696,
+      "key_up_to_transcript_ms": 47.527,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300008,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.728,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.03,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.834,
+      "gesture": 35,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.616,
+        "ane_terminal": 30.097,
+        "decode": 10.892,
+        "handoff": 0.014,
+        "mel": 0.597,
+        "pickup": 0.012,
+        "reply": 0.054
+      },
+      "key_up_to_fence_ready_ms": 24.541,
+      "key_up_to_paste_dispatched_ms": 68.338,
+      "key_up_to_text_observed_ms": 70.532,
+      "key_up_to_transcript_ms": 66.379,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300015,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.959,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.026,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 42.938,
+      "gesture": 36,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.178,
+        "ane_terminal": 30.036,
+        "decode": 12.071,
+        "handoff": 0.013,
+        "mel": 0.558,
+        "pickup": 0.011,
+        "reply": 0.078
+      },
+      "key_up_to_fence_ready_ms": 25.244,
+      "key_up_to_paste_dispatched_ms": 70.228,
+      "key_up_to_text_observed_ms": 74.986,
+      "key_up_to_transcript_ms": 68.186,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300010,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.042,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.026,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.548,
+      "gesture": 37,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.228,
+        "ane_terminal": 28.431,
+        "decode": 12.228,
+        "handoff": 0.013,
+        "mel": 0.613,
+        "pickup": 0.02,
+        "reply": 0.072
+      },
+      "key_up_to_fence_ready_ms": 23.797,
+      "key_up_to_paste_dispatched_ms": 67.591,
+      "key_up_to_text_observed_ms": 69.815,
+      "key_up_to_transcript_ms": 65.349,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300009,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.242,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.026,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.12,
+      "gesture": 38,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.197,
+        "ane_terminal": 28.149,
+        "decode": 12.075,
+        "handoff": 0.014,
+        "mel": 0.628,
+        "pickup": 0.011,
+        "reply": 0.075
+      },
+      "key_up_to_fence_ready_ms": 25.234,
+      "key_up_to_paste_dispatched_ms": 68.216,
+      "key_up_to_text_observed_ms": 70.84,
+      "key_up_to_transcript_ms": 66.358,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300002,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.858,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.026,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 41.367,
+      "gesture": 39,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.238,
+        "ane_terminal": 29.635,
+        "decode": 10.887,
+        "handoff": 0.012,
+        "mel": 0.58,
+        "pickup": 0.011,
+        "reply": 0.075
+      },
+      "key_up_to_fence_ready_ms": 20.569,
+      "key_up_to_paste_dispatched_ms": 63.972,
+      "key_up_to_text_observed_ms": 66.197,
+      "key_up_to_transcript_ms": 61.94,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300019,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 2.032,
+      "wer": null
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.025,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 40.585,
+      "gesture": 40,
+      "i1_split_ms": {
+        "ane_chunk_in_hold": 16.096,
+        "ane_terminal": 29.421,
+        "decode": 10.342,
+        "handoff": 0.009,
+        "mel": 0.565,
+        "pickup": 0.008,
+        "reply": 0.076
+      },
+      "key_up_to_fence_ready_ms": 25.239,
+      "key_up_to_paste_dispatched_ms": 67.56,
+      "key_up_to_text_observed_ms": 70.02,
+      "key_up_to_transcript_ms": 65.829,
+      "length": null,
+      "outcome": "inserted",
+      "sample_ready_us": -300021,
+      "target_focused_at_key_up": true,
+      "text": "Hello world",
+      "transcript_to_paste_dispatched_ms": 1.731,
+      "wer": null
+    }
+  ],
+  "target": {
+    "changes": 20,
+    "focus_events": 2,
+    "screenshot": "/Users/kristof/Code/t/speed/results/perf/1795798041-m1/target.png"
+  }
+}
