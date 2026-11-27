@@ -14,14 +14,14 @@ first-word recall warm / cold (rapid-start),— / —,0/20 / 0/20
 "first-word recall, all takes (diagnostic)",100.00%,15/20
 cleanup first-word deletions,0,
 held takes,0.00%,20/20
-held patch rate,0.00%,30/20
-cleanup p95,0.91 ms,20/20
-sim key-up → text p50 / p95 / max,65.9 / 122.6 / 132.0 ms,20/20
-RTF median (RTFx),0.066 (15.1×),20/20
+held patch rate,0.00%,30 patches
+cleanup p95,1.08 ms,20/20
+sim key-up → text p50 / p95 / max,55.6 / 111.2 / 114.3 ms,20/20
+RTF median (RTFx),0.063 (16.0×),20/20
 fallback rate,0.00%,20/20
-cold load + prewarm,1754 ms,
-peak footprint,1164 MiB,
-"process-billed energy (rusage, not SoC)",— mJ/min,0/20
-worker CPU per audio minute (rusage),21.22 s,1/20
-worker CPU utilisation (rusage),532 % of a core,
+cold load + prewarm,1653 ms,
+peak footprint,1170 MiB,
+"process-billed energy (rusage, not SoC)",— mJ/min,
+worker CPU per audio minute (rusage),21.71 s,rusage window
+worker CPU utilisation (rusage),598 % of a core,
 SoC energy raw / net (powermetrics),— / — J/min,

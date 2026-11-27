@@ -40,6 +40,7 @@ usage: cargo xtask bench <spec> [options]
        cargo xtask bench cleanup-ab (--from <scorecard.json> | --corpus <id> [--history <dir>]
                          | --suite cleanup-fast|cleanup-full)
                          [--a off] [--b light] [--lists off|labels|labels+commands]
+                         [--a-lists …] [--b-lists …]
   <spec>        a name under bench/specs/ (e.g. `ort-e2e`) or a path to a spec JSON
   --corpus      History corpus: `pinned` (last 50 pinned takes), `golden`, or any corpus with
                 bench_corpus_takes rows. Needs the agent stopped (instance lock).
@@ -772,15 +773,17 @@ pub fn bench(rest: &[String]) -> Result<()> {
 /// `bench cleanup-ab`: 09 §5.1 over frozen raw transcripts from a scorecard or History.
 fn cleanup_ab_cmd(rest: &[String]) -> Result<()> {
     let root = crate::root();
+    // `--lists` sets both sides; `--a-lists` / `--b-lists` override one (09 §5.1: the
+    // explicit-lists on/off pair).
     let lists = value(rest, "--lists");
     let a = cleanup_arg(
         Some(value(rest, "--a").unwrap_or("off")),
-        lists,
+        value(rest, "--a-lists").or(lists),
         CleanupStyle::Off,
     )?;
     let b = cleanup_arg(
         Some(value(rest, "--b").unwrap_or("light")),
-        lists,
+        value(rest, "--b-lists").or(lists),
         CleanupStyle::Light,
     )?;
     let (items, title): (Vec<AbItem>, String) =
@@ -833,8 +836,20 @@ fn cleanup_ab_cmd(rest: &[String]) -> Result<()> {
             _ => bail!("cleanup-ab needs --from <scorecard.json>, --corpus <id> or --suite <name>"),
         };
     ensure!(!items.is_empty(), "no frozen raw transcripts to compare");
-    let report = cleanup_ab::compare(&items, (a.style.name(), &a), (b.style.name(), &b), &[])
-        .map_err(anyhow::Error::msg)?;
+    let label = |c: &CleanupSpec| match c.lists {
+        Some(l) => format!(
+            "{} lists={}",
+            c.style.name(),
+            serde_json::to_value(l)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        ),
+        None => c.style.name().to_owned(),
+    };
+    let (la, lb) = (label(&a), label(&b));
+    let report =
+        cleanup_ab::compare(&items, (&la, &a), (&lb, &b), &[]).map_err(anyhow::Error::msg)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let slug: String = title
         .chars()
@@ -842,8 +857,8 @@ fn cleanup_ab_cmd(rest: &[String]) -> Result<()> {
         .collect();
     let dir = root.join("results/bench").join(format!(
         "{now}-cleanup-ab-{}-vs-{}-{slug}",
-        a.style.name(),
-        b.style.name()
+        la.replace([' ', '=', '+'], "-"),
+        lb.replace([' ', '=', '+'], "-")
     ));
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("ab.json"), serde_json::to_string_pretty(&report)?)?;

@@ -491,17 +491,25 @@ const STRUCTURAL_OPENERS: &[&[&str]] = &[
     &["bullet", "point"],
     &["new", "paragraph"],
     &["new", "line"],
+    // S5L list labels: "number one", "point one" (the number unit's key is its value).
+    &["number", "1"],
+    &["point", "1"],
+    &["item", "1"],
+    &["step", "1"],
+    &["option", "1"],
 ];
 
-/// Content units of a text: no closed-set fillers, no leading structural instruction and
-/// no list markers (`1.`, `-`, `•`).
+/// Content units of a text: no closed-set fillers, no S0 markers, no leading structural
+/// instruction or list label, and no list markers (`1.`, `-`, `•`).
 fn content(text: &str) -> Vec<String> {
     let mut keys: Vec<String> = units(text, &[])
         .into_iter()
         .filter(|u| !classify::is_filler(&u.key))
         .filter(|u| {
             let s = u.surface.trim();
-            !(s == "-"
+            // S0 markers such as `[BLANK_AUDIO]` are not words.
+            !(s.starts_with('[')
+                || s == "-"
                 || s == "•"
                 || s == "*"
                 || (s.ends_with('.') && s[..s.len() - 1].parse::<u32>().is_ok()))

@@ -877,7 +877,9 @@ impl Meter {
         }
     }
 
-    /// Paused time is excluded: a pause closes the window and the next unit reopens it.
+    /// Ends a worker's window (a hard stop respawns with a fresh baseline). Cooperative
+    /// pauses stay inside the window: only the agent's looping bench has them, and it
+    /// reports no energy figures.
     fn close(&mut self) {
         if let (Some((t0, a)), Some((t1, b))) = (self.base.take(), self.last.take()) {
             self.wall += t1.saturating_duration_since(t0);
