@@ -9,17 +9,34 @@ fn is_vowel(c: u8) -> bool {
     matches!(c, b'A' | b'E' | b'I' | b'O' | b'U' | b'Y')
 }
 
-/// Primary phonetic code of one word.
-pub(crate) fn metaphone(word: &str) -> String {
-    let w: Vec<u8> = word
-        .chars()
-        .filter(char::is_ascii_alphabetic)
-        .map(|c| c.to_ascii_uppercase() as u8)
-        .collect();
-    let mut out = String::new();
+/// Primary phonetic code of one word, appended to `out` (S6 keys every word of a take;
+/// no allocation for words up to 48 letters).
+pub(crate) fn metaphone_into(word: &str, out: &mut String) {
+    let mut stack = [0u8; 48];
+    let mut n = 0usize;
+    let mut overflow = false;
+    for c in word.bytes().filter(u8::is_ascii_alphabetic) {
+        if n == stack.len() {
+            overflow = true;
+            break;
+        }
+        stack[n] = c.to_ascii_uppercase();
+        n += 1;
+    }
+    let heap: Vec<u8>;
+    let w: &[u8] = if overflow {
+        heap = word
+            .bytes()
+            .filter(u8::is_ascii_alphabetic)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        &heap
+    } else {
+        &stack[..n]
+    };
     let n = w.len();
     if n == 0 {
-        return out;
+        return;
     }
     let at = |i: usize| -> u8 { w.get(i).copied().unwrap_or(0) };
     let mut i = 0;
@@ -137,12 +154,15 @@ pub(crate) fn metaphone(word: &str) -> String {
         }
         i += 1;
     }
-    out
 }
 
 /// Concatenated primary codes of each word, no separators (07 §S6 step 3).
 pub(crate) fn key(phrase: &str) -> String {
-    phrase.split_whitespace().map(metaphone).collect()
+    let mut out = String::new();
+    for w in phrase.split_whitespace() {
+        metaphone_into(w, &mut out);
+    }
+    out
 }
 
 /// Levenshtein distance over chars (bytes when both are ASCII, no allocation for short

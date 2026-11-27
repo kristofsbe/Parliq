@@ -4,20 +4,20 @@
 //! judges exactly them. Each failure carries source and/or output evidence; the hold-back
 //! loop maps evidence to culprit patches.
 
+use crate::fasthash::FxHashMap;
 use parliq_core::text::{
     Authority, Evidence, GuardId, ListRole, Patch, PatchClass, ProtectedKind, Reason, Stage,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::align;
 use crate::canon;
-use crate::doc::{Item, items_of, number_segments, written_value};
+use crate::doc::{Item, items_with, lexicon_token, number_segments, written_value};
 use crate::pipeline::{Ctx, first_content_origin};
 use crate::render::{self, Orig};
 use crate::rules::{EntryKind, fold_with_map};
-use crate::tokenize::{TokFlags, TokKind, Token, fold_word, tokenize};
+use crate::tokenize::{TokFlags, TokKind, Token, fold_word, tokenize, with_fold};
 use crate::wordlists::{FILLERS, OPENERS, PRONOUNS, QUANT, has};
 use crate::{Style, doc::on_word_boundaries};
 
@@ -140,9 +140,7 @@ pub(crate) struct Ctxt<'a, 'c> {
 }
 
 pub(crate) fn verify(g: &Ctxt) -> Verdict {
-    let cx = g.cx;
-    let doc = cx.doc;
-    let src = doc.src;
+    let src = g.cx.doc.src;
     let mut v = Verdict {
         text: String::new(),
         orig: Vec::new(),
@@ -157,10 +155,21 @@ pub(crate) fn verify(g: &Ctxt) -> Verdict {
         v.render_bug = Some(e);
         return v;
     }
-    let out = v.text.clone();
+    // The guards borrow the rendered bytes while recording failures into `v`.
+    let out = std::mem::take(&mut v.text);
+    let orig = std::mem::take(&mut v.orig);
+    judge(g, &out, &orig, &mut v);
+    v.text = out;
+    v.orig = orig;
+    v
+}
+
+/// Runs G0–G8 on one rendered candidate (`out` with byte origins `orig`).
+fn judge(g: &Ctxt, out: &str, orig: &[Orig], v: &mut Verdict) {
+    let doc = g.cx.doc;
     let mut otoks = Vec::new();
-    tokenize(&out, &mut otoks);
-    let origins: Vec<O> = otoks.iter().map(|t| origin_of(g, t, &v.orig)).collect();
+    tokenize(out, &mut otoks);
+    let origins: Vec<O> = otoks.iter().map(|t| origin_of(g, t, orig)).collect();
 
     // src′: the chunk's non-whitespace source tokens minus validated removals.
     let removed: Vec<&Range<u32>> = g
@@ -171,14 +180,11 @@ pub(crate) fn verify(g: &Ctxt) -> Verdict {
         .collect();
     let in_chunk =
         |t: &Token| t.span.start >= g.chunk.range.start && t.span.end <= g.chunk.range.end;
+    let removed_tok = doc.mark_within(removed.iter().copied());
     let srcp: Vec<usize> = (0..doc.toks.len())
         .filter(|&i| {
             let t = &doc.toks[i];
-            !t.is_ws()
-                && in_chunk(t)
-                && !removed
-                    .iter()
-                    .any(|r| r.start <= t.span.start && t.span.end <= r.end)
+            !t.is_ws() && in_chunk(t) && !removed_tok[i]
         })
         .collect();
     let in_srcp = {
@@ -191,48 +197,49 @@ pub(crate) fn verify(g: &Ctxt) -> Verdict {
 
     // G0 · provenance.
     v.ran[0] = true;
-    g0(g, &out, &otoks, &origins, &mut v);
+    g0(g, out, orig, &otoks, &origins, v);
     if v.render_bug.is_some() {
-        return v;
+        return;
     }
     // G5 · structure (also on the whitespace fast path).
     v.ran[5] = true;
-    g5_ab(g, &out, &otoks, &origins, &srcp, &mut v);
-    if v.render_bug.is_some() {
-        return v;
+    g5_ab(g, out, &otoks, &origins, &srcp, v);
+    if v.render_bug.is_some() || g.whitespace_only {
+        return;
     }
-    if g.whitespace_only {
-        return v;
-    }
-    let canon_src = canon_seq(g, &srcp, None, &otoks, &origins, &out, false);
-    let canon_out = canon_seq(g, &srcp, Some(()), &otoks, &origins, &out, false);
+    let canon_src = canon_seq(g, &srcp, None, &otoks, &origins, out, false);
+    let canon_out = canon_seq(g, &srcp, Some(()), &otoks, &origins, out, false);
     v.ran[1] = true;
-    g1(g, &srcp, &in_srcp, &out, &otoks, &origins, &mut v);
+    g1(g, &srcp, &in_srcp, out, &otoks, &origins, v);
     v.ran[2] = true;
-    g2(g, &canon_src, &canon_out, &otoks, &mut v);
+    // Without an equivalence patch G5(c)/G8 align the same sequences as G2(b), so one
+    // interning serves both (the LCS reads only id equality).
+    let any_eq = g.cand.iter().any(|c| equivalent(g.cx, c));
+    let shared = (!any_eq).then(|| intern(&canon_src, &canon_out));
+    g2(g, &canon_src, &canon_out, shared.as_ref(), &otoks, v);
     v.ran[3] = true;
-    g3(
-        g,
-        &in_srcp,
-        &out,
-        &otoks,
-        &origins,
-        &v.orig.clone(),
-        &mut v.failures,
-    );
+    g3(g, &in_srcp, out, &otoks, &origins, orig, &mut v.failures);
     v.ran[4] = true;
-    g4(g, &canon_src, &canon_out, &otoks, &origins, &mut v);
+    g4(g, &canon_src, &canon_out, &otoks, &origins, v);
     v.ran[6] = true;
-    g6(g, &in_srcp, &v.orig.clone(), &mut v.failures);
+    g6(g, &in_srcp, orig, &mut v.failures);
     v.ran[7] = true;
-    g7(g, &srcp, &out, &otoks, &origins, &mut v);
+    g7(g, &srcp, out, &otoks, &origins, v);
     // G5(c), G5(d) and G8 share one alignment.
     v.ran[8] = true;
-    let eq_src = canon_seq(g, &srcp, None, &otoks, &origins, &out, true);
-    let eq_out = canon_seq(g, &srcp, Some(()), &otoks, &origins, &out, true);
-    g58(g, &eq_src, &eq_out, &mut v);
-    g5d(g, &out, &otoks, &origins, &mut v);
-    v
+    // Without an equivalence patch the collapsed sequences equal the plain ones.
+    let collapsed;
+    let (eq_src, eq_ids) = match shared {
+        Some(ids) => (&canon_src, ids),
+        None => {
+            collapsed = canon_seq(g, &srcp, None, &otoks, &origins, out, true);
+            let eq_out = canon_seq(g, &srcp, Some(()), &otoks, &origins, out, true);
+            let ids = intern(&collapsed, &eq_out);
+            (&collapsed, ids)
+        }
+    };
+    g58(g, eq_src, (&eq_ids.0, &eq_ids.1), v);
+    g5d(g, out, &otoks, &origins, v);
 }
 
 /// Origin of one output token (07 §6.4 step 3).
@@ -350,7 +357,7 @@ fn same_word(a: &str, b: &str) -> bool {
     f(a) == f(b)
 }
 
-fn g0(g: &Ctxt, out: &str, otoks: &[Token], origins: &[O], v: &mut Verdict) {
+fn g0(g: &Ctxt, out: &str, orig: &[Orig], otoks: &[Token], origins: &[O], v: &mut Verdict) {
     let cx = g.cx;
     let doc = cx.doc;
     for (k, o) in origins.iter().enumerate() {
@@ -359,7 +366,7 @@ fn g0(g: &Ctxt, out: &str, otoks: &[Token], origins: &[O], v: &mut Verdict) {
         match *o {
             O::Ws => {
                 // Whitespace bytes from S3/S4 deletions are impossible; others are allowed.
-                if let Some(Orig::Pat(p)) = v.orig.get(t.span.start as usize).copied() {
+                if let Some(Orig::Pat(p)) = orig.get(t.span.start as usize).copied() {
                     let s = g.cand[p as usize].patch.stage;
                     if matches!(s, Stage::S3Filler | Stage::S4Repair) {
                         fail(
@@ -580,7 +587,8 @@ fn canon_seq<'c>(
             if !t.is_content() {
                 continue;
             }
-            let words = &doc.canon[i];
+            let (ws, nw) = doc.canon_words(i);
+            let words = &ws[..nw];
             if let Some(&p) = eqs.iter().find(|&&p| {
                 let s = &g.cand[p].patch.span;
                 s.start < t.span.end && t.span.start < s.end
@@ -602,7 +610,7 @@ fn canon_seq<'c>(
             }
             for w in words {
                 seq.push(CW {
-                    word: Cow::Borrowed(w.as_str()),
+                    word: Cow::Borrowed(*w),
                     tok: i,
                     weight: 1,
                     unit: t.sent,
@@ -634,9 +642,10 @@ fn canon_seq<'c>(
             }
             if let O::Copied(s) = o {
                 // A plain copy has its source token's canonical words.
-                for w in &doc.canon[s] {
+                let (ws, nw) = doc.canon_words(s);
+                for w in &ws[..nw] {
                     seq.push(CW {
-                        word: Cow::Borrowed(w.as_str()),
+                        word: Cow::Borrowed(*w),
                         tok: k,
                         weight: 1,
                         unit: 0,
@@ -668,7 +677,8 @@ fn token_words(text: &str, kind: TokKind, src_form: Option<&str>) -> Vec<String>
 }
 
 fn intern(a: &[CW], b: &[CW]) -> (Vec<u32>, Vec<u32>) {
-    let mut map: HashMap<&str, u32> = HashMap::new();
+    let mut map: FxHashMap<&str, u32> =
+        FxHashMap::with_capacity_and_hasher(a.len() + 8, Default::default());
     let mut x = Vec::with_capacity(a.len());
     for c in a {
         let n = map.len() as u32;
@@ -684,7 +694,8 @@ fn intern(a: &[CW], b: &[CW]) -> (Vec<u32>, Vec<u32>) {
 
 /// Interns the words at `ai` in `a` and `bi` in `b`.
 fn intern_idx(a: &[CW], ai: &[usize], b: &[CW], bi: &[usize]) -> (Vec<u32>, Vec<u32>) {
-    let mut map: HashMap<&str, u32> = HashMap::with_capacity(ai.len() + 8);
+    let mut map: FxHashMap<&str, u32> =
+        FxHashMap::with_capacity_and_hasher(ai.len() + 8, Default::default());
     let mut x = Vec::with_capacity(ai.len());
     for &i in ai {
         let n = map.len() as u32;
@@ -730,14 +741,16 @@ fn g1(
         .filter(|c| term_patch(c.patch).is_some())
         .map(|c| &c.patch.span)
         .collect();
-    let in_term_src = |t: &Token| {
+    // Per source token, once: inside a vocabulary term or a term patch.
+    let mut src_in_term = doc.mark_within(
         doc.terms
             .iter()
-            .any(|s| s.span.start <= t.span.start && t.span.end <= s.span.end)
-            || term_patches
-                .iter()
-                .any(|s| s.start <= t.span.start && t.span.end <= s.end)
-    };
+            .map(|s| &s.span)
+            .chain(term_patches.iter().copied()),
+    );
+    for (m, t) in src_in_term.iter_mut().zip(&doc.toks) {
+        *m &= !t.is_ws();
+    }
     let s7_spans: Vec<&Range<u32>> = g
         .cand
         .iter()
@@ -748,29 +761,39 @@ fn g1(
         .map(|c| &c.patch.span)
         .collect();
     // Source side.
-    let keep_src = |i: usize| {
-        in_srcp[i] && !in_term_src(&doc.toks[i]) && !filler_or_own_punct(&doc.toks, doc.src, i)
-    };
+    let keep_src =
+        |i: usize| in_srcp[i] && !src_in_term[i] && !filler_or_own_punct(&doc.toks, doc.src, i);
     let src_idx: Vec<usize> = (0..doc.toks.len())
         .filter(|&i| !doc.toks[i].is_ws() && keep_src(i))
         .collect();
-    let src_items = items_of(doc.src, &doc.toks, keep_src);
+    let src_items = doc.items_where(keep_src);
     let src_nums = extract(&src_items);
     // Output side.
-    let masked_out = |k: usize| {
-        let o = origins[k];
-        o.patch().is_some_and(|p| {
-            let cp = &g.cand[p];
-            term_patch(cp.patch).is_some()
-                || (cp.validated && s5l_role(cp.patch) == Some(ListRole::Marker))
-        }) || o.src_tok().is_some_and(|s| in_term_src(&doc.toks[s]))
-    };
+    let masked: Vec<bool> = origins
+        .iter()
+        .map(|&o| {
+            o.patch().is_some_and(|p| {
+                let cp = &g.cand[p];
+                term_patch(cp.patch).is_some()
+                    || (cp.validated && s5l_role(cp.patch) == Some(ListRole::Marker))
+            }) || o.src_tok().is_some_and(|s| src_in_term[s])
+        })
+        .collect();
+    let masked_out = |k: usize| masked[k];
     let out_idx: Vec<usize> = (0..otoks.len())
         .filter(|&k| !otoks[k].is_ws() && !masked_out(k) && !filler_or_own_punct(otoks, out, k))
         .collect();
-    let out_items = items_of(out, otoks, |k| {
-        !masked_out(k) && !filler_or_own_punct(otoks, out, k)
-    });
+    // A plain copy of a source word has that word's text, so its lexicon test is cached.
+    let out_lex = |k: usize| match origins[k] {
+        O::Copied(s) if doc.toks[s].kind == TokKind::Word => doc.lex[s],
+        _ => lexicon_token(otoks[k].text(out)),
+    };
+    let out_items = items_with(
+        out,
+        otoks,
+        |k| !masked_out(k) && !filler_or_own_punct(otoks, out, k),
+        out_lex,
+    );
     let out_nums = extract(&out_items);
     let sv: Vec<&(String, bool)> = src_nums.iter().map(|(v, _)| v).collect();
     let ov: Vec<&(String, bool)> = out_nums.iter().map(|(v, _)| v).collect();
@@ -821,19 +844,19 @@ fn g1(
     // QUANT words.
     let sq: Vec<(String, usize)> = srcp
         .iter()
-        .filter(|&&i| doc.toks[i].kind == TokKind::Word && !in_term_src(&doc.toks[i]))
+        .filter(|&&i| doc.toks[i].kind == TokKind::Word && !src_in_term[i])
         .filter(|&&i| {
             !s7_spans
                 .iter()
                 .any(|s| s.start <= doc.toks[i].span.start && doc.toks[i].span.end <= s.end)
         })
+        .filter(|&&i| has(QUANT, doc.low(i)))
         .map(|&i| (doc.low(i).to_string(), i))
-        .filter(|(w, _)| has(QUANT, w))
         .collect();
     let oq: Vec<(String, usize)> = (0..otoks.len())
         .filter(|&k| otoks[k].kind == TokKind::Word && !masked_out(k))
+        .filter(|&k| with_fold(otoks[k].text(out), |w| has(QUANT, w)))
         .map(|k| (fold_word(otoks[k].text(out)), k))
-        .filter(|(w, _)| has(QUANT, w))
         .collect();
     let sw: Vec<&String> = sq.iter().map(|x| &x.0).collect();
     let ow: Vec<&String> = oq.iter().map(|x| &x.0).collect();
@@ -913,7 +936,14 @@ pub(crate) fn extract(items: &[Item]) -> Vec<((String, bool), Range<usize>)> {
     out
 }
 
-fn g2(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], v: &mut Verdict) {
+fn g2(
+    g: &Ctxt,
+    src: &[CW],
+    out: &[CW],
+    shared: Option<&(Vec<u32>, Vec<u32>)>,
+    otoks: &[Token],
+    v: &mut Verdict,
+) {
     let doc = g.cx.doc;
     let sn: Vec<usize> = (0..src.len())
         .filter(|&i| canon::is_negation(&src[i].word))
@@ -949,7 +979,13 @@ fn g2(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], v: &mut Verdict) {
     // (b) Position: align the non-negation words.
     let sx: Vec<usize> = (0..src.len()).filter(|i| !sn.contains(i)).collect();
     let ox: Vec<usize> = (0..out.len()).filter(|i| !on.contains(i)).collect();
-    let (ia, ib) = intern_idx(src, &sx, out, &ox);
+    let (ia, ib) = match shared {
+        Some((a, b)) => (
+            sx.iter().map(|&i| a[i]).collect(),
+            ox.iter().map(|&i| b[i]).collect(),
+        ),
+        None => intern_idx(src, &sx, out, &ox),
+    };
     let Some(pairs) = align::lcs(&ia, &ib, u64::from(g.cx.cfg.align_cells_max)) else {
         v.over_cap = true;
         return;
@@ -980,9 +1016,8 @@ fn g2(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], v: &mut Verdict) {
         }
         let s = &cp.patch.span;
         if doc
-            .toks
-            .iter()
-            .any(|t| t.has(TokFlags::NEGATION) && s.start <= t.span.start && t.span.end <= s.end)
+            .toks_within(s)
+            .any(|k| doc.toks[k].has(TokFlags::NEGATION))
         {
             fail(
                 v,
@@ -1020,11 +1055,9 @@ fn g3(
             });
         };
     let tok_in_srcp = |span: &Range<u32>| {
-        doc.toks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.is_content() && span.start <= t.span.start && t.span.end <= span.end)
-            .all(|(i, _)| in_srcp[i])
+        doc.toks_within(span)
+            .filter(|&i| doc.toks[i].is_content())
+            .all(|i| in_srcp[i])
     };
     // (a) Origin ledger.
     let mut ledger: Vec<(u32, Range<u32>)> = doc
@@ -1074,9 +1107,14 @@ fn g3(
             sel.push((t, r));
         }
     }
-    let mut required: HashMap<u32, Vec<Range<u32>>> = HashMap::new();
+    // Grouped by term in ledger order, so failures, and with them the culprit
+    // details, come out in the same order on every run (a hash map's order didn't).
+    let mut required: Vec<(u32, Vec<Range<u32>>)> = Vec::new();
     for (t, s) in &ledger {
-        required.entry(*t).or_default().push(s.clone());
+        match required.iter_mut().find(|(x, _)| x == t) {
+            Some((_, spans)) => spans.push(s.clone()),
+            None => required.push((*t, vec![s.clone()])),
+        }
     }
     for (t, spans) in &required {
         let have = sel.iter().filter(|(x, _)| x == t).count();
@@ -1204,7 +1242,21 @@ fn g4(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], origins: &[O], v: &mut 
                 && !matches!(origins[c.tok], O::Ortho(..))
         })
     };
-    for p in PRONOUNS {
+    // Count first (one pass per side); only a pronoun whose counts differ collects evidence.
+    let mut counts = [[0u32; 2]; PRONOUNS.len()];
+    for (side, seq) in [src, out].into_iter().enumerate() {
+        for c in seq {
+            if let Some(k) = pronoun_index(&c.word)
+                && (if side == 0 { src_ok(c) } else { out_ok(c) })
+            {
+                counts[k][side] += 1;
+            }
+        }
+    }
+    for (k, p) in PRONOUNS.iter().enumerate() {
+        if counts[k][0] == counts[k][1] {
+            continue;
+        }
         let s: Vec<&CW> = src.iter().filter(|c| c.word == *p && src_ok(c)).collect();
         let o: Vec<&CW> = out.iter().filter(|c| c.word == *p && out_ok(c)).collect();
         if s.len() != o.len() {
@@ -1228,6 +1280,13 @@ fn g4(g: &Ctxt, src: &[CW], out: &[CW], otoks: &[Token], origins: &[O], v: &mut 
             );
         }
     }
+}
+
+fn pronoun_index(w: &str) -> Option<usize> {
+    let wb = w.as_bytes();
+    PRONOUNS
+        .iter()
+        .position(|p| p.len() == wb.len() && p.as_bytes() == wb)
 }
 
 fn is_marker_start(otoks: &[Token], k: usize) -> bool {
@@ -1322,11 +1381,11 @@ fn g5_ab(g: &Ctxt, out: &str, otoks: &[Token], origins: &[O], srcp: &[usize], v:
 }
 
 /// G5(c) answer units and G8 survival on one alignment.
-fn g58(g: &Ctxt, src: &[CW], out: &[CW], v: &mut Verdict) {
+fn g58(g: &Ctxt, src: &[CW], ids: (&[u32], &[u32]), v: &mut Verdict) {
     let cx = g.cx;
     let doc = cx.doc;
-    let (a, b) = intern(src, out);
-    let Some(pairs) = align::lcs(&a, &b, u64::from(cx.cfg.align_cells_max)) else {
+    let (a, b) = ids;
+    let Some(pairs) = align::lcs(a, b, u64::from(cx.cfg.align_cells_max)) else {
         v.over_cap = true;
         return;
     };

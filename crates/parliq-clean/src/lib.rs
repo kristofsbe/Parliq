@@ -13,6 +13,7 @@ mod canon;
 pub mod classify;
 mod decor;
 mod doc;
+mod fasthash;
 mod guards;
 mod holdback;
 mod itn;

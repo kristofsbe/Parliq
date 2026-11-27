@@ -972,6 +972,15 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     if o.scenario == "compare-hex" {
         return hex::compare(o);
     }
+    // The suite's in-process cleanup bench on its own: no app, keys or mic, so it runs on
+    // any host (only the M1 Pro's number is a budget; the report says which host it is).
+    if o.scenario == "cleanup-microbench" {
+        let done = suite::cleanup_microbench()?;
+        if o.record {
+            record(&done.report, &done.md, &o.scenario)?;
+        }
+        return Ok(());
+    }
     let done = run_scenario(o)?;
     if o.record {
         let arm = match (o.physical, o.gpu_load) {

@@ -1156,7 +1156,7 @@ fn parse_bench_line(line: &str) -> Option<(String, f64, f64, u64)> {
 }
 
 /// `cargo bench -p parliq-clean` (07 §6.9.5) in release, as a perf report.
-fn cleanup_microbench() -> Result<Done> {
+pub(crate) fn cleanup_microbench() -> Result<Done> {
     let root = crate::root();
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir = root.join(format!("results/perf/{ts}-cleanup-microbench"));

@@ -19,27 +19,17 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
     // inside a run ("twenty um five" is one run). Tokens any other earlier patch owns
     // (S4, S5, S5L) cut runs instead of blocking them.
     let is_filler_patch = |p: &parliq_core::text::Patch| p.rule.as_str().starts_with("filler.");
-    let transparent: Vec<bool> = doc
-        .toks
-        .iter()
-        .map(|t| {
-            c.patches.iter().any(|p| {
-                is_filler_patch(p) && p.span.start <= t.span.start && t.span.end <= p.span.end
-            })
-        })
-        .collect();
+    let (fillers, others): (
+        Vec<&parliq_core::text::Patch>,
+        Vec<&parliq_core::text::Patch>,
+    ) = c.patches.iter().partition(|p| is_filler_patch(p));
+    let transparent = doc.mark_within(fillers.iter().map(|p| &p.span));
     let owned: Vec<bool> = doc
         .toks
         .iter()
-        .map(|t| {
-            c.patches
-                .iter()
-                .any(|p| !is_filler_patch(p) && super::overlaps(&p.span, &t.span))
-        })
+        .map(|t| others.iter().any(|p| super::overlaps(&p.span, &t.span)))
         .collect();
-    let lex = |i: usize| {
-        doc.toks[i].kind == TokKind::Word && crate::doc::lexicon_token(doc.text(i)) && !owned[i]
-    };
+    let lex = |i: usize| doc.toks[i].kind == TokKind::Word && doc.lex[i] && !owned[i];
     let mut i = 0;
     while i < n {
         if !lex(i) {

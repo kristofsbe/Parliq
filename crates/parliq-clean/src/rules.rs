@@ -101,6 +101,20 @@ pub(crate) fn fold_key(s: &str) -> String {
 pub(crate) fn fold_with_map(src: &str, text: &mut String, map: &mut Vec<u32>) {
     text.clear();
     map.clear();
+    if src.is_ascii() {
+        text.reserve(src.len());
+        map.reserve(src.len() + 1);
+        for (i, b) in src.bytes().enumerate() {
+            text.push(if b != b'\n' && char::from(b).is_whitespace() {
+                ' '
+            } else {
+                char::from(b.to_ascii_lowercase())
+            });
+            map.push(i as u32);
+        }
+        map.push(src.len() as u32);
+        return;
+    }
     for (i, c) in src.char_indices() {
         let before = text.len();
         if c == '’' {

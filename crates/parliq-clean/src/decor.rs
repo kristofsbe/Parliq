@@ -6,13 +6,14 @@
 use parliq_core::text::{
     Authority, JoinOp, Patch, PatchClass, Reason, RuleId, Stage, StyleOp, rules,
 };
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::pipeline::Ctx;
 use crate::render::{self, Orig};
 use crate::stages::{Content, mk, overlaps};
-use crate::tokenize::{TokFlags, TokKind, Token, fold_word, tokenize};
+use crate::tokenize::{TokFlags, TokKind, Token, fold_word, tokenize, with_fold};
 use crate::wordlists::{APOSTROPHE_STRIP, has};
 use crate::{Style, Target};
 
@@ -148,7 +149,8 @@ pub(crate) fn decorators(
                 continue;
             }
             let orig_text = st.text(src);
-            let mut text = orig_text.to_string();
+            // Borrowed until an op actually rewrites the word (most words stay as said).
+            let mut text: Cow<str> = Cow::Borrowed(orig_text);
             let mut ops = StyleOp::empty();
             match cx.style {
                 Style::Light => {
@@ -156,27 +158,28 @@ pub(crate) fn decorators(
                     if vt.has(TokFlags::SENTENCE_START) && !(first_word && caret_target) {
                         let u = upper_first(&text);
                         if u != text {
-                            text = u;
+                            text = Cow::Owned(u);
                             ops |= StyleOp::SENTENCE_CASE;
                         }
                     }
-                    let low = fold_word(&text);
-                    if matches!(low.as_str(), "i" | "i'm" | "i've" | "i'll" | "i'd") {
+                    if with_fold(&text, |low| {
+                        matches!(low, "i" | "i'm" | "i've" | "i'll" | "i'd")
+                    }) {
                         let u = upper_first(&text);
                         if u != text {
-                            text = u;
+                            text = Cow::Owned(u);
                             ops |= StyleOp::PRONOUN_I;
                         }
                     }
                 }
                 Style::AsIType => {
                     if !st.has(TokFlags::ACRONYM) && text.chars().any(char::is_uppercase) {
-                        text = text.to_lowercase();
+                        text = Cow::Owned(text.to_lowercase());
                         ops |= StyleOp::LOWERCASE;
                     }
-                    let low = fold_word(&text);
-                    if has(APOSTROPHE_STRIP, &low) {
-                        text = text.chars().filter(|c| *c != '\'' && *c != '’').collect();
+                    if with_fold(&text, |low| has(APOSTROPHE_STRIP, low)) {
+                        text =
+                            Cow::Owned(text.chars().filter(|c| *c != '\'' && *c != '’').collect());
                         ops |= StyleOp::APOSTROPHE_STRIP;
                     }
                 }
@@ -188,7 +191,7 @@ pub(crate) fn decorators(
                     (
                         span,
                         TokEdit {
-                            text,
+                            text: text.into_owned(),
                             ops,
                             join: false,
                         },

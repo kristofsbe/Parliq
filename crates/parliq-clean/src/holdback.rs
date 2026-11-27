@@ -254,7 +254,19 @@ fn chunk_bounds(cx: &Ctx, content: &Content) -> Vec<Range<u32>> {
     let src = doc.src;
     let len = src.len() as u32;
     let limit = cx.cfg.chunk_graphemes.max(1) as usize;
-    let starts: Vec<usize> = src.grapheme_indices(true).map(|(i, _)| i).collect();
+    // A grapheme is at least one byte, so a short take is one chunk without counting.
+    if src.len() <= limit {
+        return std::iter::once(0..len).collect();
+    }
+    let starts: Vec<usize> = if src.is_ascii() {
+        // ASCII: every byte starts a grapheme except the `\n` of a `\r\n` pair.
+        let b = src.as_bytes();
+        (0..b.len())
+            .filter(|&i| !(b[i] == b'\n' && i > 0 && b[i - 1] == b'\r'))
+            .collect()
+    } else {
+        src.grapheme_indices(true).map(|(i, _)| i).collect()
+    };
     if starts.len() <= limit {
         return std::iter::once(0..len).collect();
     }
