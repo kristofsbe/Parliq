@@ -527,3 +527,42 @@ fn capture_spools_exactly_the_emitted_take() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = spool::scan(&root);
 }
+
+// Protects 14 M4 "settings changes without a restart" for `audio.warm_window`: turning the
+// window off while it runs stops the mic now, and the next accepted take leaves it off.
+#[test]
+fn warm_window_off_applies_live() {
+    let (h, log) = spawn();
+    let take = |g: GestureId| {
+        arm(&h, g);
+        wait_for(&log, "ready", |l| l.ready.iter().any(|r| r.0 == g));
+        thread::sleep(Duration::from_millis(100));
+        h.send(CaptureCmd::Release {
+            gesture: g,
+            key_up_ns: clock(),
+        });
+        wait_for(&log, "fence", |l| l.fence.iter().any(|f| f.0 == g));
+    };
+    take(GestureId(1));
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        log.lock().unwrap().mic,
+        [true],
+        "default window keeps it warm"
+    );
+    h.send(CaptureCmd::SetWarmWindow(None));
+    wait_for(&log, "warm window closed", |l| l.mic == [true, false]);
+    take(GestureId(2));
+    wait_for(&log, "no window after the next take", |l| {
+        l.mic == [true, false, true, false]
+    });
+    let starts: Vec<_> = log
+        .lock()
+        .unwrap()
+        .ready
+        .iter()
+        .map(|r| r.1.start)
+        .collect();
+    assert_eq!(starts, [CaptureStart::Cold, CaptureStart::Cold]);
+    h.send(CaptureCmd::Shutdown);
+}

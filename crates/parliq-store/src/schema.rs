@@ -172,57 +172,11 @@ fn check_state(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// 02b §Settings defaults, revision 1 (macOS). Untyped until the `SettingsV1`
-/// codec lands; M7/M8 pass a seed with `input.talk_key = right_ctrl`.
+/// 02b §Settings defaults, revision 1 (macOS): the typed `SettingsV1::default()`.
+/// M7/M8 pass a seed with `input.talk_key.key = right_ctrl`.
 pub fn default_settings_v1() -> serde_json::Value {
-    let as_i_type = serde_json::json!("as_i_type");
-    serde_json::json!({
-        "input": {
-            "talk_key": { "key": "right_option", "pass_through": true },
-            "gesture": "hold_and_double_tap_latch",
-            "hold_ms": 300,
-            "double_tap_ms": 350,
-            "max_latch_ms": 900_000
-        },
-        "audio": {
-            "device": { "type": "system_default", "data": { "prefer_non_bluetooth": true } },
-            "channel": "auto",
-            "warm_window": "120s"
-        },
-        "engine": {
-            "daily_model": null,
-            "language": null,
-            "engine_profile": null,
-            "vocabulary_bias": true,
-            "warm_dwell": { "type": "ms", "data": 180_000 }
-        },
-        "output": {
-            "destination": "paste",
-            "realtime_visible": false,
-            "sounds": "off",
-            "copy_unconfirmed": false
-        },
-        "cleanup": {
-            "default_style": "light",
-            "per_app_style": {
-                "com.mitchellh.ghostty": as_i_type,
-                "com.apple.Terminal": as_i_type,
-                "com.googlecode.iterm2": as_i_type,
-                "com.t3tools.t3code": as_i_type,
-                "com.openai.chat": as_i_type,
-                "com.anthropic.claudefordesktop": as_i_type
-            },
-            "show_held_badge": true,
-            "lists": null,
-            "clean_profile": null
-        },
-        "labs": { "correction_watch": false, "words_on_screen": false, "phrase_repair_r3": false },
-        "retention": {
-            "audio": { "type": "days", "data": 30 },
-            "text": { "type": "forever" },
-            "pinned_audio": { "type": "forever" }
-        }
-    })
+    // A plain struct of strings, integers and maps always serializes.
+    serde_json::to_value(parliq_core::SettingsV1::default()).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -795,3 +795,44 @@ fn killed_take_is_recovered_as_an_offered_draft() {
     assert!(again.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// Protects the 14 M4 row "settings changes without a restart" and 02b's "a change governs
+// the next take": a revision committed during a press leaves that gesture alone, and the
+// next press uses it (a 2 s hold threshold turns a 0.9 s press into a short press).
+#[test]
+fn settings_apply_to_the_next_take() {
+    let engine = EngineHandle::spawn(
+        || Ok(Rc::new(HashEngine(caps(160))) as Rc<dyn SpeechEngine>),
+        8192,
+    )
+    .unwrap();
+    let root = tmp_root("settings");
+    let rig = Rig::start(engine, &root);
+    let mut slow = parliq_core::SettingsV1::default();
+    slow.input.hold_ms = 2_000;
+    rig.mailbox.post(edge(Edge::TalkDown));
+    // Committed while the press is still arming: applied now, it would make this 1.2 s
+    // press short; it must wait for the next press.
+    thread::sleep(Duration::from_millis(100));
+    rig.mailbox.post(Event::Settings {
+        revision: parliq_core::SettingsRevision::new(2).unwrap(),
+        settings: Arc::new(slow),
+    });
+    thread::sleep(Duration::from_millis(1_100));
+    rig.mailbox.post(edge(Edge::TalkUp));
+    wait("first take", 30, || {
+        rig.texts.lock().unwrap().first().cloned()
+    });
+    thread::sleep(Duration::from_millis(500));
+    rig.mailbox.post(edge(Edge::TalkDown));
+    thread::sleep(Duration::from_millis(900));
+    rig.mailbox.post(edge(Edge::TalkUp));
+    thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(
+        rig.texts.lock().unwrap().len(),
+        1,
+        "0.9 s is a short press under the new 2 s threshold"
+    );
+    rig.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}

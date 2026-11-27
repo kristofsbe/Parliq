@@ -113,7 +113,8 @@ ORDER BY at DESC, key DESC
 LIMIT 1";
 
 impl StoreReader {
-    pub(crate) fn open(db: &Path) -> Result<Self, StoreError> {
+    /// A read-only connection on an already migrated store (one per reading thread).
+    pub fn open(db: &Path) -> Result<Self, StoreError> {
         Ok(Self {
             conn: schema::open_reader(db)?,
         })
@@ -133,6 +134,12 @@ impl StoreReader {
     }
 
     /// The latest eligible final payload, or `None` (⌃⌥V then passes through).
+    /// The current settings revision, its record and the commit revision (02b
+    /// `GetSettings`).
+    pub fn current_settings(&self) -> Result<crate::CurrentSettings, StoreError> {
+        crate::settings::current(&self.conn)
+    }
+
     pub fn paste_last(&self) -> Result<Option<PasteLast>, StoreError> {
         type Row = (bool, String, Option<String>, Option<i64>, String, i64, bool);
         let row: Option<Row> = self

@@ -1,109 +1,133 @@
-//! The frame format shared by Studio and the worker (02b): a 32-bit big-endian body
-//! length, then exactly one UTF-8 JSON value. Zero and over-limit lengths are rejected
-//! before anything is allocated.
+//! 02b framing: a 32-bit big-endian body length, then exactly one UTF-8 JSON value.
+//! Identical on every transport (Unix socket, named pipe, inherited pipe).
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io::{self, Read, Write};
 
-/// Largest accepted frame body (02b: 256 KiB).
-pub const MAX_FRAME: u32 = 256 * 1024;
+/// Largest accepted body. Lengths of zero or above this are refused before allocating.
+pub const MAX_FRAME: usize = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FrameError {
-    /// The stream ended cleanly at a frame boundary.
+    /// The peer closed the stream cleanly between frames.
     #[error("end of stream")]
     Eof,
     #[error("zero-length frame")]
-    Empty,
-    #[error("frame of {0} bytes exceeds the {MAX_FRAME}-byte limit")]
-    TooLarge(u64),
-    #[error("frame body: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("frame I/O: {0}")]
+    Zero,
+    #[error("frame of {0} bytes exceeds the 256 KiB limit")]
+    TooLarge(usize),
+    #[error("frame is not one UTF-8 JSON value: {0}")]
+    Malformed(#[from] serde_json::Error),
+    #[error("io: {0}")]
     Io(#[from] io::Error),
 }
 
-/// Encodes one value as a complete frame (length prefix included).
-pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, FrameError> {
-    let body = serde_json::to_vec(value)?;
-    let len = body.len() as u64;
-    if len == 0 {
-        return Err(FrameError::Empty);
-    }
-    if len > u64::from(MAX_FRAME) {
-        return Err(FrameError::TooLarge(len));
-    }
-    let mut out = Vec::with_capacity(4 + body.len());
-    out.extend_from_slice(&(len as u32).to_be_bytes());
-    out.extend_from_slice(&body);
-    Ok(out)
-}
-
-/// Writes one frame and flushes, so a pipe peer sees it at once.
-pub fn write<W: Write, T: Serialize>(w: &mut W, value: &T) -> Result<(), FrameError> {
-    w.write_all(&encode(value)?)?;
-    w.flush()?;
-    Ok(())
-}
-
-/// Reads one frame. A stream that ends before the first length byte is [`FrameError::Eof`];
-/// one that ends inside a frame is an I/O error.
-pub fn read<R: Read, T: DeserializeOwned>(r: &mut R) -> Result<T, FrameError> {
+/// Reads one frame body. A clean close before the length prefix is [`FrameError::Eof`].
+pub fn read_frame<R: Read>(r: &mut R) -> Result<Vec<u8>, FrameError> {
     let mut len = [0u8; 4];
     let mut got = 0;
     while got < 4 {
         match r.read(&mut len[got..]) {
             Ok(0) if got == 0 => return Err(FrameError::Eof),
-            Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+            Ok(0) => return Err(FrameError::Io(io::ErrorKind::UnexpectedEof.into())),
             Ok(n) => got += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.into()),
         }
     }
-    let len = u32::from_be_bytes(len);
-    if len == 0 {
-        return Err(FrameError::Empty);
+    let n = u32::from_be_bytes(len) as usize;
+    if n == 0 {
+        return Err(FrameError::Zero);
     }
-    if len > MAX_FRAME {
-        return Err(FrameError::TooLarge(u64::from(len)));
+    if n > MAX_FRAME {
+        return Err(FrameError::TooLarge(n));
     }
-    let mut body = vec![0u8; len as usize];
+    let mut body = vec![0u8; n];
     r.read_exact(&mut body)?;
+    Ok(body)
+}
+
+/// Reads and decodes one frame. `serde_json` rejects invalid UTF-8 and trailing values.
+pub fn read_json<T: DeserializeOwned, R: Read>(r: &mut R) -> Result<T, FrameError> {
+    let body = read_frame(r)?;
     Ok(serde_json::from_slice(&body)?)
 }
 
+/// Encodes `value` as one frame. An encoding over the limit is refused unsent, so the
+/// caller can answer with a smaller page.
+pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, FrameError> {
+    let body = serde_json::to_vec(value)?;
+    if body.is_empty() {
+        return Err(FrameError::Zero);
+    }
+    if body.len() > MAX_FRAME {
+        return Err(FrameError::TooLarge(body.len()));
+    }
+    let mut out = Vec::with_capacity(4 + body.len());
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// Encodes and writes one frame with a single `write_all`.
+pub fn write_json<T: Serialize, W: Write>(w: &mut W, value: &T) -> Result<(), FrameError> {
+    let bytes = encode(value)?;
+    w.write_all(&bytes)?;
+    w.flush()?;
+    Ok(())
+}
+
+/// The worker pipe's spelling of [`read_json`] (02b worker protocol).
+pub fn read<R: Read, T: DeserializeOwned>(r: &mut R) -> Result<T, FrameError> {
+    read_json(r)
+}
+
+/// The worker pipe's spelling of [`write_json`] (02b worker protocol).
+pub fn write<W: Write, T: Serialize>(w: &mut W, value: &T) -> Result<(), FrameError> {
+    write_json(w, value)
+}
+
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    // 02b framing limits: zero and over-limit lengths fail before allocation, a clean EOF
-    // is distinguishable from a torn frame, and bodies round-trip.
-    #[test]
-    fn framing_limits() {
-        let ok = encode(&serde_json::json!({"type": "shutdown"})).unwrap();
-        let v: serde_json::Value = read(&mut ok.as_slice()).unwrap();
-        assert_eq!(v["type"], "shutdown");
+    fn framed(len: u32, body: &[u8]) -> Vec<u8> {
+        let mut v = len.to_be_bytes().to_vec();
+        v.extend_from_slice(body);
+        v
+    }
 
-        let cases: [(&[u8], &str); 4] = [
-            (&[], "eof"),
-            (&[0, 0, 0, 0], "empty"),
-            (&[0, 4, 0, 1], "too large"),
-            (&[0, 0, 0, 9, b'{'], "torn"),
+    // Protects 02b frame limits: zero and > 256 KiB lengths are refused from the prefix
+    // alone (before allocating), invalid UTF-8 or trailing JSON is malformed, a clean close
+    // is EOF and a cut-off prefix is an I/O error.
+    #[test]
+    fn frame_limits() {
+        type Check = fn(&Result<serde_json::Value, FrameError>) -> bool;
+        let cases: &[(&str, Vec<u8>, Check)] = &[
+            ("zero", framed(0, b""), |r| {
+                matches!(r, Err(FrameError::Zero))
+            }),
+            ("too large", framed(MAX_FRAME as u32 + 1, b""), |r| {
+                matches!(r, Err(FrameError::TooLarge(_)))
+            }),
+            ("bad utf-8", framed(3, b"\"\xff\""), |r| {
+                matches!(r, Err(FrameError::Malformed(_)))
+            }),
+            ("two values", framed(5, b"1 { }"), |r| {
+                matches!(r, Err(FrameError::Malformed(_)))
+            }),
+            ("eof", Vec::new(), |r| matches!(r, Err(FrameError::Eof))),
+            ("cut prefix", vec![0, 0], |r| {
+                matches!(r, Err(FrameError::Io(_)))
+            }),
+            ("ok", framed(2, b"{}"), |r| r.is_ok()),
         ];
-        for (bytes, want) in cases {
-            let got = read::<_, serde_json::Value>(&mut &bytes[..]).unwrap_err();
-            let kind = match got {
-                FrameError::Eof => "eof",
-                FrameError::Empty => "empty",
-                FrameError::TooLarge(_) => "too large",
-                FrameError::Io(_) => "torn",
-                FrameError::Json(_) => "json",
-            };
-            assert_eq!(kind, want, "{bytes:?}");
+        for (name, bytes, ok) in cases {
+            let r = read_json::<serde_json::Value, _>(&mut bytes.as_slice());
+            assert!(ok(&r), "{name}: {r:?}");
         }
-        let big = "x".repeat(MAX_FRAME as usize);
+        let big = "x".repeat(MAX_FRAME);
         assert!(matches!(encode(&big), Err(FrameError::TooLarge(_))));
     }
 }

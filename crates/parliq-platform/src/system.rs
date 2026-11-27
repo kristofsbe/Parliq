@@ -136,9 +136,34 @@ pub trait HudSurface: Send + Sync {
     fn onset_warning(&self, _generation: u64) {}
 }
 
-/// Authenticated local IPC transport (Unix socket + peer credentials, named pipe
-/// + token check). `parliq-ipc` is the codec over whatever this yields.
-pub trait IpcTransport {
-    type Conn: std::io::Read + std::io::Write + Send;
-    fn accept(&mut self) -> std::io::Result<Self::Conn>;
+/// What the transport verified about an accepted peer (02b: the current UID).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerCredentials {
+    pub uid: u32,
+    pub pid: Option<i32>,
+}
+
+/// One authenticated connection: a byte stream `parliq-ipc` frames.
+pub trait IpcConn: std::io::Read + std::io::Write + Send + 'static {
+    /// A second handle on the same connection, so one thread reads while another writes.
+    fn try_clone_conn(&self) -> std::io::Result<Self>
+    where
+        Self: Sized;
+    /// Closes both directions; a blocked reader on another handle returns.
+    fn shutdown(&self);
+    /// Bounds a blocking read (the 02b handshake timeout); `None` = no bound.
+    fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()>;
+    /// Bounds a blocking write, so a client that stops reading is disconnected (02b).
+    fn set_write_timeout(&self, timeout: Option<std::time::Duration>) -> std::io::Result<()>;
+}
+
+/// Authenticated local IPC endpoint (02b §Studio IPC): a Unix socket checked with
+/// `getpeereid` (macOS) or `SO_PEERCRED` (M8), a named pipe with a token check (M7).
+/// `parliq-ipc` is the codec over the connections this yields.
+/// **Thread:** `accept` blocks; call it on the agent's IPC thread, never main.
+pub trait IpcTransport: Send {
+    type Conn: IpcConn;
+    /// The next connection whose peer passed the credential check. A refused peer is
+    /// closed and logged by the transport and never returned.
+    fn accept(&mut self) -> std::io::Result<(Self::Conn, PeerCredentials)>;
 }

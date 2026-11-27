@@ -719,3 +719,74 @@ fn recovered_take_is_offered_as_a_draft_with_duplicate_warning() -> R {
     );
     Ok(())
 }
+
+// Protects 02b §Settings and precedence: a save is a compare-and-set on the current
+// revision, publishes `settings_saved` after commit, survives reopen, and a request ID
+// replays its result once (same digest) or fails `DuplicateId` (different digest).
+#[test]
+fn settings_compare_and_set_and_receipts() -> R {
+    use parliq_core::SettingsRevision;
+    use parliq_core::settings::{SettingsV1, WarmWindow};
+    let dir = TempDir::new();
+    let (commit_tx, commits) = mpsc::channel();
+    let events: EventSink = Box::new(move |e| {
+        if let StoreEvent::Committed { kind, ids, .. } = e {
+            let _ = commit_tx.send((kind, ids.settings));
+        }
+    });
+    let (store, _) = Store::open(
+        &dir.0,
+        StoreOptions {
+            events: Some(events),
+            ..StoreOptions::default()
+        },
+    )?;
+    let reader = store.reader()?;
+    let first = reader.current_settings()?;
+    assert_eq!(first.revision.get(), 1);
+    assert_eq!(first.settings, SettingsV1::default());
+
+    let mut next = first.settings.clone();
+    next.audio.warm_window = WarmWindow::Off;
+    let receipt = RequestReceipt {
+        request_id: "01JREQUEST00000000000000AA".into(),
+        digest: [1; 32],
+    };
+    let h = store.handle();
+    let saved = h.save_settings_blocking(first.revision, next.clone(), Some(receipt.clone()))?;
+    assert_eq!((saved.revision.get(), saved.replayed), (2, false));
+    assert_eq!(commits.recv()?, ("settings_saved", Some(saved.revision)));
+
+    // Same request again: the same result, nothing new written, no event.
+    let again = h.save_settings_blocking(first.revision, next.clone(), Some(receipt.clone()))?;
+    assert_eq!((again.revision, again.replayed), (saved.revision, true));
+    let other = RequestReceipt {
+        digest: [2; 32],
+        ..receipt
+    };
+    assert!(matches!(
+        h.save_settings_blocking(saved.revision, next.clone(), Some(other)),
+        Err(StoreError::DuplicateId)
+    ));
+    // A stale expected revision loses; an invalid record never reaches the table.
+    assert!(matches!(
+        h.save_settings_blocking(first.revision, next.clone(), None),
+        Err(StoreError::Conflict { current: 2 })
+    ));
+    let mut invalid = next.clone();
+    invalid.input.hold_ms = 0;
+    assert!(matches!(
+        h.save_settings_blocking(saved.revision, invalid, None),
+        Err(StoreError::Invalid(_))
+    ));
+    assert!(commits.try_recv().is_err());
+    drop(reader);
+    drop(store);
+
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    let now = store.reader()?.current_settings()?;
+    assert_eq!(now.revision, SettingsRevision::new(2)?);
+    assert_eq!(now.settings.audio.warm_window, WarmWindow::Off);
+    assert!(now.commit_revision >= 1);
+    Ok(())
+}

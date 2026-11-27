@@ -7,6 +7,7 @@
 //! physical key timing; the timings here are functional, never a budget.
 
 use crate::bundle::{BundleOpts, bundle, installed_path};
+use crate::ipc::IpcClient;
 use crate::sh::{cmd, git_rev, run};
 use anyhow::{Context, Result, bail, ensure};
 use parliq_core::Profile;
@@ -642,8 +643,138 @@ fn retention_wait(data: &Path, ids: &[&str], bound: Duration) -> Result<Vec<Take
     Ok(out)
 }
 
+/// Puts every settings group back to the typed default (one revision), if any differs.
+fn reset_settings(ipc: &mut IpcClient) -> Result<()> {
+    let (revision, current) = ipc.settings()?;
+    let defaults = serde_json::to_value(parliq_core::SettingsV1::default())?;
+    if current == defaults {
+        return Ok(());
+    }
+    let d = parliq_core::SettingsV1::default();
+    let patch = parliq_core::settings::SettingsPatch {
+        input: Some(d.input),
+        audio: Some(d.audio),
+        engine: Some(d.engine),
+        output: Some(d.output),
+        cleanup: Some(d.cleanup),
+        labs: Some(d.labs),
+        retention: Some(d.retention),
+    };
+    let r = ipc.call(parliq_ipc::IpcRequest::UpdateSettings {
+        expected: parliq_core::SettingsRevision::new(revision)?,
+        patch: Box::new(patch),
+    })?;
+    ensure!(
+        matches!(r, parliq_ipc::IpcResponse::Ack { .. }),
+        "settings reset: {r:?}"
+    );
+    println!("settings reset to defaults (was revision {revision})");
+    Ok(())
+}
+
+/// `settings-live` (14 M4 IPC row): change `audio.warm_window` over IPC while the agent
+/// runs and prove the next take uses it, without a restart. Take 1 opens the default
+/// 120 s window, so take 2 starts warm; `off` over IPC closes the window at once (the
+/// subscriber sees the committed `settings` invalidation and the status delta), take 3
+/// starts cold under the new revision and leaves no window behind. The default is restored.
+fn settings_live(
+    s: &mut Session,
+    ipc: &mut IpcClient,
+    hello: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    use parliq_ipc::{IpcEvent, Topic};
+    let (rev0, _) = ipc.settings()?;
+    ipc.subscribe(vec![Topic::Settings, Topic::Status])?;
+    let words_ok = |t: &Value| words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"];
+
+    let t1 = held_take(s, hello, true, 0)?;
+    std::thread::sleep(Duration::from_secs(1));
+    let t2 = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "default_window_keeps_mic_warm",
+        t2["start"]["capture_start"] == "warm",
+        t2["start"].to_string(),
+    ));
+    checks.push(check(
+        "takes_admitted_under_initial_revision",
+        t1["settings_revision"] == rev0 && t2["settings_revision"] == rev0,
+        format!(
+            "{} {} (rev {rev0})",
+            t1["settings_revision"], t2["settings_revision"]
+        ),
+    ));
+
+    let rev1 = ipc.set("audio.warm_window", Value::from("off"))?;
+    let applied = s.until("agent applies the revision", |v| v["settings"] == rev1)?;
+    checks.push(check("applied_live", true, applied.to_string()));
+    // The coordinator applies the revision, then capture stops the warm mic.
+    let closed = s.until("warm window closes", |v| v["mic"] == false)?;
+    checks.push(check("warm_window_closed_now", true, closed.to_string()));
+    let (mut invalidated, mut status) = (false, false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !(invalidated && status) && Instant::now() < deadline {
+        match ipc.event(Duration::from_secs(1)) {
+            Ok(IpcEvent::StoreChanged { topics, .. }) if topics.contains(&Topic::Settings) => {
+                invalidated = true;
+            }
+            Ok(IpcEvent::StatusChanged { delta, .. })
+                if delta.settings_revision.map(|r| r.get()) == Some(rev1) =>
+            {
+                status = true;
+            }
+            _ => {}
+        }
+    }
+    checks.push(check(
+        "subscriber_invalidated",
+        invalidated && status,
+        format!("store_changed(settings) {invalidated}, status settings_revision {status}"),
+    ));
+
+    let from3 = s.events.len();
+    let t3 = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "next_take_cold_under_new_revision",
+        t3["start"]["capture_start"] == "cold" && t3["settings_revision"] == rev1,
+        format!("{} rev {}", t3["start"], t3["settings_revision"]),
+    ));
+    // With the window off the mic stops at the take's end (usually before its report).
+    let stopped = s.events[from3..]
+        .iter()
+        .rposition(|v| v.get("mic").is_some())
+        .map(|i| s.events[from3 + i].clone());
+    let after = match stopped {
+        Some(v) if v["mic"] == false => v,
+        _ => s.until("no window after the take", |v| v["mic"] == false)?,
+    };
+    checks.push(check("no_window_after_take", true, after.to_string()));
+    checks.push(check(
+        "inserted",
+        [&t1, &t2, &t3].iter().all(|t| t["outcome"] == "inserted"),
+        format!("{} {} {}", t1["outcome"], t2["outcome"], t3["outcome"]),
+    ));
+    checks.push(check(
+        "text",
+        [&t1, &t2, &t3].iter().all(|t| words_ok(t)),
+        format!("{:?} {:?} {:?}", t1["text"], t2["text"], t3["text"]),
+    ));
+    takes.extend([t1, t2, t3]);
+
+    let rev2 = ipc.set("audio.warm_window", Value::from("120s"))?;
+    s.until("default restored", |v| v["settings"] == rev2)?;
+    let (now, settings) = ipc.settings()?;
+    checks.push(check(
+        "restored",
+        now == rev2 && settings["audio"]["warm_window"] == "120s",
+        format!("revision {now}: {}", settings["audio"]["warm_window"]),
+    ));
+    Ok(())
+}
+
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, long-take, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -706,6 +837,22 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     }
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
+    // Settings persist in the dev profile's store (02b): every scenario starts from the
+    // typed defaults, so a run that changed one (settings-live) can't leak into the next.
+    // Only `settings-live` needs IPC; the others go on without it (an agent without
+    // History, e.g. on a store migrated by a newer build, serves no socket).
+    let ipc_wait = Duration::from_secs(if scenario == "settings-live" { 30 } else { 5 });
+    let mut ipc = match IpcClient::connect(&crate::ipc::socket_path(profile)?, ipc_wait) {
+        Ok(mut c) => {
+            reset_settings(&mut c)?;
+            Some(c)
+        }
+        Err(e) if scenario != "settings-live" => {
+            println!("warning: settings not reset ({e:#})");
+            None
+        }
+        Err(e) => return Err(e.context("agent IPC socket")),
+    };
     // The agent launches Parked (04 §7.1); the first press loads the model while its audio
     // queues. The pause lets launch work settle before the first press.
     if !warming {
@@ -833,6 +980,10 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 ));
                 takes.push(t);
                 let _ = Command::new("pkill").args(["-x", "Terminal"]).status();
+            }
+            "settings-live" => {
+                let ipc = ipc.as_mut().context("agent IPC socket")?;
+                settings_live(&mut s, ipc, &hello, &mut checks, &mut takes)?;
             }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.

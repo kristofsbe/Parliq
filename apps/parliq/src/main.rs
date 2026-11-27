@@ -11,8 +11,13 @@ mod coordinator;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod ipc;
+#[cfg(all(test, unix))]
+mod ipc_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+mod live_settings;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod recovery;
 #[cfg(target_os = "macos")]
@@ -445,7 +450,9 @@ static HISTORY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// Opens History under the profile's instance lock (02b). Another running agent holds
 /// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
-fn open_store() -> anyhow::Result<
+fn open_store(
+    on_commit: Box<dyn Fn(u64, &'static str) + Send>,
+) -> anyhow::Result<
     Option<(
         parliq_store::Store,
         std::fs::File,
@@ -462,10 +469,17 @@ fn open_store() -> anyhow::Result<
     let (store, report) = parliq_store::Store::open(
         &dir,
         parliq_store::StoreOptions {
-            events: Some(Box::new(|e| {
-                if let parliq_store::StoreEvent::Failed { kind, error, .. } = e {
+            // Runs on the writer thread: log, and fan committed changes out to IPC
+            // subscribers (non-blocking, 02b invalidations).
+            events: Some(Box::new(move |e| match e {
+                parliq_store::StoreEvent::Failed { kind, error, .. } => {
                     tracing::error!(kind, %error, "history write failed");
                 }
+                parliq_store::StoreEvent::Committed {
+                    commit_revision,
+                    kind,
+                    ..
+                } => on_commit(commit_revision, kind),
             })),
             ..parliq_store::StoreOptions::default()
         },
@@ -501,6 +515,8 @@ fn start_dictation(
     let policy = parliq_macos::residency::clear_background_policy();
     tracing::info!(?policy, "process policy at startup");
     let installed = installed_model()?;
+    // `--warm-dwell-ms` (dev harness) pins the dwell; otherwise `engine.warm_dwell` decides.
+    let dwell_override = warm_dwell_override(args);
     let (model, manifest) = (installed.model_ref(), installed.manifest_json());
     let (models, lead_in_ms) = (installed.dir, installed.manifest.audio.lead_in_ms);
     // e2e `warming-model`: hold every load back so a press lands while it runs.
@@ -523,7 +539,7 @@ fn start_dictation(
         loader,
         ResidentOptions {
             queue: 8192,
-            dwell: warm_dwell(args),
+            dwell: dwell_override.unwrap_or(parliq_engine::Dwell::DEFAULT),
             thread_init: Some(Box::new(parliq_macos::residency::engine_thread_qos)),
         },
     )?;
@@ -558,6 +574,17 @@ fn start_dictation(
     coord.set_model_loading(Box::new(move || {
         probe.residency() == ResidencyState::Loading
     }));
+    // Live status for IPC clients (02b `StatusSnapshot`), fed by the coordinator.
+    let hub = Arc::new(ipc::Hub::default());
+    let instance_id = parliq_core::InstanceId::new().to_string();
+    let status = Arc::new(ipc::StatusBoard::new(
+        hub.clone(),
+        instance_id.clone(),
+        parliq_core::SettingsRevision::new(1)?,
+    ));
+    #[allow(unused_mut)]
+    let mut observer: Box<dyn coordinator::Observer> =
+        Box::new(ipc::StatusObserver(status.clone()));
     #[cfg(feature = "dev-harness")]
     if let Some(sock) = arg_value(args, "--harness") {
         let d = drain.clone();
@@ -568,7 +595,7 @@ fn start_dictation(
             Box::new(move || quit_drained(d.clone())),
             Box::new(open_studio),
         )?;
-        coord.set_observer(Box::new(obs));
+        observer = Box::new(ipc::Tee(Box::new(obs), observer));
         // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
         let rules: Vec<parliq_clean::UserRuleSpec> = args
             .windows(2)
@@ -585,6 +612,18 @@ fn start_dictation(
             coord.set_user_rules(&rules);
         }
     }
+    coord.set_observer(observer);
+    // Settings the coordinator doesn't own, applied when it applies a revision.
+    let talk_key = tap.talk_key();
+    let dwell_engine = engine.clone();
+    coord.set_settings_hook(Box::new(move |s| {
+        talk_key.set(s.input.talk_key.key);
+        if dwell_override.is_none()
+            && let Err(e) = dwell_engine.set_dwell(dwell_of(s.engine.warm_dwell))
+        {
+            tracing::warn!(error = %e, "engine dwell not applied");
+        }
+    }));
     // Residency changes: the App Nap bracket (04 §7.3 rule 2), the `engine.load` signpost
     // (10 §2.4; id = load count) and the coordinator's observers.
     let engine_mailbox = coord.mailbox();
@@ -613,12 +652,28 @@ fn start_dictation(
     }));
     #[cfg(not(feature = "dev-harness"))]
     let _ = args;
-    let (store, lock, report) = match open_store() {
+    let (h, st) = (hub.clone(), status.clone());
+    let (store, lock, report) = match open_store(Box::new(move |rev, kind| {
+        h.committed(&st, rev, kind);
+    })) {
         Ok(Some((store, lock, report))) => {
             let reader = store
                 .reader()
                 .map_err(|e| tracing::error!(error = %e, "history reader unavailable"))
                 .ok();
+            // The current settings revision (02b); defaults stay in force if it can't be read.
+            match reader.as_ref().map(|r| r.current_settings()) {
+                Some(Ok(c)) => {
+                    tracing::info!(revision = c.revision.get(), "settings loaded");
+                    status.apply(parliq_ipc::StatusDelta {
+                        settings_revision: Some(c.revision),
+                        ..Default::default()
+                    });
+                    coord.set_settings(c.revision, Arc::new(c.settings));
+                }
+                Some(Err(e)) => tracing::error!(error = %e, "settings unreadable; using defaults"),
+                None => {}
+            }
             coord.set_store(store.handle(), reader, model.clone(), manifest);
             (Some(store), Some(lock), Some(report))
         }
@@ -689,6 +744,11 @@ fn start_dictation(
         tracing::error!(error = %e, "talk key unavailable");
     }
     let tap = Arc::new(tap);
+    // Studio / CLI IPC (02b): only with History, under the instance lock that makes
+    // replacing a stale socket safe.
+    if let Some(store) = &store {
+        start_ipc(store, coord.mailbox(), instance_id, status, hub);
+    }
     let t = tap.clone();
     // Esc only during a gesture, ⌃⌥V only with an eligible payload (06).
     std::thread::spawn(move || {
@@ -733,19 +793,78 @@ fn start_dictation(
     })
 }
 
-/// The warm dwell (04 §7.1): 3 min until settings land (02b `warm_dwell`). Dev bundles
-/// built with the harness accept `--warm-dwell-ms N` (0 = Keep hot) for residency proofs.
+/// Dev bundles built with the harness accept `--warm-dwell-ms N` (0 = Keep hot) for
+/// residency proofs; it pins the dwell over `engine.warm_dwell`.
 #[cfg(target_os = "macos")]
-fn warm_dwell(args: &[String]) -> parliq_engine::Dwell {
+fn warm_dwell_override(args: &[String]) -> Option<parliq_engine::Dwell> {
     #[cfg(feature = "dev-harness")]
     if let Some(ms) = arg_value(args, "--warm-dwell-ms").and_then(|v| v.parse::<u64>().ok()) {
-        return match ms {
+        return Some(match ms {
             0 => parliq_engine::Dwell::KeepHot,
             ms => parliq_engine::Dwell::After(std::time::Duration::from_millis(ms)),
-        };
+        });
     }
     let _ = args;
-    parliq_engine::Dwell::DEFAULT
+    None
+}
+
+/// 02b `engine.warm_dwell` → the residency dwell (04 §7.1).
+#[cfg(target_os = "macos")]
+fn dwell_of(d: parliq_core::settings::WarmDwell) -> parliq_engine::Dwell {
+    match d {
+        parliq_core::settings::WarmDwell::Ms(ms) => {
+            parliq_engine::Dwell::After(std::time::Duration::from_millis(u64::from(ms)))
+        }
+        parliq_core::settings::WarmDwell::KeepHot => parliq_engine::Dwell::KeepHot,
+    }
+}
+
+/// Binds the profile's IPC socket and serves it on its own threads (02b §Studio IPC).
+#[cfg(target_os = "macos")]
+fn start_ipc(
+    store: &parliq_store::Store,
+    mailbox: coordinator::Mailbox,
+    instance_id: String,
+    status: std::sync::Arc<ipc::StatusBoard>,
+    hub: std::sync::Arc<ipc::Hub>,
+) {
+    let db = store.db_path().to_owned();
+    let ctx = std::sync::Arc::new(ipc::Context {
+        instance_id,
+        store: store.handle(),
+        open_reader: Box::new(move || parliq_store::StoreReader::open(&db)),
+        status,
+        hub,
+        // After commit: the coordinator applies it between gestures. Its queue is bounded;
+        // this runs on an IPC thread, so a full queue is retried briefly, never dropped
+        // silently.
+        apply_settings: Box::new(move |revision, settings| {
+            for _ in 0..50 {
+                let event = coordinator::Event::Settings {
+                    revision,
+                    settings: settings.clone(),
+                };
+                if mailbox.post(event) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            tracing::error!(revision = revision.get(), "settings saved but not applied");
+        }),
+        settings_lock: std::sync::Mutex::new(()),
+    });
+    let profile = parliq_macos::agent::running_profile();
+    let bound = parliq_macos::ipc::socket_path(profile)
+        .and_then(|p| parliq_macos::ipc::UnixSocketTransport::bind(&p));
+    match bound {
+        Ok(t) => {
+            tracing::info!(path = %t.path().display(), "ipc listening");
+            if let Err(e) = ipc::spawn(t, ctx) {
+                tracing::error!(error = %e, "ipc thread failed to start");
+            }
+        }
+        Err(e) => tracing::error!(error = %e, "ipc socket unavailable"),
+    }
 }
 
 #[cfg(target_os = "macos")]

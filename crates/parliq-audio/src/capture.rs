@@ -42,7 +42,7 @@ pub struct CaptureConfig {
     pub capture: FrozenCapture,
     /// Input channel taken from multichannel devices (03 step 2: initial channel 0).
     pub channel: usize,
-    /// `None` = `audio.warm_window = off`.
+    /// `None` = `audio.warm_window = off`; `Duration::MAX` = `always`.
     pub warm_window: Option<Duration>,
     pub preroll_ms: u32,
     pub lookback_ms: u32,
@@ -104,6 +104,9 @@ pub enum CaptureCmd {
     Cancel {
         gesture: GestureId,
     },
+    /// A new `audio.warm_window` (02b, applied live). It governs every window started
+    /// from now on; a running idle window ends now if the new one is off or already over.
+    SetWarmWindow(Option<Duration>),
     Shutdown,
 }
 
@@ -464,6 +467,20 @@ impl<D: MicDriver> Owner<D> {
                     self.after_accepted(t.resume_warm);
                 }
             }
+            CaptureCmd::SetWarmWindow(w) => {
+                self.cfg.warm_window = w;
+                if self.take.is_none()
+                    && let Some(until) = self.warm_until
+                {
+                    match w {
+                        None => self.stop_mic(),
+                        Some(w) => {
+                            let cap = self.now().saturating_add(nanos(w));
+                            self.warm_until = Some(until.min(cap));
+                        }
+                    }
+                }
+            }
             CaptureCmd::Shutdown => {}
         }
     }
@@ -763,7 +780,7 @@ impl<D: MicDriver> Owner<D> {
         let bluetooth = self.prepared.as_ref().is_some_and(|p| p.geometry.bluetooth);
         match (self.cfg.warm_window, bluetooth) {
             (Some(w), false) => {
-                let until = self.now() + w.as_nanos() as u64;
+                let until = self.now().saturating_add(nanos(w));
                 self.go_warm(resume.map_or(until, |r| r.max(until)));
             }
             _ => self.stop_mic(),
@@ -776,6 +793,11 @@ impl<D: MicDriver> Owner<D> {
             p.ring.set_notify(false);
         }
     }
+}
+
+/// `d` in ns, saturating (`always` is `Duration::MAX`).
+fn nanos(d: Duration) -> u64 {
+    u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Signed `ceil((t - origin) · 16 kHz)` (03 step 4).
