@@ -10,6 +10,7 @@ publish.workspace = true
 parliq-core.workspace = true
 parliq-audio.workspace = true
 parliq-ipc.workspace = true
+parliq-platform.workspace = true
 parliq-clean.workspace = true
 unicode-segmentation.workspace = true
 serde.workspace = true

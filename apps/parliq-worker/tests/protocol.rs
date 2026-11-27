@@ -415,3 +415,124 @@ fn guarded_bench_respawns_after_hard_stop() {
     );
     assert!(!report.pauses[0].cooperative);
 }
+
+/// `SIGSTOP`/`SIGCONT` through `kill(1)`, which macOS and Linux both ship, so the freeze
+/// path runs on desk-1 too (the agent uses `parliq_macos::process::Signals`).
+struct KillCmd;
+
+impl parliq_platform::ProcessSuspend for KillCmd {
+    fn suspend(&self, pid: u32) -> std::io::Result<()> {
+        signal("-STOP", pid)
+    }
+    fn resume(&self, pid: u32) -> std::io::Result<()> {
+        signal("-CONT", pid)
+    }
+}
+
+fn signal(sig: &str, pid: u32) -> std::io::Result<()> {
+    let ok = std::process::Command::new("kill")
+        .args([sig, &pid.to_string()])
+        .status()?
+        .success();
+    if ok {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("kill {sig} {pid} failed")))
+    }
+}
+
+/// `ps` state letter: `T` is stopped, on macOS and Linux alike.
+fn ps_state(pid: u32) -> String {
+    let o = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_owned()
+}
+
+fn freezing_guard(quiet: Duration, limit: Duration) -> parliq_labs::admission::BenchGuard {
+    parliq_labs::admission::BenchGuard::freezing(
+        GRACE,
+        quiet,
+        limit,
+        Some(std::sync::Arc::new(KillCmd)),
+    )
+    .unwrap()
+}
+
+// ADR bench freeze (10 §3.1 #8, 09 §1 rule 3/4): a call that outlasts the 40 ms grace gets
+// the worker frozen, not killed; it stays stopped while the lease is held, is thawed after
+// the quiet interval, and the attempt completes on the same worker with the frozen unit's
+// timings dropped (NULL) and its frozen time recorded.
+#[test]
+fn guarded_bench_freezes_and_thaws_on_the_same_worker() {
+    use parliq_labs::admission::FreezeEnd;
+    let root = synthetic_root("guard-freeze", 1_200);
+    let guard = freezing_guard(Duration::from_millis(200), Duration::from_secs(30));
+    let bench = guarded_bench(&root, 2, &guard);
+    // Inside the first unit's 1.2 s lead-in call, even when the spawn is slow.
+    std::thread::sleep(Duration::from_millis(800));
+    guard.dictation_begin();
+    let rec = wait_records(&guard, 1);
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert!(rec[0].frozen(), "{rec:?}");
+    assert!(ps_state(rec[0].pid).starts_with('T'), "stopped while held");
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(ps_state(rec[0].pid).starts_with('T'), "still stopped");
+    guard.dictation_end();
+    let report = bench.join().unwrap();
+    assert_eq!(report.status, "completed", "{:?}", report.error);
+    assert_eq!(report.items.len(), 2);
+    assert_eq!(report.worker_pids.len(), 1, "no respawn after a freeze");
+    let p = report.pauses[0];
+    assert!(p.frozen && !p.lost_work, "{p:?}");
+    let frozen_ms = p.frozen_ms.unwrap();
+    assert!(
+        frozen_ms >= 550.0,
+        "held 400 ms + 200 ms quiet: {frozen_ms}"
+    );
+    let rec = guard.records();
+    assert_eq!(rec[0].freeze_end, Some(FreezeEnd::Thawed));
+    let first = &report.items[0];
+    assert!(first.frozen_ms.is_some_and(|f| f >= 550.0), "{first:?}");
+    assert!(first.sim_keyup_to_text_ms.is_none() && first.rtf.is_none());
+    let second = &report.items[1];
+    assert!(second.frozen_ms.is_none() && second.sim_keyup_to_text_ms.is_some());
+    assert_eq!(report.scorecard.measured_counts["sim_keyup_to_text"], 1);
+}
+
+// ADR bench freeze: a frozen worker still holds its model, so it is killed past the freeze
+// limit or at once on memory pressure; the bench then respawns and still completes.
+#[test]
+fn frozen_worker_is_killed_past_the_limit_or_on_pressure() {
+    use parliq_core::PressureLevel;
+    use parliq_labs::admission::FreezeEnd;
+    for (name, end) in [
+        ("limit", FreezeEnd::OverLimit),
+        ("pressure", FreezeEnd::MemoryPressure),
+    ] {
+        let root = synthetic_root(&format!("guard-kill-{name}"), 1_200);
+        let limit = match end {
+            FreezeEnd::OverLimit => Duration::from_millis(300),
+            _ => Duration::from_secs(30),
+        };
+        let guard = freezing_guard(Duration::from_millis(200), limit);
+        let bench = guarded_bench(&root, 1, &guard);
+        std::thread::sleep(Duration::from_millis(800));
+        guard.dictation_begin();
+        let rec = wait_records(&guard, 1);
+        assert!(rec[0].frozen(), "{name}: {rec:?}");
+        if end == FreezeEnd::MemoryPressure {
+            guard.memory_pressure(PressureLevel::Warn);
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        let rec = guard.records();
+        assert_eq!(rec[0].freeze_end, Some(end), "{name}: {rec:?}");
+        assert!(rec[0].lost_work());
+        guard.dictation_end();
+        let report = bench.join().unwrap();
+        assert_eq!(report.status, "completed", "{name}: {:?}", report.error);
+        assert_eq!(report.worker_pids.len(), 2, "{name}: respawned");
+        assert!(report.pauses[0].lost_work);
+    }
+}

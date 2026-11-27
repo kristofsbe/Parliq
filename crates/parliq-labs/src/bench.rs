@@ -6,9 +6,11 @@
 //!   `parliq_store::bench`) or from fixture specs; the runner only sees canonical PCM.
 //! - A [`ResultSink`] receives each committed unit (09: `bench_take_results`, one row per
 //!   `(attempt, ordinal, pass)`), and reports what's already committed so a run resumes.
-//! - With a [`BenchGuard`], every unit and frame waits for admission, a cooperative pause is
-//!   resumed after the quiet interval, and a hard stop respawns the worker and retries the
-//!   unit from the last committed one (09 §1 rule 3).
+//! - With a [`BenchGuard`], every unit and frame waits for admission, a cooperative pause or
+//!   a freeze is resumed after the quiet interval on the same worker, and a hard stop
+//!   respawns the worker and retries the unit from the last committed one (09 §1 rule 3).
+//!   A unit the worker spent frozen in has its timings invalidated (09 §1 rule 4): they
+//!   are stored as NULL with `frozen_ms`, so the scorecard never averages a freeze in.
 //!
 //! `sim_keyup_to_text` is the offline-replay figure: all audio was pushed before the
 //! simulated key-up, so it is the `finalize` cost (tail flush + last decode) with streaming
@@ -278,6 +280,10 @@ pub struct TakeResult {
     pub footprint_mib: Option<f64>,
     pub peak_footprint_mib: Option<f64>,
     pub completed_at_ms: u64,
+    /// Time the worker spent frozen for dictation while this unit was in flight. Its
+    /// worker-measured timings include that wall-clock time, so they are all `None`.
+    #[serde(default)]
+    pub frozen_ms: Option<f64>,
     /// The raw transcript with word timings and confidences, for Cleanup A/B replays.
     pub raw_transcript: Option<Transcript>,
 }
@@ -402,6 +408,7 @@ pub fn take_result(
         footprint_mib: None,
         peak_footprint_mib: None,
         completed_at_ms: now_ms(),
+        frozen_ms: None,
         raw_transcript: Some(raw.clone()),
     }
 }
@@ -665,11 +672,19 @@ pub fn summarize(
     }
 }
 
-/// One pause made while this attempt ran (10 §3.1 #8: cooperative or hard stop).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One pause made while this attempt ran (10 §3.1 #8: cooperative, frozen or hard stop).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PauseEvent {
     pub cooperative: bool,
+    #[serde(default)]
+    pub frozen: bool,
     pub after_us: u64,
+    /// How long a freeze lasted.
+    #[serde(default)]
+    pub frozen_ms: Option<f64>,
+    /// The in-flight work was thrown away: a hard stop, or a freeze ended by a kill.
+    #[serde(default)]
+    pub lost_work: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -842,7 +857,10 @@ pub fn run_candidate_with(
             .filter_map(|r| {
                 Some(PauseEvent {
                     cooperative: r.cooperative(),
+                    frozen: r.frozen(),
                     after_us: r.total()?.as_micros() as u64,
+                    frozen_ms: r.frozen_for.map(|d| d.as_secs_f64() * 1e3),
+                    lost_work: r.lost_work(),
                 })
             })
             .collect();
@@ -853,26 +871,28 @@ pub fn run_candidate_with(
 }
 
 /// Counter deltas from the warm-up baseline to the last measured unit, summed across
-/// workers (each respawn starts a fresh baseline).
+/// workers (each respawn starts a fresh baseline). Each point carries the worker's
+/// cumulative frozen time, so a freeze never counts as wall time (a frozen process uses no
+/// CPU or energy, so those counters need no correction).
 #[derive(Default)]
 struct Meter {
     wall: Duration,
     audio_sec: f64,
     cpu_ns: Option<u64>,
     energy_nj: Option<u64>,
-    base: Option<(Instant, Footprint)>,
-    last: Option<(Instant, Footprint)>,
+    base: Option<(Instant, Duration, Footprint)>,
+    last: Option<(Instant, Duration, Footprint)>,
 }
 
 impl Meter {
-    fn baseline(&mut self, f: Footprint) {
+    fn baseline(&mut self, f: Footprint, frozen: Duration) {
         self.close();
-        self.base = Some((Instant::now(), f));
+        self.base = Some((Instant::now(), frozen, f));
     }
 
-    fn sample(&mut self, f: Footprint, audio_sec: f64) {
+    fn sample(&mut self, f: Footprint, frozen: Duration, audio_sec: f64) {
         if self.base.is_some() {
-            self.last = Some((Instant::now(), f));
+            self.last = Some((Instant::now(), frozen, f));
             self.audio_sec += audio_sec;
         }
     }
@@ -881,8 +901,10 @@ impl Meter {
     /// pauses stay inside the window: only the agent's looping bench has them, and it
     /// reports no energy figures.
     fn close(&mut self) {
-        if let (Some((t0, a)), Some((t1, b))) = (self.base.take(), self.last.take()) {
-            self.wall += t1.saturating_duration_since(t0);
+        if let (Some((t0, z0, a)), Some((t1, z1, b))) = (self.base.take(), self.last.take()) {
+            self.wall += t1
+                .saturating_duration_since(t0)
+                .saturating_sub(z1.saturating_sub(z0));
             if let (Some(x), Some(y)) = (a.cpu_ns, b.cpu_ns) {
                 *self.cpu_ns.get_or_insert(0) += y.saturating_sub(x);
             }
@@ -933,8 +955,12 @@ fn gate(
     if waited && !g.wait_admitted(stop) {
         return Err(LabsError::Stopped);
     }
+    // `take_pause` has already thawed a frozen worker; the pause it still holds is
+    // released like a cooperative one.
     match g.take_pause() {
-        Some((PauseOutcome::Paused { .. }, generation)) => h.resume(job, generation)?,
+        Some((PauseOutcome::Paused { .. } | PauseOutcome::Frozen { .. }, generation)) => {
+            h.resume(job, generation)?
+        }
         Some((PauseOutcome::HardStopped { .. }, _)) => {
             return Err(LabsError::Closed("hard-stopped for dictation".into()));
         }
@@ -1021,6 +1047,7 @@ fn attempt_in(
     job: JobId,
 ) -> Result<(), LabsError> {
     let (guard, stop) = (ctl.guard, ctl.stop);
+    let frozen0 = worker.handle().frozen_total();
     let (load_us, runtime) = worker.prepare(
         job,
         cand.model.clone(),
@@ -1032,7 +1059,10 @@ fn attempt_in(
         },
         opts.prepare_timeout,
     )?;
-    cold_load.get_or_insert(ms(load_us));
+    // A load the worker spent frozen in isn't a load time (09 §1 rule 4).
+    if worker.handle().frozen_total() == frozen0 {
+        cold_load.get_or_insert(ms(load_us));
+    }
     if !runtime.is_empty() {
         report.runtime = runtime;
     }
@@ -1041,7 +1071,7 @@ fn attempt_in(
                ordinal: u32,
                pass: u16,
                item: &BenchItem|
-     -> Result<WorkerResult, LabsError> {
+     -> Result<(WorkerResult, Duration), LabsError> {
         let unit = WorkUnit {
             job,
             attempt: None,
@@ -1065,14 +1095,17 @@ fn attempt_in(
             replay_mode: ReplayMode::Offline,
         };
         let mut g = |h: &WorkerHandle| gate(guard, stop, job, h);
-        worker.run_unit_gated(unit, input, &item.pcm, opts.unit_timeout, &mut g)
+        let h = worker.handle();
+        let f0 = h.frozen_total();
+        let r = worker.run_unit_gated(unit, input, &item.pcm, opts.unit_timeout, &mut g)?;
+        Ok((r, h.frozen_total().saturating_sub(f0)))
     };
     let mut baseline_set = false;
     if opts.warmup
         && let Some(first) = items.first()
     {
-        let r = run(worker, 0, u16::MAX, first)?;
-        meter.baseline(r.footprint);
+        let (r, _) = run(worker, 0, u16::MAX, first)?;
+        meter.baseline(r.footprint, worker.handle().frozen_total());
         baseline_set = true;
     }
     for pass in 0..opts.passes {
@@ -1081,13 +1114,14 @@ fn attempt_in(
             if done.contains(&(ordinal, pass)) {
                 continue;
             }
-            let r = run(worker, ordinal, pass, item)?;
+            let (r, frozen) = run(worker, ordinal, pass, item)?;
+            let frozen_total = worker.handle().frozen_total();
             if !baseline_set {
                 // No warm-up: the first measured unit is the baseline, not counted.
-                meter.baseline(r.footprint);
+                meter.baseline(r.footprint, frozen_total);
                 baseline_set = true;
             } else {
-                meter.sample(r.footprint, item.pcm.len() as f64 / 16_000.0);
+                meter.sample(r.footprint, frozen_total, item.pcm.len() as f64 / 16_000.0);
             }
             report.effective_qos = Some(r.effective_qos.clone());
             let cleaned = run_cleanup(&r.transcript, &opts.cleanup, rules);
@@ -1102,6 +1136,9 @@ fn attempt_in(
             row.rescore_ms = s.rescore_us.map(ms);
             row.footprint_mib = r.footprint.current.map(|b| b as f64 / MIB);
             row.peak_footprint_mib = r.footprint.peak.map(|b| b as f64 / MIB);
+            if !frozen.is_zero() {
+                invalidate_timings(&mut row, frozen);
+            }
             if let Some(sink) = ctl.sink.as_mut() {
                 sink.commit(&row).map_err(LabsError::Input)?;
             }
@@ -1110,6 +1147,21 @@ fn attempt_in(
         }
     }
     Ok(())
+}
+
+/// 09 §1 rule 4: a press invalidates the timing interval. The worker timed its calls on a
+/// wall clock that kept running while it was frozen, and which call the freeze landed in
+/// isn't known, so every timing of the unit is dropped (NULL, never averaged) rather than
+/// corrected. Text, scores and footprint stand.
+fn invalidate_timings(row: &mut TakeResult, frozen: Duration) {
+    row.frozen_ms = Some(frozen.as_secs_f64() * 1e3);
+    row.sim_keyup_to_text_ms = None;
+    row.compute_ms = None;
+    row.frontend_ms = None;
+    row.encode_ms = None;
+    row.decode_ms = None;
+    row.rescore_ms = None;
+    row.rtf = None;
 }
 
 fn opt(v: Option<f64>, digits: usize) -> String {
@@ -1358,12 +1410,17 @@ impl BenchReport {
                 let _ = writeln!(s, "| {k} | {v} | {n} |");
             }
             if !c.pauses.is_empty() {
-                let coop = c.pauses.iter().filter(|p| p.cooperative).count();
+                let n = |f: fn(&PauseEvent) -> bool| c.pauses.iter().filter(|p| f(p)).count();
+                let frozen_units = c.items.iter().filter(|i| i.frozen_ms.is_some()).count();
                 let _ = writeln!(
                     s,
-                    "\nPauses for dictation: {} ({coop} cooperative, {} hard stops).",
+                    "\nPauses for dictation: {} ({} cooperative, {} frozen, {} hard stops; {} lost in-flight work). \
+                     {frozen_units} units ran across a freeze; their timings are excluded.",
                     c.pauses.len(),
-                    c.pauses.len() - coop
+                    n(|p| p.cooperative),
+                    n(|p| p.frozen),
+                    n(|p| !p.cooperative && !p.frozen),
+                    n(|p| p.lost_work),
                 );
             }
             if let Some(e) = &c.error {

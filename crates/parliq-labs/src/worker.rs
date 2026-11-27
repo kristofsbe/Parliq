@@ -1,11 +1,13 @@
 //! `WorkerControl`: spawns and supervises one `parliq-worker` per candidate (09 §1) over
 //! its stdin/stdout pipes, with the 02b handshake, credit-controlled sample streaming,
-//! hashed result staging, cooperative pause and the hard stop.
+//! hashed result staging, cooperative pause, the freeze and the hard stop.
 //!
 //! The pipes are std's: every descriptor std creates is close-on-exec, so the child
-//! inherits only its stdio. The hard stop terminates the exact owned child and reaps it;
-//! `SIGSTOP` suspension (02b's alternative) needs the platform crate and is not built.
-//! Dropping a `WorkerControl` kills and reaps a child that is still running.
+//! inherits only its stdio. A pause that misses its grace freezes the child through a
+//! [`ProcessSuspend`] the caller supplies (`SIGSTOP` on macOS), under the lock that guards
+//! the reap, so the PID is always the unreaped child's; without one, or if the freeze
+//! fails, the hard stop terminates the exact owned child and reaps it. Dropping a
+//! `WorkerControl` kills and reaps a child that is still running (frozen or not).
 //!
 //! [`WorkerHandle`] is the shareable part (10 §3.1 #8): another thread pauses, resumes or
 //! hard-stops the worker while the bench thread is blocked inside
@@ -19,6 +21,7 @@ use parliq_ipc::worker::{
     VerifiedModelInput, WorkInput, WorkUnit, WorkerCmd, WorkerConfig, WorkerError, WorkerInit,
     WorkerReady, WorkerResp, WorkerResult, WorkerRole, encode_pcm,
 };
+use parliq_platform::ProcessSuspend;
 use std::collections::VecDeque;
 use std::io::Read;
 use std::path::Path;
@@ -60,7 +63,8 @@ pub enum LabsError {
     Stopped,
 }
 
-/// How a pause request ended (02b: cooperative within the grace, else a hard stop).
+/// How a pause request ended (02b: cooperative within the grace, else frozen, else a
+/// hard stop).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseOutcome {
     /// The worker acknowledged at a safe point, `after` the request.
@@ -68,6 +72,10 @@ pub enum PauseOutcome {
         through: Option<SampleIndex>,
         after: Duration,
     },
+    /// No acknowledgement within the grace: the child was suspended (`SIGSTOP`) `after`
+    /// the request, mid-call, with its model and the unit's state intact. Thawing lets the
+    /// call finish; the still-pending pause is then acknowledged at the next safe point.
+    Frozen { after: Duration },
     /// No acknowledgement within the grace: the child was terminated and reaped `after`
     /// the request.
     HardStopped { after: Duration },
@@ -93,9 +101,32 @@ struct Shared {
     pid: u32,
     child: Mutex<Child>,
     stdin: Mutex<Option<ChildStdin>>,
+    /// Lock order: `status`, then `freeze`. A signal is sent only while `status` is held
+    /// and still `None` (the child is unreaped, so its PID can't be reused).
     status: Mutex<Option<ExitStatus>>,
+    freeze: Mutex<Freeze>,
     acks: Mutex<Acks>,
     cv: Condvar,
+}
+
+/// Time the child spent suspended.
+#[derive(Default)]
+struct Freeze {
+    since: Option<Instant>,
+    /// Closed intervals so far.
+    total: Duration,
+}
+
+impl Freeze {
+    fn close(&mut self) {
+        if let Some(t) = self.since.take() {
+            self.total += t.elapsed();
+        }
+    }
+
+    fn total_now(&self) -> Duration {
+        self.total + self.since.map_or(Duration::ZERO, |t| t.elapsed())
+    }
 }
 
 #[derive(Default)]
@@ -122,10 +153,41 @@ impl Shared {
     fn reap_now(&self) -> Option<ExitStatus> {
         let mut status = lock(&self.status);
         if status.is_none() {
+            // SIGKILL ends a stopped process too; no thaw needed first.
             *lock(&self.stdin) = None;
             *status = kill_and_reap(&mut lock(&self.child));
+            lock(&self.freeze).close();
         }
         *status
+    }
+
+    /// Suspends the unreaped child. Already frozen is fine.
+    fn freeze(&self, suspend: &dyn ProcessSuspend) -> std::io::Result<()> {
+        let status = lock(&self.status);
+        if status.is_some() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        let mut f = lock(&self.freeze);
+        if f.since.is_none() {
+            suspend.suspend(self.pid)?;
+            f.since = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    /// Continues a frozen child; returns how long this freeze lasted (`None` if it
+    /// wasn't frozen). Idempotent: the guard and the bench thread may both call it.
+    fn thaw(&self, suspend: &dyn ProcessSuspend) -> std::io::Result<Option<Duration>> {
+        let status = lock(&self.status);
+        let mut f = lock(&self.freeze);
+        let Some(since) = f.since else {
+            return Ok(None);
+        };
+        if status.is_none() {
+            suspend.resume(self.pid)?;
+        }
+        f.close();
+        Ok(Some(since.elapsed()))
     }
 
     fn pause(
@@ -133,6 +195,7 @@ impl Shared {
         job: JobId,
         generation: u64,
         grace: Duration,
+        suspend: Option<&dyn ProcessSuspend>,
     ) -> Result<PauseOutcome, LabsError> {
         let t0 = Instant::now();
         self.send(&WorkerCmd::Pause { job, generation })?;
@@ -160,6 +223,24 @@ impl Shared {
                 .0;
         }
         drop(acks);
+        if let Some(s) = suspend {
+            match self.freeze(s) {
+                Ok(()) => {
+                    let after = t0.elapsed();
+                    // Acknowledged between the grace and the stop: it is parked at a safe
+                    // point anyway, so thaw and report the cooperative pause it made.
+                    let acked = lock(&self.acks).paused;
+                    if let Some((g, through)) = acked
+                        && g >= generation
+                        && self.thaw(s).is_ok()
+                    {
+                        return Ok(PauseOutcome::Paused { through, after });
+                    }
+                    return Ok(PauseOutcome::Frozen { after });
+                }
+                Err(e) => tracing::warn!(error = %e, "freeze failed; hard stop"),
+            }
+        }
         self.reap_now();
         Ok(PauseOutcome::HardStopped {
             after: t0.elapsed(),
@@ -168,7 +249,8 @@ impl Shared {
 }
 
 /// A `Clone + Send + Sync` handle on one worker for a thread other than the bench thread:
-/// pause within a grace (falling back to the hard stop), resume, or hard-stop at once.
+/// pause within a grace (falling back to a freeze or the hard stop), thaw, resume, or
+/// hard-stop at once.
 #[derive(Clone)]
 pub struct WorkerHandle(Arc<Shared>);
 
@@ -185,7 +267,35 @@ impl WorkerHandle {
         generation: u64,
         grace: Duration,
     ) -> Result<PauseOutcome, LabsError> {
-        self.0.pause(job, generation, grace)
+        self.0.pause(job, generation, grace, None)
+    }
+
+    /// [`pause`](Self::pause), but a missed grace freezes the worker through `suspend`
+    /// ([`PauseOutcome::Frozen`]); the hard stop remains the fallback if the freeze fails.
+    pub fn pause_or_freeze(
+        &self,
+        job: JobId,
+        generation: u64,
+        grace: Duration,
+        suspend: &dyn ProcessSuspend,
+    ) -> Result<PauseOutcome, LabsError> {
+        self.0.pause(job, generation, grace, Some(suspend))
+    }
+
+    /// Continues a frozen worker; the length of the freeze it ended, if it was frozen.
+    pub fn thaw(&self, suspend: &dyn ProcessSuspend) -> std::io::Result<Option<Duration>> {
+        self.0.thaw(suspend)
+    }
+
+    /// When the current freeze began, if the worker is frozen now.
+    pub fn frozen_since(&self) -> Option<Instant> {
+        lock(&self.0.freeze).since
+    }
+
+    /// Total time frozen so far, the current freeze included: the bench subtracts the
+    /// delta over a unit or a resource window (09 §1 rule 4).
+    pub fn frozen_total(&self) -> Duration {
+        lock(&self.0.freeze).total_now()
     }
 
     pub fn resume(&self, job: JobId, generation: u64) -> Result<(), LabsError> {
@@ -261,6 +371,7 @@ impl WorkerControl {
             child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             status: Mutex::new(None),
+            freeze: Mutex::new(Freeze::default()),
             acks: Mutex::new(Acks::default()),
             cv: Condvar::new(),
         });
@@ -514,7 +625,7 @@ impl WorkerControl {
         generation: u64,
         grace: Duration,
     ) -> Result<PauseOutcome, LabsError> {
-        self.shared.pause(job, generation, grace)
+        self.shared.pause(job, generation, grace, None)
     }
 
     pub fn resume(&mut self, job: JobId, generation: u64) -> Result<(), LabsError> {
@@ -533,7 +644,11 @@ impl WorkerControl {
     }
 
     /// Asks the worker to exit and reaps it, killing it after `grace`.
+    /// A frozen worker can't read `Shutdown`, and has nothing to flush: it is killed.
     pub fn shutdown(self, grace: Duration) -> Option<ExitStatus> {
+        if lock(&self.shared.freeze).since.is_some() {
+            return self.shared.reap_now();
+        }
         let _ = self.shared.send(&WorkerCmd::Shutdown);
         *lock(&self.shared.stdin) = None;
         let t0 = Instant::now();
