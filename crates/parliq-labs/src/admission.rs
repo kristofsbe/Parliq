@@ -241,7 +241,6 @@ impl BenchGuard {
 }
 
 fn guard_loop(weak: &Weak<Inner>) {
-    let mut seen = 0u64;
     loop {
         std::thread::park();
         let Some(i) = weak.upgrade() else {
@@ -250,8 +249,10 @@ fn guard_loop(weak: &Weak<Inner>) {
         if i.stop.load(Ordering::Acquire) {
             return;
         }
+        // Any wake while a lease is held pauses an attached, unpaused worker: a press, or
+        // a worker attached after the press (`attach` unparks too).
         let press = i.presses.load(Ordering::Acquire);
-        if press == seen || i.leases.load(Ordering::Acquire) == 0 {
+        if i.leases.load(Ordering::Acquire) == 0 {
             continue;
         }
         let woke = i.base.elapsed().as_nanos() as u64 + 1;
@@ -269,7 +270,6 @@ fn guard_loop(weak: &Weak<Inner>) {
                 _ => None,
             }
         };
-        seen = press;
         let Some((handle, job, generation)) = target else {
             continue;
         };
