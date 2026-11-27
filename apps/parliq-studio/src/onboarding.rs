@@ -113,7 +113,7 @@ pub struct Onboarding {
     focused_try: bool,
     /// The element last scrolled into view: the current step's row, or an open repair
     /// confirmation.
-    revealed: Option<String>,
+    revealed: Option<(String, bool)>,
 }
 
 impl Default for Onboarding {
@@ -187,13 +187,16 @@ impl Onboarding {
             && self.step(pane) < Row::TryIt.number()
     }
 
-    /// What the list keeps in view: an open repair confirmation, else the current step.
-    fn in_view(&self, pane: &SettingsPane) -> Option<String> {
+    /// What the list keeps in view: an open repair confirmation, else the current step, and
+    /// once every row is settled the "try it" row (again when its raw and final text land).
+    /// The flag tells two states of one element apart.
+    fn in_view(&self, pane: &SettingsPane) -> Option<(String, bool)> {
         match pane.confirm_repair {
-            Some(c) => Some(format!("repair-confirm-{c:?}")),
-            None => Row::ALL
-                .get(self.step(pane).wrapping_sub(1))
-                .map(|r| format!("onb-{}", r.slug())),
+            Some(c) => Some((format!("repair-confirm-{c:?}"), false)),
+            None => match Row::ALL.get(self.step(pane).wrapping_sub(1)) {
+                Some(r) => Some((format!("onb-{}", r.slug()), false)),
+                None => Some(("onb-try".to_owned(), self.try_text.is_some())),
+            },
         }
     }
 
@@ -222,7 +225,7 @@ impl Onboarding {
         // the repair being confirmed, on screen as it changes.
         let want = self.in_view(pane);
         if want != self.revealed {
-            if let Some(key) = &want {
+            if let Some((key, _)) = &want {
                 tx.scroll_into_view_in("onboarding", key.clone());
             }
             self.revealed = want;
