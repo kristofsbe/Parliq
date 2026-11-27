@@ -1025,6 +1025,10 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "frontmost_app",
         "term_usage",
         "import_vocabulary",
+        "select_daily_model",
+        "resolve_hf_link",
+        "add_hf_model",
+        "import_model_file",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {
