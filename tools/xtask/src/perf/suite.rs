@@ -709,9 +709,16 @@ fn row(b: &Budget, reports: &Reports) -> Value {
             Some((s, path, r, measure(&s.get, r, reports)?))
         })
         .collect();
+    // Without an eligible source, this run's own scenario beats the physical-take log,
+    // which on a harness Mac holds every earlier run's harness takes, whatever the build.
     let pick = found
         .iter()
         .find(|(s, _, r, _)| eligible(s, r))
+        .or_else(|| {
+            found
+                .iter()
+                .find(|(s, ..)| !matches!(s.get, Get::Physical(_)))
+        })
         .or(found.first());
     let Some((s, path, r, m)) = pick else {
         let why = if b.sources.is_empty() {
@@ -1280,6 +1287,11 @@ mod tests {
         let r = row_of(&rows, "key_up_to_text");
         assert_eq!(r["source"], "physical.json");
         assert_eq!(r["verdict"], "fail", "p95 320 > 300");
+
+        // A log with no physical M1 Pro lines doesn't displace this run's own takes.
+        reports.get_mut("physical").unwrap().1["budget_eligible"] = json!(false);
+        let rows = evaluate(&reports);
+        assert_eq!(row_of(&rows, "key_up_to_text")["source"], "m1.json");
     }
 
     // Protects the GPU-contention and dictation-during-bench rows (10 §1.2): degradation is
