@@ -319,6 +319,7 @@ impl LabsHost {
             warmup: spec.timing == TimingMode::Interactive,
             cleanup: Default::default(),
             vocab: Vec::new(),
+            repeat: false,
         };
         let run_id = stored.run_id.clone();
         let spawned = std::thread::Builder::new()

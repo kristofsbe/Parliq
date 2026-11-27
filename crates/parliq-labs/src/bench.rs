@@ -228,6 +228,11 @@ pub struct RunOptions {
     pub cleanup: CleanupSpec,
     /// Active vocabulary terms, for false insertions (09 `false_term_insertions`).
     pub vocab: Vec<String>,
+    /// Repeat the passes on the same worker until the stop flag is set (the agent's
+    /// looping bench). Pass indices cycle below the warm-up marker, nothing is skipped as
+    /// committed, and units go to the sink only: the report keeps none, so a long loop
+    /// doesn't grow. Without a stop flag it runs `passes` passes as usual.
+    pub repeat: bool,
 }
 
 /// One scored unit (09 `bench_take_results`, plus diagnostics the table doesn't hold).
@@ -1049,10 +1054,18 @@ fn attempt_in(
         meter.baseline(r.footprint, worker.handle().frozen_total());
         baseline_set = true;
     }
-    for pass in 0..opts.passes {
+    let repeat = opts.repeat && stop.is_some();
+    let mut pass_n: u32 = 0;
+    while repeat || pass_n < u32::from(opts.passes) {
+        // A loop pass index stays below `u16::MAX`, the warm-up marker.
+        let pass = (pass_n % u32::from(u16::MAX)) as u16;
+        pass_n += 1;
+        if repeat && stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+            return Err(LabsError::Stopped);
+        }
         for (ordinal, item) in items.iter().enumerate() {
             let ordinal = ordinal as u32;
-            if done.contains(&(ordinal, pass)) {
+            if !repeat && done.contains(&(ordinal, pass)) {
                 continue;
             }
             let (r, frozen) = run(worker, ordinal, pass, item)?;
@@ -1083,8 +1096,10 @@ fn attempt_in(
             if let Some(sink) = ctl.sink.as_mut() {
                 sink.commit(&row).map_err(LabsError::Input)?;
             }
-            done.insert((ordinal, pass));
-            report.items.push(row);
+            if !repeat {
+                done.insert((ordinal, pass));
+                report.items.push(row);
+            }
         }
     }
     Ok(())

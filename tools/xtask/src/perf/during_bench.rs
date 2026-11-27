@@ -9,7 +9,8 @@
 //! the gap is longer than the 5 s resume interval, so at each bench-cohort key-down the
 //! bench is computing again. Each press either finds the worker attached (the guard pauses
 //! it within the 40 ms grace, or freezes it with `SIGSTOP`, or hard-stops it if the freeze
-//! fails) or finds it between loops (admission is already closed). The stop summary lists
+//! fails); the loop keeps one worker per block, so it is never between workers unless one
+//! was killed (admission is already closed then). The stop summary lists
 //! every pause with its outcome, how long each freeze lasted and how it ended, and whether
 //! the bench lost in-flight work (a hard stop, or a freeze ended by a kill).
 //!
@@ -145,6 +146,7 @@ pub(super) fn drive(
             block["pauses"] = json!(pauses);
             block["loops"] = sum["loops"].clone();
             block["units"] = sum["units"].clone();
+            block["workers"] = sum["workers"].clone();
             block["failures"] = sum["failures"].clone();
             block["last_error"] = sum["last_error"].clone();
             // Let the stopped worker's exit settle before the quiet block.
@@ -200,8 +202,9 @@ pub(super) fn analyze(take_rows: &[Value], report: &mut Value) -> Vec<Value> {
 
     let blocks = report["blocks"].as_array().cloned().unwrap_or_default();
     let mut pauses = Vec::new();
-    let (mut presses, mut failures, mut units) = (0, 0, 0);
+    let (mut presses, mut failures, mut units, mut workers) = (0, 0, 0, 0);
     for bl in blocks.iter().filter(|b| b["cohort"] == "bench") {
+        workers += bl["workers"].as_u64().unwrap_or(0);
         presses += bl["presses"].as_u64().unwrap_or(0);
         failures += bl["failures"].as_u64().unwrap_or(0);
         units += bl["units"].as_u64().unwrap_or(0);
@@ -256,6 +259,7 @@ pub(super) fn analyze(take_rows: &[Value], report: &mut Value) -> Vec<Value> {
         "press_to_cooperative_ack_ms": stats(&coop_ms),
         "press_to_guard_wake_ms": stats(&wake),
         "bench_units": units,
+        "bench_workers": workers,
         "bench_failures": failures,
         "list": pauses,
     });
@@ -332,7 +336,7 @@ pub(super) fn markdown(r: &Value) -> String {
     s += &format!(
         "\nBench vs quiet: I0–I3 p50 {}, p95 {} (budget +10% / +15%); key-up → transcript p50 {}, p95 {}.\n\n\
          Pauses: {} bench-cohort presses → {} cooperative, {} frozen ({} thawed, frozen p50 {} ms, max {} ms), {} hard stops, {} with no worker attached, {} found the worker gone; \
-         {} presses lost in-flight bench work. Press → settled p50 {} ms, p95 {} ms; press → guard wake p50 {} ms. {} bench units ran, {} bench failures.\n",
+         {} presses lost in-flight bench work. Press → settled p50 {} ms, p95 {} ms; press → guard wake p50 {} ms. {} bench units ran on {} worker(s), {} bench failures.\n",
         pct(&ra["I0_I3_p50"]),
         pct(&ra["I0_I3_p95"]),
         pct(&ra["key_up_to_transcript_p50"]),
@@ -351,6 +355,7 @@ pub(super) fn markdown(r: &Value) -> String {
         f(&p["press_to_settled_ms"]["p95"]),
         f(&p["press_to_guard_wake_ms"]["p50"]),
         p["bench_units"],
+        p["bench_workers"],
         p["bench_failures"],
     );
     s

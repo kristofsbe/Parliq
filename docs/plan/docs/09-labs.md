@@ -430,3 +430,7 @@ All v1 developer commands run via **`cargo xtask`** or **Parliq Studio UI** (the
 - History corpora take filters at admission: the newest `limit` members, reviewed references only, one tag.
 - Exports render only from stored rows: Markdown (run, snapshot, host stamp, each candidate's scorecard rows and per-unit table), a per-unit CSV (`bench_take_results` columns, floats in shortest round-trip form so cells parse back to the stored `REAL`), and the per-metric scorecard CSV.
 - Cleanup A/B can replay a stored attempt's raw texts (pass 0; the store keeps text, not word timings) as well as a History corpus.
+
+## M5 follow-ups (Labs)
+
+- The agent's looping bench (the harness's `dictation-during-bench` load) keeps one worker for as long as it runs: `RunOptions::repeat` repeats the passes on that worker until the stop, so the model loads once. §1 rules 2 and 3 are unchanged: one candidate, one PID, and a pause or freeze resumes on it; only a hard stop, a kill past the freeze limit or memory pressure respawns it (ADR-0XX loop worker).
