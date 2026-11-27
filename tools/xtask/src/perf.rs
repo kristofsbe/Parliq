@@ -200,9 +200,93 @@ struct Marks {
     begin: BTreeMap<String, (u64, i64)>,
     end: BTreeMap<String, (u64, i64)>,
     event: BTreeMap<String, (u64, i64)>,
+    /// Every `engine.*` interval of the gesture in emission order: (name, begin, end).
+    /// Engine stages repeat per chunk, so the first-mark maps above can't hold them.
+    engine: Vec<(String, u64, Option<u64>)>,
+}
+
+/// `I1` split into the engine's stages (10 §1.2 planning rows), from the `engine.*`
+/// spans the backend stamps under the gesture's id. All ms; `None` when a mark is missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct EngineSplit {
+    /// `take.fence_ready` → `engine.finalize` (coordinator hand-off).
+    handoff: Option<f64>,
+    /// `engine.finalize` → the engine thread's first stage after it (queue + thread wake).
+    pickup: Option<f64>,
+    /// The terminal flush's `engine.mel`.
+    mel: Option<f64>,
+    /// `engine.ane_terminal` (the last encoder chunk).
+    ane_terminal: Option<f64>,
+    /// The terminal chunk's `engine.decode` (+ `engine.vocab_rescore` when biasing is on).
+    decode: Option<f64>,
+    /// The engine's last stage end → `take.transcript` (reply + coordinator wake).
+    reply: Option<f64>,
+    /// The last in-hold `engine.ane_chunk` before key-up, for comparison with the terminal.
+    ane_chunk_in_hold: Option<f64>,
 }
 
 impl Marks {
+    fn engine_split(&self) -> EngineSplit {
+        let ms = |a: u64, b: u64| (b as f64 - a as f64) / 1e6;
+        let ev = |n: &str| self.event.get(n).map(|e| e.0);
+        let (fence, fin, tr, up) = (
+            ev("take.fence_ready"),
+            ev("engine.finalize"),
+            ev("take.transcript"),
+            ev("take.key_up"),
+        );
+        let dur = |name: &str, after: u64| {
+            self.engine
+                .iter()
+                .filter(|(n, b, _)| n == name && *b >= after)
+                .filter_map(|(_, b, e)| e.map(|e| ms(*b, e)))
+                .reduce(|a, b| a + b)
+        };
+        let mut out = EngineSplit {
+            handoff: fence.zip(fin).map(|(a, b)| ms(a, b)),
+            ..EngineSplit::default()
+        };
+        if let Some(fin) = fin {
+            out.pickup = self
+                .engine
+                .iter()
+                .map(|(_, b, _)| *b)
+                .filter(|b| *b >= fin)
+                .min()
+                .map(|b| ms(fin, b));
+            out.mel = dur("engine.mel", fin);
+            out.ane_terminal = dur("engine.ane_terminal", fin);
+            let term = self
+                .engine
+                .iter()
+                .find(|(n, b, _)| n == "engine.ane_terminal" && *b >= fin)
+                .map_or(fin, |(_, b, _)| *b);
+            out.decode = match (
+                dur("engine.decode", term),
+                dur("engine.vocab_rescore", term),
+            ) {
+                (None, None) => None,
+                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+            };
+            let last_end = self
+                .engine
+                .iter()
+                .filter(|(_, b, _)| *b >= fin)
+                .filter_map(|(_, _, e)| *e)
+                .max();
+            out.reply = last_end.zip(tr).map(|(a, b)| ms(a, b));
+        }
+        if let Some(up) = up {
+            out.ane_chunk_in_hold = self
+                .engine
+                .iter()
+                .filter(|(n, b, _)| n == "engine.ane_chunk" && *b < up)
+                .filter_map(|(_, b, e)| e.map(|e| ms(*b, e)))
+                .next_back();
+        }
+        out
+    }
+
     /// End minus begin of an interval, ms.
     fn interval_ms(&self, name: &str) -> Option<f64> {
         let (b, _) = self.begin.get(name)?;
@@ -216,6 +300,17 @@ impl Marks {
         Some((*b as f64 - *a as f64) / 1e6)
     }
 }
+
+/// The `I1` stages of [`EngineSplit`], in report order.
+const I1_SPLIT: [&str; 7] = [
+    "handoff",
+    "pickup",
+    "mel",
+    "ane_terminal",
+    "decode",
+    "reply",
+    "ane_chunk_in_hold",
+];
 
 /// `t_ns=<u64> v=<i64>` → (t, v).
 fn parse_payload(msg: &str) -> Option<(u64, i64)> {
@@ -335,6 +430,21 @@ fn read_signposts(since: &str, subsystem: &str, raw_out: &Path) -> Result<Signpo
             continue;
         }
         let m = by_id.entry(id).or_default();
+        if name.starts_with("engine.") && name != "engine.finalize" && name != "engine.load" {
+            match kind {
+                "begin" => m.engine.push((name.to_owned(), mark.0, None)),
+                "end" => {
+                    if let Some(open) = m
+                        .engine
+                        .iter_mut()
+                        .find(|(n, _, e)| n == name && e.is_none())
+                    {
+                        open.2 = Some(mark.0);
+                    }
+                }
+                _ => {}
+            }
+        }
         let map = match kind {
             "begin" => &mut m.begin,
             "end" => &mut m.end,
@@ -1247,6 +1357,7 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
     let mut i2 = Vec::new();
     let mut up_post = Vec::new();
     let mut clean_ms = Vec::new();
+    let mut split: [Vec<f64>; 7] = Default::default();
     let mut observed = Vec::new();
     let mut take_rows = Vec::new();
     let mut mismatched = 0;
@@ -1289,6 +1400,19 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
         let key_post = m.and_then(|m| m.event_ms("take.key_up", "deliver.post"));
         // 07 cleanup on the coordinator thread, inside I2 (10 §2.4 `clean.pipeline`).
         let clean = m.and_then(|m| m.interval_ms("clean.pipeline"));
+        let es = m.map(Marks::engine_split).unwrap_or_default();
+        let es_parts = [
+            es.handoff,
+            es.pickup,
+            es.mel,
+            es.ane_terminal,
+            es.decode,
+            es.reply,
+            es.ane_chunk_in_hold,
+        ];
+        for (v, x) in split.iter_mut().zip(es_parts) {
+            v.extend(x);
+        }
         let harness_key_tr = match (t["transcript_at_ns"].as_u64(), t["key_up_ns"].as_u64()) {
             (Some(a), Some(b)) => Some((a as f64 - b as f64) / 1e6),
             _ => None,
@@ -1351,6 +1475,15 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
             "transcript_to_paste_dispatched_ms": ms_or_null(tr_post),
             "key_up_to_paste_dispatched_ms": ms_or_null(key_post),
             "clean_pipeline_ms": ms_or_null(clean),
+            "i1_split_ms": {
+                "handoff": ms_or_null(es.handoff),
+                "pickup": ms_or_null(es.pickup),
+                "mel": ms_or_null(es.mel),
+                "ane_terminal": ms_or_null(es.ane_terminal),
+                "decode": ms_or_null(es.decode),
+                "reply": ms_or_null(es.reply),
+                "ane_chunk_in_hold": ms_or_null(es.ane_chunk_in_hold),
+            },
             "key_up_to_text_observed_ms": ms_or_null(seen_ms),
             "exact_text_observed": seen.map(|c| c.inserted == text),
             "disk_spans_key_up_to_paste": disk_started.len(),
@@ -1482,6 +1615,11 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
         "key_up_to_paste_dispatched_ms_I0_I2": take_metric(&up_post, true),
         "clean_pipeline_ms": take_metric(&clean_ms, false),
         "key_up_to_text_observed_ms_I0_I3": take_metric(&observed, true),
+        "i1_split_ms": I1_SPLIT
+            .iter()
+            .zip(&split)
+            .map(|(k, v)| ((*k).to_owned(), take_metric(v, false)))
+            .collect::<Map<String, Value>>(),
     });
 
     let mut windows = r.windows.clone();
@@ -1632,6 +1770,25 @@ fn markdown(r: &Value) -> String {
         }
         row(&mut s, key, "takes", &m[key]);
     }
+    if let Some(o) = m["i1_split_ms"].as_object().filter(|o| !o.is_empty()) {
+        s.push_str(
+            "\n`I1` split (engine signposts; `ane_chunk_in_hold` is the last encoder chunk before \
+             key-up, for comparison):\n\n| Stage | n | p50 ms | p95 ms | max ms |\n|---|---|---|---|---|\n",
+        );
+        for k in I1_SPLIT {
+            let v = &o.get(k).cloned().unwrap_or(Value::Null);
+            if v["n"].as_u64().unwrap_or(0) == 0 {
+                continue;
+            }
+            s.push_str(&format!(
+                "| {k} | {} | {} | {} | {} |\n",
+                v["n"],
+                f(&v["p50"]),
+                f(&v["p95"]),
+                f(&v["max"])
+            ));
+        }
+    }
     if let Some(o) = m["by_length"].as_object().filter(|o| !o.is_empty()) {
         s.push_str("\n| Take length | n | audio s | key-up → transcript p50 / p95 / max ms | I1 p50 / p95 ms | key-up → text observed p50 / p95 ms |\n|---|---|---|---|---|---|\n");
         for (label, v) in o {
@@ -1713,6 +1870,45 @@ mod tests {
         ] {
             assert_eq!(insertion(prev, now), want, "{prev:?} → {now:?}");
         }
+    }
+
+    // Protects the `I1` split (10 §2.4 engine spans): the terminal stages are the ones after
+    // `engine.finalize`, decode counts only the terminal chunk's, and the in-hold encoder
+    // chunk is the last one before key-up.
+    #[test]
+    fn engine_split_picks_the_terminal_chunk() {
+        let ms = 1_000_000u64;
+        let mut m = Marks::default();
+        for (n, t) in [
+            ("take.key_up", 100),
+            ("take.fence_ready", 120),
+            ("engine.finalize", 121),
+            ("take.transcript", 160),
+        ] {
+            m.event.insert(n.into(), (t * ms, 0));
+        }
+        for (n, b, e) in [
+            ("engine.ane_chunk", 50, 60),
+            ("engine.decode", 60, 65),
+            ("engine.mel", 123, 124),
+            ("engine.ane_terminal", 124, 144),
+            ("engine.decode", 144, 157),
+        ] {
+            m.engine.push((n.into(), b * ms, Some(e * ms)));
+        }
+        let s = m.engine_split();
+        assert_eq!(
+            s,
+            EngineSplit {
+                handoff: Some(1.0),
+                pickup: Some(2.0),
+                mel: Some(1.0),
+                ane_terminal: Some(20.0),
+                decode: Some(13.0),
+                reply: Some(3.0),
+                ane_chunk_in_hold: Some(10.0),
+            }
+        );
     }
 
     // Protects the reported p50/p95 (10 §4 compares them against the baseline).

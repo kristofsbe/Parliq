@@ -2615,6 +2615,7 @@ dependencies = [
  "parliq-core",
  "parliq-decode",
  "parliq-engine",
+ "parliq-platform",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2650,6 +2651,7 @@ version = "0.0.1"
 dependencies = [
  "parliq-core",
  "parliq-decode",
+ "parliq-platform",
  "thiserror 2.0.21",
  "tracing",
 ]

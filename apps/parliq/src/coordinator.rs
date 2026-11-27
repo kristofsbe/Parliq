@@ -1141,10 +1141,11 @@ impl Coordinator {
                 }
                 let engine_at_press = Some(self.engine.residency());
                 let vocab = self.vocabulary.current();
-                if let Err(e) = self.engine.begin(
+                if let Err(e) = self.engine.begin_traced(
                     id,
                     vocab.bias_context(self.vocabulary_bias),
                     InferencePriority::Dictation,
+                    gesture.0,
                 ) {
                     tracing::error!(error = %e, "engine begin failed");
                 }

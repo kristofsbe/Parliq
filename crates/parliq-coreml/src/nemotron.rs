@@ -34,6 +34,7 @@ use parliq_engine::{
     PunctuationSupport, SpeechEngine, StreamCadence, StreamUpdate, StreamingMode,
     VocabularySupport,
 };
+use parliq_platform::signpost::{Name, SignpostSpan};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -363,6 +364,7 @@ impl NemotronEngine {
             keep_encoded: None,
             chunk_frames: Vec::new(),
             trailing_ms: self.trailing_ms,
+            terminal: false,
         })
     }
 }
@@ -458,6 +460,8 @@ pub struct NemotronSession {
     keep_encoded: Option<Vec<f32>>,
     chunk_frames: Vec<usize>,
     trailing_ms: u32,
+    /// `finalize` is flushing: the encoder call is the terminal chunk (10 §2.4).
+    terminal: bool,
 }
 
 impl NemotronSession {
@@ -493,6 +497,11 @@ impl NemotronSession {
         self.mel_in.write_f32(&self.window).map_err(infer_err)?;
         let t1 = Instant::now();
         add(&mut self.stats.frontend_us, t1 - t0);
+        let ane = SignpostSpan::traced(if self.terminal {
+            Name::EngineAneTerminal
+        } else {
+            Name::EngineAneChunk
+        });
         let mut out = self
             .models
             .enc
@@ -510,6 +519,7 @@ impl NemotronSession {
         self.cache_channel = out.take("cache_channel_out").map_err(infer_err)?;
         self.cache_time = out.take("cache_time_out").map_err(infer_err)?;
         self.cache_len = out.take("cache_len_out").map_err(infer_err)?;
+        drop(ane);
         let t2 = Instant::now();
         add(&mut self.stats.encode_us, t2 - t1);
         let dim = self.spec.enc_dim;
@@ -526,6 +536,7 @@ impl NemotronSession {
             keep.extend_from_slice(&self.enc_t);
             self.chunk_frames.push(t_len);
         }
+        let _decode = SignpostSpan::traced(Name::EngineDecode);
         decode_transducer_chunk_biased(
             self.runner.as_mut(),
             &self.tokenizer,
@@ -571,8 +582,11 @@ impl NemotronSession {
         let need = self.mel.samples_for_frame(frames as u64 - 1);
         let zeros = (need - self.mel.samples()) as usize;
         let t0 = Instant::now();
+        let mel = SignpostSpan::traced(Name::EngineMel);
         self.mel.push_zeros(zeros, &mut self.pending);
+        drop(mel);
         add(&mut self.stats.frontend_us, t0.elapsed());
+        self.terminal = true;
         self.encode_ready_chunks()?;
         debug_assert!(self.pending.is_empty());
         self.pending.clear();
@@ -669,6 +683,7 @@ impl EngineSession for NemotronSession {
     fn finalize(mut self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {
         let audio_end = self.flush(fence.fence_sample)?;
         if let Some(b) = self.bias.as_mut() {
+            let _rescore = SignpostSpan::traced(Name::EngineVocabRescore);
             let t0 = Instant::now();
             b.finish(&mut self.dec_state, &mut self.pieces);
             add(&mut self.stats.decode_us, t0.elapsed());
