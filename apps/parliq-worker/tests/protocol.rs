@@ -288,3 +288,116 @@ fn ort_worker_reads_hello() {
     assert_eq!(r.transcript.text.trim_end_matches('.'), "Hello world");
     assert!(r.timing.rtf > 0.0);
 }
+
+fn bench_opts() -> parliq_labs::bench::RunOptions {
+    parliq_labs::bench::RunOptions {
+        worker_exe: PathBuf::from(EXE),
+        worker_env: Vec::new(),
+        passes: 1,
+        timing_mode: TimingMode::Background,
+        engine_threads: None,
+        prepare_timeout: Duration::from_secs(10),
+        unit_timeout: Duration::from_secs(10),
+        warmup: false,
+        cleanup: Default::default(),
+        vocab: Vec::new(),
+    }
+}
+
+/// Runs a guarded bench on its own thread; returns the report once it ends.
+fn guarded_bench(
+    root: &Path,
+    items: usize,
+    guard: &parliq_labs::admission::BenchGuard,
+) -> std::thread::JoinHandle<parliq_labs::bench::CandidateReport> {
+    use parliq_labs::bench::{BenchItem, Candidate, RunControl, run_candidate_with};
+    let cand = Candidate {
+        model: model(root, "synthetic-stall", ROOT_SHA),
+        backend: "synthetic".into(),
+        runtime: String::new(),
+    };
+    let items: Vec<BenchItem> = (0..items)
+        .map(|i| BenchItem::external(format!("clip{i}"), vec![i as i16; 16_000], None))
+        .collect();
+    let g = guard.clone();
+    std::thread::spawn(move || {
+        run_candidate_with(
+            &bench_opts(),
+            &cand,
+            &items,
+            RunControl {
+                guard: Some(&g),
+                ..RunControl::default()
+            },
+        )
+    })
+}
+
+// 10 §3.1 #8 / 09 §1 rule 3, cooperative path: a key-down from another thread pauses the
+// worker mid-bench within the grace through the shared handle; nothing runs while the
+// dictation lease is held; the bench resumes after the quiet interval and completes every
+// unit on the same worker.
+#[test]
+fn guarded_bench_pauses_for_dictation_and_resumes() {
+    use parliq_labs::admission::BenchGuard;
+    let root = synthetic_root("guard-coop", 25);
+    let quiet = Duration::from_millis(300);
+    let guard = BenchGuard::with(Duration::from_millis(250), quiet).unwrap();
+    let bench = guarded_bench(&root, 6, &guard);
+    std::thread::sleep(Duration::from_millis(150));
+    guard.dictation_begin();
+    std::thread::sleep(Duration::from_millis(200));
+    let rec = guard.records();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert!(rec[0].cooperative(), "{rec:?}");
+    guard.dictation_end();
+    let up = Instant::now();
+    let report = bench.join().unwrap();
+    assert_eq!(report.status, "completed", "{:?}", report.error);
+    assert_eq!(report.items.len(), 6);
+    assert_eq!(report.worker_pids.len(), 1);
+    assert_eq!(report.pauses.len(), 1);
+    assert!(report.pauses[0].cooperative);
+    // The units after the pause completed only after the quiet interval.
+    let last = report.items.last().unwrap().completed_at_ms;
+    let up_ms = wall_ms() - up.elapsed().as_millis() as u64;
+    assert!(
+        last >= up_ms + quiet.as_millis() as u64 - 5,
+        "resumed before the quiet interval"
+    );
+}
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+// 10 §3.1 #8 / 02b, hard-stop path: a non-preemptible call that outlasts the 40 ms grace
+// gets the worker terminated; after the quiet interval the bench respawns a fresh worker
+// and retries the uncommitted unit, so the attempt still completes.
+#[test]
+fn guarded_bench_respawns_after_hard_stop() {
+    use parliq_labs::admission::BenchGuard;
+    let root = synthetic_root("guard-hard", 400);
+    let guard = BenchGuard::with(GRACE, Duration::from_millis(200)).unwrap();
+    let bench = guarded_bench(&root, 1, &guard);
+    std::thread::sleep(Duration::from_millis(150)); // inside the 400 ms lead-in call
+    guard.dictation_begin();
+    std::thread::sleep(Duration::from_millis(150));
+    let rec = guard.records();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert!(!rec[0].cooperative(), "{rec:?}");
+    assert!(rec[0].total().unwrap() < Duration::from_millis(500));
+    guard.dictation_end();
+    let report = bench.join().unwrap();
+    assert_eq!(report.status, "completed", "{:?}", report.error);
+    assert_eq!(report.items.len(), 1);
+    assert_eq!(
+        report.worker_pids.len(),
+        2,
+        "a fresh worker after the hard stop"
+    );
+    assert!(!report.pauses[0].cooperative);
+}
