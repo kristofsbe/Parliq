@@ -640,7 +640,10 @@ pub fn view(s: &Studio, ink: Ink) -> El {
             ink.muted,
         ));
     let body = match l.card {
-        Card::Bench => bench(l, ink),
+        Card::Bench => col()
+            .gap(10.0)
+            .child(bench(l, ink))
+            .child(make_active(s, ink)),
         Card::CleanupAb => cleanup_ab(l, ink),
     };
     // `min_w(0)`: a wide child scrolls or cuts inside the padding instead of widening the
@@ -755,6 +758,52 @@ fn controls(l: &Labs, ink: Ink) -> El {
         c = c.child(mono(format!("! {e}"), ink.muted).wrap());
     }
     c
+}
+
+/// `Make active` (13 §2.13 step 5, ADR-0XX): makes a benched model the daily one, the same
+/// `SelectDailyModel` as Settings › Model `[use]`; a model the agent can't run says why.
+fn make_active(s: &Studio, ink: Ink) -> El {
+    let mut r = row()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(mono("make active:", ink.muted));
+    let Some(c) = &s.labs.choices else {
+        return r;
+    };
+    let daily = s
+        .settings
+        .models
+        .iter()
+        .find(|m| m.daily)
+        .map(|m| m.model.id.clone());
+    for m in &c.models {
+        let key = match m.sha256 {
+            Some(sha) => parliq_ipc::ModelKey {
+                id: m.id.clone(),
+                sha256: sha,
+            },
+            None => continue,
+        };
+        if daily.as_ref() == Some(&m.id) {
+            r = r.child(
+                mono(format!("{} · in use", m.id), ink.fg).key(format!("labs-active-{}", m.id)),
+            );
+        } else if let Some(why) = &m.needs {
+            r = r.child(mono(format!("{} · {why}", m.id), ink.muted));
+        } else {
+            r = r.child(
+                chip(
+                    format!("labs-make-active-{}", m.id),
+                    format!("● {}", m.id),
+                    false,
+                    ink,
+                )
+                .on_press(move |s: &mut Studio| crate::settings::use_model(s, key.clone())),
+            );
+        }
+    }
+    r
 }
 
 fn bench(l: &Labs, ink: Ink) -> El {

@@ -434,6 +434,9 @@ fn take_detail(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
             ink,
         ));
     }
+    if let Some(w) = rerun_with(s, ink) {
+        c = c.child(field("RE-RUN WITH", w, ink));
+    }
     let pin = if d.pinned { "unpin" } else { "pin to bench" };
     c.child(
         row()
@@ -448,6 +451,40 @@ fn take_detail(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
             .child(button("act-pin", "⌘B", pin, ink).on_press(|s: &mut Studio| s.toggle_pin()))
             .child(button("act-delete", "⌫", "delete", ink).on_press(|s: &mut Studio| s.delete())),
     )
+}
+
+/// History's re-run model chooser (13 §2.12 step 5): the daily model, or another installed
+/// one (run in a fresh worker by the agent). Hidden while only one model is installed.
+fn rerun_with(s: &Studio, ink: Ink) -> Option<El> {
+    let ready: Vec<&parliq_ipc::ModelView> = s
+        .settings
+        .models
+        .iter()
+        .filter(|m| matches!(m.availability, parliq_ipc::ModelAvailability::Ready { .. }))
+        .collect();
+    if ready.len() < 2 {
+        return None;
+    }
+    let mut r = row().gap(6.0).center_y().flex_wrap();
+    let daily_on = s.rerun_with.is_none();
+    r = r.child(
+        crate::settings_view::chip("rerun-daily".into(), "model in use", daily_on, ink)
+            .on_press(|s: &mut Studio| s.rerun_with = None),
+    );
+    for m in ready.into_iter().filter(|m| !m.daily) {
+        let key = m.model.clone();
+        let on = s.rerun_with.as_ref() == Some(&m.model);
+        r = r.child(
+            crate::settings_view::chip(
+                format!("rerun-{}", m.model.id),
+                m.model.id.as_str(),
+                on,
+                ink,
+            )
+            .on_press(move |s: &mut Studio| s.rerun_with = Some(key.clone())),
+        );
+    }
+    Some(r)
 }
 
 fn final_text(d: &TakeDetail, v: Option<&VersionDetail>, ink: Ink) -> El {

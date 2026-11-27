@@ -123,6 +123,8 @@ pub struct Studio {
     pub vocab: crate::vocab::VocabState,
     /// Settings (13 §3.3.4) and the replies it shares with onboarding.
     pub settings: crate::settings::SettingsPane,
+    /// History's re-run model (13 §2.12 step 5): `None` = the daily model.
+    pub rerun_with: Option<parliq_ipc::ModelKey>,
     /// Onboarding (13 §3.3.6), shown in place of the tabs while `Some`.
     pub onboarding: Option<crate::onboarding::Onboarding>,
     #[cfg(feature = "dev-harness")]
@@ -167,6 +169,7 @@ impl Studio {
             clock: 0.0,
             vocab: Default::default(),
             settings: Default::default(),
+            rerun_with: None,
             onboarding: None,
             #[cfg(feature = "dev-harness")]
             harness: None,
@@ -438,14 +441,21 @@ impl Studio {
         tracing::info!("held edit applied and copied");
     }
 
-    /// `R`: re-transcribe with the current model (02b `Rerun`, through the agent).
+    /// `R`: re-transcribe with the daily model or the one chosen beside the button (02b
+    /// `Rerun`, through the agent; another model runs in a fresh worker).
     pub fn rerun(&mut self) {
         let Some(d) = self.detail() else { return };
+        let model = self.rerun_with.clone();
+        let what = match &model {
+            Some(m) => format!("re-run with {}", m.id),
+            None => "re-run".to_owned(),
+        };
         let req = AgentRequest::Rerun {
             take: d.summary.take,
             expected: d.summary.revision,
+            model,
         };
-        self.ask(req, "re-run");
+        self.ask(req, &what);
     }
 
     /// `⌘B`: pin or unpin for the bench.

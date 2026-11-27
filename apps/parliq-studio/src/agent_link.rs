@@ -23,7 +23,12 @@ pub enum AgentRequest {
     /// `IpcRequest::Rerun { take, expected, spec }`: `RerunKind::Speech` with
     /// `SettingsBasis::Current` (re-transcribe with the current model, then clean up; v1
     /// replaces the preview, ADR-032).
-    Rerun { take: TakeId, expected: u64 },
+    /// `model`: a chosen installed model; `None` = the daily one (13 §2.12 step 5).
+    Rerun {
+        take: TakeId,
+        expected: u64,
+        model: Option<parliq_ipc::ModelKey>,
+    },
     /// `IpcRequest::SetPin { entity: Take, expected, pinned }`.
     SetPin {
         take: TakeId,
@@ -243,14 +248,18 @@ fn perform(c: &Client, req: &AgentRequest) -> Result<Option<EntityRef>, String> 
         _ => Err("unexpected reply".to_owned()),
     };
     match *req {
-        AgentRequest::Rerun { take, expected } => ack(call(IpcRequest::Rerun {
+        AgentRequest::Rerun {
+            take,
+            expected,
+            ref model,
+        } => ack(call(IpcRequest::Rerun {
             take,
             expected,
             spec: RerunSpec {
                 kind: RerunKind::Speech,
                 basis: SettingsBasis::Current,
                 source_version: None,
-                model: None,
+                model: model.clone(),
                 style: None,
             },
         })?),
@@ -356,6 +365,18 @@ impl AgentLink for IpcAgent {
                 }
                 IpcEvent::ModelProgress { model, state, .. } => {
                     out.push(LinkEvent::Setup(SetupEvent::ModelProgress { model, state }));
+                }
+                IpcEvent::ModelAdded {
+                    source,
+                    model,
+                    error,
+                    ..
+                } => {
+                    out.push(LinkEvent::Setup(SetupEvent::ModelAdded {
+                        source,
+                        model,
+                        error,
+                    }));
                 }
                 IpcEvent::MicMeter { lease, peak, rms } => {
                     out.push(LinkEvent::Setup(SetupEvent::Meter { lease, peak, rms }));

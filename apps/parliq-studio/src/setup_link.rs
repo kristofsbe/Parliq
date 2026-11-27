@@ -9,8 +9,8 @@ use crate::ipc_client::{CALL_TIMEOUT, Client};
 use parliq_core::settings::{DeviceSelection, SettingsPatch, SettingsV1};
 use parliq_core::{LeaseId, SettingsRevision, TakeId};
 use parliq_ipc::{
-    ErrorCode, InputDeviceView, IpcRequest, IpcResponse, ModelAction, ModelKey, ModelProgressView,
-    ModelView, Page, PermissionAction, PermissionCapability, PermissionSnapshot,
+    ErrorCode, HfListingView, InputDeviceView, IpcRequest, IpcResponse, ModelAction, ModelKey,
+    ModelProgressView, ModelView, Page, PermissionAction, PermissionCapability, PermissionSnapshot,
 };
 use parliq_store::TakeDetail;
 use std::collections::VecDeque;
@@ -44,6 +44,21 @@ pub enum SetupCall {
     StopMeter(LeaseId),
     /// Settings › per-app style: the app the user was in before Studio.
     Frontmost,
+    /// Settings › Model `[use]` / Labs `Make active` (02b `SelectDailyModel`).
+    SelectDaily {
+        model: ModelKey,
+        expected: SettingsRevision,
+    },
+    /// Settings › Model › add: look up a Hugging Face link (ADR-0XX).
+    ResolveHf(String),
+    /// Add one file of the looked-up listing.
+    AddHf {
+        repo: String,
+        commit: String,
+        path: String,
+    },
+    /// Add a `.gguf` file from disk by its path.
+    ImportFile(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +94,10 @@ pub enum SetupReply {
         bundle_id: String,
         name: String,
     },
+    /// A Hugging Face link resolved to a commit and its `.gguf` files.
+    HfListing(HfListingView),
+    /// An add was accepted; `ModelAdded` reports how it went.
+    AddStarted(String),
     /// The call didn't reach the agent or got an unexpected reply.
     Failed {
         what: String,
@@ -95,6 +114,12 @@ pub enum SetupEvent {
     ModelProgress {
         model: ModelKey,
         state: ModelProgressView,
+    },
+    /// An add finished its checks (the model, or why it was refused).
+    ModelAdded {
+        source: String,
+        model: Option<ModelKey>,
+        error: Option<String>,
     },
     /// A live-meter level (02b `MicMeter`).
     Meter {
@@ -153,6 +178,10 @@ fn what(call: &SetupCall) -> String {
         SetupCall::Take(_) => "take".into(),
         SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => "mic meter".into(),
         SetupCall::Frontmost => "frontmost app".into(),
+        SetupCall::SelectDaily { model, .. } => format!("use {}", model.id),
+        SetupCall::ResolveHf(_) => "hugging face link".into(),
+        SetupCall::AddHf { path, .. } => format!("add {path}"),
+        SetupCall::ImportFile(_) => "add from disk".into(),
     }
 }
 
@@ -190,13 +219,30 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         SetupCall::StartMeter(device) => IpcRequest::StartMicTest { device },
         SetupCall::StopMeter(lease) => IpcRequest::StopMicTest { lease },
         SetupCall::Frontmost => IpcRequest::FrontmostApp,
+        SetupCall::SelectDaily {
+            ref model,
+            expected,
+        } => IpcRequest::SelectDailyModel {
+            model: model.clone(),
+            expected,
+        },
+        SetupCall::ResolveHf(link) => IpcRequest::ResolveHfLink { link },
+        SetupCall::AddHf { repo, commit, path } => IpcRequest::AddHfModel { repo, commit, path },
+        SetupCall::ImportFile(path) => IpcRequest::ImportModelFile { path },
     };
     let stopping = matches!(request, IpcRequest::StopMicTest { .. });
     let model = match &request {
         IpcRequest::ModelAction { model, .. } => Some(model.clone()),
         _ => None,
     };
-    let saving = matches!(request, IpcRequest::UpdateSettings { .. });
+    let saving = matches!(
+        request,
+        IpcRequest::UpdateSettings { .. } | IpcRequest::SelectDailyModel { .. }
+    );
+    let adding = matches!(
+        request,
+        IpcRequest::AddHfModel { .. } | IpcRequest::ImportModelFile { .. }
+    );
     match c.call(request, CALL_TIMEOUT) {
         Err(message) => SetupReply::Failed { what: w, message },
         Ok(IpcResponse::Error {
@@ -221,6 +267,7 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
             revision: revision.unwrap_or(0),
             what: w,
         },
+        Ok(IpcResponse::Ack { .. }) if adding => SetupReply::AddStarted(w),
         Ok(IpcResponse::Ack { .. }) => match model {
             Some(m) => SetupReply::ModelStarted(m),
             None => SetupReply::Failed {
@@ -235,6 +282,7 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
             SetupReply::ModelDeleted { model, freed_bytes }
         }
         Ok(IpcResponse::Take { view }) => SetupReply::Take(view),
+        Ok(IpcResponse::HfListing(l)) => SetupReply::HfListing(l),
         Ok(_) => SetupReply::Failed {
             what: w,
             message: "unexpected reply".into(),
