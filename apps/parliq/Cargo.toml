@@ -20,6 +20,10 @@ parliq-clean.workspace = true
 parliq-deliver.workspace = true
 parliq-engine.workspace = true
 parliq-ipc.workspace = true
+# The agent-side bench thread (09 §1): the worker client and admission guard. No runtime:
+# the worker is a separate binary.
+parliq-labs.workspace = true
+serde.workspace = true
 parliq-store.workspace = true
 parliq-ui.workspace = true
 anyhow.workspace = true

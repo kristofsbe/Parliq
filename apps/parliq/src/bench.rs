@@ -1,0 +1,219 @@
+//! The agent-side bench thread (09 §1 rule 3, 10 §3.1 #8): a looping Labs bench driven
+//! through `parliq-worker`, which dictation always pre-empts.
+//!
+//! The coordinator's busy edge (key-down → every take's work done) feeds
+//! [`parliq_labs::admission::BenchGuard`] through [`BenchHost::busy_hook`]: two atomics
+//! and an unpark, off the release path. The guard's own thread pauses the worker within
+//! the 40 ms grace or hard-stops it; the bench thread resumes 5 s after the last take.
+//!
+//! The guard thread exists only once a bench has started. Today the harness starts and
+//! stops the bench (`xtask perf dictation-during-bench`); Studio's Labs tab will call the
+//! same [`BenchHost::start`] over IPC.
+
+use parliq_ipc::worker::{TimingMode, VerifiedModelInput};
+use parliq_labs::admission::BenchGuard;
+use parliq_labs::bench::{
+    BenchItem, Candidate, CleanupSpec, RunControl, RunOptions, load_wav_i16, run_candidate_with,
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// What to loop: one candidate over a few clips, until stopped.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct LoopSpec {
+    pub worker: PathBuf,
+    pub model: VerifiedModelInput,
+    pub backend: String,
+    pub wavs: Vec<PathBuf>,
+    #[serde(default)]
+    pub threads: Option<u16>,
+}
+
+struct Running {
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+    stats: Arc<Stats>,
+    started: Instant,
+}
+
+#[derive(Default)]
+struct Stats {
+    loops: AtomicU64,
+    units: AtomicU64,
+    failures: AtomicU64,
+    last_error: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+pub struct BenchHost {
+    guard: Arc<OnceLock<BenchGuard>>,
+    run: Mutex<Option<Running>>,
+}
+
+impl BenchHost {
+    /// For `Coordinator::set_busy_hook`: lock-free, allocation-free, a no-op until a bench
+    /// has started.
+    pub fn busy_hook(&self) -> Box<dyn FnMut(bool) + Send> {
+        let cell = self.guard.clone();
+        Box::new(move |busy| {
+            if let Some(g) = cell.get() {
+                if busy {
+                    g.dictation_begin();
+                } else {
+                    g.dictation_end();
+                }
+            }
+        })
+    }
+
+    pub fn start(&self, spec: LoopSpec) -> Result<(), String> {
+        let mut run = self.run.lock().map_err(|_| "bench state poisoned")?;
+        if run.is_some() {
+            return Err("a bench is already running".into());
+        }
+        let guard = match self.guard.get() {
+            Some(g) => g.clone(),
+            None => {
+                let g = BenchGuard::new().map_err(|e| e.to_string())?;
+                let _ = self.guard.set(g.clone());
+                g
+            }
+        };
+        let items = spec
+            .wavs
+            .iter()
+            .map(|p| {
+                let id = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                load_wav_i16(p).map(|pcm| BenchItem::external(id, pcm, None))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        if items.is_empty() {
+            return Err("no clips".into());
+        }
+        let opts = RunOptions {
+            worker_exe: spec.worker.clone(),
+            worker_env: vec![("PARLIQ_WORKER_LOG".into(), "warn".into())],
+            passes: 1,
+            timing_mode: TimingMode::Background,
+            engine_threads: spec.threads,
+            prepare_timeout: Duration::from_secs(120),
+            unit_timeout: Duration::from_secs(600),
+            warmup: false,
+            cleanup: CleanupSpec::default(),
+            vocab: Vec::new(),
+        };
+        let cand = Candidate {
+            model: spec.model,
+            backend: spec.backend,
+            runtime: String::new(),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(Stats::default());
+        let (s, st) = (stop.clone(), stats.clone());
+        let thread = std::thread::Builder::new()
+            .name("parliq-bench".into())
+            .spawn(move || {
+                while !s.load(Ordering::Acquire) {
+                    let r = run_candidate_with(
+                        &opts,
+                        &cand,
+                        &items,
+                        RunControl {
+                            guard: Some(&guard),
+                            stop: Some(&s),
+                            sink: None,
+                        },
+                    );
+                    st.units.fetch_add(r.items.len() as u64, Ordering::Relaxed);
+                    match r.status.as_str() {
+                        "completed" => {
+                            st.loops.fetch_add(1, Ordering::Relaxed);
+                        }
+                        "cancelled" => {}
+                        _ => {
+                            st.failures.fetch_add(1, Ordering::Relaxed);
+                            tracing::warn!(error = ?r.error, "bench loop failed");
+                            if let Ok(mut e) = st.last_error.lock() {
+                                *e = r.error.clone();
+                            }
+                            std::thread::sleep(Duration::from_secs(1));
+                        }
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        *run = Some(Running {
+            stop,
+            thread,
+            stats,
+            started: Instant::now(),
+        });
+        tracing::info!("bench started");
+        Ok(())
+    }
+
+    /// Stops the loop (a unit in flight is cancelled at its next gate) and summarises it.
+    pub fn stop(&self) -> Value {
+        let running = self.run.lock().ok().and_then(|mut r| r.take());
+        let Some(r) = running else {
+            return json!({ "running": false });
+        };
+        r.stop.store(true, Ordering::Release);
+        let _ = r.thread.join();
+        let mut v = self.summary(&r.stats, r.started);
+        v["running"] = json!(false);
+        v
+    }
+
+    pub fn status(&self) -> Value {
+        match self.run.lock().ok().as_deref() {
+            Some(Some(r)) => {
+                let mut v = self.summary(&r.stats, r.started);
+                v["running"] = json!(true);
+                v
+            }
+            _ => json!({ "running": false }),
+        }
+    }
+
+    fn summary(&self, st: &Stats, started: Instant) -> Value {
+        let pauses: Vec<Value> = self
+            .guard
+            .get()
+            .map(|g| g.records())
+            .unwrap_or_default()
+            .iter()
+            .map(|p| {
+                json!({
+                    "press": p.press,
+                    "pid": p.pid,
+                    "cooperative": p.cooperative(),
+                    "outcome": match p.outcome {
+                        Some(parliq_labs::PauseOutcome::Paused { .. }) => "paused",
+                        Some(parliq_labs::PauseOutcome::HardStopped { .. }) => "hard_stopped",
+                        None => "worker_gone",
+                    },
+                    "wake_ms": p.wake_delay.as_secs_f64() * 1e3,
+                    "total_ms": p.total().map(|d| d.as_secs_f64() * 1e3),
+                })
+            })
+            .collect();
+        json!({
+            "seconds": started.elapsed().as_secs_f64(),
+            "loops": st.loops.load(Ordering::Relaxed),
+            "units": st.units.load(Ordering::Relaxed),
+            "failures": st.failures.load(Ordering::Relaxed),
+            "last_error": st.last_error.lock().ok().and_then(|e| e.clone()),
+            "presses": self.guard.get().map_or(0, |g| g.presses()),
+            "pauses": pauses,
+        })
+    }
+}

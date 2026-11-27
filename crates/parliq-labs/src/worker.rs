@@ -30,6 +30,10 @@ use std::time::{Duration, Instant};
 /// Bytes of worker stderr kept for `bench_attempts.error_tail` (09 §1 rule 5).
 const STDERR_TAIL: usize = 4096;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// 09 §1 rule 3 / 02b: overlap-eligible bench input goes in units of at most 1.12 s, so
+/// each backend call (one `push` per `Samples`) is at most one encoder chunk and the next
+/// safe point is near when a press asks for a pause.
+const OVERLAP_FRAMES: usize = 17_920;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LabsError {
@@ -444,6 +448,7 @@ impl WorkerControl {
                 }
                 let n = credit
                     .min(MAX_SAMPLES_FRAMES as usize)
+                    .min(OVERLAP_FRAMES)
                     .min(pcm.len() - sent);
                 let cmd = Self::samples_cmd(unit, sent as u64, &pcm[sent..sent + n])?;
                 self.send(&cmd)?;

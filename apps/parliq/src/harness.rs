@@ -172,8 +172,11 @@ pub fn serve(
     clock: fn() -> u64,
     quit: Box<dyn Fn() + Send + Sync>,
     open_studio: Box<dyn Fn() + Send + Sync>,
+    bench: Box<dyn Fn(&serde_json::Value) -> serde_json::Value + Send + Sync>,
 ) -> std::io::Result<HarnessObserver> {
     let quit: Arc<dyn Fn() + Send + Sync> = Arc::from(quit);
+    let bench: Arc<dyn Fn(&serde_json::Value) -> serde_json::Value + Send + Sync> =
+        Arc::from(bench);
     let open_studio: Arc<dyn Fn() + Send + Sync> = Arc::from(open_studio);
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
@@ -199,11 +202,19 @@ pub fn serve(
                 drop(lines);
                 let (mailbox, ordinal, quit) = (mailbox.clone(), ordinal.clone(), quit.clone());
                 let open_studio = open_studio.clone();
+                let (bench, clients) = (bench.clone(), c.clone());
                 std::thread::spawn(move || {
                     for line in BufReader::new(conn).lines().map_while(Result::ok) {
                         let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
                         if v.get("studio").and_then(|s| s.as_str()) == Some("open") {
                             open_studio();
+                            continue;
+                        }
+                        // `{"bench": "start", …LoopSpec}` | `{"bench": "stop"}` |
+                        // `{"bench": "status"}`: the Labs bench thread (perf
+                        // dictation-during-bench). The reply is broadcast as one line.
+                        if v.get("bench").is_some() {
+                            broadcast(&clients, &bench(&v));
                             continue;
                         }
                         if let Some(p) = v.get("pressure").and_then(|p| p.as_str()) {

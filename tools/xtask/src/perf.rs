@@ -39,6 +39,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod during_bench;
 mod residency;
 mod studio;
 
@@ -718,6 +719,8 @@ struct Run {
     takes: Vec<Value>,
     windows: Vec<Value>,
     residency: Option<Value>,
+    /// `dictation-during-bench`: blocks, bench summaries and pauses.
+    bench: Option<Value>,
 }
 
 /// A `long-take` fixture: label, WAV, script, WAV SHA-256.
@@ -736,6 +739,7 @@ const FLAT_SLACK_MS: f64 = 25.0;
 /// TTS speech through BlackHole transcribes cleanly; more than this is a broken take.
 const LONG_MAX_WER: f64 = 0.08;
 
+#[allow(clippy::too_many_arguments)]
 fn drive(
     s: &mut Session,
     o: &PerfOpts,
@@ -744,14 +748,23 @@ fn drive(
     long: &[LongFixture],
     target: &Path,
     shot: &Path,
+    app: &Path,
 ) -> Result<Run> {
     let mut r = Run {
         cue: Vec::new(),
         takes: Vec::new(),
         windows: Vec::new(),
         residency: None,
+        bench: None,
     };
     let sc = o.scenario.as_str();
+    if sc == "dictation-during-bench" {
+        let out = during_bench::drive(s, o, pid, wav, target, shot, app)?;
+        r.takes = out.takes;
+        r.windows = out.windows;
+        r.bench = Some(out.report);
+        return Ok(r);
+    }
     if sc == "residency" {
         let dir = shot.parent().unwrap_or(Path::new("."));
         let res = residency::drive(s, o, pid, wav, target, dir)?;
@@ -919,10 +932,11 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "end-to-end-target",
             "residency",
             "long-take",
-            "studio-open-close"
+            "studio-open-close",
+            "dictation-during-bench"
         ]
         .contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close)",
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench)",
         o.scenario
     );
     let profile = Profile::Dev;
@@ -1004,6 +1018,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         &long,
         &target_app,
         &dir.join("target.png"),
+        &app,
     );
     let last = sample_end(pid);
     let gpu_util = gpu.map(|g| stop_gpu_load(g, &dir.join("gpu_load.log")));
@@ -1192,6 +1207,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         }
         take_rows.push(json!({
             "gesture": g,
+            "cohort": t["cohort"],
             "length": length,
             "wer": take_wer.map(round3),
             "text": text,
@@ -1319,6 +1335,10 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             ),
         ));
     }
+    let mut during = r.bench.clone();
+    if let Some(d) = during.as_mut() {
+        checks.extend(during_bench::analyze(&take_rows, d));
+    }
     let metrics = json!({
         "by_length": lengths,
         "press_to_ready_cue_ms": cohort_stats(0),
@@ -1376,6 +1396,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "host": host,
         "load_avg_end": residency::load_avg(),
         "residency": r.residency,
+        "dictation_during_bench": during,
         "config": {
             "takes": o.takes, "trials_per_cohort": o.trials, "idle_secs": o.idle_secs,
             "dwell_ms": (o.scenario == "residency").then_some(o.dwell_ms),
@@ -1408,7 +1429,10 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "signposts": dir.join("signposts.ndjson"), "target": target_log,
         },
     });
-    let md = markdown(&report);
+    let mut md = markdown(&report);
+    if !report["dictation_during_bench"].is_null() {
+        md += &during_bench::markdown(&report);
+    }
     std::fs::write(
         dir.join("report.json"),
         serde_json::to_string_pretty(&report)?,
