@@ -4,7 +4,11 @@
 //! this is the only place outside platform crates where the target OS is named.
 
 // Used by the macOS agent today; the Linux and Windows agents arrive in M7/M8.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Started and stopped by the dev harness until Studio's Labs IPC calls it.
+#[cfg_attr(
+    any(not(target_os = "macos"), not(feature = "dev-harness")),
+    allow(dead_code)
+)]
 mod bench;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod cleanup;
