@@ -263,7 +263,7 @@ impl EngineSession for RecordingSession {
 
 /// A deterministic stand-in engine: its "transcript" is a digest of exactly what it was
 /// fed, including the lead-in it generates itself.
-struct HashEngine(EngineCapabilities);
+pub(crate) struct HashEngine(pub(crate) EngineCapabilities);
 
 struct HashSession {
     lead_in: usize,
@@ -330,7 +330,7 @@ impl EngineSession for HashSession {
     fn cancel(self: Box<Self>) {}
 }
 
-fn caps(lead_in_ms: u32) -> EngineCapabilities {
+pub(crate) fn caps(lead_in_ms: u32) -> EngineCapabilities {
     EngineCapabilities {
         model_id: "hash".into(),
         model_sha256: String::new(),
