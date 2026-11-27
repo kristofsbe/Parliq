@@ -1111,11 +1111,17 @@ fn studio_vocabulary(
     let control = root.join("fixtures/e2e/vocab-control.wav");
     let a = held_take(s, &vocab, true, 0)?;
     let raw = a["raw_text"].as_str().unwrap_or_default().to_owned();
-    // The misheard spelling as the model wrote it: the word starting "ghost" that isn't
-    // the term (ADR-069: Core ML writes "Ghosty" unbiased).
-    let heard = raw
+    // The misheard spelling as the model wrote it, the word after "in" ("Open a new tab in
+    // X and run the tests"): unbiased Core ML has written "Ghosty" and "Gusti".
+    let raw_words: Vec<&str> = raw
         .split(|c: char| !c.is_alphanumeric())
-        .find(|w| w.to_lowercase().starts_with("ghost") && *w != "Ghostty")
+        .filter(|w| !w.is_empty())
+        .collect();
+    let heard = raw_words
+        .iter()
+        .position(|w| w.eq_ignore_ascii_case("in"))
+        .and_then(|i| raw_words.get(i + 1))
+        .copied()
         .unwrap_or("Ghosty")
         .to_owned();
     checks.push(check(
