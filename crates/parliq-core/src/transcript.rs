@@ -58,6 +58,10 @@ pub struct InferenceStats {
     pub rescore_us: Option<u64>,
     pub replay_us: Option<u64>,
     pub encoder_frames: Option<u64>,
+    /// Vocabulary shadows spawned and accepted in the take (04 §8.1); `None` when biasing
+    /// was off.
+    pub bias_spawned: Option<u32>,
+    pub bias_accepted: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

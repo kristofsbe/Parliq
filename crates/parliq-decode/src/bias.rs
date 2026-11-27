@@ -36,6 +36,8 @@ pub struct BiasConfig {
     pub max_active: usize,
     /// A shadow that hasn't spelled its term this many frames after spawning dies.
     pub max_term_frames: u32,
+    /// A shadow still spelling its term dies after this many frames without a term piece.
+    pub max_stall_frames: u32,
     /// Greedy pieces a complete shadow may add after its term before it must be judged.
     pub max_tail_pieces: u16,
     /// Fraction of the per-piece boost credited when judging a complete shadow
@@ -43,18 +45,25 @@ pub struct BiasConfig {
     pub accept_boost: f32,
     /// A shadow whose boosted score falls this far below greedy's dies early.
     pub prune_nats: f32,
+    /// Also judge complete shadows at the end of a frame greedy spent on blank alone, so
+    /// they don't run on until the next word.
+    pub judge_at_rest: bool,
 }
 
 impl Default for BiasConfig {
     fn default() -> Self {
         Self {
             boost_nats: 2.5,
-            spawn_window_nats: 4.0,
+            // S2c (desk-1, ORT): 3.0 keeps 4.0's recall with fewer spawns.
+            spawn_window_nats: 3.0,
             max_active: 8,
-            max_term_frames: 24,
+            // 12 frames is 960 ms at Nemotron's 80 ms frames.
+            max_term_frames: 12,
+            max_stall_frames: 12,
             max_tail_pieces: 6,
             accept_boost: 1.0,
-            prune_nats: 6.0,
+            prune_nats: 4.0,
+            judge_at_rest: true,
         }
     }
 }
@@ -252,6 +261,11 @@ pub struct BiasStats {
 
 #[derive(Clone, Debug)]
 struct Shadow {
+    /// Still identical to greedy since the spawn: it costs no network call and has no state
+    /// of its own until its choice first differs from greedy's (then it forks).
+    riding: bool,
+    /// Already took blank at this frame when it forked.
+    skip_frame: Option<u32>,
     variant: u32,
     offset: u16,
     lstm: LstmState,
@@ -260,6 +274,8 @@ struct Shadow {
     score: f64,
     term_pieces: u16,
     tail: u16,
+    /// Frame of the last term piece.
+    last_piece_frame: u32,
     greedy_at_spawn: f64,
     out_at_spawn: usize,
     spawn_frame: u32,
@@ -297,20 +313,31 @@ impl BiasState {
     }
 
     /// Greedy took a decision with this log-probability.
+    pub(crate) fn judge_at_rest(&self) -> bool {
+        self.cfg.judge_at_rest
+    }
+
     pub(crate) fn greedy_step(&mut self, lp: f32) {
         self.greedy_lp += f64::from(lp);
     }
 
     /// Greedy is about to start a word on a fresh frame (or the take ended): judges every
-    /// complete shadow. On a win, replaces greedy's pieces since the spawn, moves the
-    /// predictor to the shadow's state and returns true.
-    pub(crate) fn judge(&mut self, state: &mut DecoderState, out: &mut Vec<DecodedPiece>) -> bool {
+    /// complete shadow. With `resting`, greedy instead just spent a frame on blank alone,
+    /// and only complete shadows that added nothing after their term are judged. On a win,
+    /// replaces greedy's pieces since the spawn, moves the predictor to the shadow's state
+    /// and returns true.
+    pub(crate) fn judge(
+        &mut self,
+        state: &mut DecoderState,
+        out: &mut Vec<DecodedPiece>,
+        resting: bool,
+    ) -> bool {
         let mut best: Option<(usize, f64)> = None;
         let mut i = 0;
         while i < self.live.len() {
             let s = &self.live[i];
             let v = &self.trie.variants[s.variant as usize];
-            if s.offset < v.len {
+            if s.offset < v.len || (resting && s.tail > 0) {
                 i += 1;
                 continue;
             }
@@ -350,19 +377,37 @@ impl BiasState {
         true
     }
 
-    /// Greedy is emitting a word-start piece at `frame` from `state`, with these joint
-    /// `logits` (vocab + blank) whose best has log-probability `best_lp`.
-    #[allow(clippy::too_many_arguments)]
+    fn take_slot(&mut self, state: &DecoderState) -> Shadow {
+        self.pool.pop().unwrap_or_else(|| Shadow {
+            riding: false,
+            skip_frame: None,
+            variant: 0,
+            offset: 0,
+            lstm: state.lstm.clone(),
+            pred_out: state.pred_out.clone(),
+            score: 0.0,
+            term_pieces: 0,
+            tail: 0,
+            last_piece_frame: 0,
+            greedy_at_spawn: 0.0,
+            out_at_spawn: 0,
+            spawn_frame: 0,
+            pieces: Vec::new(),
+        })
+    }
+
+    /// Greedy is emitting the word-start `greedy` piece from `state`, with these joint
+    /// `logits` (vocab + blank). Spawns a shadow for every spelling whose best first piece
+    /// lies within the window. One whose first piece is greedy's own rides greedy.
     pub(crate) fn spawn(
         &mut self,
         runner: &mut dyn DecoderRunner,
         logits: &[f32],
-        best: u32,
-        best_lp: f32,
+        greedy: &DecodedPiece,
         state: &DecoderState,
-        frame: u32,
         out_len: usize,
     ) -> Result<(), DecodeError> {
+        let (best, best_lp, frame) = (greedy.id, greedy.log_prob, greedy.start_frame);
         let floor = best_lp - self.cfg.spawn_window_nats;
         let top = logits[best as usize];
         for vi in 0..self.trie.variants.len() {
@@ -386,45 +431,125 @@ impl BiasState {
             {
                 continue;
             }
-            let mut s = self.pool.pop().unwrap_or_else(|| Shadow {
-                variant: 0,
-                offset: 0,
-                lstm: state.lstm.clone(),
-                pred_out: state.pred_out.clone(),
-                score: 0.0,
-                term_pieces: 0,
-                tail: 0,
-                greedy_at_spawn: 0.0,
-                out_at_spawn: 0,
-                spawn_frame: 0,
-                pieces: Vec::new(),
-            });
-            s.lstm.clone_from(&state.lstm);
-            s.pred_out.clone_from(&state.pred_out);
+            let riding = root == best;
+            if riding && len >= v.len {
+                // Greedy spells the whole term in its first piece: nothing to change.
+                continue;
+            }
+            let mut s = self.take_slot(state);
+            s.riding = riding;
+            s.skip_frame = None;
             s.variant = vi as u32;
             s.offset = len;
             s.score = f64::from(lp);
             s.term_pieces = 1;
             s.tail = 0;
+            s.last_piece_frame = frame;
             s.greedy_at_spawn = self.greedy_lp;
             s.out_at_spawn = out_len;
             s.spawn_frame = frame;
             s.pieces.clear();
-            s.pieces.push(DecodedPiece {
-                id: root,
-                start_frame: frame,
-                frame_span: 1,
-                log_prob: lp,
-                normalized_entropy: 0.0,
-                top2_margin: lp - best_lp,
-                alt_token: (root != best).then_some((best, best_lp)),
-                duration_anomaly: false,
-                biased: true,
-            });
-            runner.step_predictor(root, &mut s.lstm, &mut s.pred_out)?;
-            self.stats.predictor_calls += 1;
+            if riding {
+                s.pieces.push(DecodedPiece {
+                    biased: true,
+                    ..greedy.clone()
+                });
+            } else {
+                s.lstm.clone_from(&state.lstm);
+                s.pred_out.clone_from(&state.pred_out);
+                s.pieces.push(DecodedPiece {
+                    id: root,
+                    start_frame: frame,
+                    frame_span: 1,
+                    log_prob: lp,
+                    normalized_entropy: greedy.normalized_entropy,
+                    top2_margin: lp - best_lp,
+                    alt_token: Some((best, best_lp)),
+                    duration_anomaly: false,
+                    biased: true,
+                });
+                runner.step_predictor(root, &mut s.lstm, &mut s.pred_out)?;
+                self.stats.predictor_calls += 1;
+            }
             self.stats.spawned += 1;
             self.live.push(s);
+        }
+        Ok(())
+    }
+
+    /// Greedy decided `greedy` (blank or a piece) from `state` with these `logits`. Every
+    /// riding shadow makes its own choice on the same logits: the same one keeps it riding;
+    /// another forks it from greedy's state.
+    pub(crate) fn ride(
+        &mut self,
+        runner: &mut dyn DecoderRunner,
+        logits: &[f32],
+        greedy: &DecodedPiece,
+        blank: u32,
+        state: &DecoderState,
+    ) -> Result<(), DecodeError> {
+        let (best, best_lp, frame) = (greedy.id, greedy.log_prob, greedy.start_frame);
+        let top = logits[best as usize];
+        let lp = |id: u32| best_lp + (logits[id as usize] - top);
+        let mut i = 0;
+        while i < self.live.len() {
+            if !self.live[i].riding {
+                i += 1;
+                continue;
+            }
+            let s = &mut self.live[i];
+            let v = &self.trie.variants[s.variant as usize];
+            let pick = v
+                .allowed_at(s.offset)
+                .iter()
+                .max_by(|a, b| logits[a.0 as usize].total_cmp(&logits[b.0 as usize]));
+            let (id, len) = match pick {
+                Some(&(id, len)) if lp(id) + v.boost >= lp(blank) => (id, len),
+                _ => (blank, 0),
+            };
+            s.score += f64::from(lp(id));
+            if id != blank {
+                s.offset += len;
+                s.term_pieces += 1;
+                s.last_piece_frame = frame;
+            }
+            if id == best {
+                if id != blank {
+                    s.pieces.push(DecodedPiece {
+                        biased: true,
+                        ..greedy.clone()
+                    });
+                }
+                if s.offset >= v.len {
+                    // Greedy spelled the term itself.
+                    self.stats.rejected += 1;
+                    self.release(i);
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+            s.riding = false;
+            s.lstm.clone_from(&state.lstm);
+            s.pred_out.clone_from(&state.pred_out);
+            if id == blank {
+                s.skip_frame = Some(frame);
+            } else {
+                s.pieces.push(DecodedPiece {
+                    id,
+                    start_frame: frame,
+                    frame_span: 1,
+                    log_prob: lp(id),
+                    normalized_entropy: greedy.normalized_entropy,
+                    top2_margin: lp(id) - best_lp,
+                    alt_token: (best != blank).then_some((best, best_lp)),
+                    duration_anomaly: false,
+                    biased: true,
+                });
+                runner.step_predictor(id, &mut s.lstm, &mut s.pred_out)?;
+                self.stats.predictor_calls += 1;
+            }
+            i += 1;
         }
         Ok(())
     }
@@ -450,7 +575,8 @@ impl BiasState {
             let s = &mut self.live[i];
             let v = &self.trie.variants[s.variant as usize];
             let mut emitted = 0usize;
-            while emitted < MAX_SYMBOLS_PER_STEP {
+            let rest = s.riding || s.skip_frame.take() == Some(frame);
+            while !rest && emitted < MAX_SYMBOLS_PER_STEP {
                 runner.step_joint(enc_t, &s.pred_out, &mut self.logits)?;
                 self.stats.joint_calls += 1;
                 let lg = &self.logits[..=vocab];
@@ -466,6 +592,7 @@ impl BiasState {
                         Some(&(id, len)) if lp(id) + v.boost >= blank_lp => {
                             s.offset += len;
                             s.term_pieces += 1;
+                            s.last_piece_frame = frame;
                             (id, true)
                         }
                         _ => (blank, true),
@@ -506,7 +633,9 @@ impl BiasState {
             }
             let complete = s.offset >= v.len;
             let boosted = s.score + f64::from(v.boost) * f64::from(s.term_pieces);
-            let dead = (!complete && frame.saturating_sub(s.spawn_frame) >= cfg.max_term_frames)
+            let dead = (!complete
+                && (frame.saturating_sub(s.spawn_frame) >= cfg.max_term_frames
+                    || frame.saturating_sub(s.last_piece_frame) >= cfg.max_stall_frames))
                 || s.tail > cfg.max_tail_pieces
                 || boosted < (greedy_lp - s.greedy_at_spawn) - f64::from(cfg.prune_nats);
             if dead {
@@ -522,7 +651,7 @@ impl BiasState {
     /// The take ended: judges the complete shadows against greedy over the same frames.
     /// Call once after the last chunk, before building words.
     pub fn finish(&mut self, state: &mut DecoderState, out: &mut Vec<DecodedPiece>) {
-        self.judge(state, out);
+        self.judge(state, out, false);
         while !self.live.is_empty() {
             self.release(0);
         }

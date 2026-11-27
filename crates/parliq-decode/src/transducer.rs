@@ -187,31 +187,7 @@ pub fn decode_transducer_chunk_biased(
             } else {
                 usize::from(durs[argmax(&scratch.logits_buf[vocab + 1..]) as usize])
             };
-            if let Some(b) = bias.as_deref_mut() {
-                if stats.best != blank && tokenizer.is_word_start(stats.best) {
-                    // A word starting on a fresh frame is where shadows are judged; a win
-                    // swaps the predictor state, so this frame's joint is redone.
-                    if emitted == 0 && b.judge(state, out) {
-                        continue;
-                    }
-                    b.spawn(
-                        runner,
-                        &scratch.logits_buf[..=vocab],
-                        stats.best,
-                        stats.best_lp,
-                        state,
-                        frame,
-                        out.len(),
-                    )?;
-                }
-                b.greedy_step(stats.best_lp);
-            }
-            if stats.best == blank {
-                t += jump.max(1);
-                advanced = true;
-                break;
-            }
-            out.push(DecodedPiece {
+            let piece = DecodedPiece {
                 id: stats.best,
                 start_frame: frame,
                 frame_span: u16::try_from(jump.max(1)).unwrap_or(u16::MAX),
@@ -223,7 +199,27 @@ pub fn decode_transducer_chunk_biased(
                     && jump >= 3
                     && tokenizer.piece_len(stats.best) <= 2,
                 biased: false,
-            });
+            };
+            if let Some(b) = bias.as_deref_mut() {
+                let logits = &scratch.logits_buf[..=vocab];
+                let word_start = stats.best != blank && tokenizer.is_word_start(stats.best);
+                // A word starting on a fresh frame is where shadows are judged; a win swaps
+                // the predictor state, so this frame's joint is redone.
+                if word_start && emitted == 0 && b.judge(state, out, false) {
+                    continue;
+                }
+                b.ride(runner, logits, &piece, blank, state)?;
+                if word_start {
+                    b.spawn(runner, logits, &piece, state, out.len())?;
+                }
+                b.greedy_step(stats.best_lp);
+            }
+            if stats.best == blank {
+                t += jump.max(1);
+                advanced = true;
+                break;
+            }
+            out.push(piece);
             runner.step_predictor(stats.best, &mut state.lstm, &mut state.pred_out)?;
             emitted += 1;
             if jump > 0 {
@@ -237,6 +233,9 @@ pub fn decode_transducer_chunk_biased(
         }
         if let Some(b) = bias.as_deref_mut() {
             b.advance_frame(runner, enc_t, frame, blank, vocab)?;
+            if emitted == 0 && b.judge_at_rest() {
+                b.judge(state, out, true);
+            }
         }
     }
     state.carry_frame_skip = t.saturating_sub(t_len);

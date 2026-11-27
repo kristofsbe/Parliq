@@ -7,3 +7,4 @@
 *.mlpackage/
 .DS_Store
 /.claude/settings.local.json
+/fixtures/s2c/wav/

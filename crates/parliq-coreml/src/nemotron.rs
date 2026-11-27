@@ -639,6 +639,8 @@ impl EngineSession for NemotronSession {
             b.finish(&mut self.dec_state, &mut self.pieces);
             add(&mut self.stats.decode_us, t0.elapsed());
             tracing::debug!(stats = ?b.stats, "vocabulary bias");
+            self.stats.bias_spawned = Some(b.stats.spawned);
+            self.stats.bias_accepted = Some(b.stats.accepted);
         }
         let words = self
             .tokenizer
