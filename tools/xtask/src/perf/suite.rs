@@ -1340,7 +1340,8 @@ mod tests {
     }
 
     // Protects the GPU-contention and dictation-during-bench rows (10 §1.2): degradation is
-    // the loaded p50/p95 over the quiet one, judged against +10% / +15%.
+    // the loaded p50/p95 over the quiet one, judged against +10% / +15%; the unpaired GPU
+    // ratio is shown but never judged (ADR on the suite).
     #[test]
     fn degradation_rows() {
         let mut reports = Reports::new();
@@ -1356,6 +1357,17 @@ mod tests {
         let r = row_of(&r, "gpu_contention");
         assert_eq!(r["measured"]["p50"], 12.0);
         assert_eq!(r["measured"]["p95"], 10.9);
+        assert_eq!(r["verdict"], "not comparable");
+
+        let cohort = |p50: f64| json!({ "n": 20, "p50": p50, "p95": p50 + 5.0 });
+        let during = json!({ "host": { "chip": "Apple M4" }, "dictation_during_bench": { "cohorts": {
+            "quiet": { "key_up_to_text_observed_ms_I0_I3": cohort(100.0) },
+            "bench": { "key_up_to_text_observed_ms_I0_I3": cohort(112.0) },
+        } } });
+        reports.insert("dictation-during-bench".into(), ("d.json".into(), during));
+        let r = evaluate(&reports);
+        let r = row_of(&r, "dictation_during_bench");
+        assert_eq!(r["measured"]["p50"], 12.0);
         assert_eq!(r["verdict"], "over (preliminary)");
     }
 
