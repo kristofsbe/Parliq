@@ -20,6 +20,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const SOCK: &str = "/tmp/parliq-e2e.sock";
 
+#[path = "e2e_editor.rs"]
+mod editor;
+
 struct Check {
     name: &'static str,
     pass: bool,
@@ -1109,7 +1112,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, vocabulary";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, vocabulary, editor-draft, editor-recover, realtime-parity";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1207,7 +1210,15 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     let mut expected_board: Option<String> = None;
     let result = (|| -> Result<()> {
         set_clipboard(&sentinel)?;
-        if !["draft-secure-field", "recover-after-kill", "quit-drain"].contains(&scenario) {
+        if ![
+            "draft-secure-field",
+            "recover-after-kill",
+            "quit-drain",
+            "editor-draft",
+            "editor-recover",
+        ]
+        .contains(&scenario)
+        {
             open_textedit(&dir)?;
         }
         match scenario {
@@ -1406,6 +1417,18 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
                 expected_board = Some(checks_board(&checks));
             }
+            // M6b: the editor's Copy leaves the draft on the clipboard; Send restores it.
+            "editor-draft" => {
+                expected_board = Some(editor::editor_draft(
+                    &mut s,
+                    &root,
+                    &dir,
+                    &mut checks,
+                    &mut takes,
+                )?);
+            }
+            "editor-recover" => editor::editor_recover(&mut s, &app, &root, &dir, &mut checks)?,
+            "realtime-parity" => editor::realtime_parity(&mut s, &root, &mut checks, &mut takes)?,
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.
                 let t = held_take(&mut s, &hello, false, 0)?;
@@ -1967,7 +1990,15 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         && last.contains(&"listening")
         && last.ends_with(&["done", "hidden"]);
     // recover-after-kill never finishes its take in one agent; it checks its own states.
-    if result.is_ok() && !["recover-after-kill", "quit-drain", "retention"].contains(&scenario) {
+    if result.is_ok()
+        && ![
+            "recover-after-kill",
+            "quit-drain",
+            "retention",
+            "editor-recover",
+        ]
+        .contains(&scenario)
+    {
         checks.push(check("hud_order", ordered, last.join(" → ")));
         // ADR-054: every finished take writes one timing line after delivery, marked not
         // physical (harness edges) and without the take's text.
