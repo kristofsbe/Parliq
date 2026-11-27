@@ -715,21 +715,14 @@ impl Pipeline {
         })
     }
 
-    /// Stops capture and parks the model so its sessions drop on the engine thread before
-    /// the process exits. Exiting with live CUDA sessions on another thread aborts in the
-    /// CUDA EP's teardown (desk-1), so an agent quit on Linux has to park first too.
-    /// Returns whether the model parked in time.
+    /// Stops capture, then ends the engine thread so the model, its sessions and the
+    /// thread's thread-locals drop before the process exits. Exiting with the engine thread
+    /// still alive aborts intermittently in the CUDA EP's teardown (`cudaFreeHost` after
+    /// "driver shutting down", desk-1), so an agent quit on Linux has to do the same.
+    /// Returns whether the engine thread ended in time.
     pub fn shutdown(self) -> bool {
         self.capture.send(CaptureCmd::Shutdown);
-        self.engine
-            .memory_pressure(parliq_core::PressureLevel::Warn);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while self.engine.residency() != parliq_core::ResidencyState::Parked
-            && Instant::now() < deadline
-        {
-            thread::sleep(Duration::from_millis(2));
-        }
-        self.engine.residency() == parliq_core::ResidencyState::Parked
+        self.engine.shutdown(Duration::from_secs(10))
     }
 }
 

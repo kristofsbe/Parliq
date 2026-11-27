@@ -72,6 +72,9 @@ usage: cargo xtask <command>
   perf compare-hex [--takes N] [--blocks N] [--idle-secs S] [--record] [--setup] [--check-hex]
                                  same-Mac comparison with Hex at its pinned rev (10 §5): release → text,
                                  idle and active footprint, alternating blocks
+  perf ort-stream [--arms cpu-int8,cuda-fp32|all] [--passes N] [--idle-secs S] [--no-bundle] [--record]
+                                 desk-1 (Linux): the M7/M8 ORT pipeline headless on fixtures, CPU EP vs
+                                 CUDA EP in fresh alternating processes; PARLIQ_CUDA_LIBS adds CUDA 13 / cuDNN 9 dirs
   readme [--check]               rewrite README.md's perf block from the committed perf summaries
   perf physical [--file <path>] [--normal] [--record]
                                  10 §1.2 p50/p95 from the agent's physical-take log (default: the dev

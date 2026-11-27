@@ -737,6 +737,20 @@ fn summarize(
             "pass": completed == o.passes && errors.is_empty(),
             "detail": if errors.is_empty() { format!("{completed}/{}", o.passes) } else { errors.join(" | ") },
         }));
+        let ended = rs
+            .iter()
+            .filter(|(_, r)| {
+                r.exit == Some(0)
+                    && r.lines
+                        .iter()
+                        .any(|v| v["event"] == "done" && v["engine_thread_ended"] == true)
+            })
+            .count();
+        checks.push(json!({
+            "name": format!("{}: the engine thread ended and the process exited 0", a.name),
+            "pass": ended == o.passes,
+            "detail": format!("{ended}/{}", o.passes),
+        }));
         if completed > 0 {
             checks.push(json!({
                 "name": format!("{}: every take delivered (Inserted, ExactText, clipboard Restored)", a.name),
@@ -950,7 +964,7 @@ fn markdown(r: &Value) -> String {
                 cell(&a["wer"]["librispeech-1"])
             )
         }),
-        ("Same text every pass", &|a| {
+        ("Same delivered text every pass (see note)", &|a| {
             a["same_text_every_pass"].to_string()
         }),
         ("Clean exits", &|a| {
@@ -993,6 +1007,6 @@ fn markdown(r: &Value) -> String {
             c["detail"].as_str().unwrap_or("")
         ));
     }
-    s.push_str("\nI0 here waits for the next 10 ms capture block plus the 03 fence (quiet shortcut or 120–200 ms tail); key edges are harness commands, so no row is a 10 §1 budget. Preview lag includes the engine thread's 160 ms preview throttle. VRAM is the child's per-process figure; GPU power and utilisation are device-wide (the desktop shares the card).\n");
+    s.push_str("\nI0 here waits for the next 10 ms capture block plus the 03 fence (quiet shortcut or 120–200 ms tail); key edges are harness commands, so no row is a 10 §1 budget. Preview lag includes the engine thread's 160 ms preview throttle. Each take's audio carries its own pre-roll room noise and press-to-block phase, so passes don't feed identical samples and a word can differ between passes; engine determinism on identical input is `parliq-ort`'s `session_pushes_match_batch` test. VRAM is the child's per-process figure; GPU power and utilisation are device-wide (the desktop shares the card).\n");
     s
 }

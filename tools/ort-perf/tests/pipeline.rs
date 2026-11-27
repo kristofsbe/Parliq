@@ -69,5 +69,5 @@ fn hello_take_is_delivered_with_and_without_preview() {
     assert_eq!(off.row["preview_updates"], 0, "previews while unsubscribed");
     assert!(on.row["preview_updates"].as_u64().unwrap() >= 1);
     assert_eq!(off.delivered, on.delivered);
-    assert!(p.shutdown(), "model parked before exit");
+    assert!(p.shutdown(), "engine thread ended before exit");
 }

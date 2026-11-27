@@ -91,7 +91,7 @@ fn main() -> Result<()> {
     }
     phase("idle_after");
     sleep(idle);
-    let parked = p.shutdown();
-    emit(json!({ "event": "done", "t_ns": clock(), "parked": parked }));
+    let ended = p.shutdown();
+    emit(json!({ "event": "done", "t_ns": clock(), "engine_thread_ended": ended }));
     Ok(())
 }
