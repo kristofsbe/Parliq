@@ -529,6 +529,93 @@ fn ms(a: &Value, b: &Value) -> Option<f64> {
     Some((a.as_u64()? as f64 - b.as_u64()? as f64) / 1e6)
 }
 
+/// ADR-0XX (the M1 Pro bug of 2026-11-27: copies during long holds made drafts): the
+/// harness writes the clipboard while the key is held, and the take must still be
+/// pasted, with the copy (not the pre-take board, not the transcript) on the board
+/// afterwards. Take 1 copies mid-hold, which the 250 ms poll picks up; take 2 copies
+/// just before key-up, so normally only the release catch-up read sees it.
+fn clipboard_during_hold(
+    s: &mut Session,
+    wav: &Path,
+    ts: u64,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    for (n, before_up) in [(1, false), (2, true)] {
+        let copy = format!("parliq-e2e-copied-during-hold-{n}-{ts}");
+        s.edge("down")?;
+        s.hud("listening")?;
+        let player = play(wav)?;
+        if !before_up {
+            std::thread::sleep(Duration::from_millis(600));
+            set_clipboard(&copy)?;
+        }
+        let status = player.wait_with_output()?.status;
+        ensure!(status.success(), "fixture playback failed");
+        std::thread::sleep(Duration::from_millis(300));
+        if before_up {
+            set_clipboard(&copy)?;
+        }
+        s.edge("up")?;
+        let mut t = s.take()?;
+        s.hud("hidden")?;
+        checks.push(check(
+            if n == 1 {
+                "inserted_mid_hold"
+            } else {
+                "inserted_before_up"
+            },
+            t["outcome"] == "inserted",
+            format!("{} reason {}", t["outcome"], t["reason"]),
+        ));
+        checks.push(check(
+            if n == 1 {
+                "text_mid_hold"
+            } else {
+                "text_before_up"
+            },
+            words(t["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+            format!("{:?}", t["text"]),
+        ));
+        // The restore runs at the lease floor (500 ms) after the post.
+        std::thread::sleep(Duration::from_millis(900));
+        let board = clipboard();
+        checks.push(check(
+            if n == 1 {
+                "board_holds_mid_hold_copy"
+            } else {
+                "board_holds_copy_before_up"
+            },
+            board == copy,
+            format!("{board:?}"),
+        ));
+        t["copied_during_hold"] = json!(copy);
+        takes.push(t);
+    }
+    // The delivery attempts' traces: restored, and more than the press read was taken.
+    std::thread::sleep(Duration::from_millis(500));
+    let db = run_db().to_string_lossy().into_owned();
+    let q = "SELECT outcome, clipboard, reason, \
+               json_extract(trace_json, '$.facts.baseline_reads') AS reads, \
+               json_extract(trace_json, '$.facts.baseline_generation') AS generation \
+             FROM delivery_attempts ORDER BY created_at_ms";
+    let rows: Vec<Value> = Command::new("sqlite3")
+        .args(["-readonly", "-json", &db, q])
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_default();
+    checks.push(check(
+        "attempts_restored_after_a_refresh",
+        rows.len() == 2
+            && rows.iter().all(|r| {
+                r["clipboard"] == "restored" && r["reads"].as_u64().is_some_and(|n| n >= 2)
+            }),
+        serde_json::to_string(&rows).unwrap_or_default(),
+    ));
+    Ok(())
+}
+
 /// One held take: down, (wait for listening,) play, up after the audio.
 pub(crate) fn held_take(
     s: &mut Session,
@@ -1430,7 +1517,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, onboarding, editor-draft, editor-recover, realtime-parity";
+pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, onboarding, editor-draft, editor-recover, realtime-parity";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1584,6 +1671,13 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                     format!("{} vs {}", t["audio_samples"], t["fence_sample"]),
                 ));
                 takes.push(t);
+            }
+            "clipboard-during-hold" => {
+                clipboard_during_hold(&mut s, &hello, ts, &mut checks, &mut takes)?;
+                expected_board = takes
+                    .last()
+                    .and_then(|t| t["copied_during_hold"].as_str())
+                    .map(str::to_owned);
             }
             "vocabulary" => {
                 // M3 vocabulary row: fixtures/e2e/vocabulary.wav is S2c clip t19 (`say -v
@@ -2337,7 +2431,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 format!("{board:?}"),
             )),
             Some(applied) => checks.push(check(
-                "clipboard_holds_applied_edit",
+                "clipboard_holds_expected",
                 !applied.is_empty() && board == *applied,
                 format!("{board:?} vs {applied:?}"),
             )),
