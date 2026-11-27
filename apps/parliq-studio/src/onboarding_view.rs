@@ -153,8 +153,15 @@ fn row_el(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> El 
         .gap(4.0)
         .py(4.0)
         .child(head);
+    // 13 §5.5: wrapped notes keep the pane's padding; nothing runs past the edge.
     for h in help {
-        c = c.child(row().w_full().pl(28.0 + 20.0 + 20.0).child(h));
+        c = c.child(
+            row()
+                .w_full()
+                .pl(28.0 + 20.0 + 20.0)
+                .pr(16.0)
+                .child(h.grow(1.0).min_w(0.0)),
+        );
     }
     if flash { c.fill(ink.fg) } else { c }
 }
@@ -182,6 +189,8 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
             if let Some(b) = repair.filter(|_| !o.done(r, p)) {
                 // 13 §2.10: a possibly stale grant offers `[repair…]` instead.
                 actions = actions.child(b).child(skip(r));
+            } else if p.confirm_repair == Some(c) {
+                // The confirmation below holds the choice.
             } else if !o.done(r, p) {
                 match v.map(|v| v.grant) {
                     Some(GrantState::Denied | GrantState::Restricted) => {

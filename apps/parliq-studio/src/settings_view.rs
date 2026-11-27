@@ -448,7 +448,13 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
         }
         c = c.child(line(name, r, ink));
         if let Some(confirm) = repair_confirm(s, cap, ink) {
-            c = c.child(row().w_full().pl(LABEL_W + 8.0).child(confirm));
+            c = c.child(
+                row()
+                    .w_full()
+                    .pl(LABEL_W + 8.0)
+                    .pr(12.0)
+                    .child(confirm.grow(1.0).min_w(0.0)),
+            );
         }
     }
     c = c.child(

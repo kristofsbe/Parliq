@@ -635,9 +635,9 @@ pub(super) fn studio_models(
 pub(super) const STALE_STEPS: [&str; 13] = [
     "wait onboarding",
     "wait stale ax",
-    "wait ms 2000",
+    "wait ms 7000",
     "ask-repair ax",
-    "wait ms 2000",
+    "wait ms 4000",
     "repair ax",
     "wait repairs 1",
     "wait row ax",
