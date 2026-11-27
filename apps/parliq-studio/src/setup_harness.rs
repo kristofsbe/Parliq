@@ -12,6 +12,8 @@
 //! `model ask-delete <id>` (shows the confirmation), `model delete <id>` (confirms);
 //! waits `wait model <id> downloading <MB>` (at least that much on disk), `wait model <id>
 //! <paused|missing|ready>`, `wait deleted N`, `wait refused N`.
+//! Permissions repair (13 §2.10, `e2e stale-grant`): `ask-repair <mic|ax|listen>` (shows
+//! the confirmation), `repair <row>` (confirms); waits `wait stale <row>`, `wait repairs N`.
 //! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
 //! Mic meter (13 §3.3.4): `wait meter <peak>` (levels arrived, the loudest at least that
 //! PCM16 magnitude), `wait meter-off`.
@@ -50,6 +52,16 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
         },
         ["stale"] => s.settings.stale_next = true,
         ["add-frontmost"] => settings::add_frontmost(s),
+        ["ask-repair", row] => {
+            if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
+                settings::ask_repair(s, Some(c));
+            }
+        }
+        ["repair", row] => {
+            if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
+                settings::repair(s, c);
+            }
+        }
         ["remove-app", bundle] => settings::remove_app(s, bundle),
         ["allow", row] => {
             if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
@@ -161,6 +173,11 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
         ["model", ..] => p.confirm_delete.is_some() || !w.contains(&"ask-delete"),
         ["wait", "model", id, what, ..] => model_is(s, id, what, n(4) as u64),
         ["wait", "deleted", ..] => p.deleted >= n(2),
+        ["wait", "stale", row] => Row::from_slug(row)
+            .and_then(Row::capability)
+            .and_then(|c| cap(p, c))
+            .is_some_and(|v| v.possibly_stale && v.repair.is_some()),
+        ["wait", "repairs", ..] => p.repairs >= n(2),
         ["wait", "meter", ..] => {
             matches!(p.meter.state, crate::settings::MeterState::On(_))
                 && p.meter.reports >= 3

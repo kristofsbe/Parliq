@@ -630,3 +630,103 @@ pub(super) fn studio_models(
     takes.push(t);
     Ok(())
 }
+
+/// The Studio script for `stale-grant` (the agent hands it to the onboarding Studio).
+pub(super) const STALE_STEPS: [&str; 13] = [
+    "wait onboarding",
+    "wait stale ax",
+    "wait ms 2000",
+    "ask-repair ax",
+    "wait ms 2000",
+    "repair ax",
+    "wait repairs 1",
+    "wait row ax",
+    "wait ms 2000",
+    "finish",
+    "wait finished",
+    "wait ms 1000",
+    "close",
+];
+
+pub(super) fn write_stale_script(dir: &Path) -> Result<std::path::PathBuf> {
+    let script = dir.join("stale-script.json");
+    std::fs::write(&script, serde_json::to_string_pretty(&json!(STALE_STEPS))?)?;
+    Ok(script)
+}
+
+/// `stale-grant` (13 §2.10, AC-17.3): the agent starts with Accessibility reported denied
+/// and possibly stale (the `--harness-stale-grant` seam: an identity change), so its launch
+/// check opens onboarding; the row says the grant may be from an older build and offers
+/// `[repair…]`; the confirmation names the service and the bundle; the repair runs as a dry
+/// run (the harness never resets the mini's real grants) and asks again, and the row turns
+/// green with the real grant.
+pub(super) fn stale_grant(
+    dir: &Path,
+    log_from: u64,
+    agent_from: usize,
+    checks: &mut Vec<Check>,
+) -> Result<()> {
+    let running = crate::studio::wait_running(Duration::from_secs(20));
+    checks.push(check(
+        "agent_opened_onboarding",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    for (step, shot) in [
+        ("wait stale ax", "stale-row.png"),
+        ("ask-repair ax", "stale-confirm.png"),
+        ("wait row ax", "stale-repaired.png"),
+    ] {
+        let ok = wait_step(log_from, step, Duration::from_secs(40));
+        std::thread::sleep(Duration::from_millis(1000));
+        screenshot(dir, shot);
+        checks.push(check(
+            match step {
+                "wait stale ax" => "row_reads_possibly_stale",
+                "ask-repair ax" => "confirmation_shown",
+                _ => "row_turns_green",
+            },
+            ok,
+            "",
+        ));
+    }
+    let gone = crate::studio::wait_gone(Duration::from_secs(40));
+    checks.push(check("studio_closes", gone.is_some(), format!("{gone:?}")));
+    all_ok(checks, log_from, STALE_STEPS.len());
+    let log = crate::studio::log_since(log_from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    let alog = super::agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    std::fs::write(dir.join("agent-stale.log"), alog)?;
+    checks.push(check(
+        "launch_check_saw_the_missing_grant",
+        alog.contains("onboarding check grants=false"),
+        "",
+    ));
+    let dry = alog
+        .lines()
+        .find(|l| l.contains("harness: repair dry run"))
+        .unwrap_or("");
+    checks.push(check(
+        "repair_names_service_and_bundle",
+        dry.contains("tccutil reset Accessibility app.parliq.agent.dev"),
+        dry.trim().to_owned(),
+    ));
+    checks.push(check(
+        "no_real_reset",
+        !alog.contains("permission reset"),
+        "the harness repair never runs tccutil",
+    ));
+    checks.push(check(
+        "stale_flag_set_then_cleared",
+        alog.contains("possibly stale grant stale=true")
+            && alog.contains("possibly stale grant stale=false"),
+        "",
+    ));
+    checks.push(check(
+        "studio_confirmed_then_repaired",
+        log.contains("permission repair confirmed") && log.contains("permission repair answered"),
+        "",
+    ));
+    Ok(())
+}

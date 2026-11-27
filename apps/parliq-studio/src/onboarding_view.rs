@@ -57,6 +57,20 @@ pub fn onboarding(s: &Studio, ink: Ink) -> El {
         c = c.child(mono(t.clone(), ink.fg).wrap().key("onboarding-notice"));
     }
     let complete = o.complete(p);
+    if !complete {
+        // 13 §3.3.6: `something stuck? → [fix stale permissions]`.
+        c = c.child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(mono("something stuck? →", ink.muted))
+                .child(
+                    button("onb-fix-stale", "?", "fix stale permissions", ink).on_press(
+                        |s: &mut Studio| s.settings.reveal_repair = !s.settings.reveal_repair,
+                    ),
+                ),
+        );
+    }
     c = c.child(rule(1.0, ink.rule));
     c = c.child(
         row()
@@ -164,7 +178,11 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                 .capability()
                 .unwrap_or(parliq_ipc::PermissionCapability::Microphone);
             let v = cap(p, c);
-            if !o.done(r, p) {
+            let repair = crate::settings_view::repair_button(s, c, "onb", ink);
+            if let Some(b) = repair.filter(|_| !o.done(r, p)) {
+                // 13 §2.10: a possibly stale grant offers `[repair…]` instead.
+                actions = actions.child(b).child(skip(r));
+            } else if !o.done(r, p) {
                 match v.map(|v| v.grant) {
                     Some(GrantState::Denied | GrantState::Restricted) => {
                         actions = actions.child(
@@ -206,11 +224,21 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                     ));
                 }
             }
-            if v.is_some_and(|v| v.grant == GrantState::Denied) {
+            if let Some(v) = v.filter(|v| {
+                v.possibly_stale
+                    || v.reason
+                        .as_deref()
+                        .is_some_and(|r| r.starts_with("reset ("))
+            }) {
+                help.push(mono(v.reason.clone().unwrap_or_default(), ink.fg).wrap());
+            } else if v.is_some_and(|v| v.grant == GrantState::Denied) {
                 help.push(mono(
                     "turn parliq on in System Settings › Privacy & Security, then come back",
                     ink.muted,
                 ));
+            }
+            if let Some(confirm) = crate::settings_view::repair_confirm(s, c, ink) {
+                help.push(confirm);
             }
             grant_word(v).to_owned()
         }

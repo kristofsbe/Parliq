@@ -14,9 +14,9 @@ use parliq_ipc::{
     ModelAvailability, ModelKey, ModelProgressView, ModelStage, ModelView, PermissionAction,
     PermissionCapability, PermissionSnapshot, Topic,
 };
-use parliq_platform::{Capability, Grant, Permissions};
+use parliq_platform::{AppIdentity, Capability, Grant, Permissions};
 use parliq_store::models::{self, ModelStatus, Registry};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -156,7 +156,76 @@ struct BoardState {
     asked: HashSet<PermissionCapability>,
     /// Dev harness: reported `NotAsked` until requested (the `onboarding` e2e seam).
     fake_unasked: HashSet<PermissionCapability>,
+    /// Dev harness: reported denied and possibly stale until repaired (`stale-grant`).
+    fake_stale: HashSet<PermissionCapability>,
     tap_retry_at: Option<Instant>,
+    /// The running app's identity, read once.
+    identity: Option<Option<AppIdentity>>,
+    /// The identity and capabilities of the last successful probes (08), read once.
+    record: Option<Option<GrantRecord>>,
+    /// After a repair, until the capability passes: what the user does next.
+    repaired: HashMap<PermissionCapability, String>,
+}
+
+/// 08: "record the last successfully verified bundle path, requirement and permission
+/// results locally". One small JSON file beside the store, written only when it changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GrantRecord {
+    pub path: String,
+    pub requirement: String,
+    /// Capabilities that passed under this identity.
+    pub ok: Vec<PermissionCapability>,
+}
+
+/// Set by every probe: a possibly stale grant was seen (the menu's `⚠ permissions`).
+pub static STALE_GRANT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 13 §2.10's copy for a possibly stale grant.
+pub const STALE_REASON: &str = "this may be a permission from an older parliq build";
+
+/// Which capabilities read as possibly stale: one that passed under a recorded identity
+/// and fails now, while the app's identity (path or designated requirement) differs. A
+/// capability that fails under the same identity was revoked, not stale.
+pub fn stale_caps(
+    record: Option<&GrantRecord>,
+    now: Option<&AppIdentity>,
+    ok_now: &HashSet<PermissionCapability>,
+) -> HashSet<PermissionCapability> {
+    let (Some(r), Some(id)) = (record, now) else {
+        return HashSet::new();
+    };
+    if r.path == id.path && r.requirement == id.requirement {
+        return HashSet::new();
+    }
+    r.ok.iter()
+        .filter(|c| !ok_now.contains(c))
+        .copied()
+        .collect()
+}
+
+/// The record to keep after a probe: unchanged while anything reads stale (it's the
+/// evidence); else this identity with what passes now (plus what passed before under it).
+pub fn next_record(
+    record: Option<&GrantRecord>,
+    now: &AppIdentity,
+    ok_now: &HashSet<PermissionCapability>,
+    stale: &HashSet<PermissionCapability>,
+) -> Option<GrantRecord> {
+    if !stale.is_empty() || ok_now.is_empty() {
+        return None;
+    }
+    let same = record.is_some_and(|r| r.path == now.path && r.requirement == now.requirement);
+    let mut ok: Vec<PermissionCapability> = PermissionCapability::ALL
+        .into_iter()
+        .filter(|c| ok_now.contains(c) || (same && record.is_some_and(|r| r.ok.contains(c))))
+        .collect();
+    ok.dedup();
+    let next = GrantRecord {
+        path: now.path.clone(),
+        requirement: now.requirement.clone(),
+        ok,
+    };
+    (record != Some(&next)).then_some(next)
 }
 
 /// The five capabilities, probed separately (13 §2.10 "five independent statuses").
@@ -168,6 +237,8 @@ pub struct PermissionBoard {
     retry_tap: Arc<dyn Fn() + Send + Sync>,
     state: Mutex<BoardState>,
     notify: OnceLock<Arc<dyn Notify>>,
+    /// Where the [`GrantRecord`] lives; `None` keeps it in memory only (tests).
+    record_path: Option<PathBuf>,
 }
 
 impl PermissionBoard {
@@ -182,6 +253,23 @@ impl PermissionBoard {
             retry_tap,
             state: Mutex::default(),
             notify: OnceLock::new(),
+            record_path: None,
+        }
+    }
+
+    /// Keeps the [`GrantRecord`] in `path` (the profile's data directory).
+    pub fn with_record(mut self, path: PathBuf) -> Self {
+        self.record_path = Some(path);
+        self
+    }
+
+    /// Dev-harness seam: report these as denied and possibly stale (an identity change)
+    /// until repaired; the repair is then a dry run (no `tccutil`), so `e2e stale-grant`
+    /// never touches the machine's real grants.
+    #[cfg(any(test, feature = "dev-harness"))]
+    pub fn fake_stale(&self, caps: &[PermissionCapability]) {
+        if let Ok(mut st) = self.state.lock() {
+            st.fake_stale.extend(caps.iter().copied());
         }
     }
 
@@ -267,11 +355,57 @@ impl PermissionBoard {
                     .map_err(|e| (ErrorCode::Io, e))?;
                 Ok(self.snapshot(true))
             }
-            PermissionAction::Repair => Err((
-                ErrorCode::Unsupported,
-                "stale-grant repair isn't built yet; reset the grant in System Settings".into(),
-            )),
+            PermissionAction::Repair => self.repair(cap),
         }
+    }
+
+    /// 13 §2.10 / 08 repair: explicit and per service. Resets this capability's grant for
+    /// this bundle only, then asks again (the OS prompt), and says what to do next. A
+    /// failed probe never gets here by itself; only Studio's `[repair…]` does.
+    fn repair(&self, cap: PermissionCapability) -> Result<PermissionSnapshot, Refusal> {
+        let target = self.os.repair_target(platform(cap)).ok_or_else(|| {
+            (
+                ErrorCode::Unsupported,
+                format!(
+                    "{} has no reset of its own: open System Settings, turn parliq off and on there, then try again",
+                    cap_word(cap)
+                ),
+            )
+        })?;
+        let fake = self
+            .state
+            .lock()
+            .is_ok_and(|mut st| st.fake_stale.remove(&cap));
+        let command = if fake {
+            let line = format!("tccutil reset {} {}", target.service, target.bundle_id);
+            tracing::info!(command = %line, "harness: repair dry run");
+            line
+        } else {
+            self.os.reset(platform(cap)).map_err(|e| {
+                (
+                    ErrorCode::Io,
+                    format!(
+                        "{e} · do it by hand: in System Settings › Privacy & Security › {}, remove parliq with −, add it again with +, then quit and reopen parliq",
+                        pane_word(cap)
+                    ),
+                )
+            })?
+        };
+        if let Ok(mut st) = self.state.lock() {
+            st.asked.insert(cap);
+            st.repaired.insert(
+                cap,
+                format!(
+                    "reset ({command}) · allow parliq in the prompt or in System Settings › Privacy & Security › {}",
+                    pane_word(cap)
+                ),
+            );
+        }
+        tracing::info!(?cap, command = %command, "permission repaired; asking again");
+        if !fake {
+            self.os.request(platform(cap));
+        }
+        Ok(self.snapshot(true))
     }
 
     fn probe(&self, st: &mut BoardState) -> PermissionSnapshot {
@@ -321,15 +455,31 @@ impl PermissionBoard {
             } else {
                 (os_grant(c), None, None)
             };
+            let (grant, reason) = if st.fake_stale.contains(&c) {
+                (
+                    GrantState::Denied,
+                    Some("harness: identity changed since the last grant".into()),
+                )
+            } else {
+                (grant, reason)
+            };
             items.push(CapabilityView {
                 capability: c,
                 grant,
                 working,
                 probed_at_ms: Some(now_ms),
                 reason,
-                possibly_stale: false,
+                possibly_stale: st.fake_stale.contains(&c),
+                repair: self
+                    .os
+                    .repair_target(platform(c))
+                    .map(|t| parliq_ipc::RepairHint {
+                        service: t.service,
+                        bundle_id: t.bundle_id,
+                    }),
             });
         }
+        self.mark_stale(st, &mut items);
         // Input Monitoring was granted after launch: start the tap now (13 §2.10 step 3),
         // off this thread, at most every few seconds.
         let listen_ok = !st.fake_unasked.contains(&PermissionCapability::Listen)
@@ -350,12 +500,93 @@ impl PermissionBoard {
     }
 }
 
+impl PermissionBoard {
+    /// 08 stale-grant comparison: the record of the last successful probe against this
+    /// identity. Marks the stale ones, keeps a repaired capability's next step until it
+    /// passes, updates the record when nothing reads stale, and sets the menu flag.
+    fn mark_stale(&self, st: &mut BoardState, items: &mut [CapabilityView]) {
+        if st.identity.is_none() {
+            st.identity = Some(self.os.identity());
+        }
+        if st.record.is_none() {
+            st.record =
+                Some(self.record_path.as_ref().and_then(|p| {
+                    serde_json::from_slice::<GrantRecord>(&std::fs::read(p).ok()?).ok()
+                }));
+        }
+        let ok_now: HashSet<PermissionCapability> = items
+            .iter()
+            .filter(|v| v.ok() && !st.fake_stale.contains(&v.capability))
+            .map(|v| v.capability)
+            .collect();
+        let id = st.identity.clone().flatten();
+        let record = st.record.clone().flatten();
+        let mut stale = stale_caps(record.as_ref(), id.as_ref(), &ok_now);
+        stale.extend(st.fake_stale.iter().copied());
+        st.repaired.retain(|c, _| !ok_now.contains(c));
+        for v in items.iter_mut() {
+            if let Some(next) = st.repaired.get(&v.capability) {
+                v.reason = Some(next.clone());
+                v.possibly_stale = false;
+            } else if stale.contains(&v.capability) {
+                v.possibly_stale = true;
+                v.reason = Some(STALE_REASON.into());
+            }
+        }
+        let any = items.iter().any(|v| v.possibly_stale);
+        if STALE_GRANT.swap(any, Ordering::Relaxed) != any {
+            tracing::info!(stale = any, "possibly stale grant");
+        }
+        if let Some(id) = &id
+            && st.fake_stale.is_empty()
+            && let Some(next) = next_record(record.as_ref(), id, &ok_now, &stale)
+        {
+            if let Some(p) = &self.record_path {
+                let write = serde_json::to_vec_pretty(&next)
+                    .map_err(std::io::Error::other)
+                    .and_then(|b| std::fs::write(p, b));
+                if let Err(e) = write {
+                    tracing::warn!(error = %e, "permission record not saved");
+                }
+            }
+            tracing::info!(ok = ?next.ok, "permission record updated");
+            st.record = Some(Some(next));
+        }
+    }
+}
+
+fn cap_word(c: PermissionCapability) -> &'static str {
+    match c {
+        PermissionCapability::Microphone => "microphone",
+        PermissionCapability::Ax => "accessibility",
+        PermissionCapability::Listen => "input monitoring",
+        PermissionCapability::ActiveTap => "the talk-key tap",
+        PermissionCapability::Post => "posting events",
+    }
+}
+
+fn pane_word(c: PermissionCapability) -> &'static str {
+    match c {
+        PermissionCapability::Microphone => "Microphone",
+        PermissionCapability::Listen | PermissionCapability::ActiveTap => "Input Monitoring",
+        PermissionCapability::Ax | PermissionCapability::Post => "Accessibility",
+    }
+}
+
 /// Equal apart from probe times.
 fn same(a: &PermissionSnapshot, b: &PermissionSnapshot) -> bool {
     let strip = |s: &PermissionSnapshot| {
         s.items
             .iter()
-            .map(|v| (v.capability, v.grant, v.working, v.reason.clone()))
+            .map(|v| {
+                (
+                    v.capability,
+                    v.grant,
+                    v.working,
+                    v.reason.clone(),
+                    v.possibly_stale,
+                )
+            })
             .collect::<Vec<_>>()
     };
     strip(a) == strip(b)
@@ -845,10 +1076,13 @@ mod tests {
             !retried.load(Ordering::SeqCst),
             "no tap retry without listen access"
         );
-        assert!(matches!(
-            b.act(P::Ax, PermissionAction::Repair),
-            Err((ErrorCode::Unsupported, _))
-        ));
+        assert!(
+            matches!(
+                b.act(P::Ax, PermissionAction::Repair),
+                Err((ErrorCode::Unsupported, _))
+            ),
+            "no repair target on the fake OS"
+        );
     }
 
     // Protects 13 §2.10 step 3: Input Monitoring granted while the agent runs starts the
@@ -907,5 +1141,147 @@ mod tests {
             Err(ErrorCode::Busy)
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Protects AC-17.3 / 13 §2.10 "possible stale grant": a capability that passed under a
+    // recorded identity and fails after the path or requirement changed reads stale; one
+    // that fails under the same identity was revoked (not stale); while anything reads
+    // stale the record is kept as evidence, else it follows the current identity.
+    #[test]
+    fn stale_grant_comparison() {
+        use PermissionCapability as P;
+        let id = |path: &str, req: &str| AppIdentity {
+            path: path.into(),
+            requirement: req.into(),
+        };
+        let rec = GrantRecord {
+            path: "/Applications/Parliq Dev.app".into(),
+            requirement: "identifier app.parliq.agent.dev and certificate leaf = H\"aa\"".into(),
+            ok: vec![P::Microphone, P::Ax, P::Listen],
+        };
+        let set = |c: &[P]| c.iter().copied().collect::<HashSet<_>>();
+        let same = id(&rec.path, &rec.requirement);
+        let moved = id("/Users/k/Code/t/x/Parliq Dev.app", &rec.requirement);
+        let resigned = id(
+            &rec.path,
+            "identifier app.parliq.agent.dev and certificate leaf = H\"bb\"",
+        );
+        let cases: &[(&str, &AppIdentity, &[P], &[P])] = &[
+            ("all pass", &same, &[P::Microphone, P::Ax, P::Listen], &[]),
+            (
+                "revoked, same identity",
+                &same,
+                &[P::Microphone, P::Listen],
+                &[],
+            ),
+            (
+                "path changed",
+                &moved,
+                &[P::Microphone],
+                &[P::Ax, P::Listen],
+            ),
+            (
+                "re-signed",
+                &resigned,
+                &[P::Microphone, P::Ax, P::Listen],
+                &[],
+            ),
+            (
+                "re-signed, AX lost",
+                &resigned,
+                &[P::Microphone, P::Listen],
+                &[P::Ax],
+            ),
+        ];
+        for (name, now, ok, want) in cases {
+            let ok = set(ok);
+            let stale = stale_caps(Some(&rec), Some(now), &ok);
+            assert_eq!(stale, set(want), "{name}");
+            let next = next_record(Some(&rec), now, &ok, &stale);
+            if !want.is_empty() {
+                assert_eq!(next, None, "{name}: the evidence is kept");
+            }
+        }
+        assert!(
+            stale_caps(None, Some(&moved), &set(&[])).is_empty(),
+            "no record, no claim"
+        );
+        // A re-signed build that passes everything takes over the record.
+        let next = next_record(
+            Some(&rec),
+            &resigned,
+            &set(&[P::Microphone, P::Ax]),
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            (next.requirement.as_str(), next.ok.as_slice()),
+            (resigned.requirement.as_str(), &[P::Microphone, P::Ax][..])
+        );
+        // The same identity keeps what passed before (a revoked grant stays recorded).
+        let next = next_record(
+            Some(&rec),
+            &same,
+            &set(&[P::Microphone, P::Post]),
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(next.ok, [P::Microphone, P::Ax, P::Listen, P::Post]);
+    }
+
+    // Protects the `stale-grant` e2e seam: a faked stale capability reads denied and
+    // possibly stale, its repair is a dry run (no reset, no prompt) that names the
+    // service, and the capability then shows its real (granted) state.
+    #[test]
+    fn harness_stale_repair_is_a_dry_run() {
+        use PermissionCapability as P;
+        struct Os(FakeOs);
+        impl Permissions for Os {
+            fn status(&self, c: Capability) -> Grant {
+                self.0.status(c)
+            }
+            fn request(&self, c: Capability) {
+                self.0.request(c)
+            }
+            fn open_settings(&self, c: Capability) -> Result<(), String> {
+                self.0.open_settings(c)
+            }
+            fn repair_target(&self, c: Capability) -> Option<parliq_platform::RepairTarget> {
+                (c == Capability::Accessibility).then(|| parliq_platform::RepairTarget {
+                    service: "Accessibility".into(),
+                    bundle_id: "app.parliq.agent.dev".into(),
+                })
+            }
+            fn reset(&self, _: Capability) -> Result<String, String> {
+                panic!("the harness repair must not reset")
+            }
+        }
+        let os = Os(FakeOs {
+            granted: Mutex::new(
+                [Capability::Microphone, Capability::Accessibility]
+                    .into_iter()
+                    .collect(),
+            ),
+            requested: Mutex::default(),
+        });
+        let b = PermissionBoard::new(Box::new(os), Box::new(|| true), Arc::new(|| {}));
+        b.fake_stale(&[P::Ax]);
+        let s = b.snapshot(true);
+        let ax = s.get(P::Ax).unwrap();
+        assert!(
+            ax.possibly_stale && ax.grant == GrantState::Denied,
+            "{ax:?}"
+        );
+        assert_eq!(
+            ax.repair.as_ref().map(|r| r.service.as_str()),
+            Some("Accessibility")
+        );
+        let s = b.act(P::Ax, PermissionAction::Repair).unwrap();
+        let ax = s.get(P::Ax).unwrap();
+        assert!(ax.ok() && !ax.possibly_stale, "{ax:?}");
+        assert!(matches!(
+            b.act(P::Microphone, PermissionAction::Repair),
+            Err((ErrorCode::Unsupported, _))
+        ));
     }
 }

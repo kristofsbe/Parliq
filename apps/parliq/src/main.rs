@@ -244,7 +244,14 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
             toggle_editor,
             toggle_realtime,
             recover_cancelled,
-            status_line: Box::new(labs::menu_line),
+            // 13 §2.10: `⚠ permissions` while a probe sees a possibly stale grant.
+            status_line: Box::new(|| {
+                labs::menu_line().or_else(|| {
+                    setup::STALE_GRANT
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .then(|| "⚠ permissions".to_owned())
+                })
+            }),
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
@@ -1207,6 +1214,19 @@ fn setup_services(
             }
         }),
     );
+    // 08: the identity and results of the last successful probe, for the stale check.
+    let board = board.with_record(data_dir().join("permissions-verified.json"));
+    // e2e `stale-grant`: these read denied and possibly stale until repaired (a dry run).
+    #[cfg(feature = "dev-harness")]
+    if let Some(list) = arg_value(args, "--harness-stale-grant") {
+        use parliq_ipc::PermissionCapability as P;
+        let caps: Vec<P> = list
+            .split(',')
+            .filter_map(|c| serde_json::from_value(serde_json::Value::from(c.trim())).ok())
+            .collect();
+        tracing::info!(?caps, "harness: permissions reported stale until repaired");
+        board.fake_stale(&caps);
+    }
     // e2e `onboarding`: walk the checklist on a machine where every grant is given.
     #[cfg(feature = "dev-harness")]
     if args.iter().any(|a| a == "--harness-permissions-unasked") {

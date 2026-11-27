@@ -64,6 +64,15 @@ pub struct SettingsPane {
     pub progress: HashMap<ModelId, ModelProgressView>,
     pub permissions: Option<PermissionSnapshot>,
     pub meter: Meter,
+    /// Permissions: the capability whose `[repair…]` waits for its confirmation.
+    pub confirm_repair: Option<PermissionCapability>,
+    /// `[fix stale grant]` / onboarding's `[fix stale permissions]`: offer `[repair…]` on
+    /// every failing grant, not only the ones the agent reads as possibly stale.
+    pub reveal_repair: bool,
+    /// The repair in flight; its answer sets the notice.
+    pub repairing: Option<PermissionCapability>,
+    /// Repairs the agent answered (the dev harness waits on them).
+    pub repairs: u32,
     /// Settings › Model: the model whose `[delete]` waits for its confirmation (13 §2.11).
     pub confirm_delete: Option<ModelId>,
     /// Deletes and pauses that landed (the dev harness waits on them).
@@ -92,6 +101,10 @@ impl Default for SettingsPane {
             progress: HashMap::new(),
             permissions: None,
             meter: Meter::default(),
+            confirm_repair: None,
+            reveal_repair: false,
+            repairing: None,
+            repairs: 0,
             confirm_delete: None,
             deleted: 0,
             paused: 0,
@@ -321,6 +334,29 @@ pub fn permission(s: &mut Studio, capability: PermissionCapability, action: Perm
     }
 }
 
+/// `[repair…]` asks first (13 §2.10: it names the service and bundle); `None` cancels.
+pub fn ask_repair(s: &mut Studio, cap: Option<PermissionCapability>) {
+    s.settings.confirm_repair = cap;
+}
+
+/// The confirmed repair: the agent resets this one grant for its own bundle and asks
+/// again (08). Studio never touches TCC itself.
+pub fn repair(s: &mut Studio, cap: PermissionCapability) {
+    s.settings.confirm_repair = None;
+    tracing::info!(?cap, "permission repair confirmed");
+    if send(
+        s,
+        SetupCall::Permission {
+            capability: cap,
+            action: PermissionAction::Repair,
+        },
+    ) {
+        s.settings.repairing = Some(cap);
+    } else {
+        s.settings.notice = Some(Notice::Err("permissions · needs the agent".into()));
+    }
+}
+
 /// `[get]`, `[verify]`, `[pause]`, `[resume]` and the confirmed `[delete]` on a catalogue
 /// model (13 §2.11). The agent does the work; progress and the new list come back.
 pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
@@ -521,6 +557,11 @@ fn apply(s: &mut Studio, r: SetupReply) {
                 }
             };
             tracing::info!(?code, what, "agent refused a setup request");
+            if p.repairing
+                .is_some_and(|c| format!("{c:?}").to_lowercase() == what)
+            {
+                p.repairing = None;
+            }
             // A refused model job never started: drop its queued placeholder.
             p.progress
                 .retain(|id, g| !(id.as_str() == what && g.stage == ModelStage::Queued));
@@ -529,7 +570,19 @@ fn apply(s: &mut Studio, r: SetupReply) {
                 send(s, SetupCall::GetSettings);
             }
         }
-        SetupReply::Permissions(snap) => p.permissions = Some(snap),
+        SetupReply::Permissions(snap) => {
+            // A repair's answer: what to do next is in the capability's reason.
+            if let Some(cap) = p.repairing.take() {
+                p.repairs += 1;
+                let next = snap
+                    .get(cap)
+                    .and_then(|v| v.reason.clone())
+                    .unwrap_or_else(|| "repaired".into());
+                tracing::info!(next = %next, "permission repair answered");
+                p.notice = Some(Notice::Ok(next));
+            }
+            p.permissions = Some(snap);
+        }
         SetupReply::Devices(d) => p.devices = d,
         SetupReply::Models(m) => {
             // A finished job's progress gives way to the registry state.

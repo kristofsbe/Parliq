@@ -1605,6 +1605,19 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     } else {
         models_home = PathBuf::new();
     }
+    // stale-grant: Accessibility reads possibly stale until Studio repairs it (dry run).
+    let stale_script;
+    if scenario == "stale-grant" {
+        stale_script = setup::write_stale_script(&dir)?
+            .to_string_lossy()
+            .into_owned();
+        extra.extend([
+            "--harness-stale-grant",
+            "ax",
+            "--harness-onboarding-script",
+            &stale_script,
+        ]);
+    }
     let (studio_from, agent_from) = (crate::studio::log_len(), agent_log().len());
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
@@ -1654,6 +1667,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "quit-drain",
             "studio-labs",
             "onboarding",
+            "stale-grant",
             "editor-draft",
             "editor-recover",
         ]
@@ -1875,6 +1889,9 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                     &mut checks,
                     &mut takes,
                 )?;
+            }
+            "stale-grant" => {
+                setup::stale_grant(&dir, studio_from, agent_from, &mut checks)?;
             }
             "studio-models" => {
                 setup::studio_models(

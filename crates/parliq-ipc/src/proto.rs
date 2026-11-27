@@ -661,8 +661,8 @@ impl PermissionCapability {
     ];
 }
 
-/// 02b `PermissionAction`. `Repair` (the bundle-scoped stale-grant reset, 08) is answered
-/// `Unsupported` until that flow is built.
+/// 02b `PermissionAction`. `Repair` is the explicit bundle-scoped reset of one service
+/// (08), then a fresh request; it answers the snapshot like the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionAction {
@@ -695,6 +695,17 @@ pub struct CapabilityView {
     pub probed_at_ms: Option<i64>,
     pub reason: Option<String>,
     pub possibly_stale: bool,
+    /// What an explicit `Repair` resets (13 §2.10: it names the service and bundle);
+    /// `None` when this capability has no bundle-scoped reset. Additive to 02b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<RepairHint>,
+}
+
+/// The service and app a `Repair` resets (08: `tccutil reset <service> <bundle>`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepairHint {
+    pub service: String,
+    pub bundle_id: String,
 }
 
 impl CapabilityView {

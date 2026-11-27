@@ -426,15 +426,18 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             PermissionCapability::ActiveTap => "ACTIVE TAP",
             PermissionCapability::Post => "POST EVENTS",
         };
-        let mut r = row().gap(8.0).center_y().child(
+        let mut r = row().gap(8.0).center_y().flex_wrap().child(
             mono(grant_word(v), ink.fg)
                 .w(90.0)
                 .key(format!("perm-{cap:?}")),
         );
         if let Some(reason) = v.and_then(|v| v.reason.clone()) {
-            r = r.child(mono(reason, ink.muted));
+            r = r.child(mono(reason, ink.muted).wrap().min_w(0.0));
         }
-        if cap != PermissionCapability::ActiveTap && !v.is_some_and(|v| v.ok()) {
+        let failing = !v.is_some_and(|v| v.ok());
+        if let Some(b) = repair_button(s, cap, "perm", ink) {
+            r = r.child(b);
+        } else if cap != PermissionCapability::ActiveTap && failing {
             r = r.child(
                 button(&format!("perm-open-{cap:?}"), "↗", "open settings", ink).on_press(
                     move |s: &mut Studio| {
@@ -444,7 +447,25 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             );
         }
         c = c.child(line(name, r, ink));
+        if let Some(confirm) = repair_confirm(s, cap, ink) {
+            c = c.child(row().w_full().pl(LABEL_W + 8.0).child(confirm));
+        }
     }
+    c = c.child(
+        row()
+            .pl(LABEL_W + 8.0)
+            .gap(8.0)
+            .center_y()
+            .child(
+                button("perm-fix-stale", "?", "fix stale grant", ink).on_press(|s: &mut Studio| {
+                    s.settings.reveal_repair = !s.settings.reveal_repair;
+                }),
+            )
+            .child(mono(
+                "for a grant system settings shows on that still fails, e.g. after a rebuild",
+                ink.muted,
+            )),
+    );
 
     // ── advanced
     c = c.child(section("advanced", ink));
@@ -464,6 +485,75 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
                 stick_bottom: false,
             })
             .child(c),
+    )
+}
+
+/// `[repair…]` for a grant the agent reads as possibly stale, or for any failing one
+/// once `[fix stale grant]` is on, when the agent can reset it (13 §2.10).
+pub(crate) fn repair_button(
+    s: &Studio,
+    cap: PermissionCapability,
+    prefix: &str,
+    ink: Ink,
+) -> Option<El> {
+    let p = &s.settings;
+    let v = p.permissions.as_ref().and_then(|x| x.get(cap))?;
+    v.repair.as_ref()?;
+    let offer = v.possibly_stale || (p.reveal_repair && !v.ok());
+    if !offer || p.confirm_repair == Some(cap) {
+        return None;
+    }
+    Some(
+        button(&format!("{prefix}-repair-{cap:?}"), "⚠", "repair…", ink)
+            .on_press(move |s: &mut Studio| settings::ask_repair(s, Some(cap))),
+    )
+}
+
+/// The repair's confirmation: what it resets, for which app, and what happens next.
+pub(crate) fn repair_confirm(s: &Studio, cap: PermissionCapability, ink: Ink) -> Option<El> {
+    let p = &s.settings;
+    if p.confirm_repair != Some(cap) {
+        return None;
+    }
+    let hint = p
+        .permissions
+        .as_ref()
+        .and_then(|x| x.get(cap))
+        .and_then(|v| v.repair.clone())?;
+    let what = hint.service.to_lowercase();
+    Some(
+        col()
+            .gap(6.0)
+            .key(format!("repair-confirm-{cap:?}"))
+            .child(
+                mono(
+                    format!(
+                        "repair {what} for {}: parliq removes its own {what} entry (tccutil reset {} {}) and asks again. other apps keep theirs.",
+                        hint.bundle_id, hint.service, hint.bundle_id
+                    ),
+                    ink.fg,
+                )
+                .wrap(),
+            )
+            .child(
+                mono(
+                    "then allow parliq in the prompt, or switch it on in system settings › privacy & security. the row turns green by itself.",
+                    ink.muted,
+                )
+                .wrap(),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(&format!("repair-yes-{cap:?}"), "⏎", "repair", ink)
+                            .on_press(move |s: &mut Studio| settings::repair(s, cap)),
+                    )
+                    .child(
+                        button(&format!("repair-no-{cap:?}"), "esc", "cancel", ink)
+                            .on_press(|s: &mut Studio| settings::ask_repair(s, None)),
+                    ),
+            ),
     )
 }
 
