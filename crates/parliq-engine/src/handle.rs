@@ -56,6 +56,8 @@ enum EngineCmd {
         take: TakeId,
     },
     SetDwell(Dwell),
+    /// The daily model changed: later loads use this loader (ADR-0XX).
+    ReplaceLoader(Loader),
     /// Re-reads the published pressure level.
     Wake,
     /// Ends the engine thread after the commands queued before it.
@@ -213,6 +215,14 @@ impl EngineHandle {
 
     fn post(&self, cmd: EngineCmd) -> Result<(), EngineError> {
         self.tx.send(cmd).map_err(|_| EngineError::Disconnected)
+    }
+
+    /// Switches the daily model (Settings › Model `[use]`, ADR-0XX): later loads use
+    /// `loader`. A loaded model is dropped once no take holds it, so a take in flight
+    /// finishes on the model it began with; the next press or prewarm loads the new one.
+    /// Ordered with `begin`: a take begun after this call never runs the old model.
+    pub fn replace_loader(&self, loader: Loader) -> Result<(), EngineError> {
+        self.post(EngineCmd::ReplaceLoader(loader))
     }
 
     pub fn prewarm(&self) -> Result<(), EngineError> {
@@ -527,6 +537,11 @@ impl Thread {
             }
             EngineCmd::SetDwell(dwell) => {
                 self.residency.set_dwell(dwell);
+            }
+            EngineCmd::ReplaceLoader(loader) => {
+                self.loader = loader;
+                tracing::info!("engine: daily model switched");
+                self.apply(ResidencyEvent::ModelSwitched);
             }
             EngineCmd::Wake | EngineCmd::Shutdown => {}
             EngineCmd::Begin {

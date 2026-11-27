@@ -22,8 +22,12 @@ impl Dwell {
 pub enum ResidencyEvent {
     /// The selected model is verified on disk (`Unloaded → Parked`).
     ModelVerified,
-    /// The selected model was switched or deleted.
+    /// The selected model was deleted.
     ModelRemoved,
+    /// The daily model changed (Settings › Model `[use]`): a loaded model is dropped as soon
+    /// as no take holds it, and the next lease or warm request loads the new one. A take in
+    /// flight keeps the model it began with.
+    ModelSwitched,
     /// A take's session starts at key-down and holds a lease until it is released.
     Lease,
     /// An explicit warm request without a take.
@@ -69,6 +73,8 @@ pub struct Residency {
     park_after: bool,
     /// The model was removed while in use: go to `Unloaded` when the last lease ends.
     removed: bool,
+    /// The daily model changed while in use: park when the last lease ends.
+    switched: bool,
 }
 
 impl Residency {
@@ -87,6 +93,7 @@ impl Residency {
             earned: false,
             park_after: false,
             removed: false,
+            switched: false,
         }
     }
 
@@ -141,6 +148,16 @@ impl Residency {
                 self.earned = true;
                 self.state = S::Loading;
                 Some(A::Load)
+            }
+            (S::Unloaded, E::ModelSwitched) => {
+                self.state = S::Parked;
+                None
+            }
+            (S::Parked, E::ModelSwitched) => None,
+            (S::Warm, E::ModelSwitched) => self.park(),
+            (S::Active | S::Loading, E::ModelSwitched) => {
+                self.switched = true;
+                None
             }
             (S::Parked | S::Warm, E::ModelRemoved) => {
                 let was_warm = self.state == S::Warm;
@@ -246,7 +263,8 @@ impl Residency {
             self.reset(ResidencyState::Unloaded);
             return Some(ResidencyAction::Unload);
         }
-        if self.park_after || self.pressure >= PressureLevel::Warn || !self.earned {
+        if self.switched || self.park_after || self.pressure >= PressureLevel::Warn || !self.earned
+        {
             return self.park();
         }
         if restart {
@@ -273,6 +291,7 @@ impl Residency {
         self.deadline = None;
         self.earned = false;
         self.park_after = false;
+        self.switched = false;
         if state == ResidencyState::Unloaded {
             self.removed = false;
         }
@@ -508,6 +527,32 @@ mod tests {
                     (E::Release, 2, Some(Unload), Unloaded),
                     (E::Lease, 3, Some(Deferred), Unloaded),
                     (E::ModelVerified, 4, None, Parked),
+                ],
+            ),
+            (
+                // ADR-0XX (daily model switch): the take in flight keeps its model; the
+                // old one is dropped after it, and the next press loads the new one.
+                "model switched during a take parks after it; while Warm parks at once",
+                d,
+                &[
+                    (E::Lease, 0, Some(Load), Loading),
+                    (E::LoadFinished { ok: true }, 0, None, Active),
+                    (E::ModelSwitched, 1, None, Active),
+                    (E::Release, 2, Some(Unload), Parked),
+                    (E::Lease, 3, Some(Load), Loading),
+                    (E::LoadFinished { ok: true }, 3, None, Active),
+                    (E::Release, 4, None, Warm),
+                    (E::ModelSwitched, 5, Some(Unload), Parked),
+                    (E::ModelSwitched, 6, None, Parked),
+                ],
+            ),
+            (
+                "a switch to an installed model makes an unloaded engine loadable",
+                d,
+                &[
+                    (E::ModelRemoved, 0, None, Unloaded),
+                    (E::ModelSwitched, 1, None, Parked),
+                    (E::Lease, 2, Some(Load), Loading),
                 ],
             ),
         ];
