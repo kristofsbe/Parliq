@@ -622,7 +622,12 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Proof:**
   - `parliq-store` `vocabulary_edits_write_rule_revisions` covers CAS, receipts, compile refusal, row revisions and old snapshots.
   - The agent's `vocabulary::saved_term_reaches_cleanup_and_bias` takes a term saved in the store through S5 and into the `BiasContext`; a take frozen before the edit keeps the old rules.
-  - `e2e vocabulary` (below).
+  - `e2e vocabulary` on mini-m4 (`results/e2e/1795772996-vocabulary/`, all 9 checks pass). The launch saves `Ghostty` (no sounds-like spelling), creating revision 2.
+    - S2c clip t19 ("Open a new tab in Ghostty and run the tests.", `say -v Moira`): the Core ML engine itself spells `Ghostty`, which it doesn't do unbiased (`Ghosty`). It's pasted into TextEdit as `Open a new tab in Ghostty and run the tests.`
+    - The near-miss control `Our ghost story kept the kids awake.` and `Hello world` are unchanged.
+    - All three takes store `rule_revision_id = 2`.
+    - Key-up → text: 59 / 54 / 99 ms.
+    - The first take is a cold press (11 ms uncovered, `✂?` and `start may be cut`, as designed), and its text is complete.
 
 ### ADR-0XX · S2c shadow-trie biasing as built: riding shadows, window 3.0 nats, judged on equal frames (Accepted, M3; desk-1 ORT measurement, Core ML spot check on mini-m4; M1 Pro personal-corpus run pending)
 - **Where.** `parliq_decode::decode_transducer_chunk_biased` with a per-take `BiasState`. `parliq_engine::bias::bias_state` builds it from the take's `BiasContext`, and both the Core ML and ORT sessions do the same. Warm-up probes never get one (04 §8.3). The fenced replay passes the take's context.
