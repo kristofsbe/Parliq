@@ -636,6 +636,12 @@ impl Session<'_> {
                 };
                 self.edit_vocabulary(expected_rules, edit.clone(), receipt)
             }
+            IpcRequest::TeachPreview {
+                ref edit,
+                expected_rules,
+                ref page,
+                focus,
+            } => self.teach_preview(edit, expected_rules, page, focus),
             ref req @ (IpcRequest::SetPin { .. }
             | IpcRequest::DeleteHistory { .. }
             | IpcRequest::Rerun { .. }
@@ -1157,6 +1163,72 @@ impl Session<'_> {
                 let e = history_ops::store_error(e);
                 IpcResponse::error(e.0, e.1)
             }
+        }
+    }
+
+    /// 02b `TeachPreview` (13 §2.12): the takes `edit` would change, paged by offset into
+    /// that list (newest first). Nothing is stored.
+    fn teach_preview(
+        &mut self,
+        edit: &parliq_core::text::VocabularyEdit,
+        expected: u64,
+        page: &Page,
+        focus: Option<TakeId>,
+    ) -> IpcResponse {
+        let from = match page.cursor.as_deref().map(str::parse::<usize>) {
+            None => 0,
+            Some(Ok(n)) => n,
+            Some(Err(_)) => return IpcResponse::error(ErrorCode::InvalidArgument, "bad cursor"),
+        };
+        let ctx = self.ctx;
+        let reader = match self.reader() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        let t0 = std::time::Instant::now();
+        match crate::vocabulary::teach_preview(
+            reader,
+            &ctx.ops.vocabulary,
+            expected,
+            edit,
+            focus,
+            &ctx.ops.busy,
+        ) {
+            Ok(o) => {
+                let matches = o.changes.len();
+                tracing::info!(
+                    matches,
+                    scanned = o.scanned,
+                    focus_changes = o.focus.as_ref().map(|f| f.before != f.after),
+                    ms = t0.elapsed().as_millis() as u64,
+                    "teach preview"
+                );
+                let limit = usize::from(page.limit.clamp(1, parliq_ipc::MAX_PAGE));
+                let to = (from + limit).min(matches);
+                let commit_revision = ctx.status.snapshot().map_or(0, |s| s.commit_revision);
+                let next_cursor = (to < matches).then(|| to.to_string());
+                let items = o.changes.into_iter().skip(from).take(to.saturating_sub(from));
+                IpcResponse::TeachPreview {
+                    matches: matches as u64,
+                    changes: PageOf {
+                        items: items.collect(),
+                        next_cursor,
+                        commit_revision,
+                    },
+                    warnings: o.warnings,
+                    scanned: o.scanned,
+                    focus: o.focus,
+                }
+            }
+            Err(crate::vocabulary::TeachError::Conflict { current }) => IpcResponse::Error {
+                code: ErrorCode::Conflict,
+                current_revision: Some(current),
+                message: format!("rule revision {current} is current"),
+            },
+            Err(crate::vocabulary::TeachError::Invalid(m)) => {
+                IpcResponse::error(ErrorCode::InvalidArgument, m)
+            }
+            Err(crate::vocabulary::TeachError::Store(e)) => op_response(history_ops::store_error(e)),
         }
     }
 

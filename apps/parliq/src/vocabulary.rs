@@ -190,6 +190,163 @@ pub fn save_and_publish(
     Ok(saved.rules_revision)
 }
 
+/// The newest takes a teach preview replays (13 §2.12). A bigger History is previewed over
+/// its newest takes, and the reply says how many were scanned.
+pub const TEACH_SCAN: u32 = 1000;
+/// Characters of context either side of a change in a `TeachChange` excerpt.
+const EXCERPT_CONTEXT: usize = 40;
+
+/// A teach preview: what the edit changes across History, with the taught take whole.
+#[derive(Debug)]
+pub struct TeachOutcome {
+    pub changes: Vec<parliq_ipc::TeachChange>,
+    pub scanned: u64,
+    pub warnings: Vec<parliq_core::text::RulesWarning>,
+    pub focus: Option<parliq_ipc::TeachChange>,
+}
+
+/// Why a teach preview was refused.
+#[derive(Debug)]
+pub enum TeachError {
+    /// The library moved on: `current` is the rule revision new takes use.
+    Conflict { current: u64 },
+    /// The edit names a missing row, or the candidate library doesn't compile.
+    Invalid(String),
+    Store(StoreError),
+}
+
+impl From<StoreError> for TeachError {
+    fn from(e: StoreError) -> Self {
+        TeachError::Store(e)
+    }
+}
+
+/// 02b `TeachPreview` (13 §2.12): replays the newest stored raw transcripts through cleanup
+/// with the current vocabulary and with `edit` applied to it, each take with its own frozen
+/// style and stages (today's settings for takes stored without them), and returns the takes
+/// whose text changes. Nothing is stored or published. Runs on an IPC thread and yields to
+/// live dictation (`busy`) between takes; never on the coordinator.
+pub fn teach_preview(
+    reader: &parliq_store::StoreReader,
+    cell: &VocabularyCell,
+    expected: u64,
+    edit: &VocabularyEdit,
+    focus: Option<parliq_core::TakeId>,
+    busy: &std::sync::atomic::AtomicBool,
+) -> Result<TeachOutcome, TeachError> {
+    let stored = reader.current_rules()?;
+    if stored.id != expected {
+        return Err(TeachError::Conflict { current: stored.id });
+    }
+    // Both sides compiled the way `publish` compiles: the stored library plus the
+    // harness's rules, so the preview never depends on what the cell last published.
+    let current = Vocabulary::build(Some(stored.id), &stored.dictionary, &cell.extra)
+        .ok_or_else(|| TeachError::Invalid("the current vocabulary doesn't compile".into()))?;
+    let (terms, rules) =
+        parliq_clean::teach::apply_edit(&stored.dictionary.terms, &stored.dictionary.rules, edit)
+            .map_err(|e| TeachError::Invalid(e.to_string()))?;
+    let dict = Dictionary {
+        terms,
+        rules,
+        ..Dictionary::default()
+    };
+    let (candidate, warnings) = {
+        let mut all = dict.rules.clone();
+        let base = all.iter().map(|r| r.id.0).max().unwrap_or(0);
+        all.extend(cell.extra.iter().zip(1u32..).map(|(r, i)| UserRuleSpec {
+            id: parliq_core::UserRuleId(base + i),
+            ..r.clone()
+        }));
+        Rules::compile(&dict.terms, &all).map_err(|errors| {
+            TeachError::Invalid(
+                errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            )
+        })?
+    };
+    let settings = reader.current_settings()?.settings;
+    let cleanup_of = |v: &parliq_store::VersionInputs| {
+        crate::cleanup::TakeCleanup::from_resolved(&v.resolved).unwrap_or_else(|| {
+            crate::cleanup::resolve(&settings.cleanup, v.target_bundle.as_deref())
+        })
+    };
+    let one = |v: &parliq_store::VersionInputs| -> Option<(String, String)> {
+        let take = cleanup_of(v);
+        let config = take.config();
+        let item = parliq_clean::teach::ReplayItem {
+            key: (),
+            transcript: &v.transcript,
+            style: take.style,
+            lists: Some(take.lists),
+            config: &config,
+        };
+        parliq_clean::teach::replay([item], &current.compiled, &candidate, || {})
+            .pop()
+            .map(|c| (c.before, c.after))
+    };
+    let ids = reader.teach_takes(TEACH_SCAN)?;
+    let scanned = ids.len() as u64;
+    let mut changes = Vec::new();
+    for id in ids {
+        // Live dictation first: wait out a take in flight (bounded), then go on.
+        let t0 = std::time::Instant::now();
+        while busy.load(std::sync::atomic::Ordering::Acquire)
+            && t0.elapsed() < std::time::Duration::from_secs(60)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let Some(v) = reader.version_inputs(Some(id), None)? else {
+            continue; // purged or deleted since the list was read
+        };
+        if let Some((before, after)) = one(&v) {
+            let (before, after) =
+                parliq_clean::teach::excerpt(&before, &after, EXCERPT_CONTEXT);
+            changes.push(parliq_ipc::TeachChange {
+                take: v.take,
+                version: v.version,
+                before,
+                after,
+            });
+        }
+    }
+    let focus = match focus {
+        Some(take) => reader.version_inputs(Some(take), None)?.map(|v| {
+            let (before, after) = one(&v).unwrap_or_else(|| {
+                let take = cleanup_of(&v);
+                let config = take.config();
+                let input = parliq_clean::CleanInput {
+                    transcript: &v.transcript,
+                    style: take.style,
+                    target: parliq_clean::Target::Standalone { single_line: false },
+                    screen_terms: &[],
+                    lists: Some(take.lists),
+                };
+                let mut scratch = parliq_clean::Scratch::new();
+                let text = parliq_clean::clean(&input, &current.compiled, &config, &mut scratch)
+                    .text
+                    .into_owned();
+                (text.clone(), text)
+            });
+            parliq_ipc::TeachChange {
+                take: v.take,
+                version: v.version,
+                before,
+                after,
+            }
+        }),
+        None => None,
+    };
+    Ok(TeachOutcome {
+        changes,
+        scanned,
+        warnings,
+        focus,
+    })
+}
+
 /// `--vocab-term "Canonical|sounds like|another"` (dev harness, repeatable): adds terms
 /// through the real store path at startup, for e2e.
 #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]

@@ -841,3 +841,140 @@ fn history_requests_over_ipc() {
     };
     assert_eq!(s.navigation, None);
 }
+
+// Protects AC-14.1 and the M4 exit row ("teaching a term fixes it in the preview before
+// saving") through the agent's real IPC service and store: `TeachPreview` replays stored
+// takes with the candidate library and counts the ones it changes (the near-miss control
+// stays), shows the taught take whole, writes nothing; a stale library is `Conflict`; the
+// same edit saved with `EditVocabulary` invalidates `Topic::Vocabulary` and reaches the
+// cleanup History's re-runs use, and a second preview of it changes nothing.
+#[test]
+fn teach_preview_over_ipc() {
+    use parliq_ipc::*;
+    let agent = Agent::start();
+    let rules = parliq_clean::Rules::default();
+    let pcm = vec![0i16; 1600];
+    let (a, _) = seed_take(
+        &agent,
+        "com.apple.TextEdit",
+        "Open a new tab in Ghosty and run the tests.",
+        &pcm,
+        &rules,
+    );
+    let (_, _) = seed_take(
+        &agent,
+        "com.apple.TextEdit",
+        "Our ghost story kept the kids awake.",
+        &pcm,
+        &rules,
+    );
+    let (c3, _) = seed_take(
+        &agent,
+        "com.apple.TextEdit",
+        "I restarted ghosty twice.",
+        &pcm,
+        &rules,
+    );
+    let mut c = agent.client();
+    assert!(matches!(
+        c.hello_as(1, ClientKind::Studio),
+        ServerHello::Welcome(_)
+    ));
+    let mut ev = Vec::new();
+    assert!(matches!(
+        c.call(
+            IpcRequest::Subscribe {
+                after_status_revision: None,
+                topics: vec![Topic::Vocabulary],
+            },
+            &mut ev
+        ),
+        IpcResponse::Subscribed { .. }
+    ));
+    let edit = parliq_clean::teach::teach_edit(&[], "Ghosty", "Ghostty", None, false);
+    let preview = |c: &mut Client, ev: &mut Vec<IpcEvent>, expected| {
+        c.call(
+            IpcRequest::TeachPreview {
+                edit: edit.clone(),
+                expected_rules: expected,
+                page: Page {
+                    cursor: None,
+                    limit: 50,
+                },
+                focus: Some(a),
+            },
+            ev,
+        )
+    };
+    let IpcResponse::TeachPreview {
+        matches,
+        changes,
+        scanned,
+        focus,
+        ..
+    } = preview(&mut c, &mut ev, 1)
+    else {
+        panic!("no preview: {:?}", preview(&mut c, &mut ev, 1))
+    };
+    assert_eq!((matches, scanned), (2, 3));
+    // Newest first: the "restarted" take, then the taught one.
+    assert_eq!(
+        changes.items.iter().map(|x| x.take).collect::<Vec<_>>(),
+        [c3, a]
+    );
+    assert_eq!(changes.items[0].after, "I restarted Ghostty twice.");
+    let f = focus.expect("focus take");
+    assert_eq!(
+        (f.before.as_str(), f.after.as_str()),
+        (
+            "Open a new tab in Ghosty and run the tests.",
+            "Open a new tab in Ghostty and run the tests."
+        )
+    );
+    assert!(matches!(
+        preview(&mut c, &mut ev, 7),
+        IpcResponse::Error {
+            code: ErrorCode::Conflict,
+            current_revision: Some(1),
+            ..
+        }
+    ));
+    let reader = StoreReader::open(agent.store.db_path()).unwrap();
+    assert_eq!(reader.current_rules().unwrap().id, 1, "a preview writes nothing");
+
+    let IpcResponse::VocabularySaved { rules_revision, .. } = c.call(
+        IpcRequest::EditVocabulary {
+            expected_rules: 1,
+            edit: edit.clone(),
+        },
+        &mut ev,
+    ) else {
+        panic!("not saved")
+    };
+    assert_eq!(rules_revision, 2);
+    c.until(&mut ev, |e| {
+        matches!(e, IpcEvent::StoreChanged { topics, .. } if topics.contains(&Topic::Vocabulary))
+    });
+    let now = agent.ctx.ops.vocabulary.current();
+    assert_eq!(
+        (now.revision, now.terms[0].canonical.as_str()),
+        (Some(2), "Ghostty")
+    );
+    // Teaching the saved term again changes nothing more.
+    let again = parliq_clean::teach::teach_edit(&now.terms, "Ghosty", "Ghostty", None, false);
+    let IpcResponse::TeachPreview { matches, focus, .. } = c.call(
+        IpcRequest::TeachPreview {
+            edit: again,
+            expected_rules: 2,
+            page: Page::default(),
+            focus: Some(a),
+        },
+        &mut ev,
+    ) else {
+        panic!("no second preview")
+    };
+    let f = focus.expect("focus take");
+    assert_eq!(matches, 0);
+    assert_eq!(f.before, f.after);
+    assert!(f.after.contains("Ghostty"));
+}
