@@ -22,6 +22,7 @@ mod pipeline;
 mod render;
 mod rules;
 mod stages;
+pub mod teach;
 mod tokenize;
 mod wordlists;
 
