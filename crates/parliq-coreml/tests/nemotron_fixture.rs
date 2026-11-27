@@ -2,7 +2,8 @@
 //! `decoder.parliq-bin` + `decoder-golden.json` from `tools/convert/decoder_bin.py` in
 //! `~/parliq-models/nemotron-en/`; run on mini-m4 with
 //! `cargo test --release -p parliq-coreml --test nemotron_fixture -- --ignored --nocapture`).
-//! Set `PARLIQ_S2B_OUT=<file>` to write the S2b decoder record.
+//! Set `PARLIQ_S2B_OUT=<file>` to write the S2b decoder record. Without the converted pack
+//! (it isn't in the model catalog), the parts that need it are skipped with a printed line.
 #![cfg(target_os = "macos")]
 #![allow(clippy::expect_used, clippy::unwrap_used)] // test harness
 
@@ -16,7 +17,7 @@ use parliq_decode::{
     DecoderState, DecoderWeights, LstmState, decode_transducer_chunk,
 };
 use parliq_engine::{BiasContext, CancelToken, InferencePriority, SpeechEngine};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,6 +31,26 @@ fn root() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("parliq-models")
         })
+}
+
+/// The locally converted dev files in `dir` (not part of the model catalog): true when all of
+/// `files` exist, else one printed line naming what's missing and how to build it.
+fn converted(dir: &Path, files: &[&str], what: &str) -> bool {
+    let missing: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| !dir.join(f).exists())
+        .collect();
+    if missing.is_empty() {
+        return true;
+    }
+    eprintln!(
+        "skipped {what}: {} missing in {} (dev-only; build with tools/convert/decoder_bin.py \
+         --out decoder.parliq-bin --golden decoder-golden.json, see tools/convert/README.md)",
+        missing.join(" and "),
+        dir.display()
+    );
+    false
 }
 
 fn words(s: &str) -> Vec<String> {
@@ -84,7 +105,16 @@ fn fixture_transcribes_and_push_size_does_not_change_output() {
     // The decoders over decoder.parliq-bin give the same transcript; a word may land up to
     // two encoder frames apart where Core ML's FP16 joint has a near-tie between blank and
     // the token (s2b_decoder_parity_and_speed checks the tie).
-    for kind in [DecoderKind::Accelerate, DecoderKind::Cpu] {
+    let kinds = if converted(
+        &root.join("nemotron-en"),
+        &[DECODER_BIN],
+        "the Accelerate and portable decoder comparison",
+    ) {
+        &[DecoderKind::Accelerate, DecoderKind::Cpu][..]
+    } else {
+        &[]
+    };
+    for &kind in kinds {
         let other = NemotronEngine::load_with(&root.join("nemotron-en"), 160, kind)
             .unwrap()
             .transcribe_batch(
@@ -349,6 +379,13 @@ fn s2b_decoder_parity_and_speed() {
     const PROBE_ROUNDS: usize = 10;
     let root = root();
     let dir = root.join("nemotron-en");
+    if !converted(
+        &dir,
+        &[DECODER_BIN, "decoder-golden.json"],
+        "s2b_decoder_parity_and_speed",
+    ) {
+        return;
+    }
     let audio = parliq_audio::wav::read_mono_16k(&root.join("fixtures/s1-en.wav")).unwrap();
     let eng = NemotronEngine::load_with(&dir, 160, DecoderKind::CoreMlStep).unwrap();
     let enc = eng.encode_batch(&audio).unwrap();

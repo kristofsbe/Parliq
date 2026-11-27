@@ -970,7 +970,8 @@ pub mod hud { pub const W: f32 = 232.0; pub const H: f32 = 36.0; pub const W_RT:
 - **Section headers** use the ASCII rule style `── title ──────────` in Departure Mono 11, with the rule filling the width in `rule` colour.
 - **Buttons:** 1 px border, 24 pt high, horizontal padding 8, label in Space Grotesk 13/500. Pressed = 1 px inset (content moves 1 pt down/right). Primary = inverse. Key hints are shown in mono, inside brackets, before the label where useful: `[⌘R run]`.
 - **Inputs:** 1 px border, 28 pt high, no fill. Focus = ember 1 px outline with a 1 px offset.
-- **Tables:** no zebra stripes, 1 px `rule` row separators, uppercase mono header with a 1 px fg rule below it.
+- **Tables:** no zebra stripes, 1 px `rule` row separators, uppercase mono header with a 1 px fg rule below it. Numeric columns keep a fixed width; the label column takes what's left, and a long label is cut with `…` at least 12 pt before the first numeric column.
+- **Text that doesn't fit is cut with `…`, never clipped mid-glyph.** Paths and file names are cut in the middle so the root and the last folder stay visible (`/Users/…/results/exports`); a field shows its whole text while it has focus. Labels are cut at the end. Wrapped notes keep the pane's padding on both sides.
 
 ### 5.6 Glyphs and icons
 
