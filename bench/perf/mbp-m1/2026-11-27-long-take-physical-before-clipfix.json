@@ -1,0 +1,495 @@
+{
+  "budget_eligible": true,
+  "checks": [
+    {
+      "detail": "0 of 9 takes released while the target was not key and active",
+      "name": "target_frontmost_at_key_up",
+      "pass": true
+    },
+    {
+      "detail": "0 of 9 takes where signpost key-up→transcript is missing or differs from the harness report",
+      "name": "signposts_match_harness",
+      "pass": true
+    },
+    {
+      "detail": "0 of 9 takes above 0.08 WER vs the script",
+      "name": "take_text",
+      "pass": true
+    },
+    {
+      "detail": "561 disk.* intervals in the run",
+      "name": "disk_signposts_present",
+      "pass": true
+    },
+    {
+      "detail": "4 pasted takes checked; started between key-up and paste: []; running at key-up (not failed): 0",
+      "name": "no_disk_wait_on_paste_path",
+      "pass": true
+    },
+    {
+      "detail": "5 of 4 delivered takes observed in the target",
+      "name": "text_observed_in_target",
+      "pass": false
+    },
+    {
+      "detail": "key-up→transcript p50: 5s Some(74.985) ms, 120s Some(48.694) ms (allowed +25.0 ms)",
+      "name": "release_time_flat",
+      "pass": true
+    }
+  ],
+  "clock": "Mach host ns from os_signpost payloads (t_ns), agent and target on one clock",
+  "commit": "4d169a9",
+  "config": {
+    "cycles": null,
+    "dwell_ms": null,
+    "fixture": [
+      {
+        "label": "5s",
+        "sha256": "51286884674106fda7b316722a309600913da76883632287385288a6b119898e",
+        "wav": "~/Code/p/Parliq/results/fixtures/say-5s.wav"
+      },
+      {
+        "label": "30s",
+        "sha256": "85d4b1a86aa5271579b098c77b7b57490486a435e9043b67b5efea8f444742e9",
+        "wav": "~/Code/p/Parliq/results/fixtures/say-30s.wav"
+      },
+      {
+        "label": "120s",
+        "sha256": "c482472af7e9416db357ba78005ba5f220250d3d0ed16821fb57bff714621816",
+        "wav": "~/Code/p/Parliq/results/fixtures/say-120s.wav"
+      }
+    ],
+    "gap_ms": null,
+    "hud": "core-animation (ADR-040)",
+    "idle_secs": 20,
+    "input": "default input: the owner's voice",
+    "load_avg": "{ 2.62 2.83 3.06 }",
+    "load_avg_start": "{ 5.28 4.34 3.64 }",
+    "takes": 3,
+    "trials_per_cohort": 20
+  },
+  "cue_trials": [],
+  "dictation_during_bench": null,
+  "edges": "physical (the owner's Right Option, CGEvent timestamps)",
+  "gpu_load": null,
+  "host": {
+    "budget_baseline_host": true,
+    "chip": "Apple M1 Pro",
+    "host": "mbp-m1",
+    "input_device": "MacBook Pro Microphone",
+    "load_avg_start": [
+      5.28,
+      4.34,
+      3.64
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "MacBookPro18,1",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "label": "physical keys and voice: mbp-m1 (Apple M1 Pro)",
+  "load_avg_end": [
+    2.62,
+    2.83,
+    3.06
+  ],
+  "metrics": {
+    "by_length": {
+      "120s": {
+        "audio_s": {
+          "max": 125.891,
+          "mean": 118.901,
+          "min": 113.898,
+          "n": 3,
+          "p50": 116.914,
+          "p95": 125.891
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 79.825,
+          "mean": 41.94,
+          "min": 22.651,
+          "n": 3,
+          "p50": 23.346,
+          "p95": 79.825
+        },
+        "fixture_sha256": "c482472af7e9416db357ba78005ba5f220250d3d0ed16821fb57bff714621816",
+        "key_up_to_text_observed_ms_I0_I3": {
+          "n": 0
+        },
+        "key_up_to_transcript_ms": {
+          "max": 105.114,
+          "mean": 67.255,
+          "min": 47.956,
+          "n": 3,
+          "p50": 48.694,
+          "p95": 105.114
+        }
+      },
+      "30s": {
+        "audio_s": {
+          "max": 32.409,
+          "mean": 28.694,
+          "min": 25.662,
+          "n": 3,
+          "p50": 28.012,
+          "p95": 32.409
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 24.99,
+          "mean": 23.254,
+          "min": 21.637,
+          "n": 3,
+          "p50": 23.135,
+          "p95": 24.99
+        },
+        "fixture_sha256": "85d4b1a86aa5271579b098c77b7b57490486a435e9043b67b5efea8f444742e9",
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 64.694,
+          "mean": 61.379,
+          "min": 58.063,
+          "n": 2,
+          "p50": 58.063,
+          "p95": 64.694
+        },
+        "key_up_to_transcript_ms": {
+          "max": 48.364,
+          "mean": 47.176,
+          "min": 46.56,
+          "n": 3,
+          "p50": 46.605,
+          "p95": 48.364
+        }
+      },
+      "5s": {
+        "audio_s": {
+          "max": 6.101,
+          "mean": 5.394,
+          "min": 4.973,
+          "n": 3,
+          "p50": 5.109,
+          "p95": 6.101
+        },
+        "fence_ready_to_transcript_ms_I1": {
+          "max": 57.01,
+          "mean": 45.161,
+          "min": 27.557,
+          "n": 3,
+          "p50": 50.916,
+          "p95": 57.01
+        },
+        "fixture_sha256": "51286884674106fda7b316722a309600913da76883632287385288a6b119898e",
+        "key_up_to_text_observed_ms_I0_I3": {
+          "max": 251864.436,
+          "mean": 84004.356,
+          "min": 58.671,
+          "n": 3,
+          "p50": 89.961,
+          "p95": 251864.436
+        },
+        "key_up_to_transcript_ms": {
+          "max": 82.456,
+          "mean": 70.121,
+          "min": 52.923,
+          "n": 3,
+          "p50": 74.985,
+          "p95": 82.456
+        }
+      }
+    },
+    "clean_pipeline_ms": {
+      "max": 0.738,
+      "mean": 0.379,
+      "min": 0.087,
+      "n": 9,
+      "p50": 0.28,
+      "p95": 0.738
+    },
+    "fence_ready_to_transcript_ms_I1": {
+      "max": 79.825,
+      "mean": 36.785,
+      "min": 21.637,
+      "n": 9,
+      "p50": 24.99,
+      "p95": 79.825
+    },
+    "key_up_to_fence_ready_ms_I0": {
+      "max": 25.44,
+      "mean": 24.728,
+      "min": 21.569,
+      "n": 9,
+      "p50": 25.288,
+      "p95": 25.44
+    },
+    "key_up_to_paste_dispatched_ms_I0_I2": {
+      "max": 84.239,
+      "mean": 59.77,
+      "min": 48.675,
+      "n": 4,
+      "p50": 51.166,
+      "p95": 84.239
+    },
+    "key_up_to_text_observed_ms_I0_I3": {
+      "max": 251864.436,
+      "mean": 50427.165,
+      "min": 58.063,
+      "n": 5,
+      "p50": 64.694,
+      "p95": 251864.436
+    },
+    "key_up_to_transcript_ms": {
+      "max": 105.114,
+      "mean": 61.518,
+      "min": 46.56,
+      "n": 9,
+      "p50": 48.694,
+      "p95": 105.114
+    },
+    "press_to_hud_first_frame_ms": {},
+    "press_to_ready_cue_ms": {},
+    "press_to_sample_ready_ms": {},
+    "transcript_to_paste_dispatched_ms_I2": {
+      "max": 4.606,
+      "mean": 2.634,
+      "min": 1.783,
+      "n": 4,
+      "p50": 2.07,
+      "p95": 4.606
+    }
+  },
+  "pass": false,
+  "paths": {
+    "dir": "~/Code/p/Parliq/results/perf/1795793984-long-take",
+    "events": "~/Code/p/Parliq/results/perf/1795793984-long-take/events.jsonl",
+    "signposts": "~/Code/p/Parliq/results/perf/1795793984-long-take/signposts.ndjson",
+    "target": "~/Code/p/Parliq/results/perf/1795793984-long-take/target.jsonl"
+  },
+  "process": [
+    {
+      "ane_share_mib": 572.0,
+      "cpu_pct_one_core": 127.462,
+      "lifetime_max_phys_footprint_mib": 693.954,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 572.0,
+      "note": "whole long-take loop incl. playback and outcome holds",
+      "own_footprint_mib": 121.735,
+      "phys_footprint_mib": 693.735,
+      "secs": 755.677,
+      "wakeups_per_s": 46.721,
+      "window": "takes_phase"
+    },
+    {
+      "ane_share_mib": 572.0,
+      "cpu_pct_one_core": 125.61,
+      "lifetime_max_phys_footprint_mib": 693.954,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 572.0,
+      "note": "launch (after the control socket came up) to the end of the run",
+      "own_footprint_mib": 121.751,
+      "phys_footprint_mib": 693.751,
+      "secs": 766.931,
+      "wakeups_per_s": 46.181,
+      "window": "whole_run"
+    }
+  ],
+  "residency": null,
+  "scenario": "long-take",
+  "schema": "parliq.perf.v1",
+  "started_unix": 1795793984,
+  "takes": [
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.243,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 50.916,
+      "gesture": 2,
+      "key_up_to_fence_ready_ms": 24.059,
+      "key_up_to_paste_dispatched_ms": null,
+      "key_up_to_text_observed_ms": 251864.436,
+      "key_up_to_transcript_ms": 74.985,
+      "length": "5s",
+      "outcome": "draft",
+      "sample_ready_us": -300011,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": null,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.29,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 24.99,
+      "gesture": 3,
+      "key_up_to_fence_ready_ms": 21.569,
+      "key_up_to_paste_dispatched_ms": 51.166,
+      "key_up_to_text_observed_ms": 64.694,
+      "key_up_to_transcript_ms": 46.56,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300013,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": 4.606,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.732,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": null,
+      "fence_ready_to_transcript_ms": 22.651,
+      "gesture": 4,
+      "key_up_to_fence_ready_ms": 25.302,
+      "key_up_to_paste_dispatched_ms": null,
+      "key_up_to_text_observed_ms": null,
+      "key_up_to_transcript_ms": 47.956,
+      "length": "120s",
+      "outcome": "draft",
+      "sample_ready_us": -300021,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": null,
+      "wer": 0.051
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.087,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 57.01,
+      "gesture": 5,
+      "key_up_to_fence_ready_ms": 25.44,
+      "key_up_to_paste_dispatched_ms": 84.239,
+      "key_up_to_text_observed_ms": 89.961,
+      "key_up_to_transcript_ms": 82.456,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": -300013,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": 1.783,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.28,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": null,
+      "fence_ready_to_transcript_ms": 23.135,
+      "gesture": 6,
+      "key_up_to_fence_ready_ms": 25.223,
+      "key_up_to_paste_dispatched_ms": null,
+      "key_up_to_text_observed_ms": null,
+      "key_up_to_transcript_ms": 48.364,
+      "length": "30s",
+      "outcome": "draft",
+      "sample_ready_us": -300004,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": null,
+      "wer": 0.034
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.694,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": null,
+      "fence_ready_to_transcript_ms": 23.346,
+      "gesture": 7,
+      "key_up_to_fence_ready_ms": 25.347,
+      "key_up_to_paste_dispatched_ms": null,
+      "key_up_to_text_observed_ms": null,
+      "key_up_to_transcript_ms": 48.694,
+      "length": "120s",
+      "outcome": "draft",
+      "sample_ready_us": -300006,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": null,
+      "wer": 0.067
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.089,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 27.557,
+      "gesture": 8,
+      "key_up_to_fence_ready_ms": 25.359,
+      "key_up_to_paste_dispatched_ms": 55.0,
+      "key_up_to_text_observed_ms": 58.671,
+      "key_up_to_transcript_ms": 52.923,
+      "length": "5s",
+      "outcome": "inserted",
+      "sample_ready_us": -300003,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": 2.077,
+      "wer": 0.0
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.256,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": true,
+      "fence_ready_to_transcript_ms": 21.637,
+      "gesture": 9,
+      "key_up_to_fence_ready_ms": 24.961,
+      "key_up_to_paste_dispatched_ms": 48.675,
+      "key_up_to_text_observed_ms": 58.063,
+      "key_up_to_transcript_ms": 46.605,
+      "length": "30s",
+      "outcome": "inserted",
+      "sample_ready_us": -300001,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": 2.07,
+      "wer": 0.034
+    },
+    {
+      "capture_start": "warm",
+      "clean_pipeline_ms": 0.738,
+      "cohort": null,
+      "coverage": "full",
+      "disk_spans_key_up_to_paste": 0,
+      "disk_spans_running_at_key_up": 0,
+      "exact_text_observed": null,
+      "fence_ready_to_transcript_ms": 79.825,
+      "gesture": 10,
+      "key_up_to_fence_ready_ms": 25.288,
+      "key_up_to_paste_dispatched_ms": null,
+      "key_up_to_text_observed_ms": null,
+      "key_up_to_transcript_ms": 105.114,
+      "length": "120s",
+      "outcome": "draft",
+      "sample_ready_us": -300015,
+      "target_focused_at_key_up": true,
+      "transcript_to_paste_dispatched_ms": null,
+      "wer": 0.057
+    }
+  ],
+  "target": {
+    "changes": 10,
+    "focus_events": 19,
+    "screenshot": "~/Code/p/Parliq/results/perf/1795793984-long-take/target.png"
+  }
+}

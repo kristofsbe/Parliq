@@ -1,0 +1,26 @@
+{
+  "0ms": {
+    "cuts": 50,
+    "last_word_changed_vs_1120ms": 6,
+    "second_release_chunk": 0,
+    "text_changed_vs_1120ms": 6
+  },
+  "160ms": {
+    "cuts": 50,
+    "last_word_changed_vs_1120ms": 3,
+    "second_release_chunk": 7,
+    "text_changed_vs_1120ms": 3
+  },
+  "320ms": {
+    "cuts": 50,
+    "last_word_changed_vs_1120ms": 1,
+    "second_release_chunk": 15,
+    "text_changed_vs_1120ms": 1
+  },
+  "640ms": {
+    "cuts": 50,
+    "last_word_changed_vs_1120ms": 1,
+    "second_release_chunk": 30,
+    "text_changed_vs_1120ms": 1
+  }
+}
