@@ -876,6 +876,114 @@ fn checks_board(checks: &[Check]) -> String {
 /// applies its held `friday → 5` (Studio copies the result), re-runs it (a new version),
 /// deletes the hello take (row gone, audio unlinked), takes a `Navigate` from a second
 /// Open Studio, and closes its window. The reopened Studio restores the saved selection.
+/// `studio-polly` (M6a, 13 §7.1): two takes (one with a held edit), then Studio types
+/// `polly` + ⏎ through its harness script. The egg plays to the end by itself: the flight,
+/// then the Squawk Report with numbers from the run's History, and History is unchanged
+/// (no row, version or attempt written). Frames from run.mp4 show the flight and report.
+fn studio_polly(
+    s: &mut Session,
+    dir: &Path,
+    fillers: &Path,
+    hello: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let a = held_take(s, fillers, true, 0)?;
+    let held = a["clean"]["held"].as_array().map_or(0, Vec::len);
+    let b = held_take(s, hello, true, 0)?;
+    let words_said: usize = [&a, &b]
+        .iter()
+        .map(|t| {
+            t["text"]
+                .as_str()
+                .unwrap_or_default()
+                .split_whitespace()
+                .count()
+        })
+        .sum();
+    takes.extend([a, b]);
+    close_textedit();
+    std::thread::sleep(Duration::from_secs(1));
+    let db = run_db();
+    let counts = |db: &Path| -> Result<(i64, i64, i64)> {
+        let c =
+            rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(c.query_row(
+            "SELECT (SELECT count(*) FROM takes), (SELECT count(*) FROM transcript_versions),
+                    (SELECT count(*) FROM delivery_attempts)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?)
+    };
+    let before = counts(&db)?;
+
+    let script = dir.join("studio-script.json");
+    std::fs::write(
+        &script,
+        serde_json::to_string_pretty(&json!([
+            "wait ms 2500",
+            "polly",
+            "wait squawk",
+            "wait polly gone",
+            "wait ms 1000",
+            "close"
+        ]))?,
+    )?;
+    let log_from = crate::studio::log_len();
+    s.studio_open_with(&[
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    let gone = crate::studio::wait_gone(Duration::from_secs(60));
+    checks.push(check(
+        "studio_closes_its_window_and_exits",
+        gone.is_some(),
+        format!("{gone:?}"),
+    ));
+    let log = crate::studio::log_since(log_from);
+    std::fs::write(dir.join("studio.log"), &log)?;
+    let steps: Vec<&str> = log.lines().filter(|l| l.contains("harness step")).collect();
+    checks.push(check(
+        "every_script_step_ok",
+        steps.len() == 6 && steps.iter().all(|l| l.contains("ok=true")),
+        steps.join(" | "),
+    ));
+    let report = log.lines().find(|l| l.contains("squawk report"));
+    let field = |k: &str| {
+        report.and_then(|l| {
+            l.split(&format!("{k}="))
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse::<usize>()
+                .ok()
+        })
+    };
+    checks.push(check(
+        "squawk_counts_history",
+        field("takes") == Some(2)
+            && field("words") == Some(words_said)
+            && field("kept_as_said") == Some(held),
+        format!(
+            "{} (want takes=2 words={words_said} kept_as_said={held})",
+            report.unwrap_or("no squawk report line").trim()
+        ),
+    ));
+    let after = counts(&db)?;
+    checks.push(check(
+        "history_unchanged_by_the_egg",
+        before == after,
+        format!("takes/versions/attempts {before:?} → {after:?}"),
+    ));
+    Ok(())
+}
+
 fn studio_actions(
     s: &mut Session,
     dir: &Path,
@@ -1111,7 +1219,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1421,6 +1529,9 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "studio-actions" => {
                 studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
                 expected_board = Some(checks_board(&checks));
+            }
+            "studio-polly" => {
+                studio_polly(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
             }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.

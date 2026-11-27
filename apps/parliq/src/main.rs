@@ -636,6 +636,8 @@ fn start_dictation(
             thread_init: Some(Box::new(parliq_macos::residency::engine_thread_qos)),
         },
     )?;
+    #[cfg(feature = "dev-harness")]
+    let measured = hud.clone();
     let hud_surface: Arc<dyn HudSurface> = hud;
     let mut tap = parliq_macos::hotkey::TapHotkey::new();
     let (flags_tx, flags_rx) = std::sync::mpsc::channel::<coordinator::TapFlags>();
@@ -711,6 +713,9 @@ fn start_dictation(
             }),
         )?;
         observer = Box::new(ipc::Tee(Box::new(obs), observer));
+        harness::install_hud_stats(
+            move || serde_json::json!({ "renderer": measured.renderer(), "presents": measured.presents() }),
+        );
         // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
         user_rules = args
             .windows(2)

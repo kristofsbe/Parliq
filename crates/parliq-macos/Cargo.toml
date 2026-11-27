@@ -27,11 +27,11 @@ cc.workspace = true
 unicode-normalization.workspace = true
 objc2.workspace = true
 block2.workspace = true
-objc2-foundation = { workspace = true, features = ["std", "NSString", "NSThread", "NSRunLoop", "NSDate", "NSBundle", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSAttributedString", "NSRange", "NSData", "NSEnumerator", "NSProcessInfo", "NSURL", "NSError"] }
-objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSWindow", "NSTextField", "NSTextView", "NSText", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSSecureTextField", "NSGraphics", "NSEvent", "NSPanel", "NSScreen", "NSColor", "libc", "objc2-core-foundation", "objc2-quartz-core", "block2"] }
+objc2-foundation = { workspace = true, features = ["std", "NSString", "NSThread", "NSRunLoop", "NSDate", "NSBundle", "NSDictionary", "NSValue", "NSObject", "NSArray", "NSAttributedString", "NSRange", "NSData", "NSEnumerator", "NSProcessInfo", "NSURL", "NSError", "NSGeometry", "objc2-core-foundation"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSResponder", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSWindow", "NSTextField", "NSTextView", "NSText", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "NSSecureTextField", "NSGraphics", "NSEvent", "NSPanel", "NSScreen", "NSColor", "NSImage", "NSAccessibility", "libc", "objc2-core-foundation", "objc2-quartz-core", "block2"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFRunLoop", "CFMachPort", "CFString", "CFBase", "CFDictionary", "CFNumber", "CFDate", "CFURL", "CFError", "CFCGTypes", "CFArray"] }
 objc2-core-graphics = { workspace = true, features = ["std", "libc", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGColor", "CGPath", "CGAffineTransform"] }
-objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "CAShapeLayer", "CATextLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "CAShapeLayer", "CATextLayer", "CATransaction", "CAAnimation", "CAMediaTiming", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-text = { workspace = true, features = ["std", "CTFontManager", "CTFontManagerErrors", "CTFont", "CTFontDescriptor"] }
 dispatch2 = { workspace = true, features = ["std"] }
 

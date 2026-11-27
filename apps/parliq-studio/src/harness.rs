@@ -12,6 +12,8 @@
 //! `labs models all`, `labs cleanup <off|verbatim|light|as_i_type>`, `labs run` (accepted),
 //! `wait labs-done N` (N runs finished), `labs export <dir>`, `labs drill`, `labs card
 //! <bench|ab>`, `labs ab`, `labs ab-rule first` (if any), `labs compare N` (the Nth past run).
+//! Polly (`e2e studio-polly`): `polly` (types `polly` into search and presses ⏎), `wait squawk` (the
+//! Squawk Report's numbers arrived), `wait polly gone` (the egg ended by itself).
 
 use crate::app::{Detail, Studio};
 use parliq_core::TakeId;
@@ -99,6 +101,10 @@ impl Script {
             (Some("close"), _) => tx.close_window(),
             (Some("tab"), Some("labs")) => s.tab = crate::app::Tab::Labs,
             (Some("labs"), Some(what)) => self.start_labs(what, w.next(), s),
+            (Some("polly"), _) => {
+                s.search = rune::TextEdit::new(crate::polly::TRIGGER);
+                s.submit_search();
+            }
             _ => {}
         }
     }
@@ -137,6 +143,11 @@ impl Script {
                 .deleted
                 .is_some_and(|t| !s.rows.is_empty() && s.rows.iter().all(|r| r.take != t)),
             ["wait", "navigate"] => s.navigated > 0,
+            ["wait", "squawk"] => s
+                .polly
+                .as_ref()
+                .is_some_and(|p| matches!(p.report(), Some(Ok(_)))),
+            ["wait", "polly", "gone"] => s.polly.is_none(),
             ["wait", "ms", ..] => at.elapsed() >= Duration::from_millis(n(2) as u64),
             ["wait", "labs-done", ..] => s.labs.finished_runs as usize >= n(2),
             ["labs", "corpus", id] => {

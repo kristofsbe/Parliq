@@ -3,7 +3,12 @@
 //! `--check-glyphs` fails on any glyph a HUD string can draw (every phase, outcome and marker
 //! from `parliq_platform::hud::glyph_inventory`) or that 13 §5.6 lists, when neither Departure
 //! Mono nor the declared fallback (Parliq Glyphs) maps it. The system-rendered `🔒` is the one
-//! exception. Piq atlases and dither scenes join this command when they exist (M4).
+//! exception.
+//!
+//! With no flag it builds Piq's atlases from `assets/piq/*.piq` ([`crate::piq`]); `--check`
+//! fails when a committed output is stale (`xtask lint` runs it); `--report` prints asset
+//! sizes against 13 §8 and checks Departure Mono's advance against the HUD's fit rule.
+//! Dither scenes join this command when Studio's empty states get them.
 
 use anyhow::{Context, Result, bail};
 use parliq_core::design::{fonts, glyphs};
@@ -12,11 +17,79 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub fn assets(rest: &[String]) -> Result<()> {
-    if !rest.iter().any(|a| a == "--check-glyphs") {
-        bail!(
-            "assets: only --check-glyphs exists so far (Piq atlases and dither scenes come with M4)"
+    let root = crate::root();
+    let flag = |f: &str| rest.iter().any(|a| a == f);
+    if let Some(other) = rest
+        .iter()
+        .find(|a| !["--check", "--check-glyphs", "--report"].contains(&a.as_str()))
+    {
+        bail!("assets: unknown flag {other:?} (--check, --check-glyphs, --report)");
+    }
+    if rest.is_empty() {
+        return crate::piq::write(&root);
+    }
+    if flag("--check") {
+        crate::piq::check(&root)?;
+    }
+    if flag("--report") {
+        report(&root)?;
+    }
+    if flag("--check-glyphs") {
+        check_glyphs_cmd()?;
+    }
+    Ok(())
+}
+
+/// 13 §8's asset row: fonts, Piq atlases (≤ 8 KB each) and dither scenes (≤ 150 KB).
+fn report(root: &Path) -> Result<()> {
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut fonts_total = 0;
+    for f in fonts::FILES {
+        let n = size(&root.join("assets/fonts").join(f));
+        fonts_total += n;
+        println!("font  {f:<28} {n:>8} B");
+    }
+    println!("fonts total                        {fonts_total:>8} B");
+    for f in ["piq_hud.png", "piq_studio.png"] {
+        let n = size(&root.join(crate::piq::SRC_DIR).join(f));
+        let ok = n as usize <= crate::piq::ATLAS_BUDGET;
+        println!(
+            "atlas {f:<28} {n:>8} B  {} (≤ {} B)",
+            if ok { "ok" } else { "OVER" },
+            crate::piq::ATLAS_BUDGET
         );
     }
+    println!("scenes                                    0 B  (none built yet; ≤ 150 KB)");
+    let adv = mono_advance_em(&root.join("assets/fonts"))?;
+    println!(
+        "Departure Mono advance {adv:.4} em (design::fonts::MONO_ADVANCE_EM {:.4})",
+        fonts::MONO_ADVANCE_EM
+    );
+    if (adv - fonts::MONO_ADVANCE_EM).abs() > 1e-3 {
+        bail!("design::fonts::MONO_ADVANCE_EM doesn't match the bundled Departure Mono");
+    }
+    Ok(())
+}
+
+/// Departure Mono's advance width of `0` as a fraction of its em.
+pub fn mono_advance_em(dir: &Path) -> Result<f32> {
+    let bytes = std::fs::read(dir.join(fonts::MONO_FILES[0]))?;
+    let font = FontRef::new(&bytes).context("parse Departure Mono")?;
+    let upem = font.head().context("head")?.units_per_em();
+    let gid = font
+        .cmap()
+        .context("cmap")?
+        .map_codepoint(u32::from('0'))
+        .context("no glyph for 0")?;
+    let adv = font
+        .hmtx()
+        .context("hmtx")?
+        .advance(gid)
+        .context("no advance")?;
+    Ok(f32::from(adv) / f32::from(upem))
+}
+
+fn check_glyphs_cmd() -> Result<()> {
     let report = check_glyphs(&crate::root().join("assets/fonts"))?;
     for (font, chars) in &report.by_font {
         println!("{font}: {}", chars.iter().collect::<String>());

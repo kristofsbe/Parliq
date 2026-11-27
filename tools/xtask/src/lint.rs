@@ -117,6 +117,9 @@ pub fn lint() -> Result<()> {
         }
         bail!("{} boundary problem(s)", problems.len());
     }
+    println!("== generated assets");
+    crate::tokens::check(&root)?;
+    crate::piq::check(&root)?;
     println!("== fmt");
     run(cmd("cargo", &["fmt", "--all", "--check"]).current_dir(&root))?;
     println!("== clippy");

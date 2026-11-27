@@ -8,6 +8,8 @@
 //! memory-pressure event (08 acceptance 4) the way the dispatch source would; engine
 //! residency changes stream back as `{"engine":"parked",…}`, the input unit as
 //! `{"mic":true|false}`, and each applied settings revision as `{"settings":N}`.
+//! `{"hud":"stats"}` answers `{"hud_stats":{"renderer":…,"presents":N}}`: the HUD's
+//! committed changes since launch (`perf idle-ui` gates idle windows on none).
 
 use crate::coordinator::{Event, Mailbox, Observer, Outcome, TakeReport};
 use parliq_core::{GestureId, PressureLevel, ResidencyState, SettingsRevision};
@@ -20,6 +22,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Clients = Arc<Mutex<Vec<UnixStream>>>;
+
+type HudStats = Box<dyn Fn() -> serde_json::Value + Send + Sync>;
+/// Set once by the agent after the HUD exists ([`install_hud_stats`]).
+static HUD_STATS: std::sync::OnceLock<HudStats> = std::sync::OnceLock::new();
+
+/// What `{"hud":"stats"}` answers: the HUD renderer and its presents since launch.
+pub fn install_hud_stats(f: impl Fn() -> serde_json::Value + Send + Sync + 'static) {
+    let _ = HUD_STATS.set(Box::new(f));
+}
 /// Lines every client gets on connect, even if it connected after they happened (startup
 /// recovery can finish before the e2e driver reconnects to a relaunched agent).
 type Sticky = Arc<Mutex<Vec<String>>>;
@@ -226,6 +237,11 @@ pub fn serve(
                         // dictation-during-bench). The reply is broadcast as one line.
                         if v.get("bench").is_some() {
                             broadcast(&clients, &bench(&v));
+                            continue;
+                        }
+                        if v.get("hud").and_then(|h| h.as_str()) == Some("stats") {
+                            let stats = HUD_STATS.get().map(|f| f()).unwrap_or_default();
+                            broadcast(&clients, &json!({ "hud_stats": stats }));
                             continue;
                         }
                         if let Some(p) = v.get("pressure").and_then(|p| p.as_str()) {

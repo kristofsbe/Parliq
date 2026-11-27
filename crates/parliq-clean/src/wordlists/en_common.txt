@@ -1,4 +1,4 @@
-# Parliq common-word list (07 §6.10, ADR-0XX): the hand-written M0 starter list (ADR-037) united
+# Parliq common-word list (07 §6.10, ADR-071): the hand-written M0 starter list (ADR-037) united
 # with SCOWL 2020.12.07 levels 10 and 20 (`final/english-words.{10,20}`), lowercase ASCII words with
 # at most one apostrophe. Source: https://downloads.sourceforge.net/project/wordlist/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz
 # (SHA-256 5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc).

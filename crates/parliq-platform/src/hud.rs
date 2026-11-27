@@ -3,7 +3,9 @@
 //! Renderers only draw; what the bubble shows and when it changes lives here.
 
 use crate::{HudOutcome, HudPhase, MeterLevel};
-use parliq_core::design::{hud as dims, motion};
+use parliq_core::design::piq::hud as atlas;
+use parliq_core::design::sprite::State;
+use parliq_core::design::{fonts, hud as dims, motion};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -75,6 +77,63 @@ pub fn coverage_mark(phase: HudPhase) -> &'static str {
         HudPhase::Outcome { partial: true, .. } => "✂?",
         _ => "",
     }
+}
+
+/// Piq's HUD sprite for a phase (13 §3.1.2, §6.3): the state, and whether its frames play
+/// (`false`: a still frame, frame 0). No Piq while hidden or `arming` (ADR-038: the empty
+/// bubble).
+pub fn piq_state(phase: HudPhase) -> Option<(State, bool)> {
+    use HudOutcome::*;
+    Some(match phase {
+        HudPhase::Hidden | HudPhase::Arming => return None,
+        HudPhase::Listening => (atlas::LISTENING, true),
+        HudPhase::Processing | HudPhase::Warming => (atlas::THINKING, true),
+        HudPhase::Outcome { kind, held, .. } => match kind {
+            Error => (atlas::ERROR, true),
+            Pasted | Sent if held > 0 => (atlas::HELD, true),
+            Pasted | Sent | SentUnverified => (atlas::DONE, true),
+            // Calm lines: Piq perched, not hopping.
+            Draft | TooShort | HeardNothing | Cancelled => (atlas::DONE, false),
+        },
+    })
+}
+
+/// Piq's `listening` frame from the newest bar (13 §3.1.3: three RMS buckets, < −45 dBFS,
+/// < −25, else), so it changes only when the bucket does. Heights are quantised, so the
+/// edges sit within a point of the dBFS thresholds.
+pub fn piq_bucket(heights: &Heights) -> u32 {
+    let newest = heights[dims::BARS - 1];
+    if newest < dims::bar_height(-45.0) {
+        0
+    } else if newest < dims::bar_height(-25.0) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Width of a HUD line in Departure Mono 11 (every glyph, the Parliq Glyphs fallback
+/// included, is drawn on its advance, ADR-052).
+pub fn line_width(text: &str) -> f32 {
+    text.chars().count() as f32 * 11.0 * fonts::MONO_ADVANCE_EM
+}
+
+/// Whether Piq shows beside this phase's line. Text beats the mascot: an outcome line that
+/// doesn't fit between Piq and the right edge (and the `✂?` slot) hides Piq rather than
+/// clipping words or markers. `listening` always has room (bars and timer are fixed).
+pub fn piq_shows(phase: HudPhase, status: &str, mark: &str) -> bool {
+    if piq_state(phase).is_none() {
+        return false;
+    }
+    if phase == HudPhase::Listening {
+        return true;
+    }
+    let slot = if mark.is_empty() {
+        0.0
+    } else {
+        dims::MARK_SLOT
+    };
+    line_width(status) <= dims::W - dims::STATUS_X_PIQ - dims::PAD - slot
 }
 
 /// How long an outcome line stays before the bubble fades (13 §2.5 and edge states).
@@ -322,6 +381,59 @@ mod tests {
         }
         assert_eq!(w.remaining(7, t0 + ms(500)), Some(ms(1_500)));
         assert_eq!(w.remaining(7, t0 + ms(2_000)), None);
+    }
+
+    // Protects 13 §3.1.2/§6.3 as built: no Piq on the empty `arming` bubble (ADR-038),
+    // `held` only after done or sent, and Piq gives way to an outcome line that would not
+    // fit beside it (the line and its markers are never clipped for the mascot).
+    #[test]
+    fn piq_states_and_fit() {
+        let with = |kind, held, onset, partial| {
+            let phase = HudPhase::Outcome {
+                kind,
+                words: 132,
+                partial,
+                onset,
+                held,
+            };
+            let status = status_text(phase, false);
+            let shows = piq_shows(phase, &status, coverage_mark(phase));
+            (piq_state(phase).map(|(s, _)| s.name), shows)
+        };
+        assert_eq!(piq_state(HudPhase::Arming), None);
+        assert!(piq_shows(HudPhase::Listening, "", ""));
+        for (got, want) in [
+            (
+                with(HudOutcome::Pasted, 0, false, false),
+                (Some("done"), true),
+            ),
+            (
+                with(HudOutcome::Pasted, 2, false, false),
+                (Some("held"), true),
+            ),
+            (
+                with(HudOutcome::Pasted, 2, false, true),
+                (Some("held"), false),
+            ),
+            (
+                with(HudOutcome::Pasted, 0, true, false),
+                (Some("done"), false),
+            ),
+            (
+                with(HudOutcome::Draft, 2, false, false),
+                (Some("done"), true),
+            ),
+            (
+                with(HudOutcome::Error, 0, false, false),
+                (Some("error"), true),
+            ),
+        ] {
+            assert_eq!(got, want);
+        }
+        let quiet = [dims::BAR_MIN_H as u8; dims::BARS];
+        let mut loud = quiet;
+        loud[dims::BARS - 1] = dims::bar_height(-10.0);
+        assert_eq!((piq_bucket(&quiet), piq_bucket(&loud)), (0, 2));
     }
 
     fn out(kind: HudOutcome, onset: bool, held: u8) -> HudPhase {

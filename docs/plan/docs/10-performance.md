@@ -336,6 +336,7 @@ Single-stamp events (same subsystem and payload):
 | 10 | `long-take` | Single 10–15 min continuous latched take (`01` AC-2.5 / F2 cap) | Bounded scratch/ring memory, checkpointing, no drift; published as its own cohort separate from ≤ 120 s gate |
 | 11 | `cleanup-microbench` | Criterion bench on 320-word dump + **`cleanup-full`** (every case in 07, suite generated from 07) | `≤ 1.0 ms` p95 (target `≤ 0.3 ms`), 0 allocations on identity path |
 | 12 | `studio-open-close` | Launch `parliq-studio` (Rune), visit all 4 tabs, close window, wait 3 s | `parliq-studio` exits (`0 MiB`), `parliq` footprint unchanged (`± 1 MiB`) |
+| 13 | `idle-ui` | Launch Parked (warm window `off`), settle 10 s, sample 30 s with the HUD never shown; one take; sample 30 s with the HUD hidden again (`Warm`). Per window: HUD commits (harness), main-thread and `parliq-hud-meter` CPU (`proc_pidinfo`), process rusage; `--powermetrics` adds the tasks sampler (sudo, owner) | **0** HUD commits and **0 ns** meter-thread CPU in both idle windows; main thread ≤ 0.01 % of a core; process within §1.3 `Parked`/`Warm` CPU and `< 10` wakeups/s; > 0 commits during the take (14 M6a "zero UI work when idle") |
 
 ### 3.1a What M1 implements (harness subset, ADR-046)
 

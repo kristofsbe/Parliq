@@ -113,7 +113,12 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 .min_h(0.0)
                 .child(rail(s, ink))
                 .child(match s.tab {
-                    Tab::History => history(s, ink),
+                    Tab::History => crate::polly::over(
+                        s,
+                        history(s, ink),
+                        cx.env().system_dark,
+                        cx.system_reduced_motion(),
+                    ),
                     Tab::Labs => crate::labs::view(s, ink),
                     other => placeholder(other, ink),
                 }),
@@ -195,6 +200,10 @@ fn history(s: &Studio, ink: Ink) -> El {
         .key("search")
         .single_line()
         .on_edit(|s: &mut Studio| &mut s.search)
+        .on_submit(|s: &mut Studio, tx| {
+            s.submit_search();
+            tx.blur();
+        })
         .w(240.0)
         .px(8.0)
         .py(5.0)
