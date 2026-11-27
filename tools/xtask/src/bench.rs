@@ -37,6 +37,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const USAGE: &str = "\
 usage: cargo xtask bench <spec> [options]
        cargo xtask bench --corpus <id> --models <id,id…> [--history <dir>] [options]
+       cargo xtask bench pin --history <dir> [--limit N]   (pins the newest N takes, default 20)
        cargo xtask bench cleanup-ab (--from <scorecard.json> | --corpus <id> [--history <dir>]
                          | --suite cleanup-fast|cleanup-full)
                          [--a off] [--b light] [--lists off|labels|labels+commands]
@@ -550,8 +551,10 @@ fn write_outputs(root: &Path, report: &BenchReport, record: bool) -> Result<Path
 }
 
 pub fn bench(rest: &[String]) -> Result<()> {
-    if rest.first().map(String::as_str) == Some("cleanup-ab") {
-        return cleanup_ab_cmd(&rest[1..]);
+    match rest.first().map(String::as_str) {
+        Some("cleanup-ab") => return cleanup_ab_cmd(&rest[1..]),
+        Some("pin") => return pin_cmd(&rest[1..]),
+        _ => {}
     }
     let pos = positional(rest);
     let corpus = value(rest, "--corpus");
@@ -919,4 +922,30 @@ fn suite_items(root: &Path, suite: &str) -> Result<Vec<AbItem>> {
             })
         })
         .collect())
+}
+
+/// `bench pin`: pins the newest `--limit` takes of a History through the writer
+/// (`StoreCmd::SetPin`, as Studio's pin will), so a run-local History (an e2e or perf
+/// run's) can feed the `pinned` corpus. Takes the instance lock like any History bench.
+fn pin_cmd(rest: &[String]) -> Result<()> {
+    let limit: u32 = value(rest, "--limit")
+        .map(str::parse)
+        .transpose()?
+        .unwrap_or(20);
+    let h = History::open(&history_dir(rest)?)?;
+    let rows = h
+        .store
+        .reader()?
+        .history(&parliq_store::HistoryFilter::default(), None, limit)?;
+    let now = parliq_store::now_ms();
+    for r in &rows {
+        h.handle().post_blocking(parliq_store::StoreCmd::SetPin {
+            take: r.take,
+            pinned: true,
+            at_ms: now,
+        })?;
+    }
+    h.handle().flush_blocking()?;
+    println!("pinned {} take(s) in {}", rows.len(), h.dir.display());
+    Ok(())
 }
