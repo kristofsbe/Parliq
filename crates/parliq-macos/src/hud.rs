@@ -43,7 +43,7 @@ use objc2_core_text::{
 use objc2_foundation::{
     NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSString,
 };
-use objc2_foundation::{NSArray, NSData, NSNumber, NSString, NSValue};
+use objc2_foundation::{NSData, NSValue};
 use objc2_quartz_core::{
     CAKeyframeAnimation, CALayer, CAMediaTiming, CAShapeLayer, CATextLayer, CATransaction,
     kCAAlignmentCenter, kCAAlignmentRight, kCAAnimationDiscrete, kCAFillModeForwards,
