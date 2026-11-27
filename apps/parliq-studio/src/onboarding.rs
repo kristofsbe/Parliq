@@ -212,13 +212,16 @@ impl Onboarding {
     }
 
     /// The first take committed while the checklist is visible is the "try it" take.
+    /// True when Studio should (re-)read it: it commits again as its text settles.
     pub fn take_committed(&mut self, take: TakeId) -> bool {
-        if self.try_take.is_some() {
-            return false;
+        match self.try_take {
+            Some(t) => t == take,
+            None => {
+                tracing::info!(%take, "onboarding: first take");
+                self.try_take = Some(take);
+                true
+            }
         }
-        tracing::info!(%take, "onboarding: first take");
-        self.try_take = Some(take);
-        true
     }
 
     pub fn try_detail(&mut self, d: Box<TakeDetail>) {

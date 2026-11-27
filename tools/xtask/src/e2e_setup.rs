@@ -166,7 +166,7 @@ pub(super) fn studio_settings(
 }
 
 /// The Studio script the agent hands its onboarding Studio (`onboarding` e2e).
-pub(super) const ONBOARDING_STEPS: [&str; 20] = [
+pub(super) const ONBOARDING_STEPS: [&str; 21] = [
     "wait onboarding",
     "wait unasked mic",
     "wait unasked ax",
@@ -182,7 +182,8 @@ pub(super) const ONBOARDING_STEPS: [&str; 20] = [
     "choose warm 120s",
     "wait row model",
     "wait row try",
-    "wait ms 3000",
+    "wait text",
+    "wait ms 6000",
     "finish",
     "wait finished",
     "wait ms 1500",
@@ -234,7 +235,9 @@ pub(super) fn onboarding(
     takes.push(t);
     let shown = wait_step(log_from, "wait row try", Duration::from_secs(30));
     checks.push(check("try_it_ticks", shown, ""));
-    std::thread::sleep(Duration::from_millis(1500));
+    let text = wait_step(log_from, "wait text", Duration::from_secs(30));
+    checks.push(check("try_it_final_text", text, ""));
+    std::thread::sleep(Duration::from_millis(1000));
     screenshot(dir, "onboarding-done.png");
     let gone = crate::studio::wait_gone(Duration::from_secs(40));
     checks.push(check("studio_closes", gone.is_some(), format!("{gone:?}")));
@@ -255,14 +258,16 @@ pub(super) fn onboarding(
         "seven_rows_done",
         ["mic", "ax", "listen", "talk", "warm", "model", "try"]
             .iter()
-            .all(|r| rows.iter().any(|l| l.contains(&format!("row={r} ")))),
+            .all(|r| rows.iter().any(|l| l.contains(&format!("row=\"{r}\"")))),
         rows.join(" | "),
     ));
+    // The final text, not the pending first commit (words=2: "hello world").
     checks.push(check(
         "try_it_shows_text",
-        log.contains("onboarding: try it shown"),
         log.lines()
-            .find(|l| l.contains("try it shown"))
+            .any(|l| l.contains("try it shown") && l.contains("words=2")),
+        log.lines()
+            .rfind(|l| l.contains("try it shown"))
             .unwrap_or("")
             .trim()
             .to_owned(),

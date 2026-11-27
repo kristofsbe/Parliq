@@ -7,7 +7,7 @@
 //! <mic|ax|listen>`, `keep talk`, `choose warm <off|120s|always>`, `finish`.
 //! Waits: `wait settings`, `wait saved N`, `wait refused`, `wait conflict`, `wait app
 //! <bundle> <style>`, `wait warm <value>`, `wait onboarding`, `wait unasked <row>`,
-//! `wait row <row>`, `wait finished`.
+//! `wait row <row>`, `wait text`, `wait finished`.
 
 use crate::app::{Studio, Tab};
 use crate::onboarding::{Row, cap};
@@ -92,6 +92,12 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
             _ => false,
         },
         ["wait", "finished"] => s.onboarding.is_none(),
+        // "try it" shows the take's final text (not its pending first commit).
+        ["wait", "text"] => s
+            .onboarding
+            .as_ref()
+            .and_then(|o| o.try_text.as_ref())
+            .is_some_and(|t| !t.final_text.is_empty()),
         _ => true,
     }
 }
