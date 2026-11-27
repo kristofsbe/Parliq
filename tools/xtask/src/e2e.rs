@@ -582,9 +582,20 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     // Settings persist in the dev profile's store (02b): every scenario starts from the
     // typed defaults, so a run that changed one (settings-live) can't leak into the next.
-    let mut ipc = IpcClient::connect(&crate::ipc::socket_path(profile)?, Duration::from_secs(30))
-        .context("agent IPC socket")?;
-    reset_settings(&mut ipc)?;
+    // Only `settings-live` needs IPC; the others go on without it (an agent without
+    // History, e.g. on a store migrated by a newer build, serves no socket).
+    let ipc_wait = Duration::from_secs(if scenario == "settings-live" { 30 } else { 5 });
+    let mut ipc = match IpcClient::connect(&crate::ipc::socket_path(profile)?, ipc_wait) {
+        Ok(mut c) => {
+            reset_settings(&mut c)?;
+            Some(c)
+        }
+        Err(e) if scenario != "settings-live" => {
+            println!("warning: settings not reset ({e:#})");
+            None
+        }
+        Err(e) => return Err(e.context("agent IPC socket")),
+    };
     // The agent launches Parked (04 §7.1); the first press loads the model while its audio
     // queues. The pause lets launch work settle before the first press.
     if !warming {
@@ -621,7 +632,10 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 ));
                 takes.push(t);
             }
-            "settings-live" => settings_live(&mut s, &mut ipc, &hello, &mut checks, &mut takes)?,
+            "settings-live" => {
+                let ipc = ipc.as_mut().context("agent IPC socket")?;
+                settings_live(&mut s, ipc, &hello, &mut checks, &mut takes)?;
+            }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.
                 let t = held_take(&mut s, &hello, false, 0)?;
