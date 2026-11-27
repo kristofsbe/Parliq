@@ -374,10 +374,10 @@ The HUD is a Rune overlay whose state type is a small `HudState` struct, fed fro
 overlay root       234×38, transparent
 ├─ shadow          el (2,0,232,36)   fill ink @30%
 └─ bubble          el (0,2,232,36)   arming: fill ink, border 1px paper@55% dashed 3/3, no shadow; listening: fill ink, border 1px ember for 300 ms then paper@18%; radius 0, clip
-   ├─ piq          image (6,6,24,24) HUD atlas sprite, nearest sampling, integer-aligned
-   ├─ ready        el 6×6            absent (arming) / ● ember fill (listening) / ◆ ember (onset evidence, 2 s)
+   ├─ piq          image (6,6,24,24) HUD atlas sprite, nearest sampling, integer-aligned; absent (arming), and on an outcome line too wide to sit beside it
+   ├─ ready        el 6×6 at x = 34  absent (arming) / ● ember fill (listening) / ◆ ember (onset evidence, 2 s)
    ├─ lock         text "🔒"          (hidden unless latched)
-   ├─ bars[15]     canvas            2×h pt each, x = 38 + i·4, centred on y = 18, paper (hidden when arming, ember in done_held)
+   ├─ bars[15]     canvas            2×h pt each, x = 46 + i·4, centred on y = 18, paper (hidden when arming, ember in done_held)
    ├─ shimmer      image             4-frame dither strip, hidden unless processing
    ├─ timer        text              Departure Mono 11, paper @70%
    ├─ status       text              Departure Mono 11, paper / ember spans
@@ -1114,17 +1114,18 @@ B  # # . . . . . . . . . .
 | `idle` | Studio | 1 | — | — | base frame |
 | `sleep` | Studio empty state, About | 4 | 2 | yes | eye closed (row 2 col 7 → `o`), `z`/`Z` art pixels drift up-right outside the bird (canvas cols A–B, rows 0–2) |
 | `blink` | Studio ambient | 2 | 6 | once | eye closed for 1 frame |
-| `arming` | HUD | 2 | 6 | once, hold last | crest up: frame 2 draws the bird 1 px lower and adds 2 ink px above the head at cols 5–6 (row 0) |
-| `listening` | HUD | 3 | — | by RMS bucket | head tilted 1 px toward the bars (left); sound arcs `)` in paper at col B, rows 2–6: none / one / two |
+| ~~`arming`~~ | — | — | — | — | dropped with the empty `arming` bubble (ADR-038); no Piq before samples flow |
+| `listening` | HUD | 3 | — | by RMS bucket | leans 2 px back from the bars; a sound arc `)` in paper at col B: none / short / tall |
 | `thinking` | HUD | 3 | 6 | yes | `·:·` dots above the head cycle (rows 0, cols 9–B) |
-| `done` | HUD | 4 | 6 | once | hop: body up 1 px, feet off the perch, back down, then gone |
-| `held` | HUD, popover | 2 | 6 | hold | holds a tiny ember `◆` flag at cols A–B, rows 1–3 ("I kept your words") |
-| `error` | HUD | 2 | 6 | yes | feathers ruffled (outline jitter 1 px), `?` in paper above the head |
+| `done` | HUD | 4 | 6 | once | hop: body up 1 px, feet off the perch, back down, and stays perched |
+| `held` | HUD, popover | 2 | 6 | hold | a tiny ember `◆` above the beak, rows 0–2 ("I kept your words") |
+| `error` | HUD | 2 | 6 | yes | feathers ruffled (outline jitter 1 px), `?` in paper above-left of the head |
+| `fly` | Studio (Polly egg) | 2 | 6 | yes | feet tucked, wing chevron up / down |
 | `egg` | Onboarding, model download | 4 | — | by progress 0/33/66/100 % | Piq pecks an egg; the egg cracks per step; at 100 % a chick Piq |
 | `lab` | Labs header | 4 | 2 | yes, while a bench runs | on a stool, goggles (ash), swirling a beaker (ember liquid) |
 | `nightcap` (deferred, ADR-032) | Studio, 00:00–05:00 local | overlay | — | — | a 3-px cap in ash on top of any Studio state |
 
-The HUD atlas contains `arming`, `listening`, `thinking`, `done`, `held` and `error`: 16 frames (`steno` removed in R2).
+The HUD atlas contains `listening`, `thinking`, `done`, `held` and `error`: 14 frames (`steno` removed in R2, `arming` with ADR-038). The reference frame now has one row of headroom and its beak joins the body (the ink outline vanishes on the HUD's ink, so a beak beyond it floated); the grids are first-pass art, free to refine (ADR-0XX "Piq HUD atlas").
 
 ### 6.4 Scenes (dithered, Studio only)
 
@@ -1271,3 +1272,10 @@ The final HTML docs use the same design language. They must be self-contained: n
 5. ⌘F focuses search; `is:partial` keeps only `✂?` rows; clearing the box restores the list.
 6. With the agent running, ⌘B pins (▣), A applies the first held edit and copies it, R adds a re-run version, ⌫⌫ deletes the take; with the agent quit, they show `needs the agent`. ⌘C copies the final text.
 7. Light and dark appearance both follow the system, with no colour besides ink, paper, ash and ember.
+
+## M6a changes
+
+- Tokens: `parliq_core::design` gained the type scale, shape, tints, scramble motion and the Bayer matrix; `cargo xtask tokens` generates §5.2 from it (`assets/tokens.css`) and `xtask lint` fails if the file or §5.2 drifts (ADR-0XX "Design tokens").
+- Piq: grids in `assets/piq/`, atlases built by `cargo xtask assets`. The macOS HUD shows Piq at (6, 6, 24, 24) in every state but `arming`; the ready dot moves to x = 34 and the bars to x = 46. Time-driven states play as a discrete Core Animation keyframe animation on `contentsRect` (render server, no agent work); `listening` swaps frames only when the RMS bucket changes. Piq gives way when an outcome line wouldn't fit beside it (e.g. `✓ 132 w   ◆ start may be cut`); Reduce Motion holds a still frame. The Rune HUD (Windows/Linux) gets Piq with M7 (ADR-0XX "Piq HUD atlas").
+- Polly (§7.1) is built in History search; the report reads `key-up→transcript` (the stored timing, as History's outcome line does) and shows `—` where History has no number. The Vocabulary-test trigger waits for the Vocabulary tab's test field.
+- Not built yet: the processing shimmer strip, the dither scenes (`perch_night`, `egg`), Studio's ambient Piq.
