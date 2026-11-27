@@ -231,6 +231,15 @@ pub(super) fn studio_settings(
         "style com.apple.TextEdit verbatim",
         "wait app com.apple.TextEdit verbatim",
         "wait ms 1200",
+        // Settings › General "open at login" (ADR-0XX): the agent registers the dev bundle
+        // with SMAppService and reads the state back; then it's switched off again.
+        "wait login known",
+        "login on",
+        "wait login on",
+        "wait ms 2500",
+        "login off",
+        "wait login off",
+        "wait ms 1200",
         "wait warm 120s",
         "wait ms 2000",
         "close",
@@ -259,6 +268,15 @@ pub(super) fn studio_settings(
     screenshot(dir, "studio-settings.png");
     // Another client changes a setting while Studio shows it: Studio must re-read.
     let rev_other = ipc.set("audio.warm_window", Value::from("120s"))?;
+    let login_on = wait_step(from, "wait login on", Duration::from_secs(30));
+    std::thread::sleep(Duration::from_millis(800));
+    screenshot(dir, "studio-settings-login.png");
+    let login_off = wait_step(from, "wait login off", Duration::from_secs(30));
+    checks.push(check(
+        "open_at_login_on_then_off",
+        login_on && login_off,
+        format!("on {login_on}, off {login_off}"),
+    ));
     let followed = wait_step(from, "wait warm 120s", Duration::from_secs(30));
     checks.push(check(
         "studio_follows_other_writer",
@@ -313,7 +331,7 @@ pub(super) fn studio_settings(
 }
 
 /// The Studio script the agent hands its onboarding Studio (`onboarding` e2e).
-pub(super) const ONBOARDING_STEPS: [&str; 24] = [
+pub(super) const ONBOARDING_STEPS: [&str; 29] = [
     "wait onboarding",
     "wait unasked mic",
     "wait unasked ax",
@@ -334,7 +352,13 @@ pub(super) const ONBOARDING_STEPS: [&str; 24] = [
     "wait meter-off",
     "wait row try",
     "wait text",
+    // Row 08 (ADR-0XX): yes registers the login item; it's switched off again after.
+    "choose login yes",
+    "wait row login",
+    "wait login on",
     "wait ms 6000",
+    "login off",
+    "wait login off",
     "finish",
     "wait finished",
     "wait ms 1500",
@@ -395,8 +419,12 @@ pub(super) fn onboarding(
     checks.push(check("try_it_ticks", shown, ""));
     let text = wait_step(log_from, "wait text", Duration::from_secs(30));
     checks.push(check("try_it_final_text", text, ""));
+    let login = wait_step(log_from, "wait login on", Duration::from_secs(30));
+    checks.push(check("login_row_registers", login, ""));
     std::thread::sleep(Duration::from_millis(1000));
     screenshot(dir, "onboarding-done.png");
+    let login_off = wait_step(log_from, "wait login off", Duration::from_secs(30));
+    checks.push(check("login_item_off_after", login_off, ""));
     let gone = crate::studio::wait_gone(Duration::from_secs(40));
     checks.push(check("studio_closes", gone.is_some(), format!("{gone:?}")));
     all_ok(checks, log_from, ONBOARDING_STEPS.len());
@@ -413,10 +441,12 @@ pub(super) fn onboarding(
         .map(str::trim)
         .collect();
     checks.push(check(
-        "seven_rows_done",
-        ["mic", "ax", "listen", "talk", "warm", "model", "try"]
-            .iter()
-            .all(|r| rows.iter().any(|l| l.contains(&format!("row=\"{r}\"")))),
+        "eight_rows_done",
+        [
+            "mic", "ax", "listen", "talk", "warm", "model", "try", "login",
+        ]
+        .iter()
+        .all(|r| rows.iter().any(|l| l.contains(&format!("row=\"{r}\"")))),
         rows.join(" | "),
     ));
     // The final text, not the pending first commit (words=2: "hello world").
