@@ -1,0 +1,589 @@
+{
+  "budget_baseline_host": false,
+  "budget_eligible_rows": 0,
+  "commit": "82fe711-dirty",
+  "failed_budgets": [],
+  "finished_unix": 1795817317,
+  "host": {
+    "budget_baseline_host": false,
+    "chip": "Apple M4",
+    "host": "mini-m4",
+    "input_device": "BlackHole 2ch",
+    "load_avg_start": [
+      2.0,
+      2.35,
+      3.57
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "Mac16,10",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "label": "mini-m4 (Apple M4): preliminary; not the M1 Pro, so no row passes or fails a 10 budget",
+  "machine": "mini-m4 (Apple M4)",
+  "mode": "gate",
+  "pass": true,
+  "rows": [
+    {
+      "budget": {
+        "p50": 150.0,
+        "p95": 300.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Warm takes ≤ 120 s (all releases combined)**",
+      "id": "key_up_to_text",
+      "measured": {
+        "n": 5,
+        "p50": 69.3,
+        "p95": 76.232,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Key-up → text observed in the target (warm takes ≤ 120 s)"
+    },
+    {
+      "budget": {
+        "p50": 65.0,
+        "p95": 110.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Warm quiet-release (zero captured acoustic tail)**",
+      "id": "key_up_to_paste_quiet",
+      "measured": {
+        "n": 5,
+        "p50": 64.913,
+        "p95": 65.538,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Key-up → paste dispatched (warm quiet release)"
+    },
+    {
+      "budget": {
+        "p50": 50.0,
+        "p95": 85.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Pre-paste ASR spike target (S4)**",
+      "id": "fence_to_transcript",
+      "measured": {
+        "n": 5,
+        "p50": 38.875,
+        "p95": 40.661,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Fence ready → final transcript (`I1`)"
+    },
+    {
+      "budget": {
+        "p50": 10.0,
+        "p95": 15.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**GPU contention (`90%` Metal GEMM load)**",
+      "id": "gpu_contention",
+      "note": "not measured in this run (from asr-gpu-contention)",
+      "op": "≤",
+      "unit": "% vs quiet",
+      "verdict": "unavailable",
+      "what": "Key-up → text under 90% GPU load, vs quiet"
+    },
+    {
+      "budget": {
+        "p50": 10.0,
+        "p95": 15.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**`dictation-during-bench`**",
+      "id": "dictation_during_bench",
+      "note": "not measured in this run (from dictation-during-bench)",
+      "op": "≤",
+      "unit": "% vs quiet",
+      "verdict": "unavailable",
+      "what": "Key-up → text while a Labs bench runs, vs quiet"
+    },
+    {
+      "budget": {
+        "p50": 0.3,
+        "p95": 1.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Cleanup + Guards G0–G8**",
+      "id": "cleanup_light_320w",
+      "measured": {
+        "n": 2000,
+        "p50": 0.186,
+        "p95": 0.192,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817207-cleanup-microbench/report.json",
+      "step": "cleanup-microbench",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Cleanup + guards, 320-word dump, Light style"
+    },
+    {
+      "budget": {
+        "p50": 0.3,
+        "p95": 1.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Cleanup + Guards G0–G8**",
+      "id": "cleanup_ait_320w",
+      "measured": {
+        "n": 2000,
+        "p50": 0.193,
+        "p95": 0.199,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817207-cleanup-microbench/report.json",
+      "step": "cleanup-microbench",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Cleanup + guards, 320-word dump, As I type style"
+    },
+    {
+      "budget": {
+        "p50": 150.0,
+        "p95": 250.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Cold launch (`Parked`)** → active hotkey tap",
+      "id": "cold_launch",
+      "note": "no scenario times launch → active tap yet",
+      "op": "≤",
+      "unit": "ms",
+      "verdict": "unavailable",
+      "what": "Cold launch (Parked) → active hotkey tap"
+    },
+    {
+      "budget": {
+        "p50": 250.0,
+        "p95": 400.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Warm reload (`Parked → Active`)**",
+      "id": "warm_reload",
+      "note": "not measured in this run (from residency)",
+      "op": "≤",
+      "unit": "ms",
+      "verdict": "unavailable",
+      "what": "Reload Parked → Active (engine load)"
+    },
+    {
+      "budget": {
+        "p50": 20.0,
+        "p95": 24.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**HUD first frame on key-down**",
+      "id": "hud_first_frame_cold",
+      "measured": {
+        "n": 5,
+        "p50": 1.25,
+        "p95": 1.583,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Key-down → HUD first frame (cold mic)"
+    },
+    {
+      "budget": {
+        "p50": 20.0,
+        "p95": 24.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**HUD first frame on key-down**",
+      "id": "hud_first_frame_warm",
+      "measured": {
+        "n": 5,
+        "p50": 1.669,
+        "p95": 1.732,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Key-down → HUD first frame (warm mic)"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": 24.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Key-down → listening cue (warm mic)**",
+      "id": "ready_cue_warm",
+      "measured": {
+        "n": 5,
+        "p50": 2.05,
+        "p95": 2.133,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Key-down → `listening` shown (warm mic)"
+    },
+    {
+      "budget": {
+        "p50": 90.0,
+        "p95": 150.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Key-down → listening cue (cold mic)**",
+      "id": "ready_cue_cold",
+      "measured": {
+        "n": 5,
+        "p50": 38.89,
+        "p95": 50.953,
+        "value": null
+      },
+      "note": "",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "ms",
+      "verdict": "within (preliminary)",
+      "what": "Key-down → `listening` shown (cold mic)"
+    },
+    {
+      "budget": {
+        "p50": 350.0,
+        "p95": 650.0,
+        "value": null
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.2",
+      "doc_row": "**Studio first frame**",
+      "id": "studio_first_frame",
+      "note": "`studio-open-close` times launch → process start, not the first frame",
+      "op": "≤",
+      "unit": "ms",
+      "verdict": "unavailable",
+      "what": "Studio launch → first frame"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 45.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.1",
+      "doc_row": "**`parliq` Idle (`Parked`)**",
+      "id": "parked_footprint",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 21.251
+      },
+      "note": "own (phys − ANE share) 21.3 MiB",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "MiB",
+      "verdict": "within (preliminary)",
+      "what": "Agent idle, Parked: `phys_footprint`"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 400.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.1",
+      "doc_row": "**`parliq` Idle (`Warm`)**",
+      "id": "warm_footprint",
+      "note": "not measured in this run (from residency)",
+      "op": "≤",
+      "unit": "MiB",
+      "verdict": "unavailable",
+      "what": "Agent idle, Warm (model loaded): `phys_footprint`"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 475.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.1",
+      "doc_row": "**`parliq` Active Dictation**",
+      "id": "active_footprint",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 458.517
+      },
+      "note": "own (phys − ANE share) 89.5 MiB",
+      "op": "≤",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "MiB",
+      "verdict": "within (preliminary)",
+      "what": "Agent dictating: `phys_footprint` (ANE share included, ADR-047)"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 90.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.1",
+      "doc_row": "**`parliq-studio` open**",
+      "id": "studio_footprint",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 33.298
+      },
+      "note": "own (phys − ANE share) 33.3 MiB",
+      "op": "≤",
+      "source": "results/perf/1795817282-studio-open-close/report.json",
+      "step": "studio-open-close",
+      "unit": "MiB",
+      "verdict": "within (preliminary)",
+      "what": "Studio open: `phys_footprint`"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 0.1
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**`parliq` Idle (`Parked`, HUD hidden)**",
+      "id": "parked_cpu",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 0.032
+      },
+      "note": "",
+      "op": "<",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "% of one core",
+      "verdict": "within (preliminary)",
+      "what": "Agent idle, Parked: CPU"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 10.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**`parliq` Idle (`Parked`, HUD hidden)**",
+      "id": "parked_wakeups",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 4.098
+      },
+      "note": "",
+      "op": "<",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "/s",
+      "verdict": "within (preliminary)",
+      "what": "Agent idle, Parked: wakeups"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 0.2
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**`parliq` Idle (`Warm`, HUD hidden)**",
+      "id": "warm_cpu",
+      "note": "not measured in this run (from residency)",
+      "op": "<",
+      "unit": "% of one core",
+      "verdict": "unavailable",
+      "what": "Agent idle, Warm: CPU"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 10.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**`parliq` Idle (`Warm`, HUD hidden)**",
+      "id": "warm_wakeups",
+      "note": "not measured in this run (from residency)",
+      "op": "<",
+      "unit": "/s",
+      "verdict": "unavailable",
+      "what": "Agent idle, Warm: wakeups"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 0.5
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**`parliq` Warm mic window**",
+      "id": "warm_mic_cpu",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 0.207
+      },
+      "note": "",
+      "op": "<",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "% of one core",
+      "verdict": "within (preliminary)",
+      "what": "Warm mic window (ring only): CPU"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 60.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**`parliq` Warm mic window**",
+      "id": "warm_mic_wakeups",
+      "measured": {
+        "n": null,
+        "p50": null,
+        "p95": null,
+        "value": 19.19
+      },
+      "note": "",
+      "op": "<",
+      "source": "results/perf/1795817221-m1/report.json",
+      "step": "m1",
+      "unit": "/s",
+      "verdict": "within (preliminary)",
+      "what": "Warm mic window (ring only): wakeups"
+    },
+    {
+      "budget": {
+        "p50": null,
+        "p95": null,
+        "value": 2.0
+      },
+      "budget_eligible": false,
+      "doc": "10 §1.3",
+      "doc_row": "**HUD Bubble metering",
+      "id": "hud_metering_cpu",
+      "note": "measured by `xtask sui2` (S-UI2) on the MacBook Pro, outside the suite",
+      "op": "≤",
+      "unit": "% of one core",
+      "verdict": "unavailable",
+      "what": "HUD metering: CPU"
+    }
+  ],
+  "schema": "parliq.perf-suite.v1",
+  "started_unix": 1795817165,
+  "steps": [
+    {
+      "detail": "",
+      "label": "mini-m4 (Apple M4): in-process microbench (no keys, no mic); not the M1 Pro, so never a 10 budget",
+      "source": "results/perf/1795817207-cleanup-microbench/report.json",
+      "status": "ok",
+      "step": "cleanup-microbench"
+    },
+    {
+      "detail": "",
+      "label": "functional/preliminary: mini-m4 (Apple M4), harness edges; never passes a 10 budget (M1 Pro, physical keys only)",
+      "source": "results/perf/1795817221-m1/report.json",
+      "status": "ok",
+      "step": "m1"
+    },
+    {
+      "detail": "",
+      "label": null,
+      "source": "results/perf/1795817282-studio-open-close/report.json",
+      "status": "ok",
+      "step": "studio-open-close"
+    },
+    {
+      "detail": "",
+      "label": "functional/preliminary: no line has physical edges on the M1 Pro (chips [\"Apple M4\"]); nothing is judged",
+      "source": "results/perf/1795817317-physical/report.json",
+      "status": "ok",
+      "step": "physical"
+    }
+  ]
+}

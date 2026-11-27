@@ -339,14 +339,33 @@ pub(crate) fn use_run_history(dir: &Path) {
     }
 }
 
+/// The catalogue model every launch of this process asks for (`--model <id>` on `e2e` and
+/// `perf`, the agent's dev-harness flag): A/B runs of another pinned export (ADR-104).
+static AGENT_MODEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn use_agent_model(id: &str) {
+    if let Ok(mut m) = AGENT_MODEL.lock() {
+        *m = Some(id.to_owned());
+    }
+}
+
+/// The `--model` every launch passes, if any (reports record it).
+pub(crate) fn agent_model() -> Option<String> {
+    AGENT_MODEL.lock().ok().and_then(|m| m.clone())
+}
+
 /// Launches the agent through LaunchServices with its control socket and `extra` arguments.
 pub(crate) fn launch_with(app: &Path, extra: &[&str]) -> Result<()> {
     let _ = std::fs::remove_file(SOCK);
     let app = app.to_string_lossy();
     let history = RUN_HISTORY.lock().ok().and_then(|h| h.clone());
+    let model = AGENT_MODEL.lock().ok().and_then(|m| m.clone());
     let mut args = vec!["-n", app.as_ref(), "--args", "--harness", SOCK];
     if let Some(h) = history.as_deref() {
         args.extend(["--harness-history-dir", h]);
+    }
+    if let Some(m) = model.as_deref() {
+        args.extend(["--model", m]);
     }
     args.extend_from_slice(extra);
     run(&mut cmd("open", &args))

@@ -91,3 +91,72 @@ input half is a lookup: a step reads 19.7 MB of LSTM weights instead of 26.2 MB
 
 `parliq_decode::DecoderWeights` loads it; `CpuDecoderRunner` (portable) and
 `parliq_coreml::AccelerateDecoderRunner` (macOS) run it.
+
+## `encoder_palettize.py`: Nemotron EN encoder → palettized Core ML encoder (ADR-104)
+
+The footprint lever for priority 2. The encoder's ANE share is about the size of its weight file
+(ADR-047), so fewer bits per weight shrink the share one for one. The script needs `coremltools`,
+`numpy` and `kmeans1d`; compiling needs Xcode's `coremlcompiler`. The pinned model is converted on
+mini-m4 (Apple silicon).
+
+```sh
+uv pip install --python .venv/bin/python 'coremltools==9.0' 'kmeans1d==0.5.1' numpy
+src=~/parliq-models/nemotron-en      # S1 fetch, or the installed nemotron-en-v2-1120ms
+.venv/bin/python -I encoder_palettize.py \
+    --src "$src/encoder-v2/1120ms/encoder_int8_v2.mlmodelc" \
+    --out out/encoder_lut46_v2.mlpackage \
+    --nbits 6 --override 'module_layers_([0-9]|1[0-7])_feed_forward.*=4'
+(cd out && xcrun coremlcompiler compile encoder_lut46_v2.mlpackage .)
+python3 catalog_entry.py --base ../../crates/parliq-store/catalog/nemotron-en-v2-1120ms.json \
+    --models "$src" --encoder out/encoder_lut46_v2.mlmodelc --id nemotron-en-v2-1120ms-lut46 \
+    --display-name '…' --description '…' --out out/import-lut46 --manifest out/manifest.json
+cargo xtask model import tools/convert/out/import-lut46 --dev
+```
+
+**Input (pinned).** FluidInference's shipped `encoder-v2/1120ms/encoder_int8_v2.mlmodelc`
+(`nemotron-en-v2-1120ms`): `model.mil` SHA-256 `717e23e4…` and `weights/weight.bin`
+`409df110…`. The script refuses other bytes.
+
+**What it does.**
+1. Parses the compiled `model.mil` text and rebuilds the same program op for op with
+   coremltools' MIL builder (macOS 15 opset), checking every output shape against the shipped
+   one. The `encoder-v2` uncut-concat rewrite, the I/O names and the FP16 activations stay as
+   shipped; only the weight encoding changes.
+2. Dequantizes each INT8 per-channel weight (`constexpr_affine_dequantize`) to FP16.
+3. Palettizes the 270 conv/linear weights with optimal 1-D k-means (`kmeans1d`, exact): one LUT
+   per group of `--group-size` output channels (`constexpr_lut_to_dense`, `per_grouped_channel`),
+   `--nbits` bits by default, and `--override REGEX=BITS[/GROUP]` by const name. The groups run in
+   a process pool (`--workers`). Biases and the 24 relative-position tensors `[1, 8, 128, 167]`
+   stay FP16 (8 MiB).
+4. Produces reproducible bytes. It drops coremltools' user metadata (a conversion date, and keys
+   `coremlcompiler` writes in no fixed order) and re-serializes the spec in canonical order
+   (`coremlcompiler` stamps a hash of the spec bytes into `analytics/coremldata.bin`).
+
+**Output (pinned, `nemotron-en-v2-1120ms-lut46`).** `encoder_lut46_v2.mlmodelc/weights/weight.bin`:
+373,647,616 bytes, SHA-256 `7fabb015…`. `model.mil` `0dcc31e5…`, `coremldata.bin` `a7d86cf7…`,
+`analytics/coremldata.bin` `9dbc4132…`, `metadata.json` `ce48db82…` (full pins in the catalog
+manifest). Two conversions on mini-m4, with different `--workers`, and three compiles gave identical
+bytes. The same command on desk-1 (x86-64 Linux) gives a `weight.bin` that differs in 558 of its
+373.6 M bytes, a few groups' clustering ties. The cause is likely floating-point contraction in
+`kmeans1d`'s native code. Convert on
+Apple silicon to match the pins.
+
+**Why these bits** (`bench/labs/mini-m4/2026-11-27-encoder-lut-sweep.md`): 4-bit attention or conv
+weights cost accuracy at any group size. 4-bit feed-forward costs ~0.2 WER points on test-other
+when every layer gets it, and stays within noise when the last six layers keep 6 bits. Without
+`kmeans1d`, coremltools falls back to scikit-learn's k-means, which gave 4.61% test-clean WER at
+4-bit/g16 against 3.41% for the optimal clustering.
+
+**ANE rules (04 §3.4).** Weight-only compression with FP16 activations: no W8A8, and the shapes and
+ops are unchanged. `s1_probe describe` shows the same placement as the INT8 export (97.7% of ops
+prefer the ANE, 0 GPU, 99.99% cost-weighted).
+
+### `encoder_calib.py`: input statistics for weighted LUTs (tried, not used for the pin)
+
+`encoder_calib.py --src <int8 encoder> --preprocessor <preprocessor.mlmodelc> --out stats.npz
+<wavs…>` (macOS) rebuilds the encoder with one extra output per conv/linear: the per-channel sum
+of x² of its input. It streams the WAVs through the S1 chunk protocol and writes E[x²].
+`encoder_palettize.py --calib stats.npz` then refines each LUT by weighted Lloyd steps toward the
+layer's output error. On 270 dev-clean clips this gained 0.02–0.04 WER points. The statistics come
+from the ANE, so reproducing a weighted model needs the same file, and the pinned model doesn't use
+it.

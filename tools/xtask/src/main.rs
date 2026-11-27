@@ -55,9 +55,10 @@ usage: cargo xtask <command>
      [--device <uid>]… [--bluetooth] [--backends auhal,auhal-prepared,cpal] [--phases cold,warm,signal]
      [--tone] [--out <file>]
                                  S8 capture measurements from the installed dev agent (macOS)
-  e2e <scenario> [--rune-hud]    mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
+  e2e <scenario> [--rune-hud] [--model <id>]
+                                 mini-m4: dev bundle + harness edges + BlackHole fixture, MP4 + verdict
                                  (run without a scenario for the list); --rune-hud draws the HUD with the Rune overlay
-  perf [m1|ready-cue|end-to-end-target|residency|long-take] [--gpu-load] [--physical] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--no-clock-boost] [--record]
+  perf [m1|ready-cue|end-to-end-target|residency|long-take] [--gpu-load] [--physical] [--takes N] [--trials N] [--idle-secs S] [--no-bundle] [--no-clock-boost] [--model <id>] [--record]
                                  perf harness (10 §3): harness takes, signposts, target app, rusage;
                                  results/perf/<run>/report.json (+ bench/perf/<host>/ with --record)
   bench <spec> | --corpus <id> --models <ids> | cleanup-ab …
@@ -110,6 +111,15 @@ fn run() -> Result<()> {
             .find(|a| !a.starts_with("--"))
             .map(PathBuf::from)
     };
+    // `e2e`/`perf --model <id>`: every agent launch asks for that catalogue model.
+    if ["e2e", "perf"].contains(&cmd.as_str())
+        && let Some(id) = rest
+            .iter()
+            .position(|a| a == "--model")
+            .and_then(|i| rest.get(i + 1))
+    {
+        e2e::use_agent_model(id);
+    }
     match cmd.as_str() {
         "doctor" => doctor::run(),
         "bundle" => bundle::bundle(&bundle::BundleOpts {

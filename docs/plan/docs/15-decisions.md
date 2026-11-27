@@ -612,7 +612,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 ## Open for the user
 - **First word in the first chunk (ADR-062):** re-checked on main with ADR-058: the soft "After" is now kept on Core ML and ORT at the 160 ms lead-in, so nothing to decide for that clip. The S2a rapid-start replay still checks the general case.
 - **Residue after a park (ADR-055):** dropping the model leaves ~41 MiB of live Core ML process state in the agent: 62 MiB Parked after takes vs 19 MiB at launch (mini-m4; the M1 Pro run is pending). S5 says to try the daily worker above 45 MiB, which would take the residue with it when it exits, at the cost of a process spawn on every reload. Choose: accept ~62 MiB Parked, or build the worker in M2.
-- **ANE share vs the Active budget (ADR-047):** in the agent, the 0.6B int8 encoder's 572 MiB ANE share counts in `phys_footprint` during a take and for 5–10 s after it, so Active dictation is ~660 MiB against a 475 MiB budget. S5 chooses between a lower-bit encoder (accuracy risk) and a separate ANE-share budget.
+- **ANE share vs the Active budget (ADR-047):** in the agent, the 0.6B int8 encoder's 572 MiB ANE share counts in `phys_footprint` during a take and for 5–10 s after it, so Active dictation is ~660 MiB against a 475 MiB budget. S5 chooses between a lower-bit encoder (accuracy risk) and a separate ANE-share budget. **Update (ADR-104):** the palettized `nemotron-en-v2-1120ms-lut46` (369 MiB share, WER within noise) brings Active to 460–468 MiB on mini-m4. Making it the default needs the M1 Pro run and your call on how it is distributed (publish the converted files at a pinned URL, or derive them in the agent).
 - **Lists in agent targets:** with As I type (Ghostty, Terminal, T3 Code, Claude, ChatGPT), `cleanup.lists` defaults to `labels`: only "number one … number two …" formats, and "bullet points" stays an instruction to the agent. Switch it to `labels+commands` if you want spoken list commands to format there too (ADR-028).
 - **Port order:** M7 Windows and M8 Linux come after M6b and before v2 (ADR-029). Swap or defer them if you prefer.
 - **Linux default EP (proposed ADR-096):** CUDA EP with the FP32 export where it qualifies, CPU EP with INT8 otherwise. Confirm or flip at M8. Installing pacman `cuda` and `cudnn` on desk-1 is your call; the desk-1 runs so far used NVIDIA's CUDA 13 and cuDNN 9 pip wheels unpacked under `~/.cache/parliq-cuda13` (no sudo; delete the directory to undo).
@@ -945,3 +945,57 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Meter.** 13 §2.10 step 1 asks for a level meter once the microphone is granted. Onboarding takes the same `StartMicTest` lease as Settings (ADR-099: the capture owner's meter mode, which never starts or extends the warm window and never touches the engine), held while onboarding is shown, the microphone probe passes and the checklist hasn't reached "try it". It stops at "try it" so that take runs exactly as any later one, with the warm window the user just chose (a meter still holding the mic would keep the orange dot on after the take and blur what "off" means), and it stops when onboarding closes. A note under the row says so: `the meter opens the mic only during setup, until try it · it never starts the warm window`.
 - **Layout.** The checklist scrolls; the notice line, `something stuck? → [fix stale permissions]` and the `[↵ finish later]` row sit below the scroll viewport, so a tall row (a repair confirmation, the try-it text) never pushes them off the window. When the current step or an open repair confirmation changes, Studio scrolls it into view (just far enough). Studio's scroll viewports fade an edge over 24 pt while content is under it (Rune `scroll_edge_fade`), so a row cut by the edge fades out instead of losing glyph parts at a hard line (13 §5.5).
 - **Lighter option taken.** No separate "test" button: the meter shows by itself with the grant, as Settings' does with the pane.
+
+### ADR-104 · A palettized encoder export, `nemotron-en-v2-1120ms-lut46`: ANE share 572 → 369 MiB, WER within noise, faster terminal chunk (Proposed as the next default; mini-m4, the M1 Pro confirms)
+- **Finding.** The shipped encoder is already INT8 (562 MiB `weight.bin`), and its ANE share is about that file (ADR-047). So the lever is bits per weight. The decoder and the residency have nothing comparable to offer:
+  - The agent decodes with the Core ML split FP16 predictor and joint, which aren't billed (ADR-044). The Accelerate pack would add 38 MiB, and an FP16 pack would still add ~19 MiB.
+  - While dictating, the agent loads only the encoder, the predictor and the joint (the mel is Rust).
+- **Built.**
+  - `tools/convert/encoder_palettize.py` rebuilds FI's shipped `encoder-v2` program op for op with coremltools (macOS 15 opset). Each INT8 weight is dequantized and re-encoded as a k-means LUT (`constexpr_lut_to_dense`, one LUT per 16 output channels, optimal 1-D k-means). The ops, shapes, I/O names and FP16 activations are unchanged (04's M1 Pro ANE rules), and the bytes are reproducible on Apple silicon (README).
+  - The new catalog model `nemotron-en-v2-1120ms-lut46` uses 6-bit LUTs everywhere except the feed-forward of layers 0–17, which is 4-bit: 374 MB of weights. It's a local conversion: it has no download URL and is installed with `cargo xtask model import` (`tools/convert/catalog_entry.py` assembles the directory).
+  - The adapter reads the encoder bundle from the manifest's `encoder` artifacts, so further exports of this graph need only a catalog entry. Dev bundles take `--model <id>`, and `xtask perf|e2e --model <id>` passes it on and records it in the report.
+- **Accuracy** (mini-m4, `transcribe --stream` over all of LibriSpeech test-clean and test-other, Δ vs int8 with a 95% paired bootstrap CI; the whole sweep is in `bench/labs/mini-m4/2026-11-27-encoder-lut-sweep.md`):
+
+  | Export | ANE share | test-clean WER | test-other WER |
+  |---|---|---|---|
+  | int8 (shipped) | 571.5 MiB | 2.60% | 5.33% |
+  | **lut46** | **369.1 MiB** | 2.64% (−0.02..+0.11) | 5.40% (−0.03..+0.16) |
+  | FF 4-bit in every layer | 344.9 MiB | 2.63% (−0.03..+0.11) | 5.58% (+0.12..+0.36) |
+  | all 4-bit, g4 | 310.6 MiB | 2.76% (+0.08..+0.25) | 6.10% (+0.62..+0.91) |
+  | all 6-bit | 441.8 MiB | 2.59% (−0.05..+0.04) | not run |
+
+  Labs bench (`cargo xtask bench`, the 80 S2c `say` clips plus the e2e fixtures, `bench/labs/mini-m4/2026-11-27-encoder-ab.md`): WER 7.94% → 7.43%, NER 89.23% → 89.61%, term recall 5/36 → 6/36, 0 false insertions both. Twelve texts differ, ten of them on out-of-vocabulary terms, which both exports get wrong in different ways. One first word moved: `Omakub` → `Omicron`, an unbiased term.
+- **Agent** (`cargo xtask mini perf m1 --model …`, 20 harness takes per block, the same bundle alternating, `bench/perf/mini-m4/2026-11-27-encoder-lut46-ab/`; p50):
+
+  | Block | Encoder | key-up → paste | `I1` | terminal ANE chunk | in-hold chunk | `phys_footprint` during takes = ANE share + own |
+  |---|---|---|---|---|---|---|
+  | 1 | lut46 | 64.8 ms | 39.6 ms | 32.6 ms | 25.6 ms | 467.7 = 369.0 + 98.7 MiB |
+  | 2 | int8 | 70.4 ms | 45.1 ms | 38.3 ms | 33.1 ms | 668.6 = 572.0 + 96.6 MiB |
+  | 3 | lut46 | 65.0 ms | 39.2 ms | 32.0 ms | 25.6 ms | 459.6 = 369.0 + 90.6 MiB |
+  | 4 | int8 | 71.7 ms | 45.4 ms | 38.6 ms | 32.9 ms | 668.6 = 572.0 + 96.6 MiB |
+
+  Every check passed, and every take was `inserted` with the exact text. `perf suite --gate --model nemotron-en-v2-1120ms-lut46` passed (preliminary): dictating 459 MiB, key-up → paste p50 64.9 ms, `I1` 38.9 ms (`suite-gate-lut46.md` in the same folder). `e2e hello` and `e2e realtime-parity` passed with the new model and with the default. The Active row (≤ 475 MiB) holds, but only by 7–15 MiB, because the agent's own memory moves by ~8 MiB between runs. On the M4 the smaller weights also make every ANE call ~6–7 ms faster (fewer DRAM bytes), which is about 6 ms off key-up → paste.
+- **Costs.**
+  - **The first ANE compile after an install or a new binary is slower:** ~10 s at the agent's QoS (`e2e hello`'s first take, int8 ~6.5 s), 73.6 s against 30.9 s in a background-QoS Labs worker. Block 1's run, the first after a bundle, peaked at 585.8 MiB during that compile. Later loads hit Core ML's cache (block 3's peak 459.7 MiB).
+  - **The bytes match the pins only when converted on Apple silicon:** desk-1's conversion differs in 558 bytes.
+- **Tried, not taken.**
+  - scikit-learn k-means: coremltools' fallback without `kmeans1d`, 4.61% vs 3.41% test-clean at 4-bit/g16.
+  - Smaller groups (g8 → g1): they don't rescue 4-bit attention/conv.
+  - 4-bit FF in every layer: +0.2 points on test-other.
+  - FF kept at 6 bits in the first six layers instead of the last six: +0.15 points.
+  - Half of FF at 4 bits: 393 MiB, over the budget.
+  - LUTs weighted by input statistics (`encoder_calib.py`): +0.02–0.04 points better, but they depend on an ANE-derived file, so the pin doesn't use them.
+- **Decision.**
+  1. The new export ships as a pinned catalog model next to `nemotron-en-v2-1120ms`, which stays the default.
+  2. **Proposed:** make `lut46` the default after the M1 Pro run below, because it is the first export that meets the Active row, at no measured cost to accuracy and with a faster release on the M4.
+  3. Two things block the switch:
+     - **Distribution.** Onboarding downloads the default (13 §2.10), and `catalog_is_valid` now requires the default to have a download URL. Either the owner publishes the converted files at a pinned URL (an outward-facing step for the owner), or the agent derives them from the FI download. The derivation is deterministic, but it needs a Rust re-encoder and Core ML's on-device compile.
+     - **The M1 Pro.** Its ANE is older than the M4's. Whether it keeps LUT weights compressed or expands them at load decides the share, so it must be measured there.
+- **The M1 Pro must confirm** (one session):
+  - `perf m1 --model nemotron-en-v2-1120ms-lut46` against the default, alternating blocks: ANE share, own memory, `I1` and the terminal chunk.
+  - `s1_probe describe` placement.
+  - The `transcribe --stream` WER on test-clean and test-other.
+  - The first-load compile time.
+- **Follow-ups.**
+  - FP16 cache I/O in this rebuilt graph: the caches are FP32 inputs and outputs today, so the ANE I/O IOSurfaces would halve, plausibly 10–15 MiB of own memory and more margin under the row.
+  - A smaller terminal bucket: ADR-097's remaining lever for the terminal chunk. The rebuild makes another export cheap, but it isn't measured here.
