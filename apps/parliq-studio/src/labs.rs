@@ -381,6 +381,13 @@ impl Labs {
         if finished {
             tracing::info!(%run, stage = ?state.stage, done = state.done, total = state.total, "labs: run finished");
             self.finished_runs += 1;
+            if self
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.starts_with("bench running"))
+            {
+                self.notice = None;
+            }
             self.link.send(LabsCall::Runs);
         }
         self.progress = Some((run, state));
@@ -894,40 +901,39 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
 }
 
 fn compare(a: &[BenchAttemptView], bv: &BenchRunView, b: &[BenchAttemptView], ink: Ink) -> El {
-    let mut c = col()
+    let when = LocalTime::at(bv.summary.created_at_ms);
+    let mut t = col()
         .key("labs-compare")
         .gap(2.0)
         .child(section(
             &format!(
-                "compare · selected vs run {} ({})",
+                "compare · other = run {:02}:{:02} {} ({}) · Δ = other − this",
+                when.hour,
+                when.minute,
                 short(&bv.summary.run_id),
                 bv.summary.corpus_id
             ),
             ink,
         ))
-        .child(
-            row()
-                .gap(4.0)
-                .child(cellw("CANDIDATE", MODEL_W, ink.fg))
-                .child(cellw("METRIC", COL_W, ink.fg))
-                .child(cellw("THIS", COL_W, ink.fg))
-                .child(cellw("OTHER", COL_W, ink.fg))
-                .child(cellw("Δ", COL_W, ink.fg)),
-        )
-        .child(rule(1.0, ink.fg));
-    // Δ is other − this, in the column's unit.
-    for r in present::compare(a, b) {
-        c = c.child(
-            row()
-                .gap(4.0)
-                .child(cellw(r.label, MODEL_W, ink.muted).truncate())
-                .child(cellw(r.head, COL_W, ink.fg))
-                .child(cellw(r.a, COL_W, ink.fg))
-                .child(cellw(r.b, COL_W, ink.fg))
-                .child(cellw(r.delta, COL_W, ink.fg)),
-        );
+        .child(table_head(ink));
+    for p in present::compare(a, b) {
+        let mut r = row()
+            .gap(4.0)
+            .child(mono(p.label, ink.fg).w(MODEL_W).truncate());
+        for c in &COLS {
+            r = r.child(cellw(present::cell(p.other, c), COL_W, ink.fg));
+        }
+        let mut d = row().gap(4.0).child(cellw("  Δ", MODEL_W, ink.muted));
+        for c in &COLS {
+            d = d.child(cellw(
+                present::delta(p.this, p.other, c).unwrap_or_else(|| "—".into()),
+                COL_W,
+                ink.muted,
+            ));
+        }
+        t = t.child(r).child(d);
     }
-    c
+    t
 }
 
 fn short(id: &str) -> String {

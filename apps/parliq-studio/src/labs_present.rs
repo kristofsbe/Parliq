@@ -200,45 +200,48 @@ pub fn row_label(a: &BenchAttemptView) -> String {
     format!("{} [{}]", a.model_id, a.cleanup_style)
 }
 
-/// One comparison line: a candidate present in both runs, a column, both values, B − A.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompareRow {
+/// One candidate across two runs: this run's attempt and the other run's.
+pub struct ComparePair<'a> {
     pub label: String,
-    pub head: &'static str,
-    pub a: String,
-    pub b: String,
-    pub delta: String,
+    pub this: Option<&'a Scorecard>,
+    pub other: Option<&'a Scorecard>,
 }
 
-/// Run A vs run B, candidate by candidate (matched on model and cleanup style), every
-/// column; candidates in only one run are listed with `—` on the other side.
-pub fn compare(a: &[BenchAttemptView], b: &[BenchAttemptView]) -> Vec<CompareRow> {
-    let key = |x: &BenchAttemptView| (x.model_id.clone(), x.cleanup_style.clone());
+/// Run A vs run B, candidate by candidate: the same model with the same cleanup style
+/// first, else the same model (so a light run compares with an off run), else alone.
+pub fn compare<'a>(a: &'a [BenchAttemptView], b: &'a [BenchAttemptView]) -> Vec<ComparePair<'a>> {
+    let mut used = vec![false; b.len()];
     let mut out = Vec::new();
-    let mut seen = Vec::new();
-    for x in a.iter().chain(b) {
-        let k = key(x);
-        if seen.contains(&k) {
-            continue;
-        }
-        seen.push(k.clone());
-        let sa = a
-            .iter()
-            .find(|y| key(y) == k)
-            .and_then(|y| y.scorecard.as_deref());
-        let sb = b
-            .iter()
-            .find(|y| key(y) == k)
-            .and_then(|y| y.scorecard.as_deref());
-        for c in &COLS {
-            out.push(CompareRow {
-                label: row_label(x),
-                head: c.head,
-                a: cell(sa, c),
-                b: cell(sb, c),
-                delta: delta(sa, sb, c).unwrap_or_else(|| "—".into()),
-            });
-        }
+    for x in a {
+        let exact = b.iter().enumerate().position(|(i, y)| {
+            !used[i] && y.model_id == x.model_id && y.cleanup_style == x.cleanup_style
+        });
+        let pick = exact.or_else(|| {
+            b.iter()
+                .enumerate()
+                .position(|(i, y)| !used[i] && y.model_id == x.model_id)
+        });
+        let other = pick.map(|i| {
+            used[i] = true;
+            &b[i]
+        });
+        out.push(ComparePair {
+            label: match other {
+                Some(o) if o.cleanup_style != x.cleanup_style => {
+                    format!("{} [{} → {}]", x.model_id, x.cleanup_style, o.cleanup_style)
+                }
+                _ => row_label(x),
+            },
+            this: x.scorecard.as_deref(),
+            other: other.and_then(|o| o.scorecard.as_deref()),
+        });
+    }
+    for (y, _) in b.iter().zip(&used).filter(|(_, u)| !**u) {
+        out.push(ComparePair {
+            label: format!("{} (other run only)", row_label(y)),
+            this: None,
+            other: y.scorecard.as_deref(),
+        });
     }
     out
 }
@@ -362,6 +365,47 @@ mod tests {
         assert_eq!(delta(Some(&a), Some(&sc(None, None)), ner), None);
         assert_eq!(cohort(&a, ner).as_deref(), Some("3/4"));
         assert_eq!(cell(Some(&sc(None, None)), ner), "—");
+    }
+
+    fn attempt(model: &str, style: &str, ner: f64) -> BenchAttemptView {
+        BenchAttemptView {
+            attempt_id: format!("{model}-{style}"),
+            ordinal: 0,
+            model_id: model.into(),
+            model_sha256: String::new(),
+            adapter_id: String::new(),
+            backend: String::new(),
+            cleanup_style: style.into(),
+            status: "completed".into(),
+            committed_units: 1,
+            total_units: 1,
+            scorecard: Some(Box::new(sc(Some(ner), None))),
+            error: None,
+        }
+    }
+
+    // Run-to-run comparison: the same model and style pair first, then the same model
+    // across styles (a light run against an off run), and leftovers stand alone.
+    #[test]
+    fn compare_matches_candidates() {
+        let a = [attempt("m1", "light", 98.0), attempt("m2", "light", 97.0)];
+        let b = [
+            attempt("m2", "off", 96.0),
+            attempt("m1", "light", 99.0),
+            attempt("m3", "off", 90.0),
+        ];
+        let pairs = compare(&a, &b);
+        let labels: Vec<&str> = pairs.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "m1 [light]",
+                "m2 [light → off]",
+                "m3 [off] (other run only)"
+            ]
+        );
+        assert_eq!(pairs[0].other.and_then(|s| s.ner_score), Some(99.0));
+        assert!(pairs[2].this.is_none());
     }
 
     // 13 §3.3.5 progress bar: dither while running, solid when done, never past full.
