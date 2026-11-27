@@ -618,12 +618,14 @@ pub enum ModelDone {
 /// Says why a model may not be deleted now (a Labs bench using it), or `None`.
 pub type InUse = Box<dyn Fn(&ModelId) -> Option<String> + Send + Sync>;
 
-/// The model catalogue and the one download or verification at a time (04 §6.3).
+/// The model catalogue, the user's added models, and the one download, verification or
+/// add at a time (04 §6.3, ADR-0XX).
 pub struct ModelHost {
     registry: Registry,
-    daily: ModelId,
-    /// The adapter the agent's daily engine implements (others are Labs-only).
-    agent_adapter: &'static str,
+    /// The model dictation runs now (follows `[use]`); the default until one is chosen.
+    daily: crate::daily::DailyCell,
+    /// The adapters the agent's daily engine implements (others are Labs-only).
+    runnable: Vec<&'static str>,
     /// Verified copies to clone from before downloading (the S1 fetch).
     seeds: Vec<PathBuf>,
     job: Arc<Mutex<Option<Job>>>,
@@ -635,14 +637,14 @@ pub struct ModelHost {
 impl ModelHost {
     pub fn new(
         registry: Registry,
-        daily: ModelId,
-        agent_adapter: &'static str,
+        daily: crate::daily::DailyCell,
+        runnable: Vec<&'static str>,
         seeds: Vec<PathBuf>,
     ) -> Self {
         Self {
             registry,
             daily,
-            agent_adapter,
+            runnable,
             seeds,
             job: Arc::default(),
             revision: Arc::new(AtomicU64::new(1)),
@@ -657,9 +659,52 @@ impl ModelHost {
         self
     }
 
+    fn daily_id(&self) -> ModelId {
+        self.daily.id().unwrap_or_else(models::default_model)
+    }
+
     /// The daily model is installed (no hashing).
     pub fn daily_ready(&self) -> bool {
-        matches!(self.registry.status(&self.daily), ModelStatus::Ready { .. })
+        matches!(
+            self.registry.status(&self.daily_id()),
+            ModelStatus::Ready { .. }
+        )
+    }
+
+    /// Every model Settings lists: the catalogue, then the user's added pins, then other
+    /// imports installed under `custom/`.
+    fn manifests(&self) -> Vec<(models::Manifest, Option<String>)> {
+        let mut out: Vec<(models::Manifest, Option<String>)> = self
+            .registry
+            .catalog()
+            .iter()
+            .map(|m| (m.clone(), None))
+            .collect();
+        for m in self.registry.user_entries() {
+            let added = match (&m.source.export_repo, &m.source.export_sha) {
+                (Some(repo), Some(c)) => {
+                    format!("hugging face {repo} @ {}", &c[..c.len().min(7)])
+                }
+                (Some(repo), None) => format!("hugging face {repo}"),
+                _ => "added".into(),
+            };
+            out.push((m, Some(added)));
+        }
+        for id in self.registry.custom_installed() {
+            if out.iter().any(|(m, _)| m.id == id) {
+                continue;
+            }
+            if let Some(mut m) = self.registry.manifest(&id) {
+                let from_disk = m.source.export_repo.as_deref() == Some(models::gguf::LOCAL_FILE);
+                // An import keeps its registry id (`custom-<16hex>`), whatever it declared.
+                m.id = id;
+                out.push((
+                    m,
+                    Some(if from_disk { "from disk" } else { "imported" }.into()),
+                ));
+            }
+        }
+        out
     }
 
     pub fn list(&self) -> Vec<ModelView> {
@@ -669,8 +714,10 @@ impl ModelHost {
             .ok()
             .and_then(|j| j.as_ref().map(|j| j.id.clone()));
         let revision = self.revision.load(Ordering::Acquire);
-        models::catalog::all()
-            .map(|m| {
+        let daily = self.daily_id();
+        self.manifests()
+            .into_iter()
+            .map(|(m, added)| {
                 let availability = if busy.as_ref() == Some(&m.id) {
                     ModelAvailability::Busy
                 } else {
@@ -689,14 +736,14 @@ impl ModelHost {
                         ModelStatus::Missing => ModelAvailability::Missing,
                     }
                 };
-                let languages = m.capabilities["languages"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|l| l.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let caps = m.caps();
+                let needs = crate::daily::needs(&m.adapter_id, &self.runnable);
+                let card = m.card.clone().unwrap_or_default();
+                let family = if m.adapter_id == models::gguf::ADAPTER_ID {
+                    models::gguf::family_name(&m.family).to_owned()
+                } else {
+                    m.family.clone()
+                };
                 ModelView {
                     model: ModelKey {
                         id: m.id.clone(),
@@ -705,14 +752,64 @@ impl ModelHost {
                     display_name: m.display_name.clone(),
                     revision,
                     runtime: m.backend.clone(),
-                    languages,
+                    languages: caps.languages.clone(),
                     bytes: m.total_bytes(),
                     availability,
-                    daily: m.id == self.daily,
-                    runnable: m.adapter_id == self.agent_adapter,
+                    daily: m.id == daily,
+                    runnable: needs.is_none(),
+                    needs,
+                    adapter_id: m.adapter_id.clone(),
+                    family,
+                    streams: caps.streams,
+                    language_choices: caps.language_choices(),
+                    license: m.license.upstream.clone(),
+                    published: card
+                        .error_rates
+                        .iter()
+                        .map(|r| parliq_ipc::PublishedView {
+                            label: r.label(),
+                            source: r.source.clone(),
+                        })
+                        .collect(),
+                    speed: card.speed.as_ref().map(|s| parliq_ipc::PublishedView {
+                        label: format!("{} real time", s.realtime),
+                        source: s.source.clone(),
+                    }),
+                    source_url: card.source_url.clone(),
+                    added,
                 }
             })
             .collect()
+    }
+
+    /// `SelectDailyModel` (13 §2.11 `[use]`): the model's manifest when it is installed,
+    /// matches the key the client saw, and this agent's engine runs it.
+    pub fn check_daily(&self, model: &ModelKey) -> Result<models::Manifest, Refusal> {
+        let m = self
+            .registry
+            .manifest(&model.id)
+            .filter(|m| m.root_sha256 == model.sha256)
+            .ok_or_else(|| {
+                (
+                    ErrorCode::Missing,
+                    format!("{} isn't in the model list", model.id),
+                )
+            })?;
+        if !matches!(self.registry.status(&model.id), ModelStatus::Ready { .. }) {
+            return Err((
+                ErrorCode::Precondition,
+                format!("{} isn't installed; get it first", model.id),
+            ));
+        }
+        if let Some(why) = crate::daily::needs(&m.adapter_id, &self.runnable) {
+            return Err((ErrorCode::ModelUnavailable, format!("{}: {why}", model.id)));
+        }
+        Ok(m)
+    }
+
+    /// The list changed (a model was chosen, added or removed).
+    pub fn touch(&self) {
+        self.bump();
     }
 
     /// 02b `ModelAction` (13 §2.11): starts a download, resume or verification on its own
@@ -723,12 +820,14 @@ impl ModelHost {
         expected: u64,
         action: ModelAction,
     ) -> Result<ModelDone, Refusal> {
-        let manifest = models::catalog::get(&model.id)
+        let manifest = self
+            .registry
+            .manifest(&model.id)
             .filter(|m| m.root_sha256 == model.sha256)
             .ok_or_else(|| {
                 (
                     ErrorCode::Missing,
-                    format!("{} isn't in this build's catalogue", model.id),
+                    format!("{} isn't in the model list", model.id),
                 )
             })?;
         // Pause acts on the running job, whatever list revision the client saw.
@@ -761,15 +860,7 @@ impl ModelHost {
             });
         }
         self.bump();
-        let ctx = JobCtx {
-            registry: self.registry.clone(),
-            seeds: self.seeds.clone(),
-            job: self.job.clone(),
-            revision: self.revision.clone(),
-            notify: self.notify.get().cloned(),
-            key: model.clone(),
-            stop,
-        };
+        let ctx = self.job_ctx(model.clone(), stop);
         let total = manifest.total_bytes();
         let spawned = std::thread::Builder::new()
             .name("parliq-model-job".into())
@@ -784,6 +875,152 @@ impl ModelHost {
         Ok(ModelDone::Started)
     }
 
+    fn job_ctx(&self, key: ModelKey, stop: Arc<AtomicBool>) -> JobCtx {
+        JobCtx {
+            registry: self.registry.clone(),
+            seeds: self.seeds.clone(),
+            job: self.job.clone(),
+            revision: self.revision.clone(),
+            notify: self.notify.get().cloned(),
+            key,
+            stop,
+        }
+    }
+
+    /// `ResolveHfLink` (ADR-0XX): the repository at a commit and its `.gguf` files. Runs on
+    /// the IPC thread: two small metadata requests, only when the user asks.
+    pub fn resolve_hf(&self, link: &str) -> Result<parliq_ipc::HfListingView, Refusal> {
+        use models::hf;
+        let link = hf::parse_link(link).map_err(|e| (ErrorCode::InvalidArgument, e.to_string()))?;
+        let listing = hf::HfClient::new()
+            .resolve(&link)
+            .map_err(|e| (ErrorCode::Io, e.to_string()))?;
+        tracing::info!(repo = %listing.repo, commit = %listing.commit, files = listing.files.len(), "hugging face link resolved");
+        if listing.files.is_empty() {
+            return Err((
+                ErrorCode::Missing,
+                format!(
+                    "{} has no .gguf files at {}",
+                    listing.repo,
+                    &listing.commit[..7]
+                ),
+            ));
+        }
+        Ok(parliq_ipc::HfListingView {
+            repo: listing.repo,
+            commit: listing.commit,
+            license: listing.license,
+            files: listing
+                .files
+                .into_iter()
+                .map(|f| parliq_ipc::HfFileView {
+                    quant: models::gguf::quant_from_name(&f.path),
+                    path: f.path,
+                    bytes: f.bytes,
+                })
+                .collect(),
+        })
+    }
+
+    /// `AddHfModel` (ADR-0XX): on its own thread, re-reads the file's pins at the commit,
+    /// checks its GGUF header with one `Range` read, saves the pins and downloads it through
+    /// the registry fetch (resume, pause and delete work as for the catalogue). The result
+    /// arrives as `ModelAdded`, then `ModelProgress`.
+    pub fn add_hf(&self, repo: String, commit: String, path: String) -> Result<(), Refusal> {
+        if !models::hf::is_commit(&commit) {
+            return Err((
+                ErrorCode::InvalidArgument,
+                "the commit must be 40 hex digits (resolve the link first)".into(),
+            ));
+        }
+        let link = models::hf::HfLink {
+            repo: repo.clone(),
+            revision: Some(commit.clone()),
+            file: Some(path.clone()),
+        };
+        // `parse_link` holds the name rules; a repo or path it refuses is refused here.
+        models::hf::parse_link(&format!(
+            "https://huggingface.co/{repo}/resolve/{commit}/{path}"
+        ))
+        .map_err(|e| (ErrorCode::InvalidArgument, e.to_string()))?;
+        let stop = self.reserve(&format!("custom-adding-{}", &commit[..8]))?;
+        let ctx = self.job_ctx(
+            ModelKey {
+                id: ModelId::new(format!("custom-adding-{}", &commit[..8]))
+                    .map_err(|e| (ErrorCode::InvalidArgument, e.to_string()))?,
+                sha256: parliq_core::Sha256([0; 32]),
+            },
+            stop,
+        );
+        let spawned = std::thread::Builder::new()
+            .name("parliq-model-add".into())
+            .spawn(move || ctx.add_hf(&link));
+        self.spawned(spawned)
+    }
+
+    /// `ImportModelFile` (ADR-0XX): hashes the file, checks its header and copies it into
+    /// the registry on its own thread; `ModelAdded` reports the result.
+    pub fn import_file(&self, path: String) -> Result<(), Refusal> {
+        let p = PathBuf::from(path.trim());
+        let gguf = p
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gguf"));
+        if !p.is_absolute() || !gguf {
+            return Err((
+                ErrorCode::InvalidArgument,
+                "give the full path of a .gguf file (e.g. /Users/you/Downloads/model.gguf)".into(),
+            ));
+        }
+        if !p.is_file() {
+            return Err((ErrorCode::Missing, format!("no file at {}", p.display())));
+        }
+        let stop = self.reserve("custom-importing")?;
+        let ctx = self.job_ctx(
+            ModelKey {
+                id: ModelId::new("custom-importing")
+                    .map_err(|e| (ErrorCode::InvalidArgument, e.to_string()))?,
+                sha256: parliq_core::Sha256([0; 32]),
+            },
+            stop,
+        );
+        let spawned = std::thread::Builder::new()
+            .name("parliq-model-import".into())
+            .spawn(move || ctx.import_file(&p));
+        self.spawned(spawned)
+    }
+
+    /// Takes the one job slot under a placeholder id (an add has no model id yet).
+    fn reserve(&self, placeholder: &str) -> Result<Arc<AtomicBool>, Refusal> {
+        let id =
+            ModelId::new(placeholder).map_err(|e| (ErrorCode::InvalidArgument, e.to_string()))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut job = self
+            .job
+            .lock()
+            .map_err(|_| (ErrorCode::Io, "poisoned".into()))?;
+        if let Some(j) = job.as_ref() {
+            return Err((
+                ErrorCode::Busy,
+                format!("{} is in progress; wait for it or pause it", j.id),
+            ));
+        }
+        *job = Some(Job {
+            id,
+            state: progress(ModelStage::Queued, None, None),
+            stop: stop.clone(),
+        });
+        Ok(stop)
+    }
+
+    fn spawned(&self, r: std::io::Result<std::thread::JoinHandle<()>>) -> Result<(), Refusal> {
+        if let Err(e) = r {
+            if let Ok(mut j) = self.job.lock() {
+                *j = None;
+            }
+            return Err((ErrorCode::Io, e.to_string()));
+        }
+        Ok(())
+    }
     fn pause(&self, id: &ModelId) -> Result<ModelDone, Refusal> {
         let job = self
             .job
@@ -804,7 +1041,7 @@ impl ModelHost {
 
     /// Never the daily model (the engine runs it), never one a job or a bench is using.
     fn delete(&self, id: &ModelId) -> Result<ModelDone, Refusal> {
-        if id == &self.daily {
+        if id == &self.daily_id() {
             return Err((
                 ErrorCode::Precondition,
                 format!("{id} is the model in use; it can't be deleted"),
@@ -862,6 +1099,116 @@ struct JobCtx {
 }
 
 impl JobCtx {
+    /// Frees the job slot, bumps the list and tells subscribers what an add came to.
+    fn added(&self, source: &str, result: Result<ModelKey, String>) {
+        if let Ok(mut j) = self.job.lock() {
+            *j = None;
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        match &result {
+            Ok(k) => tracing::info!(model = %k.id, source, "model added"),
+            Err(e) => tracing::warn!(source, error = %e, "model add refused"),
+        }
+        if let Some(n) = &self.notify {
+            let (model, error) = match &result {
+                Ok(k) => (Some(k.clone()), None),
+                Err(e) => (None, Some(e.clone())),
+            };
+            n.notify(Topic::Models, &|status_revision| IpcEvent::ModelAdded {
+                status_revision,
+                source: source.to_owned(),
+                model: model.clone(),
+                error: error.clone(),
+            });
+        }
+    }
+
+    /// The Hugging Face add (ADR-0XX): pins from the API (never from the client), the
+    /// header check, the user pins, then the same fetch as a catalogue download.
+    fn add_hf(mut self, link: &models::hf::HfLink) {
+        use models::{gguf, hf};
+        let source = match &link.file {
+            Some(f) => format!("{}/{f}", link.repo),
+            None => link.repo.clone(),
+        };
+        let checked = (|| -> Result<models::Manifest, String> {
+            let client = hf::HfClient::new();
+            let listing = client.resolve(link).map_err(|e| e.to_string())?;
+            let path = link.file.as_deref().unwrap_or_default();
+            let file = listing
+                .files
+                .iter()
+                .find(|f| f.path == path)
+                .ok_or_else(|| {
+                    format!("{path} isn't a .gguf file of {} at that commit", link.repo)
+                })?;
+            // The keys sit before the tokenizer: 1 MiB holds them in every file seen so far.
+            let head = client
+                .head(&listing.repo, &listing.commit, &file.path, 1 << 20)
+                .map_err(|e| e.to_string())?;
+            let header = gguf::parse_header(&head).map_err(|e| e.to_string())?;
+            gguf::user_manifest(
+                &header,
+                &gguf::FileOrigin {
+                    repo: Some(listing.repo.clone()),
+                    commit: Some(listing.commit.clone()),
+                    path: file.path.clone(),
+                    bytes: file.bytes,
+                    sha256: file.sha256,
+                    card_license: listing.license.clone(),
+                },
+            )
+            .map_err(|e| e.to_string())
+        })();
+        let m = match checked.and_then(|m| {
+            self.registry.add_user(&m).map_err(|e| e.to_string())?;
+            Ok(m)
+        }) {
+            Ok(m) => m,
+            Err(e) => return self.added(&source, Err(e)),
+        };
+        let key = ModelKey {
+            id: m.id.clone(),
+            sha256: m.root_sha256,
+        };
+        // The slot passes to the download under the model's own id.
+        if let Ok(mut j) = self.job.lock()
+            && let Some(j) = j.as_mut()
+        {
+            j.id = m.id.clone();
+            j.state = progress(ModelStage::Queued, None, Some(m.total_bytes()));
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        if let Some(n) = &self.notify {
+            n.notify(Topic::Models, &|status_revision| IpcEvent::ModelAdded {
+                status_revision,
+                source: source.clone(),
+                model: Some(key.clone()),
+                error: None,
+            });
+        }
+        tracing::info!(model = %m.id, source, "model pins added; downloading");
+        self.key = key;
+        self.run(ModelAction::Download, m.total_bytes());
+    }
+
+    /// A GGUF from disk (ADR-0XX): hashed, checked and copied by the registry.
+    fn import_file(self, path: &std::path::Path) {
+        let source = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let r = self
+            .registry
+            .import_gguf_file(path)
+            .map(|m| ModelKey {
+                id: m.id.clone(),
+                sha256: m.manifest.root_sha256,
+            })
+            .map_err(|e| e.to_string());
+        self.added(&source, r);
+    }
+
     fn publish(&self, state: &ModelProgressView) {
         if let Ok(mut j) = self.job.lock()
             && let Some(j) = j.as_mut()
@@ -1107,7 +1454,11 @@ mod tests {
     fn delete_and_pause_refusals() {
         let dir = std::env::temp_dir().join(format!("parliq-setup-{}", std::process::id()));
         let daily = models::default_model();
-        let host = ModelHost::new(Registry::new(&dir), daily.clone(), "x", Vec::new());
+        let cell = crate::daily::DailyCell::new(Some(parliq_store::ModelRef {
+            id: daily.clone(),
+            sha256: models::catalog::get(&daily).unwrap().root_sha256,
+        }));
+        let host = ModelHost::new(Registry::new(&dir), cell.clone(), vec!["x"], Vec::new());
         let key = |id: &str| {
             let m = models::catalog::get(&ModelId::new(id).unwrap()).unwrap();
             ModelKey {
@@ -1134,12 +1485,69 @@ mod tests {
             code(host.act(&int8, rev + 7, ModelAction::Delete)),
             Err(ErrorCode::Conflict)
         );
-        let host = ModelHost::new(Registry::new(&dir), daily, "x", Vec::new())
+        let host = ModelHost::new(Registry::new(&dir), cell, vec!["x"], Vec::new())
             .with_in_use(Box::new(|_| Some("a Labs bench is running".into())));
         assert_eq!(
             code(host.act(&int8, rev, ModelAction::Delete)),
             Err(ErrorCode::Busy)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Protects 13 §2.11 `[use]` (ADR-0XX): only an installed model whose adapter the daily
+    // engine runs can be chosen, named by the key the client saw; the list says why not.
+    #[test]
+    fn daily_choice_refusals() {
+        let dir = std::env::temp_dir().join(format!("parliq-daily-{}", std::process::id()));
+        let reg = Registry::new(&dir);
+        let host = ModelHost::new(
+            reg.clone(),
+            crate::daily::DailyCell::default(),
+            vec!["coreml-nemotron-en-v2"],
+            Vec::new(),
+        );
+        let key = |id: &str| {
+            let m = models::catalog::get(&ModelId::new(id).unwrap()).unwrap();
+            ModelKey {
+                id: m.id.clone(),
+                sha256: m.root_sha256,
+            }
+        };
+        let code = |r: Result<models::Manifest, Refusal>| r.map(|_| ()).map_err(|e| e.0);
+        let daily = key(models::DEFAULT_MODEL);
+        assert_eq!(code(host.check_daily(&daily)), Err(ErrorCode::Precondition));
+        let stale = ModelKey {
+            sha256: parliq_core::Sha256([1; 32]),
+            ..daily.clone()
+        };
+        assert_eq!(code(host.check_daily(&stale)), Err(ErrorCode::Missing));
+        // An installed GGUF model is refused until the transcribe.cpp engine runs it.
+        let file = dir.join("w.gguf");
+        let mut b = b"GGUF".to_vec();
+        b.extend_from_slice(&3u32.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&1u64.to_le_bytes());
+        for v in ["general.architecture", "whisper"] {
+            if v == "whisper" {
+                b.extend_from_slice(&8u32.to_le_bytes());
+            }
+            b.extend_from_slice(&(v.len() as u64).to_le_bytes());
+            b.extend_from_slice(v.as_bytes());
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, &b).unwrap();
+        let m = reg.import_gguf_file(&file).unwrap();
+        let gguf = ModelKey {
+            id: m.id.clone(),
+            sha256: m.manifest.root_sha256,
+        };
+        assert_eq!(
+            code(host.check_daily(&gguf)),
+            Err(ErrorCode::ModelUnavailable)
+        );
+        let row = host.list().into_iter().find(|v| v.model == gguf).unwrap();
+        assert!(!row.runnable && row.needs.as_deref().unwrap().contains("transcribe.cpp"));
+        assert_eq!(row.added.as_deref(), Some("from disk"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

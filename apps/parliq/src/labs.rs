@@ -334,6 +334,8 @@ impl LabsHost {
                 display_name: m.manifest.display_name.clone(),
                 backend: m.manifest.backend.clone(),
                 adapter_id: m.manifest.adapter_id.clone(),
+                sha256: Some(m.manifest.root_sha256),
+                needs: crate::daily::needs(&m.manifest.adapter_id, crate::daily::runnable()),
             })
             .collect();
         Ok(BenchChoices { corpora, models })
@@ -877,7 +879,7 @@ pub fn start(
 
 /// `Contents/Helpers/parliq-worker` beside `Contents/MacOS/parliq` in a bundle (08); the
 /// sibling binary in an unbundled build.
-fn worker_path() -> PathBuf {
+pub(crate) fn worker_path() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
     let bundled = dir.parent().map(|c| c.join("Helpers/parliq-worker"));

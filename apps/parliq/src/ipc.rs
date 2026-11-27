@@ -769,6 +769,43 @@ impl Session<'_> {
                 },
                 None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
             },
+            ref req @ IpcRequest::SelectDailyModel {
+                ref model,
+                expected,
+            } => {
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
+                self.select_daily(model, expected, receipt)
+            }
+            IpcRequest::ResolveHfLink { ref link } => match &self.ctx.setup.models {
+                Some(m) => match m.resolve_hf(link) {
+                    Ok(l) => IpcResponse::HfListing(l),
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::AddHfModel { repo, commit, path } => match &self.ctx.setup.models {
+                Some(m) => match m.add_hf(repo, commit, path) {
+                    Ok(()) => IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    },
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::ImportModelFile { path } => match &self.ctx.setup.models {
+                Some(m) => match m.import_file(path) {
+                    Ok(()) => IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    },
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
             IpcRequest::FrontmostApp => match &self.ctx.setup.app_behind {
                 Some(f) => match f() {
                     Some((bundle_id, name)) => {
@@ -1200,7 +1237,17 @@ impl Session<'_> {
                 .spawn(move || {
                     let _one = c.rerun_gate.lock();
                     let t0 = std::time::Instant::now();
-                    let result = c.ops.run_rerun(&job).and_then(|(version, resolved)| {
+                    let result = c.ops.run_rerun(&job).and_then(|(version, resolved, register)| {
+                        // A chosen model is registered before a version names it.
+                        if let Some((model, manifest)) = register
+                            && let Err(e) = c.store.try_post(parliq_store::StoreCmd::RegisterModel {
+                                model,
+                                manifest,
+                                at_ms: parliq_store::now_ms(),
+                            })
+                        {
+                            tracing::warn!(error = ?e, "history: model registration dropped");
+                        }
                         c.store
                             .edit_blocking(HistoryEdit::Rerun {
                                 version: Box::new(version),
@@ -1422,6 +1469,45 @@ impl Session<'_> {
                 op_response(history_ops::store_error(e))
             }
         }
+    }
+
+    /// 02b `SelectDailyModel` (13 §2.11 `[use]`, Labs `Make active`): an engine-group
+    /// revision naming the model, with `engine.language` reset when the model can't take
+    /// it. The coordinator switches the engine when it applies the revision (between takes).
+    fn select_daily(
+        &mut self,
+        model: &parliq_ipc::ModelKey,
+        expected: SettingsRevision,
+        receipt: RequestReceipt,
+    ) -> IpcResponse {
+        let Some(models) = self.ctx.setup.models.clone() else {
+            return IpcResponse::error(ErrorCode::Unsupported, "no model registry");
+        };
+        let manifest = match models.check_daily(model) {
+            Ok(m) => m,
+            Err((code, msg)) => return IpcResponse::error(code, msg),
+        };
+        let current = match self.reader().map(|r| r.current_settings()) {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
+            Err(e) => return e,
+        };
+        let mut engine = current.settings.engine.clone();
+        engine.daily_model = Some(parliq_core::settings::ModelChoice {
+            id: model.id.clone(),
+            sha256: model.sha256,
+        });
+        engine.language = manifest.caps().language_for(engine.language.as_deref());
+        let patch = parliq_core::settings::SettingsPatch {
+            engine: Some(engine),
+            ..Default::default()
+        };
+        let r = self.update_settings(expected, &patch, receipt);
+        if matches!(r, IpcResponse::Ack { .. }) {
+            tracing::info!(model = %model.id, "daily model chosen in Settings");
+            models.touch();
+        }
+        r
     }
 
     fn update_settings(

@@ -31,8 +31,11 @@ impl OpError {
 pub struct HistoryOps {
     /// The daily engine (`None` = re-runs of speech are refused with `ModelUnavailable`).
     pub engine: Option<EngineHandle>,
-    /// The engine's registry model, stamped on re-run versions.
-    pub model: Option<ModelRef>,
+    /// The daily engine's registry model, stamped on re-run versions (follows `[use]`).
+    pub model: crate::daily::DailyCell,
+    /// Re-runs with another installed model (13 §2.12 step 5): the registry it is in and
+    /// the worker that runs it. `None` = only the daily model re-runs.
+    pub others: Option<OtherModels>,
     /// Set while a live take is active or in flight: a re-run yields between chunks.
     pub busy: Arc<AtomicBool>,
     /// The current compiled vocabulary (stored terms and rules, plus the harness's
@@ -40,6 +43,13 @@ pub struct HistoryOps {
     pub vocabulary: crate::vocabulary::VocabularyCell,
     pub spool_root: PathBuf,
     pub leases: AudioLeases,
+}
+
+/// Where re-runs with a chosen model come from: never the agent's engine (it holds only
+/// the daily model), always a fresh `parliq-worker` at background QoS (04 §5.1).
+pub struct OtherModels {
+    pub registry: parliq_store::models::Registry,
+    pub worker: PathBuf,
 }
 
 /// A re-run admitted by [`HistoryOps::admit_rerun`], run later by [`HistoryOps::run_rerun`].
@@ -50,7 +60,17 @@ pub struct RerunJob {
     pub lease: Option<AudioLease>,
     /// The cleanup inputs, resolved at admission from the chosen basis.
     pub cleanup: TakeCleanup,
+    /// A chosen model other than the daily one, verified at admission, and its worker.
+    pub other: Option<(parliq_store::models::InstalledModel, PathBuf)>,
 }
+
+/// What a re-run produced: the version, the resolved settings it used, and the model to
+/// register first when it isn't the daily one (History rows name registered models).
+pub type RerunOutput = (
+    NewTranscript,
+    serde_json::Value,
+    Option<(ModelRef, serde_json::Value)>,
+);
 
 impl HistoryOps {
     /// Validates a re-run against the stored take before any work starts: the version
@@ -70,17 +90,44 @@ impl HistoryOps {
                 format!("take revision {} is current", inputs.take_revision),
             ));
         }
-        if let Some(m) = &spec.model
-            && self
-                .model
-                .as_ref()
-                .is_none_or(|d| d.id != m.id || d.sha256 != m.sha256)
-        {
-            return Err(OpError::new(
-                ErrorCode::ModelUnavailable,
-                "re-runs use the daily model; choosing another arrives with Settings › Models",
-            ));
-        }
+        let other = match &spec.model {
+            Some(m)
+                if self
+                    .model
+                    .get()
+                    .is_none_or(|d| d.id != m.id || d.sha256 != m.sha256) =>
+            {
+                if spec.kind != RerunKind::Speech {
+                    return Err(OpError::new(
+                        ErrorCode::InvalidArgument,
+                        "a cleanup-only re-run keeps the take's transcript; choose speech",
+                    ));
+                }
+                let Some(o) = &self.others else {
+                    return Err(OpError::new(
+                        ErrorCode::ModelUnavailable,
+                        "re-runs with another model need the bench worker",
+                    ));
+                };
+                if !o.worker.exists() {
+                    return Err(OpError::new(
+                        ErrorCode::ModelUnavailable,
+                        format!("no bench worker at {}", o.worker.display()),
+                    ));
+                }
+                let im = o.registry.open(&m.id).map_err(|e| {
+                    OpError::new(ErrorCode::ModelUnavailable, format!("{}: {e}", m.id))
+                })?;
+                if im.manifest.root_sha256 != m.sha256 {
+                    return Err(OpError::new(
+                        ErrorCode::ModelUnavailable,
+                        format!("{} changed since the list was read", m.id),
+                    ));
+                }
+                Some((im, o.worker.clone()))
+            }
+            _ => None,
+        };
         let mut cleanup = match spec.basis {
             SettingsBasis::Original => {
                 TakeCleanup::from_resolved(&inputs.resolved).unwrap_or_else(|| {
@@ -98,7 +145,7 @@ impl HistoryOps {
         let lease = match spec.kind {
             RerunKind::CleanupOnly => None,
             RerunKind::Speech => {
-                if self.engine.is_none() {
+                if self.engine.is_none() && other.is_none() {
                     return Err(OpError::new(ErrorCode::ModelUnavailable, "no engine"));
                 }
                 let lease = self
@@ -125,6 +172,7 @@ impl HistoryOps {
             spec,
             lease,
             cleanup,
+            other,
         })
     }
 
@@ -132,9 +180,37 @@ impl HistoryOps {
     /// and the resolved settings it used. Speech replays the sealed audio exactly as
     /// recovery does: the engine thread's manifest lead-in, then the canonical PCM, then
     /// `finalize` at the audio's end, yielding to live dictation between chunks.
-    pub fn run_rerun(&self, job: &RerunJob) -> Result<(NewTranscript, serde_json::Value), OpError> {
-        let (transcript, purpose, model) = match (&job.lease, &self.engine) {
-            (Some(lease), Some(engine)) => {
+    pub fn run_rerun(&self, job: &RerunJob) -> Result<RerunOutput, OpError> {
+        let mut register = None;
+        let (transcript, purpose, model) = match (&job.lease, &self.engine, &job.other) {
+            (Some(lease), _, Some((im, worker))) => {
+                let dir = self.spool_root.join(job.inputs.take.to_string());
+                let pcm = read_pcm(&dir, lease.end);
+                self.leases.release(lease.id);
+                let pcm = pcm.map_err(|e| OpError::new(ErrorCode::Io, e))?;
+                let busy = self.busy.clone();
+                // Dictation first: the worker waits between frames while a take is live.
+                let mut wait = move || {
+                    let mut waited = false;
+                    while busy.load(std::sync::atomic::Ordering::Acquire) {
+                        waited = true;
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    waited
+                };
+                let t = parliq_labs::bench::transcribe_take(
+                    worker,
+                    parliq_labs::run::candidate(im).model,
+                    &pcm,
+                    &mut wait,
+                    std::time::Duration::from_secs(600),
+                )
+                .map_err(|e| OpError::new(ErrorCode::ModelUnavailable, e.to_string()))?;
+                tracing::info!(take = %job.inputs.take, model = %im.id, "history: re-run with a chosen model");
+                register = Some((im.model_ref(), im.manifest_json()));
+                (t, TranscriptPurpose::Rerun, im.model_ref())
+            }
+            (Some(lease), Some(engine), None) => {
                 let dir = self.spool_root.join(job.inputs.take.to_string());
                 let replayed = crate::recovery::replay(
                     engine,
@@ -145,10 +221,7 @@ impl HistoryOps {
                 );
                 self.leases.release(lease.id);
                 let t = replayed.map_err(|e| OpError::new(ErrorCode::Io, e.to_string()))?;
-                let model = self
-                    .model
-                    .clone()
-                    .unwrap_or_else(|| job.inputs.model.clone());
+                let model = self.model.get().unwrap_or_else(|| job.inputs.model.clone());
                 (t, TranscriptPurpose::Rerun, model)
             }
             _ => (
@@ -182,8 +255,18 @@ impl HistoryOps {
                 "kind": job.spec.kind,
             }),
         };
-        Ok((version, resolved))
+        Ok((version, resolved, register))
     }
+}
+
+/// The take's canonical PCM `[0, end)` from its sealed spool.
+fn read_pcm(dir: &std::path::Path, end: parliq_core::SampleIndex) -> Result<Vec<i16>, String> {
+    let mut reader =
+        parliq_audio::spool::SpoolReader::open(dir, None).map_err(|e| e.to_string())?;
+    let end = end.0.min(reader.end().0);
+    reader
+        .range(parliq_core::SampleIndex(0)..parliq_core::SampleIndex(end))
+        .map_err(|e| e.to_string())
 }
 
 /// Runs cleanup once, off the coordinator, with the take's frozen inputs. Standalone

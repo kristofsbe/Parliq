@@ -55,6 +55,10 @@ const WINDOW_MAX_NS: u64 = 10_000_000_000;
 const QUEUE: usize = 512;
 
 /// Everything the coordinator reacts to.
+/// [`Coordinator::set_model_switch`]: the new daily model's History identity and manifest
+/// when a revision switched it.
+pub type ModelSwitch = Box<dyn FnMut(&SettingsV1) -> Option<(ModelRef, serde_json::Value)> + Send>;
+
 pub enum Event {
     Edge(KeyEdge),
     Ready {
@@ -433,6 +437,11 @@ pub struct Coordinator {
     reader: Option<StoreReader>,
     spool: Option<SpoolHandle>,
     model: Option<ModelRef>,
+    /// Switches the daily model when a revision changes it (ADR-0XX, `daily.rs`).
+    model_switch: Option<ModelSwitch>,
+    /// A switch made before History opened (the startup revision): registered by
+    /// `set_store` instead of the startup model.
+    switched_early: Option<(ModelRef, serde_json::Value)>,
     routes: Routes,
     samples: Arc<Mutex<HashMap<GestureId, u64>>>,
     takes: HashMap<GestureId, Take>,
@@ -501,6 +510,8 @@ impl Coordinator {
             reader: None,
             spool: None,
             model: None,
+            model_switch: None,
+            switched_early: None,
             routes: Arc::default(),
             samples: Arc::default(),
             takes: HashMap::new(),
@@ -583,6 +594,13 @@ impl Coordinator {
         self.live.set_hook(hook);
     }
 
+    /// Switches the daily model as revisions are applied (13 §2.11 `[use]`). Runs only
+    /// between gestures, so a take never changes model mid-way; the new model is what
+    /// later takes and their History rows name.
+    pub fn set_model_switch(&mut self, switch: ModelSwitch) {
+        self.model_switch = Some(switch);
+    }
+
     /// The settings revision current at startup; applied before the loop runs.
     pub fn set_settings(&mut self, revision: SettingsRevision, settings: Arc<SettingsV1>) {
         self.live.offer(revision, settings);
@@ -603,6 +621,20 @@ impl Coordinator {
             c.set_settings(&settings.cleanup);
         }
         self.vocabulary_bias = settings.engine.vocabulary_bias;
+        if let Some(switch) = self.model_switch.as_mut()
+            && let Some((model, manifest)) = switch(&settings)
+        {
+            self.model = Some(model.clone());
+            if self.store.is_none() {
+                self.switched_early = Some((model, manifest));
+            } else {
+                self.post(StoreCmd::RegisterModel {
+                    model,
+                    manifest,
+                    at_ms: parliq_store::now_ms(),
+                });
+            }
+        }
         self.apply_output_settings(&settings.output);
         self.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
         self.send(self.live.input());
@@ -634,6 +666,7 @@ impl Coordinator {
             .and_then(|r| r.paste_last().ok().flatten())
             .is_some();
         self.reader = reader;
+        let (model, manifest) = self.switched_early.take().unwrap_or((model, manifest));
         let cmd = StoreCmd::RegisterModel {
             model: model.clone(),
             manifest,

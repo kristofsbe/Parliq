@@ -14,6 +14,8 @@ mod bench;
 mod cleanup;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod coordinator;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod daily;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
@@ -565,6 +567,109 @@ fn daily_model(#[allow(unused_variables)] args: &[String]) -> parliq_core::Model
     parliq_store::models::default_model()
 }
 
+/// The adapters the macOS agent's daily engine runs (others are Labs-only, ADR-0XX).
+#[cfg(target_os = "macos")]
+const DAILY_ADAPTERS: &[&str] = &[parliq_coreml::nemotron::ADAPTER_ID];
+
+/// The registry Settings › Model and the daily-model switch use, and the copies a download
+/// clones from: the profile's, or (dev harness, e2e `studio-models`) `--harness-models-dir`,
+/// a registry of the run's own (the shared dev models stay untouched, no seeds).
+#[cfg(target_os = "macos")]
+fn models_home(#[allow(unused_variables)] args: &[String]) -> (PathBuf, Vec<PathBuf>) {
+    #[cfg(feature = "dev-harness")]
+    if let Some(dir) = arg_value(args, "--harness-models-dir") {
+        return (PathBuf::from(dir), Vec::new());
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    (
+        data_dir(),
+        parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
+    )
+}
+
+/// A Core ML engine loader: `dir` when the startup check found the model, else `resolve` on
+/// the engine thread at load time (verifying it, as every load does), kept once found.
+#[cfg(target_os = "macos")]
+fn coreml_loader(
+    dir: Option<PathBuf>,
+    resolve: Box<dyn Fn() -> anyhow::Result<PathBuf> + Send>,
+    lead_in_ms: u32,
+    load_delay: Option<std::time::Duration>,
+) -> parliq_engine::Loader {
+    use parliq_engine::SpeechEngine;
+    let cached = std::sync::Mutex::new(dir);
+    Box::new(move || {
+        if let Some(d) = load_delay {
+            std::thread::sleep(d);
+        }
+        let dir = match cached.lock().map(|g| g.clone()) {
+            Ok(Some(d)) => d,
+            _ => {
+                let d = resolve().map_err(|e| {
+                    parliq_engine::EngineError::Load(format!("no verified model: {e}"))
+                })?;
+                if let Ok(mut g) = cached.lock() {
+                    *g = Some(d.clone());
+                }
+                d
+            }
+        };
+        let e = parliq_coreml::nemotron::NemotronEngine::load(&dir, lead_in_ms)?;
+        e.prewarm()?;
+        tracing::info!(dir = %dir.display(), "engine ready");
+        Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
+    })
+}
+
+/// Switches the daily engine when `engine.daily_model` changes (`daily.rs`). Builds Core ML
+/// loaders; the transcribe.cpp worker engine plugs in here when it lands.
+#[cfg(target_os = "macos")]
+fn daily_switcher(
+    models_home: &std::path::Path,
+    engine: parliq_engine::EngineHandle,
+    cell: daily::DailyCell,
+    startup: parliq_core::ModelId,
+    #[allow(unused_variables)] args: &[String],
+    load_delay: Option<std::time::Duration>,
+) -> daily::Switcher {
+    let registry = parliq_store::models::Registry::new(models_home);
+    let opener = registry.clone();
+    let make: daily::MakeLoader = Box::new(move |spec: daily::LoadSpec| {
+        if spec.manifest.adapter_id != parliq_coreml::nemotron::ADAPTER_ID {
+            return None;
+        }
+        let (reg, id) = (opener.clone(), spec.id.clone());
+        Some(coreml_loader(
+            None,
+            Box::new(move || {
+                reg.open(&id)
+                    .map(|m| m.dir)
+                    .map_err(|e| anyhow::anyhow!("{e}"))
+            }),
+            spec.manifest.audio.lead_in_ms,
+            load_delay,
+        ))
+    });
+    #[cfg(feature = "dev-harness")]
+    let pinned = arg_value(args, "--model").is_some();
+    #[cfg(not(feature = "dev-harness"))]
+    let pinned = false;
+    if pinned {
+        tracing::info!(model = %startup, "--model pins the daily model; settings won't move it");
+    }
+    daily::Switcher::new(
+        registry,
+        DAILY_ADAPTERS.to_vec(),
+        make,
+        engine,
+        cell,
+        startup,
+        pinned,
+    )
+}
+
 /// Which machine wrote a timing line: `xtask perf physical` counts budgets only from the
 /// M1 Pro (AGENTS.md · Machines). Runs on the timing log's thread, once.
 #[cfg(target_os = "macos")]
@@ -719,7 +824,7 @@ fn start_dictation(
 ) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
     use parliq_core::ResidencyState;
-    use parliq_engine::{EngineHandle, Loader, ResidentOptions, SpeechEngine};
+    use parliq_engine::{EngineHandle, Loader, ResidentOptions};
     use parliq_macos::audio::ffi::now_ns;
     use parliq_platform::signpost::{self, Name};
     use parliq_platform::{HotkeySource, HudSurface, PressureMonitor};
@@ -756,35 +861,21 @@ fn start_dictation(
             pinned.audio.lead_in_ms,
         ),
     };
-    let models = std::sync::Mutex::new(installed.map(|m| m.dir));
     // e2e `warming-model`: hold every load back so a press lands while it runs.
     #[cfg(feature = "dev-harness")]
     let load_delay = arg_value(args, "--harness-load-delay-ms")
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
+    #[cfg(not(feature = "dev-harness"))]
+    let load_delay: Option<std::time::Duration> = None;
     // 04 §7.1: launch into Parked (0 weights); the first press loads while audio queues.
-    let loader: Loader = Box::new(move || {
-        #[cfg(feature = "dev-harness")]
-        if let Some(d) = load_delay {
-            std::thread::sleep(d);
-        }
-        let dir = match models.lock().map(|g| g.clone()) {
-            Ok(Some(d)) => d,
-            _ => {
-                let m = installed_model(&model_id).map_err(|e| {
-                    parliq_engine::EngineError::Load(format!("no verified model: {e}"))
-                })?;
-                if let Ok(mut g) = models.lock() {
-                    *g = Some(m.dir.clone());
-                }
-                m.dir
-            }
-        };
-        let e = parliq_coreml::nemotron::NemotronEngine::load(&dir, lead_in_ms)?;
-        e.prewarm()?;
-        tracing::info!("engine ready");
-        Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
-    });
+    let startup_id = model_id.clone();
+    let loader: Loader = coreml_loader(
+        installed.map(|m| m.dir),
+        Box::new(move || installed_model(&startup_id).map(|m| m.dir)),
+        lead_in_ms,
+        load_delay,
+    );
     let engine = EngineHandle::spawn_resident(
         loader,
         ResidentOptions {
@@ -793,6 +884,18 @@ fn start_dictation(
             thread_init: Some(Box::new(parliq_macos::residency::engine_thread_qos)),
         },
     )?;
+    // The daily model follows `engine.daily_model` (13 §2.11 `[use]`, ADR-0XX).
+    daily::set_runnable(DAILY_ADAPTERS.to_vec());
+    let daily_cell = daily::DailyCell::new(Some(model.clone()));
+    let (models_home, _) = models_home(args);
+    let mut switcher = daily_switcher(
+        &models_home,
+        engine.clone(),
+        daily_cell.clone(),
+        model_id.clone(),
+        args,
+        load_delay,
+    );
     #[cfg(feature = "dev-harness")]
     let measured = hud.clone();
     let hud_surface: Arc<dyn HudSurface> = hud;
@@ -844,6 +947,7 @@ fn start_dictation(
         instance_id.clone(),
         parliq_core::SettingsRevision::new(1)?,
     ));
+    coord.set_model_switch(Box::new(move |s| switcher.on_settings(s)));
     #[allow(unused_mut)]
     let mut observer: Box<dyn coordinator::Observer> =
         Box::new(ipc::StatusObserver(status.clone()));
@@ -1031,7 +1135,8 @@ fn start_dictation(
                     store: store.handle(),
                     reader,
                     engine: coord.engine(),
-                    model: Some(model.clone()),
+                    // The startup revision may have switched it (`daily.rs`).
+                    model: daily_cell.get().or_else(|| Some(model.clone())),
                     busy: coord.busy_flag(),
                 });
             }
@@ -1083,14 +1188,18 @@ fn start_dictation(
     // Locked only to start a tap after a late Input Monitoring grant and to set the
     // gesture flags; the event-tap callback never takes it.
     let tap = Arc::new(std::sync::Mutex::new(tap));
-    let mut setup = setup_services(&tap, coord.mailbox(), args);
+    let mut setup = setup_services(&tap, coord.mailbox(), args, daily_cell.clone());
     setup.mic = Some(mic_test);
     // Studio / CLI IPC (02b): only with History, under the instance lock that makes
     // replacing a stale socket safe.
     if let Some(store) = &store {
         let ops = history_ops::HistoryOps {
             engine: Some(coord.engine()),
-            model: Some(model.clone()),
+            model: daily_cell.clone(),
+            others: Some(history_ops::OtherModels {
+                registry: parliq_store::models::Registry::new(&models_home),
+                worker: labs::worker_path(),
+            }),
             busy: coord.busy_flag(),
             vocabulary: vocabulary.clone(),
             spool_root: history_dir().join("takes"),
@@ -1214,6 +1323,7 @@ fn setup_services(
     tap: &std::sync::Arc<std::sync::Mutex<parliq_macos::hotkey::TapHotkey>>,
     mailbox: coordinator::Mailbox,
     #[allow(unused_variables)] args: &[String],
+    daily_cell: daily::DailyCell,
 ) -> setup::SetupIpc {
     use parliq_platform::HotkeySource;
     let (probe_tap, retry) = (tap.clone(), tap.clone());
@@ -1251,26 +1361,11 @@ fn setup_services(
         board.fake_unasked(&[P::Microphone, P::Ax, P::Listen, P::Post]);
         tracing::info!("harness: permissions reported not asked until requested");
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    #[allow(unused_mut)] // reassigned by the dev harness
-    let (mut models_home, mut seeds) = (
-        data_dir(),
-        parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
-    );
-    // e2e `studio-models`: Settings › Model works on a registry of the run's own (the
-    // shared dev models stay untouched), downloading only from the pinned URLs.
-    #[cfg(feature = "dev-harness")]
-    if let Some(dir) = arg_value(args, "--harness-models-dir") {
-        models_home = PathBuf::from(dir);
-        seeds.clear();
-        tracing::info!(dir = %models_home.display(), "harness: Settings models in their own registry");
-    }
+    let (models_home, seeds) = models_home(args);
     let models = setup::ModelHost::new(
         parliq_store::models::Registry::new(&models_home),
-        daily_model(args),
-        parliq_coreml::nemotron::ADAPTER_ID,
+        daily_cell,
+        DAILY_ADAPTERS.to_vec(),
         seeds,
     )
     .with_in_use(Box::new(|_| {
