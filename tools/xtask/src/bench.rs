@@ -132,7 +132,7 @@ fn positional(rest: &[String]) -> Vec<&str> {
     out
 }
 
-fn app_support_root(rest: &[String]) -> Result<PathBuf> {
+pub(crate) fn app_support_root(rest: &[String]) -> Result<PathBuf> {
     if let Some(r) = value(rest, "--root") {
         return Ok(PathBuf::from(r));
     }

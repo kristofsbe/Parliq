@@ -53,7 +53,7 @@ pub fn load(
             root,
             &parliq_ort::OrtOptions {
                 encoder_threads: opts.engine_threads,
-                no_prepacking: false,
+                ..Default::default()
             },
         )?)),
         #[cfg(all(feature = "backend-coreml", target_os = "macos"))]

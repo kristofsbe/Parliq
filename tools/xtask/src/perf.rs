@@ -43,6 +43,7 @@ mod during_bench;
 mod editor;
 pub(crate) mod hex;
 mod idle_ui;
+mod ort_stream;
 mod residency;
 mod studio;
 pub(crate) mod suite;
@@ -86,6 +87,10 @@ pub struct PerfOpts {
     pub rejudge: Option<PathBuf>,
     /// `compare-hex --parliq-only`: the Parliq blocks alone, a harness check (never recorded).
     pub parliq_only: bool,
+    /// `ort-stream --arms a,b` (or `all`).
+    pub arms: Option<String>,
+    /// `ort-stream --passes N`: fresh processes per arm, alternating.
+    pub passes: usize,
 }
 
 impl PerfOpts {
@@ -115,6 +120,8 @@ impl PerfOpts {
                 "--blocks",
                 "--hex-dir",
                 "--rejudge",
+                "--arms",
+                "--passes",
             ]
             .contains(&a.as_str())
             {
@@ -138,7 +145,14 @@ impl PerfOpts {
                 },
             )? as usize,
             trials: num("--trials", 20)? as usize,
-            idle_secs: num("--idle-secs", if scenario == "idle-ui" { 30 } else { 20 })?,
+            idle_secs: num(
+                "--idle-secs",
+                match scenario.as_str() {
+                    "idle-ui" => 30,
+                    "ort-stream" => 20,
+                    _ => 20,
+                },
+            )?,
             dwell_ms: num("--dwell-ms", 45_000)?,
             cycles: num("--cycles", 6)? as usize,
             gap_ms: num("--gap-ms", 6_500)?,
@@ -157,6 +171,8 @@ impl PerfOpts {
             takes_given: rest.iter().any(|a| a == "--takes"),
             rejudge: val("--rejudge").map(PathBuf::from),
             parliq_only: rest.iter().any(|a| a == "--parliq-only"),
+            arms: val("--arms"),
+            passes: num("--passes", 3)? as usize,
         })
     }
 }
@@ -980,6 +996,9 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             record(&done.report, &done.md, &o.scenario)?;
         }
         return Ok(());
+    }
+    if o.scenario == "ort-stream" {
+        return ort_stream::run_ort_stream(o);
     }
     let done = run_scenario(o)?;
     if o.record {

@@ -420,6 +420,33 @@ functional/preliminary: mini-m4 (Apple M4), harness edges; never passes a 10 bud
 
 Checks: ✓ cue_signposts_present, ✓ cue_cohorts_as_intended, ✓ ready_cue_not_before_sample_ready, ✓ target_frontmost_at_key_up, ✓ signposts_match_harness, ✓ take_text, ✓ text_observed_in_target
 
+### 3.1d The ORT daily engine on desk-1 (`perf ort-stream`, M7/M8 groundwork, ADR-093)
+
+`cargo xtask perf ort-stream [--arms cpu-int8,cuda-fp32|all] [--passes N] [--idle-secs S] [--record]` runs on desk-1 (Linux; it samples `/proc`). It measures the engine Windows and Linux will use, on the same fixtures, without touching the desktop session:
+
+- **Path.** `tools/ort-perf` (`parliq-ort-perf`): a 48 kHz `MicDriver` that plays room noise and, per take, a fixture (resampled up with the capture resampler) → `parliq-audio`'s capture owner (pre-roll, resample, PCM16, speech gate, release fence) → `EngineHandle` with the `parliq-ort` engine, realtime preview subscribed → `parliq-clean` with the agent's default settings → the `parliq-deliver` attempt reducer against an in-memory field and clipboard (preflight, stage, post, observe, restore). Key edges are harness commands: press → `listening` → the fixture plays → key-up the moment it ends. No hotkey, input device or paste.
+- **Arms.** `cpu-int8` (CPU EP, `nemotron-en-ort-1120ms-int8`), `cuda-fp32` (CUDA EP encoder, `nemotron-en-ort-1120ms-fp32`), plus `cpu-fp32`, `cuda-int8` and `cuda-fp32-step` (predictor and joint on CUDA too) with `all`. Each pass of each arm is a fresh process; arms alternate pass by pass (§3.2), and with CUDA arms xtask waits for the card to return to P8 before each process. The CUDA arms build into `target/ort-cuda/`; `PARLIQ_CUDA_LIBS` adds CUDA 13 / cuDNN 9 directories to their `LD_LIBRARY_PATH`.
+- **Takes.** `fixtures/e2e/*.wav`, the INT8 model's two LibriSpeech clips, and one long take (all of them twice, 0.4 s apart, 69 s). The first take of each process is cold (the mic opens at the press).
+- **Measured per take:** press → `listening`, key-up → fence (`I0`: the next 10 ms block plus the 03 fence), fence → transcript (`I1`), cleanup, the simulated delivery, encoder chunk compute (engine stats), preview cadence (intervals between preview text changes) and preview lag (from the push that completed an encoder chunk to the preview showing it). Per process: session create and prewarm. From outside, per phase (baseline, Warm idle, takes, Warm after): RSS (anonymous and file), CPU time, the process's VRAM, and the card's P-state, utilisation and power (device-wide, the desktop shares the card).
+- **Checks:** every pass completes and exits 0 with the engine thread ended, every take is `Inserted`/`ExactText` with the clipboard restored, no fenced replay, and release doesn't grow with take length (69 s take vs the 16.7 s clip). Nothing is judged against §1: these are functional numbers (harness edges, a simulated mic and paste). M7/M8 set the Windows and Linux budgets from the real agent.
+- **Output:** `results/perf/<unix>-ort-stream/{report.json,report.md,items.json,long.wav,<arm>-<pass>.ndjson}`; `--record` writes `bench/perf/<host>/<date>-ort-stream.{json,md}`.
+
+**First run** (e82f17e, 3 passes × 7 takes, [`bench/perf/desk-1/2026-11-27-ort-stream.md`](../../../bench/perf/desk-1/2026-11-27-ort-stream.md); Ryzen 5 7600X, RTX 3060, ORT 1.31.0):
+
+| p50 / p95 | CPU EP, INT8 | CUDA EP, FP32 |
+|---|---|---|
+| Key-up → transcript | 89.1 / 97.2 ms | 39.9 / 42.1 ms |
+| Fence → transcript (`I1`) | 68.9 / 77.0 ms | 19.8 / 21.8 ms |
+| Encoder chunk (1120 ms of audio) | 64.9 ms mean | 22.7 ms mean |
+| Preview cadence / lag | 1,129 / 101 ms | 1,129 / 80.7 ms |
+| Session create + prewarm | 1,604 + 77.4 ms | 1,375 + 217 ms |
+| RSS Warm / during takes | 1,154 / 1,222 MiB | 1,117 / 1,177 MiB |
+| VRAM Warm | – | 2,542 MiB |
+| CPU during takes | 33.9 % of a core | 3.1 % |
+| Card in a 20 s Warm window (device) | P8, 10.7 W | P2, 40.4 W |
+
+Cleanup is 0.1 / 0.4 ms and `I0` 20.1 ms in every arm. `cpu-fp32` (130 / 187 ms, 2,477 MiB) and `cuda-int8` (83.5 / 140 ms, 1,809 MiB + 212 MiB VRAM, the card in P2) lose to the matching arm on every row; `cuda-fp32-step` saves 0.4 ms p50 for +140 MiB VRAM. A 180 s Warm window (`--arms cuda-fp32 --passes 2 --idle-secs 180`, [`…-ort-stream-idle180s.md`](../../../bench/perf/desk-1/2026-11-27-ort-stream-idle180s.md)) shows the card back in P8 16.4 and 17.5 s after the prewarm with the context still resident, 14.3 W mean against an 11.7 W baseline. 04 §5 has the reading and the M8 recommendation.
+
 ### 3.2 Preconditions & Paired Run Discipline
 
 Before formal runs, `cargo xtask perf` checks and stamps:

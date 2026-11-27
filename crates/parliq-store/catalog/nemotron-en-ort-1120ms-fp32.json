@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "id": "nemotron-en-ort-1120ms-fp32",
+  "display_name": "Nemotron Speech Streaming EN 0.6B, 1120 ms FP32 (ONNX Runtime)",
+  "adapter_id": "ort-nemotron-en-sherpa",
+  "family": "fastconformer-rnnt",
+  "backend": "ort",
+  "license": {
+    "upstream": "NVIDIA Open Model License",
+    "export": "sherpa-onnx ONNX export (k2-fsa)"
+  },
+  "source": {
+    "upstream_repo": "nvidia/nemotron-speech-streaming-en-0.6b",
+    "upstream_sha": "ebe59e5a8171",
+    "export_repo": "csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-1120ms-2026-04-25",
+    "export_sha": "d75ac0fc1c5c29cd0613bdc547912b1d1fd322aa"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-1120ms-2026-04-25/resolve/d75ac0fc1c5c29cd0613bdc547912b1d1fd322aa/"
+  },
+  "capabilities": {
+    "streaming": "cache_aware",
+    "languages": [
+      "en"
+    ],
+    "auto_language_detect": false,
+    "vocabulary": "none",
+    "emits_token_confidence": false,
+    "emits_alternates": false,
+    "emits_word_timestamps": true,
+    "supports_cadence_switch": false,
+    "concurrent_sessions": 1,
+    "punctuation": "full"
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "n_mels": 128,
+    "n_fft": 512,
+    "win_length": 400,
+    "hop_length": 160,
+    "window": "hann",
+    "mel_scale": "slaney",
+    "preemph": 0.97,
+    "log_guard": 5.960464477539063e-08,
+    "center_pad": true,
+    "feature_norm": "none",
+    "pre_encode_cache_frames": 9,
+    "dither": 0.0,
+    "lead_in_ms": 160,
+    "trailing_silence_ms": 320
+  },
+  "streaming_config": {
+    "state_mode": "explicit_cache",
+    "subsample_factor": 8,
+    "cruise_encoder_frames": 14,
+    "window_mel_frames": 121,
+    "chunk_shift_mel_frames": 112,
+    "cache_channel_shape": [
+      1,
+      24,
+      70,
+      1024
+    ],
+    "cache_time_shape": [
+      1,
+      24,
+      1024,
+      8
+    ]
+  },
+  "decoder_config": {
+    "kind": "rnnt",
+    "runner": "ort_step",
+    "vocab_size": 1024,
+    "blank_idx": 1024,
+    "duration_bins": [],
+    "decoder_layers": 2,
+    "decoder_hidden": 640,
+    "encoder_dim": 1024,
+    "tokenizer_type": "sentencepiece_unigram",
+    "strip_lang_tags": false
+  },
+  "artifacts": [
+    {
+      "role": "encoder",
+      "path": "encoder.onnx",
+      "bytes": 42034780,
+      "sha256": "81a6b3f7fb4b1dd0e89927cf75cd9285b71766e6e72fac6aee9abce4873bb046"
+    },
+    {
+      "role": "encoder_data",
+      "path": "encoder.data",
+      "bytes": 2436567040,
+      "sha256": "44f65771e1570546f61106b3d0c604a60b398d061476fda8042bb05432601bd4"
+    },
+    {
+      "role": "decoder",
+      "path": "decoder.onnx",
+      "bytes": 28883664,
+      "sha256": "17614cc0415d49daefd63cd91cb3415af046fa5a487c2049def68f51a667d6fe"
+    },
+    {
+      "role": "joint",
+      "path": "joiner.onnx",
+      "bytes": 6894757,
+      "sha256": "d4ef2398e4b19cb166c0c12f03cb20333e4d359d63c5fd8cf965c0649c1d0d03"
+    },
+    {
+      "role": "vocab",
+      "path": "tokens.txt",
+      "bytes": 8952,
+      "sha256": "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff"
+    },
+    {
+      "role": "reference_audio",
+      "path": "test_wavs/0.wav",
+      "bytes": 212044,
+      "sha256": "6bc58a4efdf20daac252b6b1502632601a71efe0308f6757dc1eda34891a7e4f"
+    },
+    {
+      "role": "reference_audio",
+      "path": "test_wavs/1.wav",
+      "bytes": 534924,
+      "sha256": "5143a6ba93c4b274e2c4ac22deb75c2c48936c853f0519add1de828b6c79cc5a"
+    },
+    {
+      "role": "reference_text",
+      "path": "test_wavs/trans.txt",
+      "bytes": 449,
+      "sha256": "b9ac44e7b794abb1a2d5faf0005e98a665971e7ac2ed15435832cc34edaa9100"
+    }
+  ],
+  "root_sha256": "6a4617ca25693e9c34ecb02fb5778a23fb289697858703f97e8520847a6a03cc"
+}

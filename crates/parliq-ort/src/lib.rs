@@ -20,6 +20,34 @@ pub use runner::OrtStepRunner;
 use parliq_engine::EngineError;
 use std::sync::OnceLock;
 
+/// The execution provider a session runs on (04 §5 per-OS table).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Provider {
+    /// ORT's CPU EP: every OS, and Linux's fallback when CUDA isn't there (ADR-096).
+    #[default]
+    Cpu,
+    /// NVIDIA CUDA EP (Linux, `cuda` feature). Registration fails loudly instead of
+    /// falling back to the CPU, so a measurement labelled CUDA ran on CUDA.
+    Cuda { device: i32 },
+}
+
+impl Provider {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU EP",
+            Self::Cuda { .. } => "CUDA EP",
+        }
+    }
+
+    /// Whether this build can register the provider at all.
+    pub fn compiled_in(self) -> bool {
+        match self {
+            Self::Cpu => true,
+            Self::Cuda { .. } => cfg!(feature = "cuda"),
+        }
+    }
+}
+
 /// How ORT sessions are built.
 #[derive(Clone, Debug, Default)]
 pub struct OrtOptions {
@@ -31,6 +59,12 @@ pub struct OrtOptions {
     /// ~440 MiB of resident memory (1.19 GiB vs 0.75 GiB peak) and buys ~20% encoder
     /// speed; speed outranks footprint, so it stays on by default (ADR in 15).
     pub no_prepacking: bool,
+    /// Where the encoder runs.
+    pub provider: Provider,
+    /// Also run the prediction network and joint on `provider`. Off by default: they run
+    /// once per emitted token, and on desk-1's CUDA EP moving them saved 0.4 ms p50 at
+    /// release for +140 MiB VRAM (`perf ort-stream`, 04 §5).
+    pub step_on_provider: bool,
 }
 
 static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
@@ -49,8 +83,14 @@ pub fn environment() -> Result<&'static ort::environment::Environment, EngineErr
     .map_err(|e| EngineError::Load(format!("ONNX Runtime environment: {e}")))
 }
 
-/// The ONNX Runtime build this binary links and the execution provider, for scorecards.
+/// The ONNX Runtime build this binary links, with the CPU EP, for scorecards.
 pub fn runtime_version() -> String {
+    runtime_label(Provider::Cpu)
+}
+
+/// The ONNX Runtime build this binary links and `provider`, for scorecards.
+pub fn runtime_label(provider: Provider) -> String {
+    let ep = provider.label();
     // "ORT Build Info: git-branch=rel-1.31.0, git-commit-id=402979a, …"
     let info = ort::info();
     let field = |k: &str| {
@@ -58,8 +98,8 @@ pub fn runtime_version() -> String {
             .find_map(|f| f.split_once(k).map(|(_, v)| v.to_owned()))
     };
     match (field("git-branch=rel-"), field("git-commit-id=")) {
-        (Some(v), Some(c)) => format!("ONNX Runtime {v} ({c}), CPU EP"),
-        _ => format!("{info}, CPU EP"),
+        (Some(v), Some(c)) => format!("ONNX Runtime {v} ({c}), {ep}"),
+        _ => format!("{info}, {ep}"),
     }
 }
 

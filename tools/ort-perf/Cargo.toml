@@ -1,0 +1,26 @@
+[package]
+name = "parliq-ort-perf"
+description = "Headless M7/M8 engine pipeline on fixtures: capture owner → ORT engine thread → cleanup → delivery reducer, for `xtask perf ort-stream`."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The CUDA execution provider (Linux). Built into its own target dir by xtask, because it
+# swaps the prebuilt ONNX Runtime the whole graph links.
+cuda = ["parliq-ort/cuda"]
+
+[dependencies]
+parliq-core.workspace = true
+parliq-platform.workspace = true
+parliq-audio.workspace = true
+parliq-engine.workspace = true
+parliq-ort.workspace = true
+parliq-clean.workspace = true
+parliq-deliver.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

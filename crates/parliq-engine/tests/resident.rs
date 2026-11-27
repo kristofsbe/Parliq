@@ -216,3 +216,26 @@ fn abandon_and_pressure_park() {
         engine.residency() == ResidencyState::Parked && alive.load(Ordering::SeqCst) == 0
     });
 }
+
+// Protects the desk-1 CUDA exit abort (ADR-095): `shutdown` returns only after the engine
+// thread has ended, with the Keep-hot model and a live take's session dropped on it, and
+// every handle is dead afterwards.
+#[test]
+fn shutdown_drops_the_model_on_the_engine_thread_before_returning() {
+    let alive = Arc::new(AtomicUsize::new(0));
+    let loads = Arc::new(AtomicUsize::new(0));
+    let engine = spawn(&alive, &loads, Dwell::KeepHot);
+    assert_eq!(take(&engine, 5).text, "800");
+    let open = TakeId::new();
+    engine
+        .begin(open, BiasContext::default(), InferencePriority::Dictation)
+        .expect("begin");
+    let other = engine.clone();
+    assert!(engine.shutdown(Duration::from_secs(5)), "thread ended");
+    assert_eq!(alive.load(Ordering::SeqCst), 0, "model and session dropped");
+    assert!(matches!(other.prewarm(), Err(EngineError::Disconnected)));
+    assert!(
+        !other.shutdown(Duration::from_millis(10)),
+        "only one shutdown waits"
+    );
+}

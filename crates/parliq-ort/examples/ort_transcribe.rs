@@ -1,4 +1,5 @@
 //! Transcribes 16 kHz mono WAVs with the ORT engine: `ort_transcribe <model-root> <wav>…`.
+//! `PARLIQ_ORT_EP=cuda` runs the encoder on the CUDA EP (needs the `cuda` feature).
 use parliq_engine::{BiasContext, CancelToken, InferencePriority, SpeechEngine};
 use std::path::Path;
 use std::time::Instant;
@@ -9,11 +10,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .next()
         .ok_or("usage: ort_transcribe <model-root> <wav>…")?;
     let t = Instant::now();
-    let engine = parliq_ort::OrtNemotronEngine::load(Path::new(&root), &Default::default())?;
+    let provider = match std::env::var("PARLIQ_ORT_EP").as_deref() {
+        Ok("cuda") => parliq_ort::Provider::Cuda { device: 0 },
+        _ => parliq_ort::Provider::Cpu,
+    };
+    let opts = parliq_ort::OrtOptions {
+        provider,
+        ..Default::default()
+    };
+    let engine = parliq_ort::OrtNemotronEngine::load(Path::new(&root), &opts)?;
     println!(
         "load {:.0} ms ({})",
         t.elapsed().as_secs_f64() * 1e3,
-        parliq_ort::runtime_version()
+        parliq_ort::runtime_label(provider)
     );
     engine.prewarm()?;
     for wav in args {

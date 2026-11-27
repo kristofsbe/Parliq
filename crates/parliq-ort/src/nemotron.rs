@@ -9,7 +9,7 @@
 
 use crate::manifest::{ManifestView, parse_tokens};
 use crate::runner::{OrtStepRunner, StepNames};
-use crate::{OrtOptions, environment, infer_err, load_err};
+use crate::{OrtOptions, Provider, environment, infer_err, load_err};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{DynValue, Tensor};
@@ -88,11 +88,40 @@ fn meta(s: &Session, key: &str) -> Result<usize, EngineError> {
         .ok_or_else(|| load_err(format!("encoder metadata lacks `{key}`")))
 }
 
-fn session(path: &Path, threads: Option<usize>, prepack: bool) -> Result<Session, EngineError> {
+fn session(
+    path: &Path,
+    threads: Option<usize>,
+    prepack: bool,
+    provider: Provider,
+) -> Result<Session, EngineError> {
     let mut b = Session::builder(environment()?)
         .map_err(load_err)?
         .with_optimization_level(GraphOptimizationLevel::All)
         .map_err(load_err)?;
+    match provider {
+        Provider::Cpu => {}
+        #[cfg(feature = "cuda")]
+        Provider::Cuda { device } => {
+            // Sequential execution and one engine thread per session, like 04 §5's
+            // DirectML rules; the arena grows only by what a request needs, so idle VRAM
+            // stays near the weights.
+            b = b
+                .with_parallel_execution(false)
+                .map_err(load_err)?
+                .with_execution_providers([ort::ep::CUDA::default()
+                    .with_device_id(device)
+                    .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested)
+                    .build()
+                    .error_on_failure()])
+                .map_err(|e| load_err(format!("CUDA EP: {e}")))?;
+        }
+        #[cfg(not(feature = "cuda"))]
+        Provider::Cuda { .. } => {
+            return Err(load_err(
+                "this build has no CUDA EP (build parliq-ort with the `cuda` feature)",
+            ));
+        }
+    }
     if let Some(n) = threads {
         b = b.with_intra_threads(n).map_err(load_err)?;
     }
@@ -123,9 +152,15 @@ impl OrtNemotronEngine {
             )));
         }
         let files = m.files(dir)?;
-        let enc = session(&files.encoder, opts.encoder_threads, !opts.no_prepacking)?;
-        let dec = session(&files.decoder, Some(1), !opts.no_prepacking)?;
-        let joint = session(&files.joint, Some(1), !opts.no_prepacking)?;
+        let prepack = !opts.no_prepacking;
+        let step = if opts.step_on_provider {
+            opts.provider
+        } else {
+            Provider::Cpu
+        };
+        let enc = session(&files.encoder, opts.encoder_threads, prepack, opts.provider)?;
+        let dec = session(&files.decoder, Some(1), prepack, step)?;
+        let joint = session(&files.joint, Some(1), prepack, step)?;
 
         let window = meta(&enc, "window_size")?;
         let chunk_mel = meta(&enc, "chunk_shift")?;
@@ -572,6 +607,15 @@ impl EngineSession for OrtNemotronSession {
 
     fn first_word_start(&self) -> Option<SampleIndex> {
         self.first_word
+    }
+
+    /// 05 §6.2, the same read as the Core ML engine's: decoding state is untouched, so the
+    /// delivered text is byte-identical with realtime on or off (AC-9.2).
+    fn preview(&self) -> Option<StreamUpdate> {
+        let words = self
+            .tokenizer
+            .words(&self.pieces, &self.frame_map(SampleIndex(u64::MAX)));
+        StreamUpdate::from_words(&words)
     }
 
     fn set_cadence(&mut self, _cadence: StreamCadence) {}

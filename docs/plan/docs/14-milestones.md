@@ -135,6 +135,8 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 | `parliq-linux`: hotkey, PipeWire `MicDriver`, clipboard and paste, AT-SPI probe, XDG autostart or systemd user unit; SNI tray | [06 §Ports](06-delivery.md), [08](08-platform-build.md) | M1 exit criteria pass on Hyprland; `Unconfirmed` is shown honestly where AT-SPI can't verify |
 | ORT CPU/CUDA or `transcribe.cpp` Vulkan/CPU engine | [04](04-models-runtime.md) | Published Linux p50/p95 from `xtask perf` |
 
+**Groundwork done (desk-1, before M7):** `parliq-ort` runs the daily path headless through the capture owner, engine thread, cleanup and delivery reducer on the CPU and CUDA EPs (`cargo xtask perf ort-stream`, 10 §3.1d), with first numbers and a default-EP recommendation in 04 §5 (ADR-096). Still open for M8: the runtime EP choice and its CUDA library discovery, the agent's quit path calling `EngineHandle::shutdown`, the CUDA model's dwell and VRAM budget, and every `parliq-linux` piece (P2).
+
 ## v2 (not now; the seams exist from M1)
 - **Meetings:** process-tap system audio plus mic as separate tracks, long recordings, notes fused with the transcript, diarization later. See [11](11-v2-extensions.md).
 - **File transcription:** drag a file into History, and a `parliq transcribe <file>` CLI over the IPC socket with a `--standalone` fallback. An MCP server comes later as a read-only adapter. See [11](11-v2-extensions.md).

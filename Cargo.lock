@@ -2733,6 +2733,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "parliq-ort-perf"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "parliq-audio",
+ "parliq-clean",
+ "parliq-core",
+ "parliq-deliver",
+ "parliq-engine",
+ "parliq-ort",
+ "parliq-platform",
+ "serde_json",
+]
+
+[[package]]
 name = "parliq-platform"
 version = "0.0.1"
 dependencies = [

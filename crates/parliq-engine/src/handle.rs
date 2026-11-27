@@ -55,6 +55,8 @@ enum EngineCmd {
     SetDwell(Dwell),
     /// Re-reads the published pressure level.
     Wake,
+    /// Ends the engine thread after the commands queued before it.
+    Shutdown,
 }
 
 /// Receives the final transcript of one take.
@@ -98,6 +100,9 @@ struct Shared {
     /// never reaches a session's decoding (05 §1: RT is display-only).
     preview: AtomicBool,
     preview_observer: OnceLock<PreviewObserver>,
+    /// Disconnects when the engine thread has ended (its model, sessions and thread-locals
+    /// dropped).
+    exited: std::sync::Mutex<Option<Receiver<()>>>,
 }
 
 /// `Send + Clone` handle to the engine thread.
@@ -139,12 +144,14 @@ impl EngineHandle {
     /// pressure (04 §7.1–7.2).
     pub fn spawn_resident(loader: Loader, options: ResidentOptions) -> Result<Self, EngineError> {
         let (tx, rx) = mpsc::sync_channel::<EngineCmd>(options.queue);
+        let (done_tx, done_rx) = mpsc::channel::<()>();
         let shared = Arc::new(Shared {
             state: AtomicU8::new(ResidencyState::Parked as u8),
             pressure: AtomicU8::new(PressureLevel::Normal as u8),
             observer: OnceLock::new(),
             preview: AtomicBool::new(false),
             preview_observer: OnceLock::new(),
+            exited: std::sync::Mutex::new(Some(done_rx)),
         });
         let thread_shared = shared.clone();
         let ResidentOptions {
@@ -153,6 +160,8 @@ impl EngineHandle {
         std::thread::Builder::new()
             .name("parliq-engine".into())
             .spawn(move || {
+                // Dropped last, after the thread's state: the end of the thread.
+                let _done = done_tx;
                 if let Some(init) = thread_init {
                     init();
                 }
@@ -205,6 +214,25 @@ impl EngineHandle {
 
     pub fn prewarm(&self) -> Result<(), EngineError> {
         self.post(EngineCmd::Prewarm)
+    }
+
+    /// Ends the engine thread once the commands queued before this one are served, and
+    /// waits up to `timeout` for it to finish. The model, live sessions and the thread's
+    /// thread-locals are dropped on the engine thread before the process exits: the CUDA
+    /// EP aborts when its per-thread state outlives the CUDA driver at exit (desk-1).
+    /// Returns whether the thread ended in time. Every handle is dead afterwards.
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        let Some(done) = self.shared.exited.lock().ok().and_then(|mut g| g.take()) else {
+            return false;
+        };
+        if self.post(EngineCmd::Shutdown).is_err() {
+            // The thread is already gone.
+            return true;
+        }
+        matches!(
+            done.recv_timeout(timeout),
+            Err(RecvTimeoutError::Disconnected)
+        )
     }
 
     pub fn begin(
@@ -451,6 +479,9 @@ impl Thread {
                     Err(_) => break,
                 },
             };
+            if matches!(cmd, EngineCmd::Shutdown) {
+                break;
+            }
             self.handle(cmd);
         }
     }
@@ -463,7 +494,7 @@ impl Thread {
             EngineCmd::SetDwell(dwell) => {
                 self.residency.set_dwell(dwell);
             }
-            EngineCmd::Wake => {}
+            EngineCmd::Wake | EngineCmd::Shutdown => {}
             EngineCmd::Begin {
                 take,
                 bias,
@@ -708,6 +739,7 @@ mod tests {
             observer: OnceLock::new(),
             preview: AtomicBool::new(false),
             preview_observer: OnceLock::new(),
+            exited: std::sync::Mutex::new(None),
         });
         let (tx, rx) = mpsc::sync_channel(64);
         let take = TakeId::new();
