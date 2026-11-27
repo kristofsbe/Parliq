@@ -74,6 +74,17 @@ fn with_mini_lock(cmd: &str) -> String {
     )
 }
 
+/// Keeps the mini-wide app lock fresh during a long run (`perf suite`): the lock counts as
+/// stale after 30 min, so a run that outlasts that would lose it to the next waiter.
+pub fn refresh_mini_lock() {
+    if let Some(home) = std::env::var_os("HOME") {
+        let lock = std::path::Path::new(&home).join("Code/t/locks/mini-app");
+        if lock.is_dir() {
+            let _ = cmd("touch", &[&lock.to_string_lossy()]).status();
+        }
+    }
+}
+
 /// Syncs the working tree to mini-m4 and runs one shell command line in the repo there.
 pub fn mini_sh(args: &[String]) -> Result<()> {
     if args.is_empty() {

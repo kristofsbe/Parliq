@@ -123,6 +123,8 @@ pub fn lint() -> Result<()> {
     println!("== generated assets");
     crate::tokens::check(&root)?;
     crate::piq::check(&root)?;
+    println!("== README numbers");
+    crate::readme::readme(&["--check".to_owned()])?;
     println!("== fmt");
     run(cmd("cargo", &["fmt", "--all", "--check"]).current_dir(&root))?;
     println!("== clippy");

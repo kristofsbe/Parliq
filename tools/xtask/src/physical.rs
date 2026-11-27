@@ -191,6 +191,19 @@ pub fn summarize(lines: &[Value]) -> Value {
 }
 
 pub fn physical(file: Option<&Path>, profile: Profile, record: bool) -> Result<()> {
+    let done = report(file, profile)?;
+    if record {
+        crate::perf::record(&done.report, &done.md, "physical")?;
+    }
+    anyhow::ensure!(
+        done.report["summary"]["pass"] != false,
+        "physical takes miss a 10 §1.2 budget"
+    );
+    Ok(())
+}
+
+/// Summarizes the log into `results/perf/<run>-physical/report.{json,md}`.
+pub(crate) fn report(file: Option<&Path>, profile: Profile) -> Result<crate::perf::Done> {
     let path = file.map_or_else(|| default_log(profile), Path::to_path_buf);
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("read the physical-take log {}", path.display()))?;
@@ -238,6 +251,7 @@ pub fn physical(file: Option<&Path>, profile: Profile, record: bool) -> Result<(
         "commit": git_rev(),
         "started_unix": ts,
         "source": { "file": path, "unparsed_lines": bad, "chips": hosts },
+        "host": { "host": output(&mut cmd("hostname", &["-s"])).unwrap_or_default() },
         "summary": summary,
     });
     let md = markdown(&report);
@@ -250,24 +264,7 @@ pub fn physical(file: Option<&Path>, profile: Profile, record: bool) -> Result<(
     std::fs::write(dir.join("report.md"), &md)?;
     println!("{md}");
     println!("wrote {}", dir.join("report.json").display());
-    if record {
-        let host = output(&mut cmd("hostname", &["-s"])).unwrap_or_else(|_| "unknown".into());
-        let out = crate::root().join("bench/perf").join(host);
-        std::fs::create_dir_all(&out)?;
-        let date = output(&mut cmd("date", &["+%Y-%m-%d"]))?;
-        let base = out.join(format!("{date}-physical"));
-        std::fs::write(
-            base.with_extension("json"),
-            serde_json::to_string_pretty(&report)?,
-        )?;
-        std::fs::write(base.with_extension("md"), &md)?;
-        println!("recorded {}", base.with_extension("json").display());
-    }
-    anyhow::ensure!(
-        report["summary"]["pass"] != false,
-        "physical takes miss a 10 §1.2 budget"
-    );
-    Ok(())
+    Ok(crate::perf::Done { dir, report, md })
 }
 
 /// Generated Markdown (copy verbatim; never retype numbers).
