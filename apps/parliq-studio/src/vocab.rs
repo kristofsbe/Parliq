@@ -35,6 +35,8 @@ pub struct Library {
     pub rules: Vec<UserRuleSpec>,
     /// The rule revision new takes use: every save compare-and-sets on it.
     pub rules_revision: u64,
+    /// USED (13 §3.3.3): takes each term changed, from History; empty when unknown.
+    pub used: std::collections::HashMap<TermId, u64>,
 }
 
 impl Library {
@@ -83,10 +85,19 @@ enum Job {
         edit: VocabularyEdit,
         focus: Option<TakeId>,
     },
+    Import {
+        expected: u64,
+        edits: Vec<VocabularyEdit>,
+        what: String,
+    },
 }
 
 enum Done {
     Listed(Result<Library, String>),
+    Imported {
+        what: String,
+        result: Result<u64, String>,
+    },
     Saved {
         what: String,
         teach: bool,
@@ -137,7 +148,17 @@ pub struct TestOut {
     pub micros: u64,
 }
 
+/// `[import csv]` (13 §3.3.3): the pasted text and its preview.
+pub struct ImportSheet {
+    pub text: TextEdit,
+    seen: String,
+    pub plan: crate::vocab_import::Plan,
+}
+
 pub struct VocabState {
+    pub import: Option<ImportSheet>,
+    /// Imports that landed this session (dev harness).
+    pub imports: u32,
     jobs: Option<Sender<Job>>,
     client: Option<Arc<Client>>,
     local: Option<parliq_store::StoreReader>,
@@ -177,6 +198,8 @@ pub struct VocabState {
 impl Default for VocabState {
     fn default() -> Self {
         Self {
+            import: None,
+            imports: 0,
             jobs: None,
             client: None,
             local: None,
@@ -271,13 +294,21 @@ impl VocabState {
             Job::List => Done::Listed(match &self.local {
                 Some(r) => r
                     .vocabulary()
-                    .map(|(e, rev, _)| Library::from_entries(e, rev))
+                    .map(|(e, rev, _)| {
+                        let mut l = Library::from_entries(e, rev);
+                        l.used = r.term_usage().unwrap_or_default();
+                        l
+                    })
                     .map_err(|e| e.to_string()),
                 None => Err("no vocabulary: open Studio from Parliq's menu".into()),
             }),
             Job::Save { what, teach, .. } => Done::Saved {
                 what,
                 teach,
+                result: Err(NEEDS_AGENT.into()),
+            },
+            Job::Import { what, .. } => Done::Imported {
+                what,
                 result: Err(NEEDS_AGENT.into()),
             },
             Job::Preview { seq, .. } => Done::Preview {
@@ -502,6 +533,89 @@ impl VocabState {
             _ => "saved".into(),
         };
         self.save(edit, what, false);
+    }
+
+    /// `[import csv]` (13 §3.3.3): opens the paste field; the preview follows its text.
+    pub fn open_import(&mut self, tx: &mut Tx) {
+        self.close_form();
+        self.import = Some(ImportSheet {
+            text: TextEdit::new(""),
+            seen: String::from("\u{0}"),
+            plan: crate::vocab_import::Plan::default(),
+        });
+        tx.focus("vocab-import-text", true);
+    }
+
+    /// The import sheet holding `text`, as if pasted (the dev harness).
+    #[cfg(feature = "dev-harness")]
+    pub fn import_text(&mut self, text: &str) {
+        self.close_form();
+        self.import = Some(ImportSheet {
+            text: TextEdit::new(text),
+            seen: String::from("\u{0}"),
+            plan: crate::vocab_import::Plan::default(),
+        });
+    }
+
+    pub fn close_import(&mut self) {
+        self.import = None;
+    }
+
+    /// Re-plans the import when the pasted text changed (the form's checks per row).
+    fn check_import(&mut self) {
+        let Some(sheet) = &self.import else { return };
+        if sheet.text.text == sheet.seen {
+            return;
+        }
+        let text = sheet.text.text.clone();
+        let plan = match &self.library {
+            Some(lib) => {
+                let common = self.common.get_or_insert_with(CommonWords::shipped);
+                crate::vocab_import::plan(&text, &lib.terms, &lib.rules, common)
+            }
+            None => crate::vocab_import::Plan {
+                errors: vec!["the vocabulary hasn't loaded".into()],
+                ..Default::default()
+            },
+        };
+        if let Some(sheet) = &mut self.import {
+            tracing::info!(summary = %plan.summary(), edits = plan.edits.len(), "import preview");
+            sheet.seen = text;
+            sheet.plan = plan;
+        }
+    }
+
+    /// `⏎ import N`: the previewed edits as one rule revision through the agent.
+    pub fn save_import(&mut self) {
+        self.check_import();
+        let Some(sheet) = &self.import else { return };
+        let plan = &sheet.plan;
+        if let Some(e) = plan.errors.first() {
+            self.notice = Some(format!("not imported · {e}"));
+            return;
+        }
+        if plan.edits.is_empty() {
+            self.notice = Some("nothing to import".into());
+            return;
+        }
+        let Some(expected) = self.library.as_ref().map(|l| l.rules_revision) else {
+            self.notice = Some("the vocabulary hasn't loaded".into());
+            return;
+        };
+        use crate::vocab_import::RowKind;
+        let what = format!(
+            "imported {} new · {} updated",
+            plan.count(|k| *k == RowKind::New),
+            plan.count(|k| matches!(k, RowKind::Adds(_)))
+        );
+        let edits = plan.edits.clone();
+        tracing::info!(edits = edits.len(), "vocabulary import confirmed");
+        self.notice = Some(format!("{what}: sending to the agent"));
+        self.send(Job::Import {
+            expected,
+            edits,
+            what,
+        });
     }
 
     /// `⌫`: asks once, deletes the selected term on the second press.
@@ -733,6 +847,27 @@ impl VocabState {
                 self.list_error = Some(e);
                 None
             }
+            Done::Imported { what, result } => {
+                tracing::info!(what = %what, ok = result.is_ok(), "vocabulary import saved");
+                match result {
+                    Ok(rev) => {
+                        self.imports += 1;
+                        self.saves += 1;
+                        self.import = None;
+                        self.notice = Some(format!(
+                            "{what} · rule revision r{rev} · applies from the next take"
+                        ));
+                        self.reload();
+                    }
+                    Err(e) => {
+                        if e.starts_with("Conflict") {
+                            self.reload();
+                        }
+                        self.notice = Some(format!("{what} · {e}"));
+                    }
+                }
+                None
+            }
             Done::Saved {
                 what,
                 teach,
@@ -862,7 +997,12 @@ fn perform(c: &Client, job: Job) -> Done {
             else {
                 return Err("unexpected reply".into());
             };
-            Ok(Library::from_entries(entries, rules_revision))
+            let mut lib = Library::from_entries(entries, rules_revision);
+            // USED is a nice-to-have: an older agent without it leaves the column blank.
+            if let Ok(IpcResponse::TermUsage { counts }) = call(IpcRequest::TermUsage) {
+                lib.used = counts.into_iter().map(|c| (c.term, c.takes)).collect();
+            }
+            Ok(lib)
         })()),
         Job::Save {
             expected,
@@ -875,6 +1015,21 @@ fn perform(c: &Client, job: Job) -> Done {
             result: match call(IpcRequest::EditVocabulary {
                 expected_rules: expected,
                 edit,
+            }) {
+                Ok(IpcResponse::VocabularySaved { rules_revision, .. }) => Ok(rules_revision),
+                Ok(_) => Err("unexpected reply".into()),
+                Err(e) => Err(e),
+            },
+        },
+        Job::Import {
+            expected,
+            edits,
+            what,
+        } => Done::Imported {
+            what,
+            result: match call(IpcRequest::ImportVocabulary {
+                expected_rules: expected,
+                edits,
             }) {
                 Ok(IpcResponse::VocabularySaved { rules_revision, .. }) => Ok(rules_revision),
                 Ok(_) => Err("unexpected reply".into()),
@@ -939,6 +1094,7 @@ impl Studio {
             self.vocab.test_seen.len(),
         );
         self.vocab.check_form();
+        self.vocab.check_import();
         self.vocab.check_teach(tx);
         self.vocab.run_test();
         changed |= before
@@ -1014,6 +1170,10 @@ pub fn on_key(s: &mut Studio, e: &KeyEvent, tx: &mut Tx) -> Option<bool> {
     let v = &mut s.vocab;
     if e.mods.cmd {
         return match &e.key {
+            Key::Enter if v.import.is_some() => {
+                v.save_import();
+                Some(true)
+            }
             Key::Command('n') => {
                 v.new_term(tx);
                 Some(true)
@@ -1032,6 +1192,13 @@ pub fn on_key(s: &mut Studio, e: &KeyEvent, tx: &mut Tx) -> Option<bool> {
     let in_form =
         focused.is_some_and(|f| matches!(f, "vocab-canonical" | "vocab-typed" | "vocab-sounds"));
     Some(match &e.key {
+        Key::Escape if v.import.is_some() => {
+            v.close_import();
+            tx.blur();
+            true
+        }
+        // The paste field takes Return as a new line.
+        Key::Enter if focused == Some("vocab-import-text") => return None,
         Key::Escape if v.form.is_some() => {
             v.close_form();
             tx.blur();

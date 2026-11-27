@@ -30,6 +30,8 @@ pub const MAX_OUTSTANDING: usize = 16;
 pub const MAX_PAGE: u16 = 50;
 /// 02b: `ReadAudio` returns at most this many samples.
 pub const MAX_AUDIO_FRAMES: u32 = 32_768;
+/// Edits one `ImportVocabulary` may carry (a CSV import), so the frame stays small.
+pub const MAX_IMPORT_EDITS: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -272,6 +274,16 @@ pub enum IpcRequest {
     StopMicTest {
         lease: LeaseId,
     },
+    /// Vocabulary USED (13 §3.3.3): takes with stored text each term changed (cleanup
+    /// patches and decoder biasing), from History's derived rows. Additive to 02b.
+    TermUsage,
+    /// Vocabulary `[import csv]` (13 §3.3.3): the previewed and confirmed edits, saved as
+    /// one rule revision (compare-and-set on `expected_rules`), at most
+    /// [`MAX_IMPORT_EDITS`]. Additive to 02b.
+    ImportVocabulary {
+        expected_rules: u64,
+        edits: Vec<VocabularyEdit>,
+    },
     /// Settings › per-app style "add the frontmost app" (13 §3.3.4, 02b "the UI can add a
     /// verified frontmost bundle ID with one action"): the app the user was in before
     /// Studio, as the agent sees it. Additive to 02b.
@@ -289,6 +301,7 @@ impl IpcRequest {
                 | IpcRequest::Rerun { .. }
                 | IpcRequest::ResolveHeld { .. }
                 | IpcRequest::EditVocabulary { .. }
+                | IpcRequest::ImportVocabulary { .. }
                 | IpcRequest::StartBench { .. }
                 | IpcRequest::ControlBench { .. }
                 | IpcRequest::ModelAction { .. }
@@ -505,6 +518,10 @@ pub enum IpcResponse {
     Permissions(PermissionSnapshot),
     Devices(Vec<InputDeviceView>),
     Models(PageOf<ModelView>),
+    /// `TermUsage`: takes per term; terms that changed no take are left out.
+    TermUsage {
+        counts: Vec<TermUse>,
+    },
     /// `FrontmostApp`: the running app's exact bundle ID and its display name.
     FrontmostApp {
         bundle_id: String,
@@ -699,6 +716,13 @@ pub struct CapabilityView {
     /// `None` when this capability has no bundle-scoped reset. Additive to 02b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair: Option<RepairHint>,
+}
+
+/// One term's USED count (13 §3.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermUse {
+    pub term: parliq_core::text::TermId,
+    pub takes: u64,
 }
 
 /// The service and app a `Repair` resets (08: `tccutil reset <service> <bundle>`).
@@ -903,6 +927,8 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "start_mic_test",
         "stop_mic_test",
         "frontmost_app",
+        "term_usage",
+        "import_vocabulary",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

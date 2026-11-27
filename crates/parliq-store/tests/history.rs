@@ -496,3 +496,66 @@ fn history_edits_compare_and_set() -> R {
     ));
     Ok(())
 }
+
+// Protects 13 §3.3.3 USED: the writer records which terms a take's cleanup applied in
+// its search row, Studio's read-only connection counts takes per term, and the term ids
+// don't leak into History search (only raw and final text match).
+#[test]
+fn term_usage_counts_takes_per_term() -> R {
+    let dir =
+        TempDir(std::env::temp_dir().join(format!("parliq-usage-test-{}", ulid::Ulid::generate())));
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    let h = store.handle();
+    post(
+        &h,
+        StoreCmd::RegisterModel {
+            model: model()?,
+            manifest: serde_json::json!({}),
+            at_ms: 1,
+        },
+    )?;
+    let with_term = |t: u32| {
+        let mut r = held_record("open ghosty");
+        r.applied[0].reason = Reason::Term {
+            term: parliq_core::text::TermId(t),
+            via: parliq_core::text::TermVia::Spelling,
+        };
+        r
+    };
+    for (at, clean) in [
+        (1_000, Some(with_term(7))),
+        (2_000, Some(with_term(7))),
+        (3_000, Some(with_term(9))),
+        (4_000, None),
+    ] {
+        write(
+            &h,
+            Take {
+                at_ms: at,
+                app: "TextEdit",
+                text: "open ghosty",
+                clean,
+                coverage: StartCoverage::Full,
+                outcome: Some(DeliveryOutcome::Inserted),
+                cancelled: false,
+            },
+        )?;
+    }
+    h.flush_blocking()?;
+    let r = StoreReader::open_read_only(&dir.0)?;
+    let used = r.term_usage()?;
+    let id = parliq_core::text::TermId;
+    assert_eq!(
+        (used.get(&id(7)), used.get(&id(9)), used.len()),
+        (Some(&2), Some(&1), 2)
+    );
+    let filter = HistoryFilter {
+        text: vec!["7".into()],
+        ..HistoryFilter::default()
+    };
+    assert!(
+        r.history(&filter, None, 50)?.is_empty(),
+        "ids aren't searchable words"
+    );
+    Ok(())
+}

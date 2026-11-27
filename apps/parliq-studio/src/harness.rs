@@ -17,7 +17,9 @@
 //! Vocabulary (13 §3.3.3): `tab vocabulary|history`, `teach <heard> => <should be>` (on
 //! the selected take), `wait preview`, `teach-save`, `add-term Name|sounds|…`,
 //! `edit-term Name|sounds|…`, `delete-term Name`, `test <sentence>`, `wait saves N`,
-//! `wait terms N`.
+//! `wait terms N`. USED and import (13 §3.3.3): `import-csv <file>` (its text pasted into the
+//! import field), `import-save`, `wait import-plan N` (N edits previewed), `wait imports N`,
+//! `wait used <Term> <N>`.
 //! Settings and onboarding steps are in [`crate::setup_harness`].
 
 use crate::app::{Detail, Studio, Tab};
@@ -210,6 +212,18 @@ impl Script {
                 .as_ref()
                 .is_some_and(|l| l.terms.len() == n(2)),
             ["teach", ..] => s.vocab.teach.is_some(),
+            ["wait", "import-plan", ..] => s
+                .vocab
+                .import
+                .as_ref()
+                .is_some_and(|i| i.plan.edits.len() == n(2)),
+            ["wait", "imports", ..] => s.vocab.imports as usize >= n(2),
+            ["wait", "used", name, ..] => s.vocab.library.as_ref().is_some_and(|l| {
+                l.terms
+                    .iter()
+                    .find(|t| t.canonical.eq_ignore_ascii_case(name))
+                    .is_some_and(|t| l.used.get(&t.id).copied().unwrap_or(0) as usize >= n(3))
+            }),
             ["test", ..] => s.vocab.test_out.is_some(),
             _ => crate::setup_harness::done(step, s),
         }
@@ -294,6 +308,11 @@ fn vocab_start(word: &str, step: &str, s: &mut Studio) {
             }
         }
         "test" => s.vocab.test = TextEdit::new(rest),
+        "import-csv" => match std::fs::read_to_string(rest) {
+            Ok(t) => s.vocab.import_text(&t),
+            Err(e) => tracing::error!(error = %e, "harness: csv unreadable"),
+        },
+        "import-save" => s.vocab.save_import(),
         _ => {}
     }
 }
@@ -301,6 +320,18 @@ fn vocab_start(word: &str, step: &str, s: &mut Studio) {
 /// What a finished step shows, for the verdict: the preview's count and the taught take.
 fn vocab_detail(step: &str, s: &Studio) -> String {
     match step {
+        _ if step.starts_with("wait import-plan") => s
+            .vocab
+            .import
+            .as_ref()
+            .map(|i| format!("summary={:?}", i.plan.summary()))
+            .unwrap_or_default(),
+        _ if step.starts_with("wait used") => s
+            .vocab
+            .library
+            .as_ref()
+            .map(|l| format!("used={:?}", l.used))
+            .unwrap_or_default(),
         "wait preview" => match s.vocab.teach.as_ref().map(|t| &t.preview) {
             Some(PreviewState::Ready(p)) => format!(
                 "matches={} scanned={} focus_after={:?}",

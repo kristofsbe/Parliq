@@ -8,12 +8,13 @@ use std::time::Duration;
 /// Parliq's SQLite `application_id` ("PQLQ").
 pub const APPLICATION_ID: i32 = 0x5051_4c51;
 /// The newest schema this build knows.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Ordered embedded migrations; entry `i` moves `user_version` from `i` to `i + 1`.
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_v1.sql"),
     include_str!("../migrations/0002_retention.sql"),
+    include_str!("../migrations/0003_term_usage.sql"),
 ];
 
 /// Bounded wait for a lock held by the other connection kind (writer vs reader).
@@ -101,6 +102,12 @@ pub(crate) fn migrate_with(
         if to == 1 {
             bootstrap(&tx, seed_settings)?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+        }
+        // 0003: Vocabulary USED for takes stored before it (one pass, Rust: it parses
+        // each take's latest transcript and clean record).
+        if to == 3 && migrations.len() >= 3 {
+            let n = crate::usage::backfill(&tx)?;
+            tracing::info!(takes = n, "term usage backfilled");
         }
         tx.pragma_update(None, "user_version", to)?;
         foreign_key_check(&tx)?;

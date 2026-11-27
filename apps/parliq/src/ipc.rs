@@ -676,8 +676,46 @@ impl Session<'_> {
                     Ok(r) => r,
                     Err(e) => return e,
                 };
-                self.edit_vocabulary(expected_rules, edit.clone(), receipt)
+                self.edit_vocabulary(expected_rules, vec![edit.clone()], receipt)
             }
+            ref req @ IpcRequest::ImportVocabulary {
+                expected_rules,
+                ref edits,
+            } => {
+                if edits.is_empty() || edits.len() > parliq_ipc::MAX_IMPORT_EDITS {
+                    return IpcResponse::error(
+                        ErrorCode::InvalidArgument,
+                        format!(
+                            "an import carries 1–{} edits, not {}",
+                            parliq_ipc::MAX_IMPORT_EDITS,
+                            edits.len()
+                        ),
+                    );
+                }
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
+                tracing::info!(edits = edits.len(), "vocabulary import");
+                self.edit_vocabulary(expected_rules, edits.clone(), receipt)
+            }
+            IpcRequest::TermUsage => match self.reader() {
+                Ok(r) => match r.term_usage() {
+                    Ok(m) => {
+                        let mut counts: Vec<parliq_ipc::TermUse> = m
+                            .into_iter()
+                            .map(|(term, takes)| parliq_ipc::TermUse { term, takes })
+                            .collect();
+                        counts.sort_by_key(|c| c.term);
+                        IpcResponse::TermUsage { counts }
+                    }
+                    Err(e) => {
+                        let e = history_ops::store_error(e);
+                        IpcResponse::error(e.0, e.1)
+                    }
+                },
+                Err(e) => e,
+            },
             req @ (IpcRequest::ListBenchCorpora { .. }
             | IpcRequest::ListBenchRuns { .. }
             | IpcRequest::StartBench { .. }
@@ -1275,7 +1313,7 @@ impl Session<'_> {
     fn edit_vocabulary(
         &mut self,
         expected: u64,
-        edit: parliq_core::text::VocabularyEdit,
+        edits: Vec<parliq_core::text::VocabularyEdit>,
         receipt: RequestReceipt,
     ) -> IpcResponse {
         let ctx = self.ctx;
@@ -1288,7 +1326,7 @@ impl Session<'_> {
             reader,
             &ctx.ops.vocabulary,
             expected,
-            vec![edit],
+            edits,
             Some(receipt),
         ) {
             Ok(rules_revision) => {

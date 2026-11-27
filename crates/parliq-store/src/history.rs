@@ -47,7 +47,8 @@ fn fts_query(words: &[String]) -> Option<String> {
         .filter(|w| !w.trim().is_empty())
         .map(|w| format!("\"{}\"*", w.trim().replace('"', "\"\"")))
         .collect();
-    (!terms.is_empty()).then(|| terms.join(" AND "))
+    // Raw and final text only: `terms_text` holds term ids for USED, not words.
+    (!terms.is_empty()).then(|| format!("{{raw_text final_text}} : ({})", terms.join(" AND ")))
 }
 
 fn badge_sql(b: HistoryBadge) -> String {
@@ -422,10 +423,16 @@ mod tests {
         let cases: &[(&[&str], Option<&str>)] = &[
             (&[], None),
             (&["  "], None),
-            (&["omarchy"], Some("\"omarchy\"*")),
-            (&["oh", "marky"], Some("\"oh\"* AND \"marky\"*")),
-            (&["a\"b"], Some("\"a\"\"b\"*")),
-            (&["NOT", "raw_text:x"], Some("\"NOT\"* AND \"raw_text:x\"*")),
+            (&["omarchy"], Some("{raw_text final_text} : (\"omarchy\"*)")),
+            (
+                &["oh", "marky"],
+                Some("{raw_text final_text} : (\"oh\"* AND \"marky\"*)"),
+            ),
+            (&["a\"b"], Some("{raw_text final_text} : (\"a\"\"b\"*)")),
+            (
+                &["NOT", "raw_text:x"],
+                Some("{raw_text final_text} : (\"NOT\"* AND \"raw_text:x\"*)"),
+            ),
         ];
         for (words, want) in cases {
             let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
