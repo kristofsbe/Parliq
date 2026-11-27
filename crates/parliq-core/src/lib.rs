@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod delivery;
 pub mod design;
+pub mod history;
 pub mod ids;
 pub mod profile;
 pub mod residency;
