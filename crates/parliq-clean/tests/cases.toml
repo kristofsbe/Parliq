@@ -1,4 +1,4 @@
-# The cleanup-full suite: every live case of 07 §6.9.3 (C01–C137 minus C52, C86, C88).
+# The cleanup-full suite: every live case of 07 §6.9.3 (C01–C141 minus C52, C86, C88).
 #
 # Fields (07 §6.9.1): id, style (light | ait | verbatim), input | input_file, conf
 # ({word = c} or "none"), pauses ([[word, seconds]]), target ({before, after, single_line} |
@@ -1013,3 +1013,11 @@ fast = false
 input = "Our ghost story kept the kids awake."
 expect = "Our ghost story kept the kids awake."
 path = "identity"
+
+[[case]]
+id = "C141"
+input = "We should ship hex and inlay today."
+rules = [{ from = "hex and inlay", to = "stuff" }]
+expect = "We should ship hex and inlay today."
+held = [["dict.user_rule", "G3"]]
+held_detail = "would lose the name Hex"

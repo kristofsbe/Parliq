@@ -1,14 +1,23 @@
 //! Closed word sets (07 §6.5 shared sets, §6.3 stage sets) and the common-word list.
 //!
-//! The sets are tiny, so they are plain sorted `&'static [&str]` slices searched with
-//! `binary_search`; no heap, no build script.
+//! The sets are tiny, so they are plain sorted `&'static [&str]` slices scanned by [`has`];
+//! no heap, no build script.
 
+use crate::fasthash::FxHashSet;
 use std::borrow::Cow;
-use std::collections::HashSet;
 
-/// Membership test over a sorted static set.
+/// Membership test over a static set. The sets hold at most a few dozen short words, so a
+/// linear scan that rejects on length and first byte beats `binary_search`'s full string
+/// comparisons; it runs for every word of the source and of every candidate.
 pub(crate) fn has(set: &[&str], w: &str) -> bool {
-    set.binary_search(&w).is_ok()
+    let wb = w.as_bytes();
+    let Some(&first) = wb.first() else {
+        return set.contains(&"");
+    };
+    set.iter().any(|s| {
+        let sb = s.as_bytes();
+        sb.len() == wb.len() && sb[0] == first && sb == wb
+    })
 }
 
 /// S3 closed filler set (Hex `filler_words.rs`).
@@ -191,7 +200,7 @@ const SHIPPED_COMMON: &str = include_str!("wordlists/en_common.txt");
 #[derive(Clone, Debug)]
 pub struct CommonWords {
     words: Vec<Cow<'static, str>>,
-    set: HashSet<Cow<'static, str>>,
+    set: FxHashSet<Cow<'static, str>>,
 }
 
 impl CommonWords {
@@ -250,9 +259,11 @@ impl Default for CommonWords {
 mod tests {
     use super::*;
 
-    // Protects every binary-searched set (07 §6.10): an unsorted table silently misses words.
+    // Protects every closed set (07 §6.10): `has` compares folded words byte for byte, so an
+    // entry with a capital or a curly apostrophe silently never matches; sorted keeps them
+    // duplicate-free and reviewable.
     #[test]
-    fn static_sets_are_sorted() {
+    fn static_sets_are_folded_and_sorted() {
         let sets: &[(&str, &[&str])] = &[
             ("FILLERS", FILLERS),
             ("DUP_SET", DUP_SET),
@@ -274,6 +285,13 @@ mod tests {
         ];
         for (name, set) in sets {
             assert!(set.windows(2).all(|w| w[0] < w[1]), "{name} is not sorted");
+            for w in *set {
+                assert_eq!(
+                    *w,
+                    crate::tokenize::fold_word(w),
+                    "{name}: {w} is not folded"
+                );
+            }
         }
         let c = CommonWords::shipped();
         assert!(c.contains("the") && !c.contains("omarchy"));

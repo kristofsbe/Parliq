@@ -45,31 +45,36 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
                 || c.overlaps_any(&t.span)
         })
         .collect();
-    // Per-word folded letters and phonetic keys, plain and with a possessive `'s` stripped.
+    // Per-word folded letters and phonetic keys, plain and with a possessive `'s` stripped,
+    // as ranges into one arena (no per-word allocation).
     struct Wk {
-        letters: String,
-        key: String,
-        letters_np: String,
-        key_np: String,
+        letters: Range<u32>,
+        key: Range<u32>,
+        letters_np: Range<u32>,
+        key_np: Range<u32>,
         possessive: bool,
     }
+    let mut arena = String::with_capacity(src.len() * 2);
+    let push_letters = |arena: &mut String, w: &str| {
+        let a = arena.len() as u32;
+        arena.extend(w.chars().filter(|c| c.is_alphabetic()));
+        a..arena.len() as u32
+    };
+    let push_key = |arena: &mut String, w: &str| {
+        let a = arena.len() as u32;
+        phonetic::metaphone_into(w, arena);
+        a..arena.len() as u32
+    };
     let wk: Vec<Wk> = words
         .iter()
         .map(|&i| {
             let low = doc.low(i);
             let possessive = low.ends_with("'s");
-            let np = if possessive {
-                &low[..low.len() - 2]
-            } else {
-                low
-            };
-            let letters: String = low.chars().filter(|c| c.is_alphabetic()).collect();
-            let key = phonetic::metaphone(low);
+            let letters = push_letters(&mut arena, low);
+            let key = push_key(&mut arena, low);
             let (key_np, letters_np) = if possessive {
-                (
-                    phonetic::metaphone(np),
-                    np.chars().filter(|c| c.is_alphabetic()).collect(),
-                )
+                let np = &low[..low.len() - 2];
+                (push_key(&mut arena, np), push_letters(&mut arena, np))
             } else {
                 (key.clone(), letters.clone())
             };
@@ -82,15 +87,20 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             }
         })
         .collect();
-    // Terms bucketed by the first char of their phonetic key (07 §S6 step 2).
-    let mut buckets: Vec<(char, Vec<usize>)> = Vec::new();
+    let at = |r: &Range<u32>| &arena[r.start as usize..r.end as usize];
+    // Terms bucketed by the first char of their phonetic key (07 §S6 step 2), with their
+    // letter and key lengths in chars.
+    // (term index, letters length, key length) per term.
+    type Bucket = Vec<(usize, usize, usize)>;
+    let mut buckets: Vec<(char, Bucket)> = Vec::new();
     for (ti, t) in terms.iter().enumerate() {
         let Some(c) = t.phon_key.chars().next() else {
             continue;
         };
+        let e = (ti, t.letters.chars().count(), t.phon_key.chars().count());
         match buckets.iter_mut().find(|(k, _)| *k == c) {
-            Some((_, v)) => v.push(ti),
-            None => buckets.push((c, vec![ti])),
+            Some((_, v)) => v.push(e),
+            None => buckets.push((c, vec![e])),
         }
     }
     let thr = cx.cfg.snap.threshold;
@@ -98,8 +108,8 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
     // best/second-best decision (07 §S6 step 4).
     let floor = thr - cx.cfg.snap.margin;
     let mut cands: Vec<Cand> = Vec::new();
-    let mut kspan = String::new();
-    let mut letters = String::new();
+    let mut kbuf = String::new();
+    let mut lbuf = String::new();
     let mut text = String::new();
     let mut scored: Vec<(usize, f32, f32, f32)> = Vec::new();
     for (wi, _) in words.iter().enumerate() {
@@ -119,15 +129,35 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             }
             let last = run[len - 1];
             let possessive = wk[wi + len - 1].possessive;
-            kspan.clear();
-            letters.clear();
-            for (k, w) in wk.iter().enumerate().skip(wi).take(len) {
-                let lastw = k + 1 == wi + len;
-                kspan.push_str(if lastw { &w.key_np } else { &w.key });
-                letters.push_str(if lastw { &w.letters_np } else { &w.letters });
-            }
-            let Some(first_class) = kspan.chars().next() else {
+            // The run's key class decides its bucket; with no term in it nothing can score,
+            // so skip building the run's key and letters.
+            let Some(first_class) = wk[wi..wi + len].iter().enumerate().find_map(|(k, w)| {
+                at(if k + 1 == len { &w.key_np } else { &w.key })
+                    .chars()
+                    .next()
+            }) else {
                 continue;
+            };
+            let bucket = buckets
+                .iter()
+                .find(|(c, _)| *c == first_class)
+                .map_or(&[][..], |(_, v)| v.as_slice());
+            if bucket.is_empty() {
+                continue;
+            }
+            // One word reads its arena slices directly; longer runs concatenate.
+            let (kspan, letters): (&str, &str) = if len == 1 {
+                let w = &wk[wi];
+                (at(&w.key_np), at(&w.letters_np))
+            } else {
+                kbuf.clear();
+                lbuf.clear();
+                for (k, w) in wk[wi..wi + len].iter().enumerate() {
+                    let lastw = k + 1 == len;
+                    kbuf.push_str(at(if lastw { &w.key_np } else { &w.key }));
+                    lbuf.push_str(at(if lastw { &w.letters_np } else { &w.letters }));
+                }
+                (&kbuf, &lbuf)
             };
             if letters.is_empty() {
                 continue;
@@ -142,28 +172,22 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             let la = letters.chars().count();
             let ka = kspan.chars().count();
             scored.clear();
-            let bucket = buckets
-                .iter()
-                .find(|(c, _)| *c == first_class)
-                .map_or(&[][..], |(_, v)| v.as_slice());
-            for &ti in bucket {
+            for &(ti, lb, kb) in bucket {
                 let t = &terms[ti];
-                let lb = t.letters.chars().count();
                 if (la as f32 - lb as f32).abs() > 0.4 * (la.max(1) as f32) {
                     continue;
                 }
                 // Upper bounds from length differences alone (lev ≥ |Δlen|).
-                let kb = t.phon_key.chars().count();
                 let pb = 1.0 - ka.abs_diff(kb) as f32 / ka.max(kb).max(1) as f32;
                 let ob = 1.0 - la.abs_diff(lb) as f32 / la.max(lb).max(1) as f32;
                 if 0.6 * pb + 0.4 * ob < floor {
                     continue;
                 }
-                let phon = phonetic::similarity(&kspan, &t.phon_key);
+                let phon = phonetic::similarity(kspan, &t.phon_key);
                 if 0.6 * phon + 0.4 * ob < floor {
                     continue;
                 }
-                let orth = phonetic::similarity(&letters, &t.letters);
+                let orth = phonetic::similarity(letters, &t.letters);
                 scored.push((ti, 0.6 * phon + 0.4 * orth, phon, orth));
             }
             if scored.is_empty() {

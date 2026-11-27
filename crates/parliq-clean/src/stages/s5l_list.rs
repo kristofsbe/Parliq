@@ -64,8 +64,8 @@ impl L<'_, '_> {
     fn is_punct(&self, i: usize, set: &[&str]) -> bool {
         self.doc.toks[i].kind == TokKind::Punct && set.contains(&self.tok_text(i))
     }
-    fn word(&self, i: usize) -> Option<String> {
-        (self.doc.toks[i].kind == TokKind::Word).then(|| self.doc.low(i).to_string())
+    fn word(&self, i: usize) -> Option<&str> {
+        (self.doc.toks[i].kind == TokKind::Word).then(|| self.doc.low(i))
     }
     /// Previous non-whitespace token, skipping filler words and a filler's own `,`.
     fn prev_skip_fillers(&self, i: usize) -> Option<usize> {
@@ -106,7 +106,7 @@ impl L<'_, '_> {
     fn label_clause_start(&self, i: usize) -> bool {
         let mut p = self.prev_skip_fillers(i);
         if let Some(a) = p
-            && self.word(a).as_deref() == Some("and")
+            && self.word(a) == Some("and")
         {
             p = self.prev_skip_fillers(a);
         }
@@ -120,6 +120,30 @@ impl L<'_, '_> {
                         && self.doc.pause_before(i).is_some_and(|g| g >= LIST_PAUSE))
             }
         }
+    }
+    /// `words_at(i, phrase.len())` would match `phrase` word for word (folded), without
+    /// building the index list.
+    fn phrase_at(&self, i: usize, phrase: &[&str]) -> bool {
+        let toks = &self.doc.toks;
+        if toks[i].kind != TokKind::Word {
+            return false;
+        }
+        let mut k = i;
+        for (j, w) in phrase.iter().enumerate() {
+            if j > 0 {
+                if k + 2 >= toks.len()
+                    || toks[k + 1].kind != TokKind::Space
+                    || !toks[k + 2].is_content()
+                {
+                    return false;
+                }
+                k += 2;
+            }
+            if self.doc.low(k) != *w {
+                return false;
+            }
+        }
+        true
     }
     /// Consecutive word tokens separated by single spaces.
     fn words_at(&self, i: usize, n: usize) -> Option<Vec<usize>> {
@@ -211,7 +235,7 @@ fn find_labels(l: &L) -> Vec<Label> {
             i += 1;
             continue;
         };
-        let lab = match w.as_str() {
+        let lab = match w {
             "number" | "point" => l.words_at(i, 2).and_then(|v| {
                 label_value(l, v[1]).map(|val| Label {
                     family: if w == "number" {
@@ -225,7 +249,7 @@ fn find_labels(l: &L) -> Vec<Label> {
                 })
             }),
             "bullet" => match l.words_at(i, 2) {
-                Some(v) if l.word(v[1]).as_deref() == Some("point") => Some(Label {
+                Some(v) if l.word(v[1]) == Some("point") => Some(Label {
                     family: Family::BulletPoint,
                     value: 0,
                     toks: v,
@@ -258,7 +282,7 @@ fn find_labels(l: &L) -> Vec<Label> {
             Some(n) if doc.toks[n].kind == TokKind::Space => {
                 let pause = doc.pause_after(end).is_some_and(|g| g >= LABEL_PAUSE);
                 let next_word = doc.next_content(end).and_then(|k| l.word(k));
-                pause || next_word.is_some_and(|w| !has(LABEL_STOP, &w))
+                pause || next_word.is_some_and(|w| !has(LABEL_STOP, w))
             }
             _ => false,
         };
@@ -299,6 +323,9 @@ fn trigger_a(l: &L) -> Option<DerivedList> {
             continue;
         }
         for (phrase, kind) in COMMANDS {
+            if !l.phrase_at(i, phrase) {
+                continue;
+            }
             let Some(v) = l.words_at(i, phrase.len()) else {
                 continue;
             };
@@ -383,7 +410,7 @@ fn build_a(l: &L, kind: ListKind, cmd: &[usize], mark: Option<usize>) -> Option<
                 // A final item opening with `and` is a joiner; with `or` (or another
                 // conjunction) the items are alternatives, so the list is held.
                 if bi + 1 == nb {
-                    match l.word(first).as_deref() {
+                    match l.word(first) {
                         Some("and") => {
                             let prev_sep = items.last().and_then(|it: &Item| it.end_punct);
                             let js = prev_sep
@@ -570,7 +597,7 @@ fn trigger_b(l: &L) -> Option<DerivedList> {
         // Joiner `and` directly before the final label (with the `,` before it).
         if k + 2 == n
             && let Some(&lastw) = toks.last()
-            && l.word(lastw).as_deref() == Some("and")
+            && l.word(lastw) == Some("and")
         {
             toks.pop();
             let mut js = doc.toks[lastw].span.start;

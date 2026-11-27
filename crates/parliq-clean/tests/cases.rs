@@ -397,7 +397,7 @@ fn cleanup_full() {
         .collect();
     let fast = cases.iter().filter(|c| c.fast).count();
     if only.is_none() {
-        assert_eq!(base.len(), 137, "live case count (07 §6.9.3)");
+        assert_eq!(base.len(), 138, "live case count (07 §6.9.3)");
         assert_eq!(fast, 55, "cleanup-fast size (07 §6.9.3)");
     }
     if !failures.is_empty() {

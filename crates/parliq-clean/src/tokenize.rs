@@ -5,8 +5,10 @@
 //! hand-written matcher.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 use unicode_normalization::char::canonical_combining_class;
 
+use crate::fasthash::FxHashMap;
 use crate::wordlists::{ABBREVIATIONS, FILLERS, NEG, PRONOUNS, QUANTIFIERS, has};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,9 +68,17 @@ impl Token {
 }
 
 const OPENERS: &[char] = &['(', '[', '{', '"', '“', '‘', '\''];
-const CLOSERS: &[char] = &[
-    '.', ',', ';', ':', '!', '?', '…', ')', ']', '}', '"', '”', '’', '\'',
-];
+
+fn is_opener(c: char) -> bool {
+    matches!(c, '(' | '[' | '{' | '"' | '“' | '‘' | '\'')
+}
+
+fn is_closer(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ',' | ';' | ':' | '!' | '?' | '…' | ')' | ']' | '}' | '"' | '”' | '’' | '\''
+    )
+}
 
 pub(crate) fn is_mark(c: char) -> bool {
     canonical_combining_class(c) != 0
@@ -84,15 +94,27 @@ fn is_ln(c: char) -> bool {
 
 /// Lowercase, `’` → `'` (07 §6.2.1 folding for one word).
 pub(crate) fn fold_word(w: &str) -> String {
+    if w.is_ascii() {
+        return w.to_ascii_lowercase();
+    }
     let mut s = String::with_capacity(w.len());
+    fold_word_into(w, &mut s);
+    s
+}
+
+/// [`fold_word`], appended to `out`.
+pub(crate) fn fold_word_into(w: &str, out: &mut String) {
+    if w.is_ascii() {
+        out.extend(w.bytes().map(|b| char::from(b.to_ascii_lowercase())));
+        return;
+    }
     for c in w.chars() {
         if c == '’' {
-            s.push('\'');
+            out.push('\'');
         } else {
-            s.extend(c.to_lowercase());
+            out.extend(c.to_lowercase());
         }
     }
-    s
 }
 
 /// Calls `f` with the folded word, without allocating for short ASCII words.
@@ -146,7 +168,10 @@ pub(crate) fn tokenize(text: &str, out: &mut Vec<Token>) {
 }
 
 fn next_char(s: &str, i: usize) -> char {
-    s[i..].chars().next().unwrap_or(' ')
+    match s.as_bytes().get(i) {
+        Some(&b) if b.is_ascii() => char::from(b),
+        _ => s[i..].chars().next().unwrap_or(' '),
+    }
 }
 
 fn tok(a: usize, b: usize, kind: TokKind) -> Token {
@@ -164,7 +189,7 @@ fn tokenize_chunk(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
     // Peel leading openers.
     let mut a = 0usize;
     for (j, c) in chunk.char_indices() {
-        if OPENERS.contains(&c) {
+        if is_opener(c) {
             out.push(tok(start + j, start + j + c.len_utf8(), TokKind::Punct));
             a = j + c.len_utf8();
         } else {
@@ -177,7 +202,7 @@ fn tokenize_chunk(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
         let Some(c) = chunk[a..b].chars().next_back() else {
             break;
         };
-        if !CLOSERS.contains(&c) {
+        if !is_closer(c) {
             break;
         }
         if (c == '\'' || c == '’') && {
@@ -191,9 +216,16 @@ fn tokenize_chunk(text: &str, start: usize, end: usize, out: &mut Vec<Token>) {
     if b > a {
         let core = &chunk[a..b];
         let base = start + a;
-        match classify_core(core) {
-            Some(kind) => out.push(tok(base, base + core.len(), kind)),
-            None => split_words(core, base, out),
+        // Fast path for the common core, a plain ASCII word (`classify_core` → None and
+        // `split_words` → one `Word`).
+        let cb = core.as_bytes();
+        if cb.iter().all(u8::is_ascii_alphabetic) && !cb[1..].iter().any(u8::is_ascii_uppercase) {
+            out.push(tok(base, base + core.len(), TokKind::Word));
+        } else {
+            match classify_core(core) {
+                Some(kind) => out.push(tok(base, base + core.len(), kind)),
+                None => split_words(core, base, out),
+            }
         }
     }
     for (j, c) in chunk[b..].char_indices() {
@@ -270,11 +302,16 @@ fn split_words_on(
 /// The S0 core classification table (07 §6.3 step 5). `None` = split into words.
 pub(crate) fn classify_core(core: &str) -> Option<TokKind> {
     // Plain words (letters, apostrophes, inner hyphens) are never code or numbers.
-    if core
-        .chars()
-        .all(|c| c.is_alphabetic() || c == '\'' || c == '’')
-        && !core.chars().skip(1).any(|c| c.is_uppercase())
-    {
+    let plain = if core.is_ascii() {
+        let b = core.as_bytes();
+        b.iter().all(|&c| c.is_ascii_alphabetic() || c == b'\'')
+            && !b.iter().skip(1).any(u8::is_ascii_uppercase)
+    } else {
+        core.chars()
+            .all(|c| c.is_alphabetic() || c == '\'' || c == '’')
+            && !core.chars().skip(1).any(|c| c.is_uppercase())
+    };
+    if plain {
         return None;
     }
     if is_url(core)
@@ -473,6 +510,40 @@ fn is_marker_chunk(chunk: &str) -> bool {
     d > 0 && d + 1 == chunk.len() && (chunk.ends_with('.') || chunk.ends_with(')'))
 }
 
+const CLASS_NEG: u8 = 1;
+const CLASS_QUANTIFIER: u8 = 2;
+const CLASS_PRONOUN: u8 = 4;
+const CLASS_FILLER: u8 = 8;
+
+/// Pronoun contractions that flag `PRONOUN` (G4 canonicalises them to the pronoun).
+const PRONOUN_CONTRACTIONS: &[&str] = &[
+    "i'm", "i've", "i'll", "i'd", "we're", "we've", "we'll", "we'd", "you're", "you've", "you'll",
+    "you'd",
+];
+
+/// Closed-set membership of one folded word (NEG, QUANTIFIERS, PRONOUNS plus their
+/// contractions, FILLERS) in one hash lookup. The tokenizer flags every word of the source
+/// and of every rendered candidate, so this runs a few thousand times per take.
+fn word_class(low: &str) -> u8 {
+    static TABLE: OnceLock<FxHashMap<&'static str, u8>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut m = FxHashMap::default();
+        for (set, bit) in [
+            (NEG, CLASS_NEG),
+            (QUANTIFIERS, CLASS_QUANTIFIER),
+            (PRONOUNS, CLASS_PRONOUN),
+            (PRONOUN_CONTRACTIONS, CLASS_PRONOUN),
+            (FILLERS, CLASS_FILLER),
+        ] {
+            for w in set {
+                *m.entry(*w).or_insert(0) |= bit;
+            }
+        }
+        m
+    });
+    table.get(low).copied().unwrap_or(0)
+}
+
 /// Computes chunk-level flags: word flags, list markers, sentence ends and starts.
 fn flag_tokens(text: &str, toks: &mut [Token]) {
     // Word flags.
@@ -482,41 +553,39 @@ fn flag_tokens(text: &str, toks: &mut [Token]) {
         }
         let w = t.text(text);
         let mut f = TokFlags::empty();
-        if w.chars().next().is_some_and(char::is_uppercase) {
+        let (upper_first, letters, any_lower) = if w.is_ascii() {
+            let b = w.as_bytes();
+            (
+                b.first().is_some_and(u8::is_ascii_uppercase),
+                b.iter().filter(|c| c.is_ascii_alphabetic()).count(),
+                b.iter().any(u8::is_ascii_lowercase),
+            )
+        } else {
+            (
+                w.chars().next().is_some_and(char::is_uppercase),
+                w.chars().filter(|c| c.is_alphabetic()).count(),
+                w.chars().any(char::is_lowercase),
+            )
+        };
+        if upper_first {
             f |= TokFlags::ASR_CAPITAL;
         }
-        let letters = w.chars().filter(|c| c.is_alphabetic()).count();
-        if letters >= 2 && !w.chars().any(char::is_lowercase) {
+        if letters >= 2 && !any_lower {
             f |= TokFlags::ACRONYM;
         }
         if t.kind == TokKind::Word {
             with_fold(w, |low| {
-                if has(NEG, low) || low.ends_with("n't") {
+                let class = word_class(low);
+                if class & CLASS_NEG != 0 || low.ends_with("n't") {
                     f |= TokFlags::NEGATION;
                 }
-                if has(QUANTIFIERS, low) {
+                if class & CLASS_QUANTIFIER != 0 {
                     f |= TokFlags::QUANTIFIER;
                 }
-                if has(PRONOUNS, low)
-                    || matches!(
-                        low,
-                        "i'm"
-                            | "i've"
-                            | "i'll"
-                            | "i'd"
-                            | "we're"
-                            | "we've"
-                            | "we'll"
-                            | "we'd"
-                            | "you're"
-                            | "you've"
-                            | "you'll"
-                            | "you'd"
-                    )
-                {
+                if class & CLASS_PRONOUN != 0 {
                     f |= TokFlags::PRONOUN;
                 }
-                if has(FILLERS, low) {
+                if class & CLASS_FILLER != 0 {
                     let mut cs = w.chars();
                     let first_ok = cs.next().is_some();
                     if first_ok && cs.all(char::is_lowercase) {
@@ -578,7 +647,7 @@ fn flag_tokens(text: &str, toks: &mut [Token]) {
             let mut saw_end = false;
             while j > chunk_start && toks[j - 1].kind == TokKind::Punct {
                 let p = toks[j - 1].text(text);
-                if !CLOSERS.iter().any(|c| p.starts_with(*c)) {
+                if !p.chars().next().is_some_and(is_closer) {
                     break;
                 }
                 if matches!(p, "." | "!" | "?" | "…") {

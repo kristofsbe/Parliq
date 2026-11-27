@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::itn;
 use crate::normalize::OffsetMap;
 use crate::rules::{EntryKind, Rules, fold_with_map};
-use crate::tokenize::{TokFlags, TokKind, Token, fold_word, tokenize};
+use crate::tokenize::{TokFlags, TokKind, Token, fold_word, fold_word_into, tokenize};
 use crate::wordlists::{MONTHS, YEAR_CUES, has};
 
 #[derive(Clone, Debug)]
@@ -36,6 +36,8 @@ pub(crate) struct Item<'a> {
     pub kind: TokKind,
     /// Separated from the previous item by spaces only (no punctuation, no newline).
     pub joined: bool,
+    /// A `Word` whose every hyphen part is a number-lexicon word ([`lexicon_token`]).
+    pub lex: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -49,12 +51,20 @@ pub(crate) struct NumSeg {
 pub(crate) struct Doc<'s> {
     pub src: &'s str,
     pub toks: Vec<Token>,
-    /// Folded (lowercase, `’` → `'`) text per content/punct token; empty for whitespace.
-    pub lows: Vec<String>,
+    /// Folded (lowercase, `’` → `'`) text of every content/punct token, back to back;
+    /// `low_ends[i]` is token `i`'s end in it (whitespace tokens fold to "").
+    lows: String,
+    low_ends: Vec<u32>,
+    /// Token index + 1 of the token starting at each source byte, 0 for none
+    /// (`tok_starting_at` runs for every word of every decorator view and candidate).
+    start_tok: Vec<u32>,
+    /// The word token is a number-lexicon word (`lexicon_token`), once per take.
+    pub lex: Vec<bool>,
     /// Bit `1 << kind` for every protected span intersecting the token.
     pub tok_prot: Vec<u8>,
-    /// Canonical words per content token (07 §6.5 canonicalisation, no provenance).
-    pub canon: Vec<Vec<String>>,
+    /// Canonical form per word token (07 §6.5 canonicalisation, no provenance); read
+    /// through [`Doc::canon_words`].
+    canon: Vec<crate::canon::Canon>,
     pub timings: Vec<WordTiming>,
     pub prot: Vec<Protected>,
     pub terms: Vec<TermSpan>,
@@ -89,6 +99,11 @@ const PEEL_CLOSE: &[char] = &[
     '.', ',', ';', ':', '!', '?', '…', ')', ']', '}', '"', '”', '’', '\'',
 ];
 
+fn low_of<'a>(lows: &'a str, ends: &[u32], i: usize) -> &'a str {
+    let a = if i == 0 { 0 } else { ends[i - 1] as usize };
+    &lows[a..ends[i] as usize]
+}
+
 fn strip_peel(s: &str) -> &str {
     s.trim_start_matches(PEEL_OPEN).trim_end_matches(PEEL_CLOSE)
 }
@@ -103,21 +118,26 @@ impl<'s> Doc<'s> {
     ) -> Self {
         let mut toks = Vec::with_capacity(src.len() / 4 + 4);
         tokenize(src, &mut toks);
-        let lows = toks
-            .iter()
-            .map(|t| {
-                if t.is_ws() {
-                    String::new()
-                } else {
-                    fold_word(t.text(src))
-                }
-            })
-            .collect();
+        let mut lows = String::with_capacity(src.len());
+        let mut low_ends = Vec::with_capacity(toks.len());
+        let mut start_tok = vec![0u32; src.len()];
+        for (i, t) in toks.iter().enumerate() {
+            if !t.is_ws() {
+                fold_word_into(t.text(src), &mut lows);
+            }
+            low_ends.push(lows.len() as u32);
+            if let Some(s) = start_tok.get_mut(t.span.start as usize) {
+                *s = i as u32 + 1;
+            }
+        }
         let mut d = Doc {
             src,
             toks,
             lows,
+            low_ends,
+            start_tok,
             tok_prot: Vec::new(),
+            lex: Vec::new(),
             canon: Vec::new(),
             timings: Vec::new(),
             prot: Vec::new(),
@@ -133,20 +153,19 @@ impl<'s> Doc<'s> {
         d.punctuated = d.toks.iter().any(|t| {
             t.kind == TokKind::Punct && matches!(t.text(src), "." | "," | ";" | ":" | "!" | "?")
         });
+        d.lex = d
+            .toks
+            .iter()
+            .map(|t| t.kind == TokKind::Word && lexicon_token(t.text(src)))
+            .collect();
         d.align_words(map, &tr.words, low_conf);
         for (i, t) in d.toks.iter_mut().enumerate() {
-            if t.kind == TokKind::Word && rules.common.contains(&d.lows[i]) {
+            if t.kind == TokKind::Word && rules.common.contains(low_of(&d.lows, &d.low_ends, i)) {
                 t.flags |= TokFlags::COMMON;
             }
         }
-        d.canon = d
-            .toks
-            .iter()
-            .map(|t| match t.kind {
-                TokKind::Word => crate::canon::words(t.text(src), None),
-                TokKind::Number | TokKind::Code => vec![t.text(src).to_string()],
-                _ => Vec::new(),
-            })
+        d.canon = (0..d.toks.len())
+            .map(|i| crate::canon::classify(d.low(i), None))
             .collect();
         fold_with_map(src, &mut d.folded, &mut d.fmap);
         d.find_matches(rules);
@@ -237,6 +256,10 @@ impl<'s> Doc<'s> {
 
     fn find_quotes(&mut self) {
         let s = self.src;
+        // Every quote opens on one of these; most takes have none.
+        if !s.contains(['"', '“', '`']) {
+            return;
+        }
         let chars: Vec<(usize, char)> = s.char_indices().collect();
         let mut k = 0;
         while k < chars.len() {
@@ -301,7 +324,6 @@ impl<'s> Doc<'s> {
                 last_end = span.end;
             }
         }
-        let src = self.src;
         let mut prot = Vec::new();
         for q in &self.quotes {
             prot.push(Protected {
@@ -334,9 +356,9 @@ impl<'s> Doc<'s> {
                     if t.has(TokFlags::NEGATION) {
                         let mut span = t.span.clone();
                         // The bigram `no one`.
-                        if fold_word(t.text(src)) == "no"
+                        if self.low(i) == "no"
                             && let Some(n) = self.next_content(i)
-                            && fold_word(self.toks[n].text(src)) == "one"
+                            && self.low(n) == "one"
                         {
                             span.end = self.toks[n].span.end;
                         }
@@ -351,7 +373,7 @@ impl<'s> Doc<'s> {
                             kind: ProtectedKind::Quantifier,
                         });
                     }
-                    let low = fold_word(t.text(src));
+                    let low = self.low(i);
                     let is_i = low == "i" || low.starts_with("i'");
                     if t.has(TokFlags::ASR_CAPITAL)
                         && !t.has(TokFlags::SENTENCE_START)
@@ -412,8 +434,23 @@ impl<'s> Doc<'s> {
     }
 
     /// All non-whitespace tokens as grammar items.
+    /// Canonical words of token `i` (07 §6.5, no provenance): a word's canonical form,
+    /// a number or code token as written, nothing for punctuation and whitespace.
+    pub fn canon_words(&self, i: usize) -> ([&str; 2], usize) {
+        match self.toks[i].kind {
+            TokKind::Word => crate::canon::canon_words(self.low(i), self.canon[i]),
+            TokKind::Number | TokKind::Code => ([self.text(i), ""], 1),
+            _ => (["", ""], 0),
+        }
+    }
+
     pub fn items_all(&self) -> Vec<Item<'s>> {
-        items_of(self.src, &self.toks, |_| true)
+        self.items_where(|_| true)
+    }
+
+    /// Grammar items of the source tokens that pass `keep`.
+    pub fn items_where(&self, keep: impl Fn(usize) -> bool) -> Vec<Item<'s>> {
+        items_with(self.src, &self.toks, keep, |i| self.lex[i])
     }
 
     pub fn next_content(&self, i: usize) -> Option<usize> {
@@ -424,9 +461,35 @@ impl<'s> Doc<'s> {
         (0..i).rev().find(|&j| !self.toks[j].is_ws())
     }
 
+    /// Indices of the tokens lying wholly inside `span`. Tokens are sorted, disjoint and
+    /// non-empty, so they form one run from the first token starting at or after
+    /// `span.start`.
+    pub fn toks_within(&self, span: &Range<u32>) -> Range<usize> {
+        let a = self.toks.partition_point(|t| t.span.start < span.start);
+        let mut b = a;
+        while b < self.toks.len() && self.toks[b].span.end <= span.end {
+            b += 1;
+        }
+        a..b
+    }
+
+    /// Marks every token lying wholly inside one of `spans`.
+    pub fn mark_within<'r>(&self, spans: impl IntoIterator<Item = &'r Range<u32>>) -> Vec<bool> {
+        let mut m = vec![false; self.toks.len()];
+        for s in spans {
+            for k in self.toks_within(s) {
+                m[k] = true;
+            }
+        }
+        m
+    }
+
     /// Token index whose span starts at `byte`.
     pub fn tok_starting_at(&self, byte: u32) -> Option<usize> {
-        self.toks.binary_search_by_key(&byte, |t| t.span.start).ok()
+        match self.start_tok.get(byte as usize) {
+            Some(&k) if k > 0 => Some(k as usize - 1),
+            _ => None,
+        }
     }
 
     pub fn samples(&self, i: usize) -> Option<&Range<u64>> {
@@ -469,15 +532,27 @@ impl<'s> Doc<'s> {
     }
 
     pub fn low(&self, i: usize) -> &str {
-        &self.lows[i]
+        low_of(&self.lows, &self.low_ends, i)
     }
 }
 
 /// Builds grammar items from the tokens that pass `keep` (whitespace is never an item).
+#[cfg(any(test, feature = "fault-inject"))]
 pub(crate) fn items_of<'a>(
     src: &'a str,
     toks: &[Token],
     keep: impl Fn(usize) -> bool,
+) -> Vec<Item<'a>> {
+    items_with(src, toks, keep, |i| lexicon_token(toks[i].text(src)))
+}
+
+/// [`items_of`] with the number-lexicon test of word token `i` supplied by the caller (the
+/// source side reads `Doc::lex`, computed once per take).
+pub(crate) fn items_with<'a>(
+    src: &'a str,
+    toks: &[Token],
+    keep: impl Fn(usize) -> bool,
+    lex: impl Fn(usize) -> bool,
 ) -> Vec<Item<'a>> {
     let mut items = Vec::new();
     let mut joined = false;
@@ -498,6 +573,7 @@ pub(crate) fn items_of<'a>(
             text: t.text(src),
             kind: t.kind,
             joined: joined && space_before,
+            lex: t.kind == TokKind::Word && lex(i),
         });
         joined = t.kind != TokKind::Punct;
     }
@@ -549,16 +625,12 @@ pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
     let n = items.len();
     let mut i = 0;
     while i < n {
-        if items[i].kind != TokKind::Word || !lexicon_token(items[i].text) {
+        if !items[i].lex {
             i += 1;
             continue;
         }
         let mut j = i + 1;
-        while j < n
-            && items[j].joined
-            && items[j].kind == TokKind::Word
-            && lexicon_token(items[j].text)
-        {
+        while j < n && items[j].joined && items[j].lex {
             j += 1;
         }
         // Run [i, j): segment greedily over the run's words, folded once.
@@ -569,8 +641,9 @@ pub(crate) fn number_segments(items: &[Item]) -> Vec<NumSeg> {
         let mut p = i;
         while p < j {
             let cue = p > 0 && items[p].joined && items[p - 1].kind == TokKind::Word && {
-                let w = fold_word(items[p - 1].text);
-                has(YEAR_CUES, &w) || has(MONTHS, &w)
+                crate::tokenize::with_fold(items[p - 1].text, |w| {
+                    has(YEAR_CUES, w) || has(MONTHS, w)
+                })
             };
             let mut best: Option<(usize, itn::Parsed)> = None;
             for q in (p + 1..=j).rev() {
