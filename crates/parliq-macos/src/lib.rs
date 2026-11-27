@@ -11,6 +11,7 @@ pub mod deliver;
 pub mod hotkey;
 pub mod hud;
 pub mod ipc;
+pub mod permissions;
 pub mod probes;
 pub mod procstats;
 pub mod residency;

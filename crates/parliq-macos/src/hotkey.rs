@@ -161,6 +161,16 @@ impl TapHotkey {
         TalkKeyHandle(self.talk.clone())
     }
 
+    /// The session tap exists and its thread runs (08 · active tap probe). False before
+    /// `start`, after a failed start (no Input Monitoring) and after `stop`.
+    pub fn running(&self) -> bool {
+        self.thread.is_some()
+            && self
+                .shared
+                .as_ref()
+                .is_some_and(|s| !s.tap.load(Ordering::Acquire).is_null())
+    }
+
     /// Edges dropped because the mailbox was full.
     pub fn overflow(&self) -> u64 {
         self.shared
