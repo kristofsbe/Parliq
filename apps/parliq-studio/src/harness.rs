@@ -18,6 +18,7 @@
 //! the selected take), `wait preview`, `teach-save`, `add-term Name|sounds|…`,
 //! `edit-term Name|sounds|…`, `delete-term Name`, `test <sentence>`, `wait saves N`,
 //! `wait terms N`.
+//! Settings and onboarding steps are in [`crate::setup_harness`].
 
 use crate::app::{Detail, Studio, Tab};
 use crate::vocab::PreviewState;
@@ -113,7 +114,10 @@ impl Script {
                 s.search = rune::TextEdit::new(crate::polly::TRIGGER);
                 s.submit_search();
             }
-            (Some(w), _) => vocab_start(w, step, s),
+            (Some(w), _) => {
+                vocab_start(w, step, s);
+                crate::setup_harness::start(step, s, tx);
+            }
             _ => {}
         }
     }
@@ -207,7 +211,7 @@ impl Script {
                 .is_some_and(|l| l.terms.len() == n(2)),
             ["teach", ..] => s.vocab.teach.is_some(),
             ["test", ..] => s.vocab.test_out.is_some(),
-            _ => true,
+            _ => crate::setup_harness::done(step, s),
         }
     }
 

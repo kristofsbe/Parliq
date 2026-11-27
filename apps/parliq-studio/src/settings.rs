@@ -1,0 +1,447 @@
+//! Studio › Settings state (13 §3.3.4) and the agent replies Settings and onboarding share.
+//!
+//! Studio never writes settings itself: every change is one complete group replaced
+//! through the agent's compare-and-set `UpdateSettings` on the revision Studio last read
+//! (02b). The agent validates and commits; it applies the revision between gestures, so
+//! the next take follows it without a restart. Any committed revision, from Studio or
+//! anyone else, arrives as an invalidation and Studio re-reads. A conflict re-reads and
+//! says so; a validation error names the field. Neither is swallowed.
+
+use crate::app::{Studio, Tab};
+use crate::setup_link::{SetupCall, SetupEvent, SetupReply};
+use parliq_core::settings::{
+    AudioSettings, CleanupSettings, DeviceSelection, InputSettings, KeyName, OutputStyle,
+    SettingsPatch, SettingsV1, WarmWindow,
+};
+use parliq_core::{ModelId, SettingsRevision};
+use parliq_ipc::{
+    ErrorCode, InputDeviceView, ModelAction, ModelProgressView, ModelStage, ModelView,
+    PermissionAction, PermissionCapability, PermissionSnapshot,
+};
+use rune::{TextEdit, Tx};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// A status line under the form: what was saved, or why it wasn't.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Ok(String),
+    Err(String),
+}
+
+pub struct SettingsPane {
+    /// The agent's current revision and record.
+    pub current: Option<(SettingsRevision, SettingsV1)>,
+    requested: bool,
+    /// The change in flight, for the notice line.
+    pub pending: Option<String>,
+    pub notice: Option<Notice>,
+    pub devices: Vec<InputDeviceView>,
+    pub models: Vec<ModelView>,
+    pub progress: HashMap<ModelId, ModelProgressView>,
+    pub permissions: Option<PermissionSnapshot>,
+    /// Settings › Output › per-app style: the bundle ID to add.
+    pub new_app: TextEdit,
+    /// Dev harness: send the next write against an older revision (a CAS conflict).
+    pub stale_next: bool,
+    /// Counted for the dev harness's waits and the log.
+    pub saved: u32,
+    pub refused: u32,
+    pub conflicts: u32,
+    pub reloads: u32,
+}
+
+impl Default for SettingsPane {
+    fn default() -> Self {
+        Self {
+            current: None,
+            requested: false,
+            pending: None,
+            notice: None,
+            devices: Vec::new(),
+            models: Vec::new(),
+            progress: HashMap::new(),
+            permissions: None,
+            new_app: TextEdit::new(""),
+            stale_next: false,
+            saved: 0,
+            refused: 0,
+            conflicts: 0,
+            reloads: 0,
+        }
+    }
+}
+
+impl SettingsPane {
+    /// What the form shows: the agent's record, or the defaults while it loads (then
+    /// every control is read-only).
+    pub fn shown(&self) -> SettingsV1 {
+        self.current
+            .as_ref()
+            .map(|c| c.1.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn device(&self) -> Option<&InputDeviceView> {
+        self.devices.iter().find(|d| d.selected)
+    }
+}
+
+fn send(s: &mut Studio, call: SetupCall) -> bool {
+    match s.link.setup() {
+        Some(c) => c.send(call),
+        None => false,
+    }
+}
+
+/// First use of Settings or onboarding: read settings, devices, models and permissions.
+pub fn ensure_loaded(s: &mut Studio) {
+    if s.settings.requested || s.link.setup().is_none() {
+        return;
+    }
+    s.settings.requested = true;
+    for call in [
+        SetupCall::GetSettings,
+        SetupCall::Devices,
+        SetupCall::Models,
+        SetupCall::Permission {
+            capability: PermissionCapability::Microphone,
+            action: PermissionAction::Probe,
+        },
+    ] {
+        send(s, call);
+    }
+}
+
+/// Replaces one settings group through the agent's compare-and-set. `make` builds the
+/// patch from the record Studio shows.
+pub fn edit(s: &mut Studio, what: &str, make: impl FnOnce(&SettingsV1) -> SettingsPatch) {
+    let Some((rev, cur)) = s.settings.current.clone() else {
+        s.settings.notice = Some(Notice::Err(format!(
+            "{what} · needs the agent: settings are read-only until it answers"
+        )));
+        return;
+    };
+    let mut expected = rev;
+    if std::mem::take(&mut s.settings.stale_next) {
+        let other = if rev.get() > 1 { rev.get() - 1 } else { 2 };
+        expected = SettingsRevision::new(other).unwrap_or(rev);
+    }
+    let patch = make(&cur);
+    tracing::info!(what, expected = expected.get(), "settings change");
+    if send(
+        s,
+        SetupCall::UpdateSettings {
+            expected,
+            patch: Box::new(patch),
+            what: what.to_owned(),
+        },
+    ) {
+        s.settings.pending = Some(what.to_owned());
+    } else {
+        s.settings.notice = Some(Notice::Err(format!("{what} · needs the agent")));
+    }
+}
+
+pub fn set_talk_key(s: &mut Studio, key: KeyName) {
+    edit(s, "talk key", |c| SettingsPatch {
+        input: Some(InputSettings {
+            talk_key: parliq_core::settings::TalkKey {
+                key,
+                ..c.input.talk_key
+            },
+            ..c.input.clone()
+        }),
+        ..SettingsPatch::default()
+    });
+}
+
+pub fn set_input(s: &mut Studio, what: &str, f: impl FnOnce(&mut InputSettings)) {
+    edit(s, what, |c| {
+        let mut g = c.input.clone();
+        f(&mut g);
+        SettingsPatch {
+            input: Some(g),
+            ..SettingsPatch::default()
+        }
+    });
+}
+
+pub fn set_audio(s: &mut Studio, what: &str, f: impl FnOnce(&mut AudioSettings)) {
+    edit(s, what, |c| {
+        let mut g = c.audio.clone();
+        f(&mut g);
+        SettingsPatch {
+            audio: Some(g),
+            ..SettingsPatch::default()
+        }
+    });
+}
+
+pub fn set_warm(s: &mut Studio, w: WarmWindow) {
+    set_audio(s, "warm mic", |a| a.warm_window = w);
+}
+
+pub fn set_device(s: &mut Studio, uid: Option<String>) {
+    set_audio(s, "input device", |a| {
+        a.device = match uid {
+            Some(uid) => DeviceSelection::Explicit { uid },
+            None => DeviceSelection::SystemDefault {
+                prefer_non_bluetooth: true,
+            },
+        };
+    });
+}
+
+pub fn set_cleanup(s: &mut Studio, what: &str, f: impl FnOnce(&mut CleanupSettings)) {
+    edit(s, what, |c| {
+        let mut g = c.cleanup.clone();
+        f(&mut g);
+        SettingsPatch {
+            cleanup: Some(g),
+            ..SettingsPatch::default()
+        }
+    });
+}
+
+/// Settings › Output › per-app style (13 §3.3.4): an exact bundle-ID rule.
+pub fn set_app_style(s: &mut Studio, bundle: &str, style: OutputStyle) {
+    let b = bundle.to_owned();
+    set_cleanup(s, &format!("style for {bundle}"), move |c| {
+        c.per_app_style.insert(b, style);
+    });
+}
+
+pub fn remove_app(s: &mut Studio, bundle: &str) {
+    let b = bundle.to_owned();
+    set_cleanup(s, &format!("remove {bundle}"), move |c| {
+        c.per_app_style.remove(&b);
+    });
+}
+
+/// `[add]`: the typed bundle ID as an As I type rule; the agent validates it.
+pub fn add_app(s: &mut Studio) {
+    let id = s.settings.new_app.text.trim().to_owned();
+    if id.is_empty() {
+        s.settings.notice = Some(Notice::Err("type an exact bundle ID first".into()));
+        return;
+    }
+    set_app_style(s, &id, OutputStyle::AsIType);
+}
+
+pub fn edit_output(
+    s: &mut Studio,
+    what: &str,
+    f: impl FnOnce(&mut parliq_core::settings::OutputSettings),
+) {
+    edit(s, what, |c| {
+        let mut g = c.output.clone();
+        f(&mut g);
+        SettingsPatch {
+            output: Some(g),
+            ..SettingsPatch::default()
+        }
+    });
+}
+
+pub fn edit_engine(
+    s: &mut Studio,
+    what: &str,
+    f: impl FnOnce(&mut parliq_core::settings::EngineSettings),
+) {
+    edit(s, what, |c| {
+        let mut g = c.engine.clone();
+        f(&mut g);
+        SettingsPatch {
+            engine: Some(g),
+            ..SettingsPatch::default()
+        }
+    });
+}
+
+pub fn edit_retention(
+    s: &mut Studio,
+    what: &str,
+    f: impl FnOnce(&mut parliq_core::settings::RetentionSettings),
+) {
+    edit(s, what, |c| {
+        let mut g = c.retention;
+        f(&mut g);
+        SettingsPatch {
+            retention: Some(g),
+            ..SettingsPatch::default()
+        }
+    });
+}
+
+pub fn permission(s: &mut Studio, capability: PermissionCapability, action: PermissionAction) {
+    if !send(s, SetupCall::Permission { capability, action }) {
+        s.settings.notice = Some(Notice::Err("permissions · needs the agent".into()));
+    }
+}
+
+/// `[get]` / `[verify]` on a catalogue model.
+pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
+    let call = SetupCall::Model {
+        model: view.model.clone(),
+        expected: view.revision,
+        action,
+    };
+    if send(s, call) {
+        s.settings.progress.insert(
+            view.model.id.clone(),
+            ModelProgressView {
+                stage: ModelStage::Queued,
+                completed_bytes: None,
+                total_bytes: Some(view.bytes),
+                bytes_per_second: None,
+                error: None,
+            },
+        );
+    } else {
+        s.settings.notice = Some(Notice::Err("model · needs the agent".into()));
+    }
+}
+
+/// The onboarding checklist polls permissions at 1 Hz while visible (13 §3.3.6).
+const POLL: Duration = Duration::from_secs(1);
+
+/// Before every frame: agent replies for Settings and onboarding, and onboarding's poll.
+pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let visible = s.tab == Tab::Settings || s.onboarding.is_some();
+    if visible {
+        ensure_loaded(s);
+    }
+    let mut changed = false;
+    if let Some(o) = s.onboarding.as_mut()
+        && o.poll_at.is_none_or(|t| t.elapsed() >= POLL)
+    {
+        o.poll_at = Some(Instant::now());
+        send(
+            s,
+            SetupCall::Permission {
+                capability: PermissionCapability::Microphone,
+                action: PermissionAction::Probe,
+            },
+        );
+    }
+    if s.onboarding.is_some() {
+        tx.wake_after(POLL);
+    }
+    let replies = s.link.setup().map(|c| c.drain()).unwrap_or_default();
+    for r in replies {
+        changed = true;
+        apply(s, r);
+    }
+    if let Some(o) = s.onboarding.as_mut() {
+        changed |= o.tick(&s.settings, tx);
+    }
+    changed
+}
+
+/// Agent events for Settings and onboarding (from `AgentLink::poll`).
+pub fn on_event(s: &mut Studio, e: SetupEvent) {
+    match e {
+        SetupEvent::SettingsChanged => {
+            // Live invalidation (02b): whoever committed, re-read.
+            send(s, SetupCall::GetSettings);
+        }
+        SetupEvent::Permissions(p) => s.settings.permissions = Some(p),
+        SetupEvent::ModelProgress { model, state } => {
+            let end = matches!(state.stage, ModelStage::Ready | ModelStage::Failed);
+            if let Some(e) = &state.error {
+                s.settings.notice = Some(Notice::Err(format!("{} · {e}", model.id)));
+            }
+            s.settings.progress.insert(model.id, state);
+            if end {
+                send(s, SetupCall::Models);
+            }
+        }
+    }
+}
+
+fn apply(s: &mut Studio, r: SetupReply) {
+    let p = &mut s.settings;
+    match r {
+        SetupReply::Settings { revision, settings } => {
+            let first = p.current.is_none();
+            p.current = Some((revision, *settings));
+            p.reloads += 1;
+            tracing::info!(revision = revision.get(), first, "settings read");
+        }
+        SetupReply::Saved { revision, what } => {
+            p.saved += 1;
+            p.pending = None;
+            p.notice = Some(Notice::Ok(format!("{what}: saved · revision {revision}")));
+            tracing::info!(revision, what, "settings saved by the agent");
+            // The invalidation re-reads too; this covers a lost event.
+            send(s, SetupCall::GetSettings);
+        }
+        SetupReply::Refused {
+            what,
+            code,
+            current_revision,
+            message,
+        } => {
+            p.pending = None;
+            let line = match code {
+                ErrorCode::Conflict => {
+                    p.conflicts += 1;
+                    format!(
+                        "! {what}: settings changed elsewhere (revision {}); reloaded, nothing saved",
+                        current_revision.unwrap_or(0)
+                    )
+                }
+                ErrorCode::InvalidArgument => {
+                    p.refused += 1;
+                    format!("! {what}: not saved · {message}")
+                }
+                _ => {
+                    p.refused += 1;
+                    format!("! {what}: {code:?} · {message}")
+                }
+            };
+            tracing::info!(?code, what, "agent refused a setup request");
+            p.notice = Some(Notice::Err(line));
+            if code == ErrorCode::Conflict {
+                send(s, SetupCall::GetSettings);
+            }
+        }
+        SetupReply::Permissions(snap) => p.permissions = Some(snap),
+        SetupReply::Devices(d) => p.devices = d,
+        SetupReply::Models(m) => {
+            // A finished job's progress gives way to the registry state.
+            for v in &m {
+                if !matches!(v.availability, parliq_ipc::ModelAvailability::Busy)
+                    && p.progress
+                        .get(&v.model.id)
+                        .is_some_and(|g| matches!(g.stage, ModelStage::Ready | ModelStage::Queued))
+                {
+                    p.progress.remove(&v.model.id);
+                }
+            }
+            p.models = m;
+        }
+        SetupReply::ModelStarted(m) => tracing::info!(model = %m.id, "model job accepted"),
+        SetupReply::Take(d) => {
+            if let Some(o) = s.onboarding.as_mut() {
+                o.try_detail(d);
+            }
+        }
+        SetupReply::Failed { what, message } => {
+            p.pending = None;
+            p.notice = Some(Notice::Err(format!("! {what}: {message}")));
+        }
+    }
+}
+
+/// Onboarding's "try it": a take committed while the checklist is visible.
+pub fn take_committed(s: &mut Studio, take: parliq_core::TakeId) {
+    let want = s
+        .onboarding
+        .as_mut()
+        .is_some_and(|o| o.take_committed(take));
+    if want {
+        send(s, SetupCall::Take(take));
+    }
+}

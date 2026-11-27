@@ -1,0 +1,427 @@
+//! Studio › Onboarding elements (13 §3.3.6): `PARLIQ · setup  [step N of 7]` and seven
+//! rows `[✓] 01  microphone  granted  …`. A row ticks with a 120 ms inverse flash; no
+//! confetti. The dithered hatching scene is the ui-assets work; until it lands the header
+//! keeps its place with the mono `░▒▓` band.
+
+use crate::app::{Studio, Tab};
+use crate::onboarding::{Onboarding, Row, cap, grant_word};
+use crate::settings::{self, Notice, SettingsPane};
+use crate::settings_view::{choices, model_state};
+use crate::view::{BODY, Ink, UI, button, mono};
+use parliq_core::settings::{KeyName, WarmWindow};
+use parliq_ipc::{GrantState, ModelAction, ModelAvailability, PermissionAction};
+use rune::{El, ScrollSpec, col, el, row, rule, text, text_input};
+
+/// Display: Space Grotesk 28/32, 600 (13 §5.4).
+const DISPLAY: rune::TextStyle = rune::TextStyle::new(28.0, 600.0)
+    .family(rune::Family::Named(parliq_core::design::fonts::SANS))
+    .lh(32.0);
+
+pub fn onboarding(s: &Studio, ink: Ink) -> El {
+    let Some(o) = &s.onboarding else {
+        return el();
+    };
+    let p = &s.settings;
+    let step = o.step(p);
+    let step_line = if step > Row::ALL.len() {
+        "[all set]".to_owned()
+    } else {
+        format!("[step {step} of {}]", Row::ALL.len())
+    };
+    let mut c = col().w_full().max_w(720.0).gap(10.0).pb(24.0);
+    c = c.child(mono("░▒▓ piq is hatching ▓▒░", ink.muted));
+    c = c.child(
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .child(
+                text("PARLIQ · setup")
+                    .font(DISPLAY)
+                    .color(ink.fg)
+                    .single_line(),
+            )
+            .child(mono(step_line, ink.fg).key("onboarding-step")),
+    );
+    c = c.child(rule(1.0, ink.rule));
+    if s.link.setup().is_none() {
+        c = c.child(mono(
+            "! the agent isn't connected: permissions and the model come from Parliq itself",
+            ink.fg,
+        ));
+    }
+    for r in Row::ALL {
+        c = c.child(row_el(s, o, p, r, ink));
+    }
+    if let Some(Notice::Err(t)) = &p.notice {
+        c = c.child(mono(t.clone(), ink.fg).wrap().key("onboarding-notice"));
+    }
+    let complete = o.complete(p);
+    c = c.child(rule(1.0, ink.rule));
+    c = c.child(
+        row()
+            .gap(8.0)
+            .center_y()
+            .child(
+                button(
+                    "onboarding-done",
+                    "↵",
+                    if complete { "done" } else { "finish later" },
+                    ink,
+                )
+                .on_press(finish),
+            )
+            .child(mono(
+                if complete {
+                    "everything is set: hold your talk key in any app"
+                } else {
+                    "rows left open stay in Settings › Permissions and Model"
+                },
+                ink.muted,
+            )),
+    );
+    col().w_full().grow(1.0).min_h(0.0).padding(16.0).child(
+        col()
+            .key("onboarding")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(c),
+    )
+}
+
+/// `done` / `finish later`: back to the tabs (History).
+pub fn finish(s: &mut Studio) {
+    let complete = s
+        .onboarding
+        .as_ref()
+        .is_some_and(|o| o.complete(&s.settings));
+    tracing::info!(complete, "onboarding finished");
+    s.onboarding = None;
+    s.tab = Tab::History;
+}
+
+fn row_el(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> El {
+    let done = o.done(r, p);
+    let flash = o.flashing(r);
+    let (fg, muted) = if flash {
+        (ink.bg, ink.bg)
+    } else {
+        (ink.fg, ink.muted)
+    };
+    let tick = if done {
+        "[✓]"
+    } else if o.skipped.contains(&r) {
+        "[–]"
+    } else {
+        "[ ]"
+    };
+    let (state, actions, help) = detail(s, o, p, r, ink);
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(mono(tick, fg).w(28.0).key(format!("onb-tick-{}", r.slug())))
+        .child(mono(format!("{:02}", r.number()), muted).w(20.0))
+        .child(text(r.title()).font(UI).color(fg).single_line().w(140.0))
+        .child(
+            mono(state, fg)
+                .w(120.0)
+                .key(format!("onb-state-{}", r.slug())),
+        )
+        .child(actions.grow(1.0).min_w(0.0));
+    let mut c = col()
+        .key(format!("onb-{}", r.slug()))
+        .w_full()
+        .gap(4.0)
+        .py(4.0)
+        .child(head);
+    for h in help {
+        c = c.child(row().w_full().pl(28.0 + 20.0 + 20.0).child(h));
+    }
+    if flash { c.fill(ink.fg) } else { c }
+}
+
+/// A row's state word, its controls and the lines under it.
+fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (String, El, Vec<El>) {
+    let skip = |r: Row| {
+        button(&format!("onb-skip-{}", r.slug()), "→", "skip", ink).on_press(
+            move |s: &mut Studio| {
+                if let Some(o) = s.onboarding.as_mut() {
+                    o.skipped.insert(r);
+                }
+            },
+        )
+    };
+    let mut actions = row().gap(8.0).center_y();
+    let mut help = Vec::new();
+    let state = match r {
+        Row::Microphone | Row::Accessibility | Row::InputMonitoring => {
+            let c = r
+                .capability()
+                .unwrap_or(parliq_ipc::PermissionCapability::Microphone);
+            let v = cap(p, c);
+            if !o.done(r, p) {
+                match v.map(|v| v.grant) {
+                    Some(GrantState::Denied | GrantState::Restricted) => {
+                        actions = actions.child(
+                            button(&format!("onb-open-{}", r.slug()), "↗", "open settings", ink)
+                                .on_press(move |s: &mut Studio| {
+                                    settings::permission(s, c, PermissionAction::OpenSettings)
+                                }),
+                        );
+                    }
+                    _ => {
+                        actions = actions.child(
+                            button(&format!("onb-allow-{}", r.slug()), "↵", "allow", ink).on_press(
+                                move |s: &mut Studio| {
+                                    settings::permission(s, c, PermissionAction::Request)
+                                },
+                            ),
+                        );
+                    }
+                }
+                actions = actions.child(skip(r));
+            }
+            let line = match r {
+                Row::Microphone => "parliq hears you only while you hold the key",
+                Row::Accessibility => "lets parliq paste and read the caret context",
+                _ => "lets parliq hear the talk key in every app",
+            };
+            help.push(mono(line, ink.muted));
+            if r == Row::InputMonitoring {
+                let tap = cap(p, parliq_ipc::PermissionCapability::ActiveTap);
+                if o.done(r, p) && !cap(p, c).is_some_and(|v| v.ok()) {
+                    help.push(mono(
+                        "not needed on this macOS: the talk-key tap works",
+                        ink.muted,
+                    ));
+                } else if let Some(t) = tap.filter(|t| !t.ok()) {
+                    help.push(mono(
+                        format!("talk-key tap: {}", t.reason.clone().unwrap_or_default()),
+                        ink.muted,
+                    ));
+                }
+            }
+            if v.is_some_and(|v| v.grant == GrantState::Denied) {
+                help.push(mono(
+                    "turn parliq on in System Settings › Privacy & Security, then come back",
+                    ink.muted,
+                ));
+            }
+            grant_word(v).to_owned()
+        }
+        Row::TalkKey => {
+            let key = p.shown().input.talk_key.key;
+            let field = text_input(&o.conflict_field, UI)
+                .key("onb-conflict")
+                .single_line()
+                .on_edit(|s: &mut Studio| match s.onboarding.as_mut() {
+                    Some(o) => &mut o.conflict_field,
+                    // Never shown without onboarding; the settings field is a harmless sink.
+                    None => &mut s.settings.new_app,
+                })
+                .w(90.0)
+                .px(6.0)
+                .py(3.0)
+                .border(1.0, ink.border)
+                .color(ink.fg)
+                .label("Type { [ | here");
+            if !o.talk_ok {
+                actions =
+                    actions
+                        .child(field)
+                        .child(button("onb-talk-keep", "↵", "keep", ink).on_press(
+                            |s: &mut Studio| {
+                                if let Some(o) = s.onboarding.as_mut() {
+                                    o.talk_ok = true;
+                                }
+                            },
+                        ));
+            }
+            actions = actions.child(choices(
+                "onb-key",
+                &[
+                    (KeyName::RightOption, "right ⌥"),
+                    (KeyName::RightCommand, "right ⌘"),
+                    (KeyName::RightCtrl, "right ⌃"),
+                ],
+                key,
+                ink,
+                |s, k| {
+                    settings::set_talk_key(s, k);
+                    if let Some(o) = s.onboarding.as_mut() {
+                        o.talk_ok = true;
+                    }
+                },
+            ));
+            help.push(mono(
+                "type { [ | the way you normally do. if that takes right ⌥, pick another key",
+                ink.muted,
+            ));
+            key_name(key).to_owned()
+        }
+        Row::WarmMic => {
+            let w = p.shown().audio.warm_window;
+            actions = actions.child(choices(
+                "onb-warm",
+                &[
+                    (WarmWindow::Secs120, "2 min after dictating"),
+                    (WarmWindow::Always, "always"),
+                    (WarmWindow::Off, "off"),
+                ],
+                w,
+                ink,
+                |s, v| {
+                    settings::set_warm(s, v);
+                    if let Some(o) = s.onboarding.as_mut() {
+                        o.warm_ok = true;
+                    }
+                },
+            ));
+            help.push(mono(
+                "keeps the mic open after you dictate, so your first word is never cut.",
+                ink.muted,
+            ));
+            help.push(mono(
+                "macOS shows the orange mic dot while it's open. nothing is recorded or saved until you hold the key. skipped while a bluetooth mic is the input.",
+                ink.muted,
+            ).wrap());
+            if o.warm_ok { "chosen" } else { "choose" }.to_owned()
+        }
+        Row::Model => {
+            let daily = p.models.iter().find(|m| m.daily);
+            match daily {
+                None => "checking…".to_owned(),
+                Some(m) => {
+                    let ready = matches!(m.availability, ModelAvailability::Ready { .. });
+                    let working = p.progress.contains_key(&m.model.id)
+                        || matches!(m.availability, ModelAvailability::Busy);
+                    if !ready && !working {
+                        let v = m.clone();
+                        actions = actions
+                            .child(button("onb-model-get", "↓", "get", ink).on_press(
+                                move |s: &mut Studio| {
+                                    settings::model_action(s, &v, ModelAction::Download)
+                                },
+                            ))
+                            .child(skip(r));
+                    }
+                    help.push(mono(
+                        format!(
+                            "{} · {} MB · pinned download, every file SHA-256 checked",
+                            m.model.id,
+                            m.bytes / 1_000_000
+                        ),
+                        ink.muted,
+                    ));
+                    if working {
+                        help.push(mono(egg(s, m), ink.fg).key("onb-egg"));
+                    }
+                    model_state(s, m)
+                }
+            }
+        }
+        Row::TryIt => {
+            let key = key_name(p.shown().input.talk_key.key);
+            help.push(mono(
+                format!("hold {key}, wait for the bubble to fill, and say:"),
+                ink.muted,
+            ));
+            help.push(
+                text("“omarchy runs on the mbp-m1, not the mini”")
+                    .font(BODY)
+                    .color(ink.fg)
+                    .wrap(),
+            );
+            help.push(
+                text_input(&o.try_field, BODY)
+                    .key("onb-try")
+                    .on_edit(|s: &mut Studio| match s.onboarding.as_mut() {
+                        Some(o) => &mut o.try_field,
+                        None => &mut s.settings.new_app,
+                    })
+                    .w(520.0)
+                    .min_h(44.0)
+                    .px(8.0)
+                    .py(6.0)
+                    .border(1.0, ink.border)
+                    .color(ink.fg)
+                    .label("Try it here"),
+            );
+            if let Some(t) = &o.try_text {
+                help.push(
+                    row()
+                        .gap(16.0)
+                        .items_start()
+                        .key("onb-try-text")
+                        .child(
+                            col()
+                                .gap(2.0)
+                                .w(250.0)
+                                .child(mono("RAW", ink.muted))
+                                .child(text(t.raw.clone()).font(BODY).color(ink.fg).wrap()),
+                        )
+                        .child(
+                            col()
+                                .gap(2.0)
+                                .w(250.0)
+                                .child(mono("FINAL", ink.muted))
+                                .child(text(t.final_text.clone()).font(BODY).color(ink.fg).wrap()),
+                        ),
+                );
+                help.push(mono(t.outcome.clone(), ink.muted));
+                if !t.final_text.to_lowercase().contains("omarchy") {
+                    help.push(mono(
+                        "\"omarchy\" came out different: add it in Vocabulary (⌘2) to teach it",
+                        ink.muted,
+                    ));
+                }
+            } else if !o.done(r, p) {
+                actions = actions.child(skip(r));
+            }
+            if o.try_take.is_some() {
+                "done"
+            } else {
+                "waiting"
+            }
+            .to_owned()
+        }
+    };
+    (state, actions, help)
+}
+
+fn key_name(k: KeyName) -> &'static str {
+    match k {
+        KeyName::RightOption => "right ⌥",
+        KeyName::RightCommand => "right ⌘",
+        KeyName::RightCtrl => "right ⌃",
+        KeyName::RightShift => "right ⇧",
+    }
+}
+
+/// The egg cracks at 33/66/100 % (13 §2.10 step 5); the Piq sprite replaces these glyphs
+/// when the atlas lands.
+fn egg(s: &Studio, m: &parliq_ipc::ModelView) -> String {
+    let pct = s
+        .settings
+        .progress
+        .get(&m.model.id)
+        .and_then(|p| Some(p.completed_bytes? * 100 / p.total_bytes.filter(|t| *t > 0)?))
+        .unwrap_or(0);
+    let shell = match pct {
+        0..33 => "( )",
+        33..66 => "(\\)",
+        66..100 => "(\\/)",
+        _ => "<·>",
+    };
+    let filled = (pct as usize).min(100) / 4;
+    format!(
+        "{shell} [{}{}] {pct}%",
+        "█".repeat(filled),
+        "░".repeat(25 - filled)
+    )
+}

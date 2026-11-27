@@ -32,13 +32,13 @@ pub(crate) const ROW_TEXT: TextStyle = TextStyle::new(13.0, 400.0)
 /// Role colours for one appearance, as Rune colours.
 #[derive(Clone, Copy)]
 pub(crate) struct Ink {
-    pub bg: Color,
-    pub fg: Color,
-    pub muted: Color,
-    pub accent: Color,
-    pub rule: Color,
-    pub hover: Color,
-    pub border: Color,
+    pub(crate) bg: Color,
+    pub(crate) fg: Color,
+    pub(crate) muted: Color,
+    pub(crate) accent: Color,
+    pub(crate) rule: Color,
+    pub(crate) hover: Color,
+    pub(crate) border: Color,
 }
 
 impl Ink {
@@ -101,6 +101,15 @@ pub(crate) fn button(key: &str, hint: &str, what: &str, ink: Ink) -> El {
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let ink = Ink::new(cx.env().system_dark);
+    // 13 §3.3.6: onboarding replaces the tabs until it's done or skipped.
+    if s.onboarding.is_some() {
+        return col()
+            .w_full()
+            .h_full()
+            .fill(ink.bg)
+            .child(header(s, ink))
+            .child(crate::onboarding_view::onboarding(s, ink));
+    }
     let root = col()
         .w_full()
         .h_full()
@@ -121,7 +130,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     ),
                     Tab::Labs => crate::labs::view(s, ink),
                     Tab::Vocabulary => crate::vocab_view::vocabulary(s, ink),
-                    other => placeholder(other, ink),
+                    Tab::Settings => crate::settings_view::settings(s, ink),
                 }),
         );
     match crate::vocab_view::teach_sheet(s, ink, RAIL_W, HEADER_H) {
@@ -183,21 +192,6 @@ fn rail(s: &Studio, ink: Ink) -> El {
     }
     c.child(el().grow(1.0))
         .child(mono("░▒▓ piq", ink.muted).px(12.0))
-}
-
-fn placeholder(tab: Tab, ink: Ink) -> El {
-    let what = match tab {
-        Tab::Vocabulary => "vocabulary",
-        Tab::Labs => "labs",
-        Tab::Settings => "settings",
-        Tab::History => "history",
-    };
-    col()
-        .grow(1.0)
-        .padding(16.0)
-        .gap(12.0)
-        .child(section(what, ink))
-        .child(mono("not built in this slice", ink.muted))
 }
 
 fn history(s: &Studio, ink: Ink) -> El {

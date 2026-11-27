@@ -22,6 +22,9 @@ mod studio_labs;
 
 pub(crate) const SOCK: &str = "/tmp/parliq-e2e.sock";
 
+#[path = "e2e_setup.rs"]
+mod setup;
+
 struct Check {
     name: &'static str,
     pass: bool,
@@ -1425,7 +1428,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, onboarding";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1490,6 +1493,20 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     if scenario == "vocabulary" {
         extra.extend(["--vocab-term", "Ghostty"]);
     }
+    // onboarding: every grant reads "not asked" until Studio requests it, so the agent
+    // opens Studio into onboarding, which runs this script.
+    let onboarding_script;
+    if scenario == "onboarding" {
+        onboarding_script = setup::write_onboarding_script(&dir)?
+            .to_string_lossy()
+            .into_owned();
+        extra.extend([
+            "--harness-permissions-unasked",
+            "--harness-onboarding-script",
+            &onboarding_script,
+        ]);
+    }
+    let (studio_from, agent_from) = (crate::studio::log_len(), agent_log().len());
     launch_with(&app, &extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
     // Settings persist in the dev profile's store (02b): every scenario starts from the
@@ -1502,6 +1519,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         "studio-actions",
         "studio-labs",
         "studio-vocabulary",
+        "studio-settings",
     ]
     .contains(&scenario);
     let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
@@ -1535,6 +1553,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "recover-after-kill",
             "quit-drain",
             "studio-labs",
+            "onboarding",
         ]
         .contains(&scenario)
         {
@@ -1735,6 +1754,21 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "studio-labs" => studio_labs::run(&mut s, &dir, &hello, &mut checks, &mut takes)?,
             "studio-vocabulary" => {
                 studio_vocabulary(&mut s, &dir, &mut checks, &mut takes)?;
+            }
+            "studio-settings" => {
+                let ipc = ipc.as_mut().context("agent IPC socket")?;
+                setup::studio_settings(&mut s, ipc, &dir, &fillers, &mut checks, &mut takes)?;
+            }
+            "onboarding" => {
+                setup::onboarding(
+                    &mut s,
+                    &dir,
+                    &hello,
+                    studio_from,
+                    agent_from,
+                    &mut checks,
+                    &mut takes,
+                )?;
             }
             "studio-actions" => {
                 studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;

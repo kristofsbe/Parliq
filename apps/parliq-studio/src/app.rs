@@ -121,6 +121,10 @@ pub struct Studio {
     pub clock: f64,
     /// Studio › Vocabulary and the teach sheet (13 §3.3.3).
     pub vocab: crate::vocab::VocabState,
+    /// Settings (13 §3.3.4) and the replies it shares with onboarding.
+    pub settings: crate::settings::SettingsPane,
+    /// Onboarding (13 §3.3.6), shown in place of the tabs while `Some`.
+    pub onboarding: Option<crate::onboarding::Onboarding>,
     #[cfg(feature = "dev-harness")]
     pub harness: Option<crate::harness::Script>,
 }
@@ -162,6 +166,8 @@ impl Studio {
             polly: None,
             clock: 0.0,
             vocab: Default::default(),
+            settings: Default::default(),
+            onboarding: None,
             #[cfg(feature = "dev-harness")]
             harness: None,
         };
@@ -356,6 +362,9 @@ impl Studio {
                     });
                 }
                 LinkEvent::HistoryChanged { take } => {
+                    if let Some(t) = take {
+                        crate::settings::take_committed(self, t);
+                    }
                     // One re-read per frame, however many commits arrived.
                     self.stale = Some(match self.stale {
                         None => take,
@@ -369,12 +378,16 @@ impl Studio {
                 }
                 LinkEvent::Navigate(tab) => {
                     tracing::info!(?tab, "navigate");
+                    if tab == StudioTab::Onboarding && self.onboarding.is_none() {
+                        self.onboarding = Some(Default::default());
+                    }
                     self.tab = Tab::from_ipc(tab);
                     self.navigated += 1;
                 }
                 LinkEvent::Bench { run, state } => self.labs.on_progress(run, state),
                 LinkEvent::BenchChanged => self.labs.on_store_changed(),
                 LinkEvent::VocabularyChanged => self.vocab.reload(),
+                LinkEvent::Setup(e) => crate::settings::on_event(self, e),
                 LinkEvent::Lost => {
                     self.notice = Some("the agent went away; History is read-only".into());
                 }
@@ -596,6 +609,7 @@ impl Studio {
         changed |= self.pump();
         changed |= crate::labs::poll(self);
         changed |= self.poll_vocab(tx);
+        changed |= crate::settings::poll(self, tx);
         self.copy_pending(tx);
         if self.search.text != self.query {
             self.query = self.search.text.clone();

@@ -188,6 +188,7 @@ impl Agent {
             studio_state: Mutex::new(None),
             nav_ticket: Default::default(),
             reruns: Mutex::default(),
+            setup: Default::default(),
             rerun_gate: Arc::default(),
         });
         let (tx, rx) = mpsc::channel();

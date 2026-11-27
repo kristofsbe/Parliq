@@ -241,6 +241,27 @@ pub enum IpcRequest {
         #[serde(default)]
         focus: Option<TakeId>,
     },
+    /// Onboarding and Settings › Permissions (13 §2.10): probe, request a grant (the
+    /// agent asks, so TCC attributes it to the agent), or open the System Settings pane.
+    /// Every action answers with the fresh [`PermissionSnapshot`].
+    PermissionAction {
+        capability: PermissionCapability,
+        action: PermissionAction,
+    },
+    /// Settings › Microphone: the inputs the agent can open now.
+    ListInputDevices,
+    /// Settings › Model and onboarding's model row: the catalogue with registry state.
+    ListModels {
+        page: Page,
+    },
+    /// Download (pinned HTTPS, SHA-256 checked) or verify a catalogue model. `expected`
+    /// is the [`ModelView::revision`] the client acted on; progress arrives as
+    /// [`IpcEvent::ModelProgress`].
+    ModelAction {
+        model: ModelKey,
+        expected: u64,
+        action: ModelAction,
+    },
 }
 
 impl IpcRequest {
@@ -256,6 +277,7 @@ impl IpcRequest {
                 | IpcRequest::EditVocabulary { .. }
                 | IpcRequest::StartBench { .. }
                 | IpcRequest::ControlBench { .. }
+                | IpcRequest::ModelAction { .. }
         )
     }
 }
@@ -466,6 +488,9 @@ pub enum IpcResponse {
         #[serde(default)]
         focus: Option<Box<TeachChange>>,
     },
+    Permissions(PermissionSnapshot),
+    Devices(Vec<InputDeviceView>),
+    Models(PageOf<ModelView>),
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -515,6 +540,17 @@ pub enum IpcEvent {
         status_revision: u64,
         run: String,
         state: BenchProgressView,
+    },
+    /// A probe saw a capability change (02b): the whole snapshot, newest wins.
+    PermissionChanged {
+        status_revision: u64,
+        snapshot: PermissionSnapshot,
+    },
+    /// A model download or verification moved on (02b).
+    ModelProgress {
+        status_revision: u64,
+        model: ModelKey,
+        state: ModelProgressView,
     },
     /// Events were dropped (slow client): re-query everything from these revisions.
     Resnapshot {
@@ -571,6 +607,163 @@ pub enum EntityRef {
     Dump(DumpId),
     Draft(DraftId),
     Transcript(TranscriptVersionId),
+}
+
+/// 02b `PermissionCapability`: the five capabilities the agent probes separately (08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionCapability {
+    Microphone,
+    Ax,
+    Listen,
+    ActiveTap,
+    Post,
+}
+
+impl PermissionCapability {
+    pub const ALL: [PermissionCapability; 5] = [
+        PermissionCapability::Microphone,
+        PermissionCapability::Ax,
+        PermissionCapability::Listen,
+        PermissionCapability::ActiveTap,
+        PermissionCapability::Post,
+    ];
+}
+
+/// 02b `PermissionAction`. `Repair` (the bundle-scoped stale-grant reset, 08) is answered
+/// `Unsupported` until that flow is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionAction {
+    Probe,
+    Request,
+    OpenSettings,
+    Repair,
+}
+
+/// What the OS says about one grant. AX, listen and post can't tell "denied" from "never
+/// asked"; the agent reports `NotAsked` until it has asked in this instance, then `Denied`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantState {
+    Granted,
+    Denied,
+    NotAsked,
+    Restricted,
+    Unknown,
+}
+
+/// One capability in a [`PermissionSnapshot`] (02b: grant state, observed capability,
+/// last probe time, failure reason, possible-stale flag).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityView {
+    pub capability: PermissionCapability,
+    pub grant: GrantState,
+    /// The functional probe (the tap runs, AX answers); `None` when there is none yet.
+    pub working: Option<bool>,
+    pub probed_at_ms: Option<i64>,
+    pub reason: Option<String>,
+    pub possibly_stale: bool,
+}
+
+impl CapabilityView {
+    /// The onboarding row's tick: granted, and the functional probe (if any) passes.
+    pub fn ok(&self) -> bool {
+        self.grant == GrantState::Granted && self.working != Some(false)
+    }
+}
+
+/// Always all five capabilities, in [`PermissionCapability::ALL`] order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionSnapshot {
+    pub items: Vec<CapabilityView>,
+}
+
+impl PermissionSnapshot {
+    pub fn get(&self, c: PermissionCapability) -> Option<&CapabilityView> {
+        self.items.iter().find(|v| v.capability == c)
+    }
+}
+
+/// 02b `InputDeviceView`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputDeviceView {
+    pub uid: String,
+    pub name: String,
+    /// Four-character transport code (`bltn`, `usb `, `blue`, …).
+    pub transport: String,
+    pub bluetooth: bool,
+    pub input_channels: u32,
+    pub available: bool,
+    pub selected: bool,
+    pub default: bool,
+}
+
+/// 02b `ModelAction`. Pause, resume and delete arrive with the catalogue page (§2.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelAction {
+    Download,
+    Pause,
+    Resume,
+    Verify,
+    Delete,
+}
+
+/// The registry's view of one model, without hashing (04 §6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum ModelAvailability {
+    /// Installed and verified; `receipt_current` false means the next open re-hashes.
+    Ready {
+        receipt_current: bool,
+    },
+    /// Installed against other pins: a download replaces it.
+    Outdated,
+    Partial {
+        present_bytes: u64,
+        total_bytes: u64,
+    },
+    Missing,
+    /// A download or verification is running in the agent.
+    Busy,
+}
+
+/// 02b `ModelView`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelView {
+    pub model: ModelKey,
+    pub display_name: String,
+    /// Bumped by the agent when the model's registry state changes.
+    pub revision: u64,
+    pub runtime: String,
+    pub languages: Vec<String>,
+    pub bytes: u64,
+    pub availability: ModelAvailability,
+    /// The agent's daily engine runs this model.
+    pub daily: bool,
+    /// The agent can run it (its adapter is built in); others are Labs-only.
+    pub runnable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelStage {
+    Queued,
+    Downloading,
+    Verifying,
+    Ready,
+    Failed,
+}
+
+/// 02b `ModelProgressView`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelProgressView {
+    pub stage: ModelStage,
+    pub completed_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    pub bytes_per_second: Option<u64>,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +849,10 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "list_vocabulary",
         "edit_vocabulary",
         "teach_preview",
+        "permission_action",
+        "list_input_devices",
+        "list_models",
+        "model_action",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

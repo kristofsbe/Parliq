@@ -2,7 +2,7 @@
 //! quits when its window closes (13 §3.3.1, AGENTS.md · Agent stays light).
 //!
 //! `parliq-studio --data-dir <profile store dir> [--socket <agent socket>]
-//!                [--tab history|vocabulary|labs|settings]`
+//!                [--tab history|vocabulary|labs|settings|onboarding]`
 //!
 //! With `--socket` (the agent passes it), History, audio, mutations, live status and tab
 //! switches go through the agent (02b §Studio IPC: [`backend::IpcHistory`],
@@ -21,9 +21,16 @@ mod ipc_client;
 mod labs;
 mod labs_link;
 mod labs_present;
+mod onboarding;
+mod onboarding_view;
 mod polly;
 mod present;
 mod search;
+mod settings;
+mod settings_view;
+#[cfg(feature = "dev-harness")]
+mod setup_harness;
+mod setup_link;
 mod view;
 mod vocab;
 mod vocab_view;
@@ -53,6 +60,8 @@ fn main() -> anyhow::Result<()> {
     };
     let given_tab = arg("--tab").as_deref().and_then(Tab::parse);
     polly::set_data_dir(arg("--data-dir").map(PathBuf::from));
+    // 13 §2.10: the agent opens Studio straight into onboarding (`--tab onboarding`).
+    let onboarding = arg("--tab").as_deref() == Some("onboarding");
     #[cfg(feature = "dev-harness")]
     let harness_script = arg("--harness-script");
     let tab = given_tab.unwrap_or(Tab::History);
@@ -163,7 +172,11 @@ fn main() -> anyhow::Result<()> {
             });
             s.vocab.connect(s.link.client(), data_dir.as_deref());
             if let Some(saved) = s.link.saved_state() {
-                s.restore(saved, given_tab.is_some());
+                s.restore(saved, given_tab.is_some() || onboarding);
+            }
+            if onboarding {
+                tracing::info!("onboarding shown");
+                s.onboarding = Some(Default::default());
             }
             #[cfg(feature = "dev-harness")]
             {

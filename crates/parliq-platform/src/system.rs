@@ -23,10 +23,16 @@ pub enum Grant {
 }
 
 /// Permission status and explicit, user-initiated requests. Only the agent calls this.
-pub trait Permissions {
+///
+/// `status` must be cheap (a preflight query, no prompt, no IPC to other apps): the agent
+/// probes at most once a second while onboarding is visible (08 · Permissions). Every
+/// method runs off the main thread and off the release path.
+pub trait Permissions: Send + Sync {
     fn status(&self, cap: Capability) -> Grant;
     /// Shows the OS prompt where one exists. Never called without a user action.
     fn request(&self, cap: Capability);
+    /// Opens the OS settings pane where the user grants `cap` (13 §2.10 deep link).
+    fn open_settings(&self, cap: Capability) -> Result<(), String>;
 }
 
 /// Per-profile owner-private locations.
