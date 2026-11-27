@@ -79,6 +79,7 @@ fn fixture_run_is_stored_and_exported_from_the_store() {
         warmup: false,
         cleanup: cleanup.clone(),
         vocab: Vec::new(),
+        repeat: false,
     };
     let seen = std::sync::Mutex::new(Vec::new());
     let progress = |p: &parliq_ipc::bench::BenchProgressView| {

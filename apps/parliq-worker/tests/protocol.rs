@@ -317,6 +317,7 @@ fn bench_opts() -> parliq_labs::bench::RunOptions {
         warmup: false,
         cleanup: Default::default(),
         vocab: Vec::new(),
+        repeat: false,
     }
 }
 
@@ -535,4 +536,74 @@ fn frozen_worker_is_killed_past_the_limit_or_on_pressure() {
         assert_eq!(report.worker_pids.len(), 2, "{name}: respawned");
         assert!(report.pauses[0].lost_work);
     }
+}
+
+/// Counts committed units across threads (the looping bench keeps none in its report).
+struct CountSink(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl parliq_labs::bench::ResultSink for CountSink {
+    fn commit(&mut self, _: &parliq_labs::bench::TakeResult) -> Result<(), String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+// ADR-0XX loop worker (ADR-072 "Open": the loop respawned a worker per pass): the agent's
+// looping bench repeats its passes on one worker until stopped, a pause for dictation
+// resumes on that same worker, and the stop ends it as cancelled with nothing kept.
+#[test]
+fn looping_bench_keeps_one_worker_until_stopped() {
+    use parliq_labs::admission::BenchGuard;
+    use parliq_labs::bench::{BenchItem, Candidate, RunControl, run_candidate_with};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let root = synthetic_root("loop", 20);
+    let guard = BenchGuard::with(Duration::from_millis(250), Duration::from_millis(200)).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let units = Arc::new(AtomicU64::new(0));
+    let (g, s, u) = (guard.clone(), stop.clone(), units.clone());
+    let bench = std::thread::spawn(move || {
+        let cand = Candidate {
+            model: model(&root, "synthetic-stall", ROOT_SHA),
+            backend: "synthetic".into(),
+            runtime: String::new(),
+        };
+        let items: Vec<BenchItem> = (0..2)
+            .map(|i| BenchItem::external(format!("clip{i}"), vec![i as i16; 16_000], None))
+            .collect();
+        let mut sink = CountSink(u);
+        let opts = parliq_labs::bench::RunOptions {
+            repeat: true,
+            ..bench_opts()
+        };
+        run_candidate_with(
+            &opts,
+            &cand,
+            &items,
+            RunControl {
+                guard: Some(&g),
+                stop: Some(&s),
+                sink: Some(&mut sink),
+            },
+        )
+    });
+    let wait_units = |n: u64| {
+        let t0 = Instant::now();
+        while units.load(Ordering::Relaxed) < n && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        units.load(Ordering::Relaxed)
+    };
+    assert!(wait_units(5) >= 5, "three passes over two items");
+    guard.dictation_begin();
+    let rec = wait_records(&guard, 1);
+    assert!(rec[0].cooperative(), "{rec:?}");
+    guard.dictation_end();
+    let after = units.load(Ordering::Relaxed);
+    assert!(wait_units(after + 3) >= after + 3, "the loop resumed");
+    stop.store(true, Ordering::Release);
+    let report = bench.join().unwrap();
+    assert_eq!(report.status, "cancelled", "{:?}", report.error);
+    assert_eq!(report.worker_pids.len(), 1, "{:?}", report.worker_pids);
+    assert!(report.items.is_empty(), "a loop keeps no units");
 }

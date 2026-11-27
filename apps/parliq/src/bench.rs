@@ -8,6 +8,10 @@
 //! hard-stops it without one; the worker is thawed and the bench resumes 5 s after the
 //! last take. Memory pressure kills a frozen worker ([`BenchHost::pressure_hook`]).
 //!
+//! The loop keeps one worker for as long as it runs (`RunOptions::repeat`): the model
+//! loads once, a cooperative pause or a freeze resumes on the same worker, and only a hard
+//! stop, a kill past the freeze limit or memory pressure respawns it (ADR-0XX loop worker).
+//!
 //! The guard thread exists only once a bench has started. The harness starts and stops
 //! this looping bench (`xtask perf dictation-during-bench`); Studio's Labs runs go through
 //! `labs::LabsHost`, which takes the same guard ([`BenchHost::labs_guard`]).
@@ -16,7 +20,8 @@ use parliq_core::PressureLevel;
 use parliq_ipc::worker::{TimingMode, VerifiedModelInput};
 use parliq_labs::admission::{BenchGuard, FREEZE_LIMIT, FreezeEnd, PAUSE_GRACE, RESUME_QUIET};
 use parliq_labs::bench::{
-    BenchItem, Candidate, CleanupSpec, RunControl, RunOptions, load_wav_i16, run_candidate_with,
+    BenchItem, Candidate, CleanupSpec, ResultSink, RunControl, RunOptions, TakeResult,
+    load_wav_i16, run_candidate_with,
 };
 use parliq_platform::ProcessSuspend;
 use serde_json::{Value, json};
@@ -49,7 +54,25 @@ struct Stats {
     loops: AtomicU64,
     units: AtomicU64,
     failures: AtomicU64,
+    /// Workers the loop started (1 unless one failed, was hard-stopped or killed).
+    workers: AtomicU64,
     last_error: Mutex<Option<String>>,
+}
+
+/// Counts the loop's units and passes; keeps nothing (a loop has no store).
+struct LoopSink<'a> {
+    stats: &'a Stats,
+    last: u32,
+}
+
+impl ResultSink for LoopSink<'_> {
+    fn commit(&mut self, r: &TakeResult) -> Result<(), String> {
+        self.stats.units.fetch_add(1, Ordering::Relaxed);
+        if r.ordinal == self.last {
+            self.stats.loops.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +81,8 @@ pub struct BenchHost {
     run: Mutex<Option<Running>>,
     /// Freezes the worker on a missed pause grace; `None` hard-stops instead.
     suspend: Option<Arc<dyn ProcessSuspend>>,
+    /// A Studio Labs run holds the bench (one bench at a time, `labs::LabsHost`).
+    labs: AtomicBool,
 }
 
 impl BenchHost {
@@ -95,7 +120,7 @@ impl BenchHost {
 
     pub fn start(&self, spec: LoopSpec) -> Result<(), String> {
         let mut run = self.run.lock().map_err(|_| "bench state poisoned")?;
-        if run.is_some() {
+        if run.is_some() || self.labs.load(Ordering::SeqCst) {
             return Err("a bench is already running".into());
         }
         let guard = match self.guard.get() {
@@ -138,6 +163,7 @@ impl BenchHost {
             warmup: false,
             cleanup: CleanupSpec::default(),
             vocab: Vec::new(),
+            repeat: true,
         };
         let cand = Candidate {
             model: spec.model,
@@ -150,7 +176,10 @@ impl BenchHost {
         let thread = std::thread::Builder::new()
             .name("parliq-bench".into())
             .spawn(move || {
+                let last = items.len() as u32 - 1;
+                // One worker for the whole loop; a new one only after a failure.
                 while !s.load(Ordering::Acquire) {
+                    let mut sink = LoopSink { stats: &st, last };
                     let r = run_candidate_with(
                         &opts,
                         &cand,
@@ -158,23 +187,18 @@ impl BenchHost {
                         RunControl {
                             guard: Some(&guard),
                             stop: Some(&s),
-                            sink: None,
+                            sink: Some(&mut sink),
                         },
                     );
-                    st.units.fetch_add(r.items.len() as u64, Ordering::Relaxed);
-                    match r.status.as_str() {
-                        "completed" => {
-                            st.loops.fetch_add(1, Ordering::Relaxed);
+                    st.workers
+                        .fetch_add(r.worker_pids.len() as u64, Ordering::Relaxed);
+                    if r.status != "cancelled" {
+                        st.failures.fetch_add(1, Ordering::Relaxed);
+                        tracing::warn!(error = ?r.error, "bench loop failed");
+                        if let Ok(mut e) = st.last_error.lock() {
+                            *e = r.error.clone();
                         }
-                        "cancelled" => {}
-                        _ => {
-                            st.failures.fetch_add(1, Ordering::Relaxed);
-                            tracing::warn!(error = ?r.error, "bench loop failed");
-                            if let Ok(mut e) = st.last_error.lock() {
-                                *e = r.error.clone();
-                            }
-                            std::thread::sleep(Duration::from_secs(1));
-                        }
+                        std::thread::sleep(Duration::from_secs(1));
                     }
                 }
             })
@@ -198,6 +222,17 @@ impl BenchHost {
         let g = BenchGuard::new().map_err(|e| e.to_string())?;
         let _ = self.guard.set(g.clone());
         Ok(self.guard.get().cloned().unwrap_or(g))
+    }
+
+    /// A Labs run takes (`true`) or gives back the bench. Taking it fails while the
+    /// looping bench runs; [`Self::start`] fails while a Labs run holds it.
+    pub fn set_labs_running(&self, on: bool) -> bool {
+        self.labs.store(on, Ordering::SeqCst);
+        if on && self.looping() {
+            self.labs.store(false, Ordering::SeqCst);
+            return false;
+        }
+        true
     }
 
     /// The harness's looping bench is running (one bench at a time).
@@ -266,6 +301,7 @@ impl BenchHost {
             "loops": st.loops.load(Ordering::Relaxed),
             "units": st.units.load(Ordering::Relaxed),
             "failures": st.failures.load(Ordering::Relaxed),
+            "workers": st.workers.load(Ordering::Relaxed),
             "last_error": st.last_error.lock().ok().and_then(|e| e.clone()),
             "presses": self.guard.get().map_or(0, |g| g.presses()),
             "pauses": pauses,

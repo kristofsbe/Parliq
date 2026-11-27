@@ -8,6 +8,7 @@
 pub mod admission;
 pub mod bench;
 pub mod cleanup_ab;
+pub mod eta;
 #[cfg(feature = "store")]
 pub mod export;
 pub mod metrics;

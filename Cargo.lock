@@ -2812,6 +2812,7 @@ dependencies = [
  "parliq-labs",
  "parliq-macos",
  "parliq-platform",
+ "parliq-store",
  "serde_json",
  "tracing",
  "tracing-subscriber",

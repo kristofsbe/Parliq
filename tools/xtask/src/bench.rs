@@ -536,6 +536,7 @@ pub fn bench(rest: &[String]) -> Result<()> {
         warmup: !rest.iter().any(|a| a == "--no-warmup"),
         cleanup: cleanup.clone(),
         vocab: Vec::new(),
+        repeat: false,
     };
     let host = host(value(rest, "--label"));
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
