@@ -15,7 +15,7 @@ backend-ort = ["dep:parliq-ort"]
 backend-coreml = ["dep:parliq-coreml"]
 # transcribe.cpp GGUF models (04 §5, adapter `transcribe-cpp-gguf`): ggml + Metal on macOS,
 # CPU elsewhere. Worker only; `xtask lint` checks the agent graph never contains it.
-backend-transcribe-cpp = ["dep:transcribe-cpp"]
+backend-transcribe-cpp = ["dep:transcribe-cpp", "dep:transcribe-cpp-sys"]
 
 [dependencies]
 parliq-core.workspace = true
@@ -25,6 +25,8 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 transcribe-cpp = { workspace = true, optional = true }
+# Pinned to the bindings' version: transcribe-cpp 0.4.1 refuses a 0.4.2 native library at load.
+transcribe-cpp-sys = { version = "=0.4.1", default-features = false, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 parliq-coreml = { workspace = true, optional = true }
@@ -33,3 +35,10 @@ transcribe-cpp = { workspace = true, optional = true, features = ["metal"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+parliq-audio.workspace = true
+
+[[example]]
+name = "gguf_take"
+required-features = ["backend-transcribe-cpp"]

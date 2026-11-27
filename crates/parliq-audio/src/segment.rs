@@ -95,11 +95,26 @@ impl PauseSegmenter {
     }
 
     /// Pushes the take's next contiguous samples; returns the cuts they completed.
-    pub fn push(&mut self, samples: &[f32]) -> &[Cut] {
+    pub fn push(&mut self, mut samples: &[f32]) -> &[Cut] {
         let before = self.cuts.len();
-        let mut frames = Vec::new();
-        self.gate.push(samples, |f| frames.push(f));
-        for f in frames {
+        // At most one frame per gate push: each frame's noise estimate must see exactly the
+        // frames before it, whatever the push size (the gate keeps only 128 frame stats).
+        while !samples.is_empty() {
+            let room = (FRAME - self.gate.next() % FRAME) as usize;
+            let (now, rest) = samples.split_at(room.min(samples.len()));
+            samples = rest;
+            let mut done = None;
+            self.gate.push(now, |f| done = Some(f));
+            if let Some(f) = done {
+                self.frame(f);
+            }
+        }
+        &self.cuts[before..]
+    }
+
+    /// One completed gate frame through the rule.
+    fn frame(&mut self, f: crate::gate::FrameStat) {
+        {
             let end = f.start + FRAME;
             let thr = threshold(self.gate.noise_before(f.start).map(|n| n.n10));
             let speech = f.valid && f.rms > thr;
@@ -147,7 +162,6 @@ impl PauseSegmenter {
                 self.cut(at, end, true);
             }
         }
-        &self.cuts[before..]
     }
 
     fn cut(&mut self, at: u64, decided_at: u64, forced: bool) {
@@ -289,7 +303,7 @@ mod tests {
             ),
         ];
         for (name, audio, want) in cases {
-            for block in [160usize, 320, 1_000, 4_096] {
+            for block in [160usize, 320, 1_000, 4_096, audio.len().max(1)] {
                 let got: Vec<_> = cuts(audio, block).iter().map(ms).collect();
                 assert_eq!(&got, want, "{name} (block {block})");
             }
@@ -308,6 +322,7 @@ mod tests {
             cuts(&long, 333),
             "forced cuts don't depend on the push size"
         );
+        assert_eq!(c, cuts(&long, long.len()), "one push of the whole take");
     }
 
     // Protects the fence rule: a take fenced at F uses only the cuts decided by F, exactly
