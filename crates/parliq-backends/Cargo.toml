@@ -10,6 +10,9 @@ publish.workspace = true
 # ONNX Runtime (04 §5). On macOS only parliq-worker turns this on; `xtask lint` checks
 # the agent graph never contains `ort`.
 backend-ort = ["dep:parliq-ort"]
+# Core ML (04 §1, 09 §1 rule 1: Labs benches the daily Core ML model in the worker too).
+# macOS only; elsewhere the feature compiles to nothing.
+backend-coreml = ["dep:parliq-coreml"]
 
 [dependencies]
 parliq-core.workspace = true
@@ -17,6 +20,9 @@ parliq-engine.workspace = true
 parliq-ort = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+parliq-coreml = { workspace = true, optional = true }
 
 [lints]
 workspace = true

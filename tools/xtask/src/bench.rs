@@ -240,7 +240,7 @@ pub fn host(label: Option<&str>) -> HostStamp {
 
 /// Builds the release worker (default features: `backend-ort`) and returns its path.
 pub fn build_worker(root: &Path) -> Result<PathBuf> {
-    println!("== build parliq-worker (release, backend-ort)");
+    println!("== build parliq-worker (release, default backends: ORT, and Core ML on macOS)");
     run(cmd(
         "cargo",
         &["build", "--release", "--locked", "-p", "parliq-worker"],

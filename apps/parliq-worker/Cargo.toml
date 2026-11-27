@@ -8,8 +8,9 @@ publish.workspace = true
 
 [features]
 # The worker is the only macOS binary allowed to link optional runtimes (04 §5).
-default = ["backend-ort"]
+default = ["backend-ort", "backend-coreml"]
 backend-ort = ["parliq-backends/backend-ort"]
+backend-coreml = ["parliq-backends/backend-coreml"]
 
 [dependencies]
 parliq-core.workspace = true

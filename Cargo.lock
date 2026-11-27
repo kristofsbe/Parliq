@@ -2567,6 +2567,7 @@ name = "parliq-backends"
 version = "0.0.1"
 dependencies = [
  "parliq-core",
+ "parliq-coreml",
  "parliq-engine",
  "parliq-ort",
  "serde",
