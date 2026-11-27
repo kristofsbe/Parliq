@@ -229,7 +229,8 @@ pub fn units(text: &str, terms: &[String]) -> Vec<Unit> {
         out.push(Unit {
             light: class.is_none()
                 && (ARTICLES.contains(&low.as_str()) || classify::is_filler(&low)),
-            key: low,
+            // Apostrophe style is minor (09 §3.3 allowlist): `dont` and `don't` align.
+            key: low.replace('\'', ""),
             surface: w.to_owned(),
             class,
         });
@@ -377,13 +378,15 @@ pub fn score_hyp(reference: &str, hyp: &str, terms: &[String], vocab: &[String])
                 let case_diff = compare_case
                     && a.class != Some(Critical::Number)
                     && strip(&a.surface) != strip(&b.surface);
+                let apostrophe = a.class != Some(Critical::Number)
+                    && strip(&a.surface).to_lowercase() != strip(&b.surface).to_lowercase();
                 let punct = |s: &str| -> String {
                     s.chars()
                         .filter(|c| c.is_ascii_punctuation() && *c != '\'')
                         .collect()
                 };
                 let punct_diff = compare_punct && punct(&a.surface) != punct(&b.surface);
-                if case_diff || punct_diff {
+                if case_diff || punct_diff || apostrophe {
                     W_MINOR
                 } else {
                     0.0
@@ -478,26 +481,51 @@ pub fn cer(reference: &str, hyp: &str) -> CerCounts {
     }
 }
 
-/// The first content word (not a closed-set filler) of a text, as a comparison key.
-fn first_content(text: &str) -> Option<String> {
-    units(text, &[])
-        .into_iter()
-        .find(|u| !classify::is_filler(&u.key))
-        .map(|u| u.key)
-}
+/// Spoken structural instructions that may open a take and that cleanup turns into
+/// structure (07 S5L triggers); they are not the first content word.
+const STRUCTURAL_OPENERS: &[&[&str]] = &[
+    &["numbered", "list"],
+    &["bulleted", "list"],
+    &["bullet", "list"],
+    &["bullet", "points"],
+    &["bullet", "point"],
+    &["new", "paragraph"],
+    &["new", "line"],
+];
 
-/// Cleanup deleted the raw text's first content word (09 §3.6 cleanup gate; an
-/// approximation of 07's first content origin: the first non-filler word of the raw text
-/// must be among the first two non-filler words of the cleaned text).
-pub fn cleanup_deleted_first_word(raw: &str, cleaned: &str) -> bool {
-    let Some(first) = first_content(raw) else {
-        return false;
-    };
-    !units(cleaned, &[])
+/// Content units of a text: no closed-set fillers, no leading structural instruction and
+/// no list markers (`1.`, `-`, `•`).
+fn content(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = units(text, &[])
         .into_iter()
         .filter(|u| !classify::is_filler(&u.key))
-        .take(2)
-        .any(|u| u.key == first)
+        .filter(|u| {
+            let s = u.surface.trim();
+            !(s == "-"
+                || s == "•"
+                || s == "*"
+                || (s.ends_with('.') && s[..s.len() - 1].parse::<u32>().is_ok()))
+        })
+        .map(|u| u.key)
+        .collect();
+    for opener in STRUCTURAL_OPENERS {
+        if keys.len() >= opener.len() && keys.iter().zip(opener.iter()).all(|(k, o)| k == o) {
+            keys.drain(..opener.len());
+            break;
+        }
+    }
+    keys
+}
+
+/// Cleanup deleted the raw text's first content word (09 §3.6 cleanup gate). An
+/// approximation of 07's first content origin: after closed-set fillers and a leading
+/// structural instruction, the raw text's first word must be among the first two content
+/// words of the cleaned text (list markers skipped).
+pub fn cleanup_deleted_first_word(raw: &str, cleaned: &str) -> bool {
+    let Some(first) = content(raw).into_iter().next() else {
+        return false;
+    };
+    !content(cleaned).iter().take(2).any(|k| *k == first)
 }
 
 #[cfg(test)]
@@ -558,5 +586,11 @@ mod tests {
         );
         assert!(cleanup_deleted_first_word("um so we ship", "We ship"));
         assert!(!cleanup_deleted_first_word("um so we ship", "So we ship."));
+        assert!(!cleanup_deleted_first_word(
+            "numbered list: fix the fence, ship it",
+            "1. Fix the fence\n2. Ship it"
+        ));
+        let apos = score_hyp("i dont want metal", "I don't want metal.", &[], &[]);
+        assert_eq!((apos.negation_errors, apos.cwer.errors()), (0, 0));
     }
 }

@@ -1142,6 +1142,17 @@ impl Scorecard {
                 .get(k)
                 .map_or(String::new(), |v| format!("{v}/{}", self.take_count))
         };
+        // Cohorts that aren't takes: patches, and the attempt's one rusage window.
+        let patches = |k: &str| {
+            self.measured_counts
+                .get(k)
+                .map_or(String::new(), |v| format!("{v} patches"))
+        };
+        let window = |k: &str| match self.measured_counts.get(k) {
+            Some(1) => "rusage window".to_owned(),
+            Some(_) => String::new(),
+            None => String::new(),
+        };
         vec![
             ("takes × passes", self.take_count.to_string(), String::new()),
             (
@@ -1208,7 +1219,7 @@ impl Scorecard {
             (
                 "held patch rate",
                 ratio_pct(self.held_patch_rate),
-                n("held_patch_rate"),
+                patches("held_patch_rate"),
             ),
             (
                 "cleanup p95",
@@ -1252,12 +1263,12 @@ impl Scorecard {
             (
                 "process-billed energy (rusage, not SoC)",
                 opt(self.process_billed_energy_mj_per_min, 0) + " mJ/min",
-                n("process_billed_energy_mj_per_min"),
+                window("process_billed_energy_mj_per_min"),
             ),
             (
                 "worker CPU per audio minute (rusage)",
                 opt(self.cpu_s_per_audio_min, 2) + " s",
-                n("cpu_s_per_audio_min"),
+                window("cpu_s_per_audio_min"),
             ),
             (
                 "worker CPU utilisation (rusage)",

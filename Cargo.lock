@@ -5076,6 +5076,7 @@ name = "xtask"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "parliq-audio",
  "parliq-core",
  "parliq-ipc",
  "parliq-labs",
@@ -5085,6 +5086,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

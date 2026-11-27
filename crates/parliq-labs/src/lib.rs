@@ -7,6 +7,7 @@
 
 pub mod admission;
 pub mod bench;
+pub mod cleanup_ab;
 pub mod metrics;
 pub mod score;
 mod worker;
