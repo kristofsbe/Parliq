@@ -22,8 +22,9 @@ use rune::{TextEdit, Tx};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Settings › Microphone's live meter (13 §3.3.4): on while the Settings pane is shown,
-/// off when it isn't (or Studio closes, which ends the agent's lease with the socket).
+/// The live meter (13 §3.3.4, §2.10 step 1): on while the Settings pane is shown or
+/// onboarding's microphone row meters, off otherwise (or when Studio closes, which ends
+/// the agent's lease with the socket).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum MeterState {
     #[default]
@@ -437,9 +438,18 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Starts the live meter while the Settings pane is shown and stops it when it isn't.
+/// Whether the live meter should run: while the Settings pane is shown, or while
+/// onboarding's microphone row shows it (granted, before "try it").
+pub fn meter_wanted(s: &Studio) -> bool {
+    match &s.onboarding {
+        Some(o) => o.meter_wanted(&s.settings),
+        None => s.tab == Tab::Settings,
+    }
+}
+
+/// Starts the live meter while [`meter_wanted`] and stops it when not.
 fn drive_meter(s: &mut Studio) -> bool {
-    let want = s.tab == Tab::Settings && s.onboarding.is_none();
+    let want = meter_wanted(s);
     match (&s.settings.meter.state, want) {
         (MeterState::Off, true) if s.link.setup().is_some() => {
             let device = s.settings.shown().audio.device;
@@ -602,7 +612,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
         }
         SetupReply::ModelStarted(m) => tracing::info!(model = %m.id, "model job accepted"),
         SetupReply::MeterLease(lease) => {
-            if s.tab == Tab::Settings && s.settings.meter.state == MeterState::Starting {
+            if meter_wanted(s) && s.settings.meter.state == MeterState::Starting {
                 tracing::info!("mic meter started");
                 s.settings.meter.state = MeterState::On(lease);
             } else {
@@ -634,7 +644,16 @@ fn apply(s: &mut Studio, r: SetupReply) {
         SetupReply::ModelDeleted { model, freed_bytes } => {
             p.deleted += 1;
             p.progress.remove(&model.id);
-            tracing::info!(model = %model.id, freed_bytes, "model deleted");
+            // The agent removed what the registry owns, so the row reads `not installed` in
+            // the frame that shows the notice; the re-read below brings the new revision.
+            let row_updated = match p.models.iter_mut().find(|v| v.model.id == model.id) {
+                Some(v) => {
+                    v.availability = parliq_ipc::ModelAvailability::Missing;
+                    true
+                }
+                None => false,
+            };
+            tracing::info!(model = %model.id, freed_bytes, row_updated, "model deleted");
             p.notice = Some(Notice::Ok(format!(
                 "deleted {} · {} freed",
                 model.id,
