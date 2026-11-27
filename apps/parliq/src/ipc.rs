@@ -1145,6 +1145,7 @@ impl Session<'_> {
             Some(receipt),
         ) {
             Ok(rules_revision) => {
+                tracing::info!(rules_revision, "vocabulary saved over IPC");
                 let v = ctx.ops.vocabulary.current();
                 let warnings = parliq_clean::Rules::compile(&v.terms, &v.rules)
                     .map(|(_, w)| w)
