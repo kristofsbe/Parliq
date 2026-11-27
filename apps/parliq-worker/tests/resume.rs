@@ -1,6 +1,6 @@
 //! A stored Labs run stopped by a quitting agent and resumed by the next one, through the
 //! real worker binary (synthetic backend) and the real store writer. Protects 09 resume
-//! (ADR-0XX bench resume): committed units stay as stored and aren't run again, the run
+//! (ADR-090): committed units stay as stored and aren't run again, the run
 //! continues from the first unfinished unit, and the resumed attempt's scorecard covers
 //! every unit.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -101,7 +101,7 @@ fn opts() -> RunOptions {
     }
 }
 
-// 09 resume (ADR-0XX bench resume): quit after two committed units parks the run as
+// 09 resume (ADR-090): quit after two committed units parks the run as
 // `paused`; the next agent rebuilds it from the store (audio digest checked), skips the
 // committed units, finishes the other two on a fresh worker and completes the run with a
 // scorecard over all four. The rows from before the quit are untouched.

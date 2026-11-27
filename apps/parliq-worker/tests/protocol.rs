@@ -548,7 +548,7 @@ impl parliq_labs::bench::ResultSink for CountSink {
     }
 }
 
-// ADR-0XX loop worker (ADR-072 "Open": the loop respawned a worker per pass): the agent's
+// ADR-088 (ADR-072 "Open": the loop respawned a worker per pass): the agent's
 // looping bench repeats its passes on one worker until stopped, a pause for dictation
 // resumes on that same worker, and the stop ends it as cancelled with nothing kept.
 #[test]

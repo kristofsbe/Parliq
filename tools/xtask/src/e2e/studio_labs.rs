@@ -327,7 +327,7 @@ fn run_status(run: &str) -> Result<String> {
     )?)
 }
 
-/// 09 resume (ADR-0XX bench resume): a run started over IPC, the agent killed (`-9`) after
+/// 09 resume (ADR-090): a run started over IPC, the agent killed (`-9`) after
 /// a few units, relaunched: the run resumes on its own, the units from before the kill stay
 /// exactly as stored, it completes with every unit once, and nothing is pasted.
 fn resume_after_kill(

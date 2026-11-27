@@ -10,7 +10,7 @@
 //!
 //! The loop keeps one worker for as long as it runs (`RunOptions::repeat`): the model
 //! loads once, a cooperative pause or a freeze resumes on the same worker, and only a hard
-//! stop, a kill past the freeze limit or memory pressure respawns it (ADR-0XX loop worker).
+//! stop, a kill past the freeze limit or memory pressure respawns it (ADR-088).
 //!
 //! The guard thread exists only once a bench has started. The harness starts and stops
 //! this looping bench (`xtask perf dictation-during-bench`); Studio's Labs runs go through

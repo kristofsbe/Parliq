@@ -250,7 +250,6 @@ impl Observer for HarnessObserver {
 }
 
 /// What the menu's Open Studio item does, with the extra Studio arguments.
-type OpenStudio = dyn Fn(&[String]) + Send + Sync;
 
 /// Listens on `path` and returns the observer to install on the coordinator.
 /// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
