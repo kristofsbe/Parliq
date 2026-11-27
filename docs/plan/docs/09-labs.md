@@ -217,6 +217,7 @@ pub struct Scorecard {
     pub first_word_recall_warm_pct: Option<f64>, // §3.6 (must be 100)
     pub first_word_recall_cold_pct: Option<f64>, // §3.6, published as a number
     pub partial_coverage_unmarked: Option<u32>,  // takes with start_coverage = partial and no marker (must be 0)
+    pub first_word_recall_all_pct: Option<f64>,  // diagnostic over every referenced take, raw text (M5)
     pub cleanup_first_word_deletions: u32,       // protected first content origin deleted by cleanup (must be 0)
 
     // Punctuation floors (R2b; computed on the `punctuation` corpus, None elsewhere)
@@ -245,6 +246,8 @@ pub struct Scorecard {
     pub neural_footprint_peak_mib: Option<f64>,
     pub aned_footprint_delta_mib: Option<f64>,       // Reported separately from worker phys_footprint
     pub process_billed_energy_mj_per_min: Option<f64>, // From proc_pid_rusage ri_energy_nj (process-billed)
+    pub cpu_s_per_audio_min: Option<f64>,            // Worker rusage CPU s per audio minute (every OS; M5)
+    pub cpu_util_pct: Option<f64>,                   // Worker CPU over measured wall time, % of a core (M5)
     pub soc_energy_raw_j_per_min: Option<f64>,       // From sudo powermetrics (unadjusted SoC)
     pub soc_energy_net_j_per_min: Option<f64>,       // Baseline-subtracted SoC J/min
 
@@ -252,6 +255,8 @@ pub struct Scorecard {
     pub measured_counts: std::collections::BTreeMap<String, u32>, // metric name -> n measured
 }
 ```
+
+**As built (M5, ADR-0XX "M5 Labs as built"):** the struct lives in `parliq_labs::bench::Scorecard` with the fields above, plus `cleanup_p95_ms`. Still `None` until their inputs exist: `wer_term_norm` (needs the active vocabulary), `token_survival` (G8 survival isn't exposed by `parliq-clean`), the punctuation floors, `partial_coverage_unmarked`, `neural_footprint_peak_mib`, `aned_footprint_delta_mib`, `warm_reload_ms` and the `powermetrics` fields (S6). `cer` uses `unicode-segmentation` graphemes. CWER and NER score the delivered (`cleaned_text`) side; WER-raw scores `raw_text`.
 
 **Aggregation rule (R2b):** every aggregate is computed over **measured values only**. A per-take metric that doesn't apply (no key-up in an offline or text-only run, no encode or decode step in a cleanup-only run, no rescoring, no audio for RTF) is stored as `NULL` in `bench_take_results` ([02b](02b-data-ipc.md), mirrored in §2.2) and excluded, never written as `0`. Each aggregate reports its cohort count in `measured_counts`, and the scorecard UI and exports show `n/K` next to it. An aggregate with `n = 0` is `None`, shown as `—`.
 
