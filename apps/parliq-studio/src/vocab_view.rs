@@ -42,6 +42,25 @@ fn input(edit: &TextEdit, key: &str, label: &str, ink: Ink) -> El {
         .label(label)
 }
 
+/// A 24 pt button without a key hint: `[preview]` (13 §3.3.3).
+fn plain_button(key: &str, what: &str, ink: Ink) -> El {
+    row()
+        .key(key)
+        .h(24.0)
+        .px(8.0)
+        .center_y()
+        .border(1.0, ink.border)
+        .hover(ink.hover)
+        .role("button")
+        .label(what)
+        .child(
+            text(format!("[{what}]"))
+                .font(UI)
+                .color(ink.fg)
+                .single_line(),
+        )
+}
+
 fn checkbox(key: &str, on: bool, what: &str, ink: Ink) -> El {
     row()
         .key(key)
@@ -444,9 +463,8 @@ pub fn teach_sheet(s: &Studio, ink: Ink, left: f32, top: f32) -> Option<El> {
             .center_y()
             .child(mono(count, ink.fg).key("teach-count").grow(1.0))
             .child(
-                button(
+                plain_button(
                     "teach-expand",
-                    "",
                     if expanded { "hide" } else { "preview" },
                     ink,
                 )

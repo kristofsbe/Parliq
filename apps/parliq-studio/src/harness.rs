@@ -177,7 +177,7 @@ fn vocab_start(word: &str, step: &str, s: &mut Studio) {
             s.vocab
                 .open_form(existing.as_ref().filter(|_| word == "edit-term"));
             s.vocab.form_canonical = TextEdit::new(parts[0]);
-            s.vocab.form_sounds = TextEdit::new(&parts[1..].join(", "));
+            s.vocab.form_sounds = TextEdit::new(parts[1..].join(", "));
             s.vocab.save_form();
         }
         "delete-term" => {
