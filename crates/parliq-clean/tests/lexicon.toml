@@ -87,3 +87,9 @@ id = 15
 canonical = "Nodex"
 typed = "nodex"
 sounds_like = ["no decks"]
+
+[[term]]
+id = 16
+canonical = "Ghostty"
+typed = "ghostty"
+sounds_like = ["ghost tea"]

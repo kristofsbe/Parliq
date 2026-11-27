@@ -132,8 +132,12 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             if letters.is_empty() {
                 continue;
             }
+            // An acronym the ASR spelled in capitals (`GPU`) is as settled as a common word
+            // (S2c finding: `GPU` snapped to `GPUI`).
             let gate_any = run.iter().any(|&i| doc.toks[i].has(TokFlags::LOW_CONF))
-                || !run.iter().any(|&i| doc.toks[i].has(TokFlags::COMMON));
+                || !run.iter().any(|&i| {
+                    doc.toks[i].has(TokFlags::COMMON) || doc.toks[i].has(TokFlags::ACRONYM)
+                });
             let on_screen_any = !cx.input.screen_terms.is_empty();
             let la = letters.chars().count();
             let ka = kspan.chars().count();
