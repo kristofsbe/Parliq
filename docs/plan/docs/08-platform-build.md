@@ -140,6 +140,8 @@ Added 2026-11-26. It is the proof that a user-visible change works, run on **min
 - `realtime-parity` (M6b, 13 §2.9, AC-9.2: the 5 s `say` fixture three times into TextEdit with realtime off, on, off; previews reach the HUD only with RT on, and the delivered and raw text are byte-identical across the three. `cargo test --release -p parliq-coreml --test realtime_parity -- --ignored` is the deterministic half: the same pushes with and without preview reads give identical transcripts);
 - one per later user-visible feature.
 
+`cargo xtask perf editor-open-close` (M6b) samples the agent with no editor registered (`--harness-no-editor`), with the editor never shown, shown, hidden again and after eight more show/hide cycles, and records the same cycles with release-on-hide (`--harness-editor-gpu 0`); it fails if the hidden editor costs more than 1 MiB, the kept window more than 8 MiB, or the cycles ratchet (ADR "the editor keeps its window").
+
 `cargo xtask perf studio-open-close` (10 §3 scenario 12) samples the agent with Studio closed, open and 3 s after close, and Studio while open; it fails if Studio doesn't exit or the agent's `phys_footprint` moves more than ±1 MiB.
 
 **Limits:** harness edges are injected, so they never count as physical key timing. E2E timings are functional (M4, synthetic edges) and never pass a [10](10-performance.md) budget, which is measured on the M1 Pro.
