@@ -1,6 +1,7 @@
 //! The floating editor (13 §2.7–2.9, §3.2; M6b): a Rune overlay with a `rune-kit`
-//! `TextArea`, registered at launch with `prewarm: false`, `release_gpu_when_hidden()` and
-//! `KeyPolicy::OnDemand`, so its window and GPU surface exist only while it's shown.
+//! `TextArea`, registered at launch with `prewarm: false` and `KeyPolicy::OnDemand`, so no
+//! window or GPU surface exists until it first shows. [`GpuPolicy`] says why it keeps them
+//! after that instead of `release_gpu_when_hidden()`.
 //!
 //! - Shown without activation; it takes the keyboard only on a click (OnDemand). Dictation
 //!   inserts programmatically, so it never needs key focus.
@@ -414,6 +415,11 @@ fn tail(s: &str, n: usize) -> String {
 }
 
 /// What happens to the editor's window and GPU surface when it hides.
+///
+/// 13 §3.2 asks for `ReleaseWhenHidden`. At the pinned Rune rev each destroy/recreate of a
+/// macOS overlay leaves an IOSurface, graphics memory and a thread behind (+2.25 MiB per
+/// show/hide, unbounded; `perf editor-open-close`), so the agent keeps the window after its
+/// first show (+5.9 MiB once, flat) until a Rune bump fixes it (ADR "editor GPU policy").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GpuPolicy {
     /// Destroyed at once (13 §3.2, `release_gpu_when_hidden`).
@@ -422,6 +428,10 @@ pub enum GpuPolicy {
     ReleaseAfter(Duration),
     /// Kept after the first show.
     Keep,
+}
+
+impl GpuPolicy {
+    pub const DEFAULT: GpuPolicy = GpuPolicy::Keep;
 }
 
 /// The floating editor, registered on the agent's app before `try_run`.
@@ -435,7 +445,7 @@ impl RuneEditor {
     /// Registers the editor overlay (13 §3.2: bottom right, floating level). Nothing native
     /// exists until the first `show`; every hide gives the window and GPU surface back.
     pub fn install<S: 'static>(app: &mut rune::App<S>) -> Self {
-        Self::install_with(app, GpuPolicy::ReleaseWhenHidden)
+        Self::install_with(app, GpuPolicy::DEFAULT)
     }
 
     /// [`install`](Self::install) with a GPU policy (the footprint comparison in

@@ -169,10 +169,11 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             .filter(|_| cfg!(feature = "dev-harness"))
         {
             Some(v) if v == "keep" => GpuPolicy::Keep,
-            Some(v) => v.parse().map_or(GpuPolicy::ReleaseWhenHidden, |ms| {
+            Some(v) if v == "0" => GpuPolicy::ReleaseWhenHidden,
+            Some(v) => v.parse().map_or(GpuPolicy::DEFAULT, |ms| {
                 GpuPolicy::ReleaseAfter(std::time::Duration::from_millis(ms))
             }),
-            None => GpuPolicy::ReleaseWhenHidden,
+            None => GpuPolicy::DEFAULT,
         };
         let editor = (!skip).then(|| {
             std::sync::Arc::new(parliq_ui::editor::RuneEditor::install_with(&mut app, gpu))

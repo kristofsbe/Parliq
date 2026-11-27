@@ -1,20 +1,23 @@
-//! `perf editor-open-close` (M6b; 13 §8 "the editor releases its GPU surface when hidden",
-//! AGENTS.md · Agent stays light): what the floating editor costs the agent.
+//! `perf editor-open-close` (M6b; AGENTS.md · Agent stays light): what the floating editor
+//! costs the agent.
 //!
-//! Two launches of the same dev bundle, each Parked and settled:
+//! Three launches of the same dev bundle, each Parked and settled:
 //! 1. `--harness-no-editor`: no editor overlay registered (the agent before M6b);
-//! 2. the editor registered but never shown, then shown (editor mode on, as ⌃⌥E does),
-//!    hidden, and eight more show/hide cycles (footprint after each hide).
+//! 2. the shipped policy (`GpuPolicy::DEFAULT`, the window kept after its first show): never
+//!    shown, shown (editor mode on, as ⌃⌥E does), hidden, then eight more show/hide cycles
+//!    with the footprint after each hide;
+//! 3. `--harness-editor-gpu 0` (13 §3.2's `release_gpu_when_hidden`): the same cycles, to
+//!    track Rune's macOS release path (+2.25 MiB per cycle at the pinned rev) across bumps.
 //!
-//! Checks: registering the hidden editor moves `phys_footprint` by ≤ 1 MiB; after it was
-//! shown and hidden again (window and GPU surface released) the agent is back within
-//! [`AFTER_HIDE_MIB`] of never-shown, and eight more cycles don't ratchet. A hidden editor
-//! wakes nothing: the hidden windows' wakeups stay at the no-editor level.
+//! Checks (shipped policy): registering the hidden editor moves `phys_footprint` by ≤ 1 MiB;
+//! after the first show and hide the agent is within [`AFTER_HIDE_MIB`] of never-shown;
+//! eight more cycles don't ratchet; a hidden editor wakes nothing beyond the no-editor level.
 
 use super::*;
 
 const REGISTERED_MIB: f64 = 1.0;
-const AFTER_HIDE_MIB: f64 = 2.0;
+/// The kept window and surface (520 × 360 pt at 2×) plus the text system: ~6 MiB measured.
+const AFTER_HIDE_MIB: f64 = 8.0;
 const CYCLES: usize = 8;
 
 fn launch_settled(app: &Path, dir: &Path, name: &str, extra: &[&str]) -> Result<(Session, i32)> {
@@ -101,16 +104,16 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         "agent · hidden after 8 more cycles",
         "3 s after the last hide",
     );
-    // The same cycles with the window and surface kept after the first show.
-    let (mut k, kpid) = launch_settled(&app, dir, "keep", &["--harness-editor-gpu", "keep"])?;
-    let keep_hidden = round3(mib(sample_end(kpid).phys_footprint));
-    let mut keep_cycle = Vec::new();
+    // The same cycles releasing the window and surface on every hide.
+    let (mut k, kpid) = launch_settled(&app, dir, "release", &["--harness-editor-gpu", "0"])?;
+    let release_hidden = round3(mib(sample_end(kpid).phys_footprint));
+    let mut release_cycle = Vec::new();
     for _ in 0..CYCLES {
         editor_mode(&mut k, true)?;
         editor_mode(&mut k, false)?;
-        keep_cycle.push(round3(mib(sample_end(kpid).phys_footprint)));
+        release_cycle.push(round3(mib(sample_end(kpid).phys_footprint)));
     }
-    dump(kpid, dir, "keep-after-cycles");
+    dump(kpid, dir, "release-after-cycles");
     quit_agent();
 
     let registered = round3(hidden_mib - none_mib);
@@ -125,7 +128,7 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
             format!("{registered:+} MiB vs no editor (±{REGISTERED_MIB})"),
         ),
         check(
-            "gpu_surface_released_on_hide",
+            "kept_surface_is_bounded",
             after_delta <= AFTER_HIDE_MIB,
             format!(
                 "{after_delta:+} MiB vs never shown (≤ {AFTER_HIDE_MIB}); shown {shown_delta:+}"
@@ -151,7 +154,7 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         "after_hide_delta_mib": after_delta,
         "cycles_delta_mib": cycled_delta,
         "after_each_hide_mib": per_cycle,
-        "keep_gpu": { "never_shown_mib": keep_hidden, "after_each_hide_mib": keep_cycle },
+        "release_on_hide": { "never_shown_mib": release_hidden, "after_each_hide_mib": release_cycle },
         "windows": [none, hidden, shown, after, cycled],
         "checks": checks,
     }))
