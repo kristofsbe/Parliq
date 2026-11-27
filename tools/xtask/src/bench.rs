@@ -347,13 +347,16 @@ fn corpus_kind(id: &str) -> &'static str {
     }
 }
 
+/// Items, their snapshot rows and their newest raw transcripts.
+type Frozen = (Vec<BenchItem>, Vec<SnapshotItem>, Vec<Option<Transcript>>);
+
 /// Reads a History corpus into frozen items: sealed audio only, each read under a lease
 /// and checked against the digest the store recorded.
 fn history_items(
     h: &History,
     corpus: &str,
     with_audio: bool,
-) -> Result<(Vec<BenchItem>, Vec<SnapshotItem>, Vec<Option<Transcript>>)> {
+) -> Result<Frozen> {
     let reader = h.store.reader()?;
     let leases = h.store.leases();
     let members = reader.bench_corpus(corpus)?;
