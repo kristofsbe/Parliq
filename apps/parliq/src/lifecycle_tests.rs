@@ -628,7 +628,8 @@ impl parliq_audio::spool::SpoolOutput for Notices {
 // prefix is sealed, replayed with the same zero lead-in, stored and saved as a draft that
 // Paste Last offers with a duplicate warning; the take stays Unconfirmed. An orphan spool
 // take (its TakeAccepted lost) is recovered the same way, and a second start recovers
-// nothing twice.
+// nothing twice. The orphan's recreated row keeps its press time (bug: recovery stamped it
+// with the recovery time, so recovered takes jumped to the top of History on every launch).
 #[test]
 fn killed_take_is_recovered_as_an_offered_draft() {
     use parliq_audio::spool::{SealKind, SpoolNotice};
@@ -764,6 +765,10 @@ fn killed_take_is_recovered_as_an_offered_draft() {
             "possible-post, never rewritten to draft"
         );
     }
+    // History order (13 §3.3.2): the orphan's recreated row keeps its press time (the
+    // TakeId's ULID), not the recovery time, so old takes don't jump to the top.
+    let orphan_row = reader.take_detail(orphan).unwrap().expect("orphan row");
+    assert_eq!(orphan_row.accepted_at_ms, orphan.0.timestamp_ms() as i64);
     let last = reader
         .paste_last()
         .unwrap()

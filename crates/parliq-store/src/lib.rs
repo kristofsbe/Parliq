@@ -11,6 +11,7 @@
 mod cmd;
 mod codes;
 pub mod delivery;
+mod history;
 mod lease;
 pub mod models;
 mod read;
@@ -25,6 +26,10 @@ pub use cmd::{
 };
 pub use codes::{
     AttemptSource, AudioRowState, Code, OutputRowState, TakeRowState, TranscriptPurpose,
+};
+pub use history::{
+    AttemptDetail, AudioInfo, CleanData, HistoryBadge, HistoryCursor, HistoryFilter, HistoryRow,
+    TakeDetail, VersionDetail,
 };
 pub use lease::{AudioLease, AudioLeases, LeaseHolder, MAX_LEASE_TTL};
 pub use read::{AudioMeta, DraftSummary, PasteLast, PasteLastSource, StoreReader, TakeSummary};

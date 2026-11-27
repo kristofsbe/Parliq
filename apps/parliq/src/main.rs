@@ -124,6 +124,10 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         std::process::exit(parliq_macos::audio::s8::run(args, BUILD_ID));
     }
 
+    #[cfg(feature = "dev-harness")]
+    if let Some(dir) = arg_value(args, "--harness-history-dir") {
+        let _ = HISTORY_DIR.set(PathBuf::from(dir));
+    }
     let fonts_dir = bundled_fonts_dir();
     let mut app = parliq_ui::agent::build(fonts_dir.as_deref());
     // ADR-040: the macOS HUD is Core Animation; `--rune-hud` keeps the Rune overlay
@@ -176,11 +180,28 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
         let actions = parliq_macos::agent::MenuActions {
             quit,
             paste_recovered,
+            open_studio: Box::new(open_studio),
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
         }
     });
+}
+
+/// Menu › Open Studio… (and the harness's `{"studio":"open"}`): Studio on History, reading
+/// this profile's store. The agent keeps nothing of Studio (13 §3.3.1, AGENTS.md · Agent
+/// stays light). **Thread:** any.
+#[cfg(target_os = "macos")]
+fn open_studio() {
+    let args = [
+        "--data-dir".to_owned(),
+        history_dir().to_string_lossy().into_owned(),
+        "--tab".to_owned(),
+        "history".to_owned(),
+    ];
+    if let Err(error) = parliq_macos::studio::open(parliq_macos::agent::running_profile(), &args) {
+        tracing::warn!(%error, "could not open Studio");
+    }
 }
 
 /// 06 Quit: never hang more than ~2 s. The drain runs off main; a main-queue timer
@@ -409,6 +430,18 @@ fn data_dir() -> PathBuf {
     )
 }
 
+/// Where History (the database and the take spool) lives: the profile's data directory,
+/// or, in dev-harness bundles only, `--harness-history-dir <dir>`, so an e2e run gets its own
+/// History, apart from the shared dev store other checkouts migrate (08 · E2E). Models and
+/// the timing log stay in the profile directory.
+#[cfg(target_os = "macos")]
+fn history_dir() -> PathBuf {
+    HISTORY_DIR.get().cloned().unwrap_or_else(data_dir)
+}
+
+#[cfg(target_os = "macos")]
+static HISTORY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// Opens History under the profile's instance lock (02b). Another running agent holds
 /// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
@@ -419,7 +452,7 @@ fn open_store() -> anyhow::Result<
         parliq_store::RecoveryReport,
     )>,
 > {
-    let dir = data_dir();
+    let dir = history_dir();
     std::fs::create_dir_all(&dir)?;
     let lock = std::fs::File::create(dir.join("agent.lock"))?;
     if lock.try_lock().is_err() {
@@ -533,6 +566,7 @@ fn start_dictation(
             coord.mailbox(),
             now_ns,
             Box::new(move || quit_drained(d.clone())),
+            Box::new(open_studio),
         )?;
         coord.set_observer(Box::new(obs));
         // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
@@ -600,7 +634,7 @@ fn start_dictation(
     let mut recovery_job = None;
     let mut retention_job = None;
     if let Some(store) = &store {
-        let root = data_dir().join("takes");
+        let root = history_dir().join("takes");
         // Startup recovery runs on its own thread after dictation is up (03 step 4).
         // It only reads directories of earlier sessions: this session's takes get new ids.
         match (store.reader(), report) {

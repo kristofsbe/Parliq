@@ -36,6 +36,8 @@ pub struct MenuActions {
     pub quit: Box<dyn Fn()>,
     /// The recovered-take item: Paste Last (⌃⌥V) delivers the recovered draft.
     pub paste_recovered: Box<dyn Fn()>,
+    /// Open Studio on History (13 §3.3.1): launches the embedded Studio bundle.
+    pub open_studio: Box<dyn Fn()>,
 }
 
 define_class!(
@@ -58,6 +60,11 @@ define_class!(
         #[unsafe(method(pqPasteRecovered:))]
         fn pq_paste_recovered(&self, _sender: Option<&AnyObject>) {
             (self.ivars().paste_recovered)();
+        }
+
+        #[unsafe(method(pqOpenStudio:))]
+        fn pq_open_studio(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().open_studio)();
         }
     }
 );
@@ -115,6 +122,11 @@ impl MenuBar {
         unsafe { recovered.setTarget(Some(&target)) };
         recovered.setHidden(true);
         menu.addItem(&recovered);
+        let studio = menu_item(mtm, "Open Studio…", Some(sel!(pqOpenStudio:)), "1");
+        // SAFETY: as above.
+        unsafe { studio.setTarget(Some(&target)) };
+        menu.addItem(&studio);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
         let quit = menu_item(mtm, "Quit Parliq", Some(sel!(pqQuit:)), "q");
         // SAFETY: as above.
         unsafe { quit.setTarget(Some(&target)) };
