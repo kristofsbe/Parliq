@@ -89,11 +89,7 @@ fn stem(p: &Path) -> String {
 }
 
 fn item(id: String, path: &Path, reference: Option<String>) -> Result<BenchItem> {
-    Ok(BenchItem {
-        id,
-        pcm: load_wav_i16(path)?,
-        reference,
-    })
+    Ok(BenchItem::external(id, load_wav_i16(path)?, reference))
 }
 
 fn load_items(
@@ -266,6 +262,9 @@ pub fn bench(rest: &[String]) -> Result<()> {
         engine_threads: threads,
         prepare_timeout: Duration::from_secs(120),
         unit_timeout: Duration::from_secs(600),
+        warmup: true,
+        cleanup: Default::default(),
+        vocab: Vec::new(),
     };
     let mut candidates = Vec::new();
     for c in &spec.candidates {
@@ -297,6 +296,7 @@ pub fn bench(rest: &[String]) -> Result<()> {
         run_id: run_id.clone(),
         created_at_ms: now.as_millis() as u64,
         spec: spec.name.clone(),
+        snapshot: None,
         replay_mode: "offline".into(),
         timing_mode,
         passes,

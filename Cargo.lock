@@ -2667,12 +2667,14 @@ name = "parliq-labs"
 version = "0.0.1"
 dependencies = [
  "parliq-audio",
+ "parliq-clean",
  "parliq-core",
  "parliq-ipc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]

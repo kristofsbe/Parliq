@@ -37,7 +37,12 @@ pub fn is_number_joiner(word: &str) -> bool {
 pub fn spoken_value(words: &[&str]) -> Option<String> {
     let folded: Vec<String> = words
         .iter()
-        .flat_map(|w| fold_word(w).split('-').map(str::to_owned).collect::<Vec<_>>())
+        .flat_map(|w| {
+            fold_word(w)
+                .split('-')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
         .collect();
     let refs: Vec<&str> = folded.iter().map(String::as_str).collect();
     itn::parse(&refs, false).map(|p| {
@@ -67,7 +72,10 @@ pub fn written_value(token: &str) -> Option<String> {
         return None;
     }
     let v = if digits.contains('.') {
-        digits.trim_end_matches('0').trim_end_matches('.').to_owned()
+        digits
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     } else {
         digits.trim_start_matches('0').to_owned()
     };

@@ -13,9 +13,9 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use parliq_core::{AudioFrame, ReleaseFence, SampleIndex};
     use parliq_coreml::footprint;
     use parliq_coreml::nemotron::{DecoderKind, NemotronEngine};
-    use parliq_core::{AudioFrame, ReleaseFence, SampleIndex};
     use parliq_engine::{BiasContext, CancelToken, InferencePriority, SpeechEngine};
     use std::path::PathBuf;
     use std::time::Instant;

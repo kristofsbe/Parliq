@@ -234,13 +234,21 @@ pub enum WorkerResp {
     Exiting,
 }
 
-/// Process footprint sampled by the worker after a unit, in bytes.
+/// Process footprint and resource counters sampled by the worker after a unit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Footprint {
-    /// macOS `phys_footprint`; resident set size elsewhere.
+    /// macOS `phys_footprint`; resident set size elsewhere. Bytes.
     pub current: Option<u64>,
-    /// Lifetime peak of the same measure, where the OS reports one.
+    /// Lifetime peak of the same measure, where the OS reports one. Bytes.
     pub peak: Option<u64>,
+    /// The worker process's cumulative user + system CPU time, ns (rusage; a 1.x minor
+    /// addition, defaulted).
+    #[serde(default)]
+    pub cpu_ns: Option<u64>,
+    /// Cumulative process-billed energy, nJ (macOS `ri_energy_nj`; not SoC energy, 10 §2.1).
+    /// `None` where the OS has no per-process counter.
+    #[serde(default)]
+    pub energy_nj: Option<u64>,
 }
 
 /// Where a unit's time went, measured inside the worker.

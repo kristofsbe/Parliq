@@ -29,7 +29,8 @@ pub fn set_job_qos(interactive: bool) -> &'static str {
     }
 }
 
-/// `phys_footprint` and its lifetime peak on macOS; VmRSS and VmHWM from procfs on Linux.
+/// `phys_footprint`, its lifetime peak, CPU time and billed energy on macOS; VmRSS, VmHWM
+/// and CPU time (`/proc/self/stat`) on Linux, which has no per-process energy.
 pub fn footprint() -> Footprint {
     #[cfg(target_os = "macos")]
     {
@@ -37,6 +38,8 @@ pub fn footprint() -> Footprint {
             .map(|s| Footprint {
                 current: Some(s.phys_footprint),
                 peak: Some(s.lifetime_max_phys_footprint),
+                cpu_ns: Some(s.cpu_ns),
+                energy_nj: Some(s.energy_nj),
             })
             .unwrap_or_default()
     }
@@ -52,9 +55,21 @@ pub fn footprint() -> Footprint {
                 .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
                 .map(|k| k * 1024)
         };
+        // utime + stime of the whole process (fields 14 and 15 after the `comm` field), in
+        // clock ticks: USER_HZ is 100 on every Linux ABI Parliq targets.
+        let cpu_ns = std::fs::read_to_string("/proc/self/stat")
+            .ok()
+            .and_then(|t| {
+                let rest = t.rsplit_once(')')?.1;
+                let f: Vec<&str> = rest.split_whitespace().collect();
+                let ticks = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+                Some(ticks * 10_000_000)
+            });
         Footprint {
             current: kib("VmRSS:"),
             peak: kib("VmHWM:"),
+            cpu_ns,
+            energy_nj: None,
         }
     }
 }
