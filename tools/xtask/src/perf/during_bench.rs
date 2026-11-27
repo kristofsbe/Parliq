@@ -4,7 +4,8 @@
 //! bench) so host drift hits both cohorts alike.
 //!
 //! The bench is the ORT Nemotron candidate (`nemotron-en-ort-1120ms-int8`, CPU EP, the
-//! worker at background QoS) over its two LibriSpeech clips and `hello.wav`, started and
+//! worker at background QoS), or another installed model with `--bench-model` (the Core ML
+//! `nemotron-en-v2-1120ms`), over the ORT model's two LibriSpeech clips and `hello.wav`, started and
 //! stopped over the harness socket. Every take is spaced by the same gap in both cohorts;
 //! the gap is longer than the 5 s resume interval, so at each bench-cohort key-down the
 //! bench is computing again. Each press either finds the worker attached (the guard pauses
@@ -59,12 +60,17 @@ pub(super) fn drive(
         parliq_core::Profile::Dev,
         &Path::new(&home).join("Library/Application Support"),
     );
-    let cand = resolver.candidate(MODEL).with_context(|| {
-        format!("the bench candidate (fetch it: cargo xtask model fetch {MODEL} --dev)")
+    let model = o.bench_model.as_deref().unwrap_or(MODEL);
+    let cand = resolver.candidate(model).with_context(|| {
+        format!("the bench candidate (fetch it: cargo xtask model fetch {model} --dev)")
     })?;
+    // The ORT model's two LibriSpeech clips for every candidate, so runs compare.
+    let clips = resolver
+        .candidate(MODEL)
+        .with_context(|| format!("the bench clips (cargo xtask model fetch {MODEL} --dev)"))?;
     let wavs = vec![
-        cand.model.root.join("test_wavs/0.wav"),
-        cand.model.root.join("test_wavs/1.wav"),
+        clips.model.root.join("test_wavs/0.wav"),
+        clips.model.root.join("test_wavs/1.wav"),
         root.join("fixtures/e2e/hello.wav"),
     ];
     let worker = app.join("Contents/Helpers/parliq-worker");
@@ -158,7 +164,8 @@ pub(super) fn drive(
         takes,
         windows,
         report: json!({
-            "candidate": MODEL,
+            "candidate": model,
+            "backend": cand.backend,
             "clips": wavs,
             "gap_ms": o.gap_ms,
             "blocks": blocks,
@@ -314,8 +321,13 @@ pub(super) fn markdown(r: &Value) -> String {
         v.as_f64()
             .map_or("–".into(), |x| format!("{:+.1}%", (x - 1.0) * 100.0))
     };
-    let mut s = String::from(
-        "\n## dictation-during-bench\n\n| cohort | n | I0–I3 p50 | p95 | key-up → transcript p50 | p95 | I1 p50 |\n|---|---|---|---|---|---|---|\n",
+    let mut s = format!(
+        "\n## dictation-during-bench\n\nBench candidate `{}` ({}).\n\n",
+        d["candidate"].as_str().unwrap_or("?"),
+        d["backend"].as_str().unwrap_or("?"),
+    );
+    s.push_str(
+        "| cohort | n | I0–I3 p50 | p95 | key-up → transcript p50 | p95 | I1 p50 |\n|---|---|---|---|---|---|---|\n",
     );
     for c in ["quiet", "bench"] {
         let m = &d["cohorts"][c];

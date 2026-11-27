@@ -68,6 +68,9 @@ pub struct PerfOpts {
     pub physical: bool,
     /// `dictation-during-bench`: the gap after every take (default 6.5 s).
     pub gap_ms: u64,
+    /// `dictation-during-bench`: the bench candidate (`--bench-model`, default the ORT
+    /// Nemotron; `nemotron-en-v2-1120ms` benches the Core ML worker).
+    pub bench_model: Option<String>,
     /// `idle-ui`: `sudo -n powermetrics` beside each idle window (owner runs).
     pub powermetrics: bool,
     /// `suite`: the smoke subset (10 §4 `--gate`).
@@ -108,6 +111,7 @@ impl PerfOpts {
                 "--dwell-ms",
                 "--cycles",
                 "--gap-ms",
+                "--bench-model",
                 "--blocks",
                 "--hex-dir",
                 "--rejudge",
@@ -138,6 +142,7 @@ impl PerfOpts {
             dwell_ms: num("--dwell-ms", 45_000)?,
             cycles: num("--cycles", 6)? as usize,
             gap_ms: num("--gap-ms", 6_500)?,
+            bench_model: val("--bench-model"),
             scenario,
             no_bundle: rest.iter().any(|a| a == "--no-bundle"),
             record: rest.iter().any(|a| a == "--record"),
@@ -979,6 +984,12 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             format!("-gap{}ms", o.gap_ms)
         } else {
             String::new()
+        };
+        let gap = match o.bench_model.as_deref() {
+            Some(m) if o.scenario == "dictation-during-bench" && m != during_bench::MODEL => {
+                format!("{gap}-{m}")
+            }
+            _ => gap,
         };
         record(&done.report, &done.md, &format!("{}{arm}{gap}", o.scenario))?;
     }
