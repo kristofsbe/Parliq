@@ -195,7 +195,12 @@ impl Session {
 
     /// Runs the menu's Open Studio action through the harness.
     pub(crate) fn studio_open(&mut self) -> Result<()> {
-        writeln!(self.stream, "{}", json!({ "studio": "open" }))?;
+        self.studio_open_with(&[])
+    }
+
+    /// Open Studio with extra arguments for a fresh Studio (its `--harness-script`).
+    pub(crate) fn studio_open_with(&mut self, args: &[String]) -> Result<()> {
+        writeln!(self.stream, "{}", json!({ "studio": "open", "args": args }))?;
         writeln!(
             self.log,
             "{}",
@@ -440,11 +445,19 @@ fn open_textedit(dir: &Path) -> Result<PathBuf> {
     Ok(doc)
 }
 
-/// The newest `n` transcript versions in the dev profile's History: clean text, the
-/// take's resolved style, applied patch count and the guard verdict.
+/// The run's History database (`use_run_history`), else the dev profile's.
+fn run_db() -> PathBuf {
+    match RUN_HISTORY.lock().ok().and_then(|h| h.clone()) {
+        Some(dir) => PathBuf::from(dir).join("parliq.db"),
+        None => PathBuf::from(std::env::var("HOME").unwrap_or_default())
+            .join("Library/Application Support/Parliq Dev/parliq.db"),
+    }
+}
+
+/// The newest `n` transcript versions in the run's History: clean text, the take's
+/// resolved style, applied patch count and the guard verdict.
 fn history_cleanup_rows(n: u32) -> Vec<Value> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let db = format!("{home}/Library/Application Support/Parliq Dev/parliq.db");
+    let db = run_db().to_string_lossy().into_owned();
     let q = format!(
         "SELECT v.clean_text AS clean_text, \
            json_extract(t.resolved_settings_json, '$.cleanup.style') AS style, \
@@ -791,8 +804,312 @@ fn settings_live(
     Ok(())
 }
 
+/// e2e `per-app-style` (02b `cleanup.per_app_style`, 07 §6.7): TextEdit (Light by default)
+/// keeps the fillers once a saved rule makes it Verbatim; the change applies between
+/// gestures without a restart, and the take records the resolved style.
+fn per_app_style(
+    s: &mut Session,
+    ipc: &mut IpcClient,
+    fillers: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let light = held_take(s, fillers, true, 0)?;
+    let text = light["text"].as_str().unwrap_or_default().to_owned();
+    checks.push(check(
+        "light_by_default",
+        light["clean"]["style"] == "light" && !words(&text).iter().any(|w| w == "um" || w == "uh"),
+        format!("{text:?} {}", light["clean"]["style"]),
+    ));
+    takes.push(light);
+    let (_, settings) = ipc.settings()?;
+    let mut apps = settings["cleanup"]["per_app_style"].clone();
+    apps["com.apple.TextEdit"] = Value::from("verbatim");
+    let rev = ipc.set("cleanup.per_app_style", apps)?;
+    s.until("settings applied", |v| v["settings"] == rev)?;
+    std::thread::sleep(Duration::from_millis(500));
+    let verbatim = held_take(s, fillers, true, 0)?;
+    let text = verbatim["text"].as_str().unwrap_or_default().to_owned();
+    let raw = verbatim["raw_text"].as_str().unwrap_or_default().to_owned();
+    checks.push(check(
+        "verbatim_keeps_fillers",
+        verbatim["clean"]["style"] == "verbatim"
+            && words(&text).iter().any(|w| w == "um" || w == "uh")
+            && words(&text) == words(&raw),
+        format!("{text:?} (raw {raw:?}) {}", verbatim["clean"]["style"]),
+    ));
+    checks.push(check(
+        "outcome_inserted",
+        verbatim["outcome"] == "inserted",
+        verbatim["outcome"].to_string(),
+    ));
+    checks.push(check(
+        "take_records_settings_revision",
+        verbatim["settings_revision"] == rev,
+        format!("{} vs {rev}", verbatim["settings_revision"]),
+    ));
+    std::thread::sleep(Duration::from_millis(1000));
+    let rows = history_cleanup_rows(2);
+    checks.push(check(
+        "history_resolved_styles",
+        rows.len() == 2 && rows[0]["style"] == "verbatim" && rows[1]["style"] == "light",
+        serde_json::to_string(&rows).unwrap_or_default(),
+    ));
+    takes.push(verbatim);
+    Ok(())
+}
+
+/// The held-override text studio-actions expects on the clipboard (from its check detail).
+fn checks_board(checks: &[Check]) -> String {
+    checks
+        .iter()
+        .find(|c| c.name == "held_override_version")
+        .and_then(|c| c.detail.split_once(" ⟶ "))
+        .map(|(_, t)| t.to_owned())
+        .unwrap_or_default()
+}
+
+/// e2e `studio-actions` (02b §Studio IPC, 13 §3.3.2): two real takes, then Studio, opened
+/// from the agent with a harness script that runs the key handlers, pins the fillers take,
+/// applies its held `friday → 5` (Studio copies the result), re-runs it (a new version),
+/// deletes the hello take (row gone, audio unlinked), takes a `Navigate` from a second
+/// Open Studio, and closes its window. The reopened Studio restores the saved selection.
+fn studio_actions(
+    s: &mut Session,
+    dir: &Path,
+    fillers: &Path,
+    hello: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let a = held_take(s, fillers, true, 0)?;
+    let held = a["clean"]["held"].as_array().map_or(0, Vec::len);
+    checks.push(check(
+        "fillers_take_held_edit",
+        held == 1,
+        a["clean"].to_string(),
+    ));
+    let b = held_take(s, hello, true, 0)?;
+    checks.push(check(
+        "hello_take",
+        words(b["text"].as_str().unwrap_or_default()) == ["hello", "world"],
+        b["text"].to_string(),
+    ));
+    takes.extend([a, b]);
+    close_textedit();
+    std::thread::sleep(Duration::from_secs(1));
+    let db = run_db();
+    let ids = take_ids(&db)?;
+    let [a_id, b_id] = [ids[0].clone(), ids[1].clone()];
+
+    let script = dir.join("studio-script.json");
+    std::fs::write(
+        &script,
+        serde_json::to_string_pretty(&json!([
+            "select 1",
+            "pin",
+            "wait pinned",
+            "apply",
+            "wait copied",
+            "rerun",
+            "wait versions 3",
+            "select 0",
+            "delete",
+            "wait gone",
+            "wait navigate",
+            "wait ms 1500",
+            "close"
+        ]))?,
+    )?;
+    let log_from = crate::studio::log_len();
+    let agent_from = agent_log().len();
+    s.studio_open_with(&[
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    // A second Open Studio while it runs: the agent sends `Navigate` (02b).
+    std::thread::sleep(Duration::from_secs(4));
+    s.studio_open()?;
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = Command::new("screencapture")
+        .args(["-x", "-C"])
+        .arg(dir.join("studio.png"))
+        .status();
+    let gone = crate::studio::wait_gone(Duration::from_secs(120));
+    checks.push(check(
+        "studio_closes_its_window_and_exits",
+        gone.is_some(),
+        format!("{gone:?}"),
+    ));
+    let log = crate::studio::log_since(log_from);
+    checks.push(check(
+        "studio_connected_over_ipc",
+        log.contains("connected to the agent"),
+        "",
+    ));
+    let steps: Vec<&str> = log.lines().filter(|l| l.contains("harness step")).collect();
+    checks.push(check(
+        "every_script_step_ok",
+        steps.len() == 13 && steps.iter().all(|l| l.contains("ok=true")),
+        steps.join(" | "),
+    ));
+    std::fs::write(dir.join("studio.log"), &log)?;
+
+    // What the agent stored, read from the run's History.
+    let c = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let pinned: bool = c.query_row(
+        "SELECT pinned_at_ms IS NOT NULL FROM takes WHERE id = ?1",
+        [&a_id],
+        |r| r.get(0),
+    )?;
+    checks.push(check("pinned_over_ipc", pinned, a_id.clone()));
+    let mut stmt = c.prepare(
+        "SELECT purpose, clean_text, raw_text,
+                json_array_length(json_extract(clean_record_json, '$.record.held_back'))
+         FROM transcript_versions WHERE take_id = ?1 ORDER BY ordinal",
+    )?;
+    let versions: Vec<(String, String, String, Option<i64>)> = stmt
+        .query_map([&a_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let purposes: Vec<&str> = versions.iter().map(|v| v.0.as_str()).collect();
+    checks.push(check(
+        "versions_original_override_rerun",
+        purposes == ["original", "held_override", "rerun"],
+        format!("{purposes:?}"),
+    ));
+    let over = versions.iter().find(|v| v.0 == "held_override");
+    checks.push(check(
+        "held_override_version",
+        over.is_some_and(|v| {
+            let w = words(&v.1);
+            w.iter().any(|x| x == "5") && !w.iter().any(|x| x == "friday") && v.3 == Some(0)
+        }),
+        format!(
+            "{} ⟶ {}",
+            over.map_or(-1, |v| v.3.unwrap_or(-1)),
+            over.map(|v| v.1.clone()).unwrap_or_default()
+        ),
+    ));
+    let overrides: i64 = c.query_row(
+        "SELECT count(*) FROM held_overrides WHERE take_id = ?1 AND action = 'copy'
+           AND result_version_id IS NOT NULL",
+        [&a_id],
+        |r| r.get(0),
+    )?;
+    checks.push(check(
+        "held_override_logged",
+        overrides == 1,
+        overrides.to_string(),
+    ));
+    let rerun = versions.iter().find(|v| v.0 == "rerun");
+    checks.push(check(
+        "rerun_new_version",
+        rerun.is_some_and(|v| words(&v.2).iter().any(|w| w == "friday" || w == "ship")),
+        format!("{:?}", rerun.map(|v| (&v.1, &v.2))),
+    ));
+    let rerun_attempts: i64 = c.query_row(
+        "SELECT count(*) FROM delivery_attempts WHERE take_id = ?1",
+        [&a_id],
+        |r| r.get(0),
+    )?;
+    checks.push(check(
+        "rerun_never_delivered",
+        rerun_attempts == 1,
+        format!("{rerun_attempts} attempts (the original only)"),
+    ));
+    let b_row: i64 = c.query_row("SELECT count(*) FROM takes WHERE id = ?1", [&b_id], |r| {
+        r.get(0)
+    })?;
+    let unlinked: i64 = c.query_row(
+        "SELECT count(*) FROM purge_queue WHERE entity_id = ?1 AND kind = 'take'
+           AND unlinked_at_ms IS NOT NULL",
+        [&b_id],
+        |r| r.get(0),
+    )?;
+    let spool = dir.join("history/takes").join(&b_id);
+    checks.push(check(
+        "deleted_take_and_audio_unlinked",
+        b_row == 0 && unlinked == 1 && !spool.exists(),
+        format!(
+            "row={b_row} unlinked={unlinked} spool_exists={}",
+            spool.exists()
+        ),
+    ));
+    let alog = agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    checks.push(check(
+        "agent_logged_actions",
+        [
+            "history: pin",
+            "history: held edit resolved",
+            "history: re-run stored",
+            "history: deleted",
+            "navigate sent",
+            "studio state saved",
+        ]
+        .iter()
+        .all(|l| alog.contains(l)),
+        alog.lines()
+            .filter(|l| {
+                l.contains("history:") || l.contains("navigate") || l.contains("studio state")
+            })
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | "),
+    ));
+
+    // Reopened, Studio restores the selection the agent kept from the close (13 §3.3.1).
+    let log_from = crate::studio::log_len();
+    s.studio_open()?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    std::thread::sleep(Duration::from_secs(4));
+    let log = crate::studio::log_since(log_from);
+    let restored = log.lines().find(|l| l.contains("ui state restored"));
+    checks.push(check(
+        "reopened_restores_selection",
+        running.is_some() && restored.is_some_and(|l| l.contains("selected=true")),
+        restored.unwrap_or("no restore line").trim().to_owned(),
+    ));
+    let how = crate::studio::close();
+    let gone = crate::studio::wait_gone(Duration::from_secs(5));
+    checks.push(check(
+        "reopened_studio_quits",
+        gone.is_some(),
+        format!("{how}: {gone:?}"),
+    ));
+    let agent_alive = Command::new("pgrep")
+        .args(["-f", "Parliq Dev.app/Contents/MacOS/parliq"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    checks.push(check("agent_keeps_running", agent_alive, ""));
+    Ok(())
+}
+
+/// The run's take IDs, oldest first.
+fn take_ids(db: &Path) -> Result<Vec<String>> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = c.prepare("SELECT id FROM takes ORDER BY accepted_at_ms, id")?;
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    ensure!(
+        ids.len() >= 2,
+        "expected two takes in the run's History, found {}",
+        ids.len()
+    );
+    Ok(ids)
+}
+
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history";
+pub const SCENARIOS: &str = "hello, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -847,8 +1164,9 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     if warming {
         extra.extend(["--harness-load-delay-ms", "6000"]);
     }
-    // cleanup-fillers: a fixture user rule that G1 must hold ("would add a number").
-    if scenario == "cleanup-fillers" {
+    // cleanup-fillers: a fixture user rule that G1 must hold ("would add a number");
+    // studio-actions applies that held edit from Studio.
+    if ["cleanup-fillers", "studio-actions"].contains(&scenario) {
         extra.extend(["--user-rule", "friday=5"]);
     }
     launch_with(&app, &extra)?;
@@ -857,13 +1175,14 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     // typed defaults, so a run that changed one (settings-live) can't leak into the next.
     // Only `settings-live` needs IPC; the others go on without it (an agent without
     // History, e.g. on a store migrated by a newer build, serves no socket).
-    let ipc_wait = Duration::from_secs(if scenario == "settings-live" { 30 } else { 5 });
+    let needs_ipc = ["settings-live", "per-app-style", "studio-actions"].contains(&scenario);
+    let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
     let mut ipc = match IpcClient::connect(&crate::ipc::socket_path(profile)?, ipc_wait) {
         Ok(mut c) => {
             reset_settings(&mut c)?;
             Some(c)
         }
-        Err(e) if scenario != "settings-live" => {
+        Err(e) if !needs_ipc => {
             println!("warning: settings not reset ({e:#})");
             None
         }
@@ -878,6 +1197,9 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     let mut checks = Vec::new();
     let mut takes = Vec::new();
     let sentinel = format!("parliq-e2e-sentinel-{ts}");
+    // studio-actions: Studio copies the applied held edit (13 §2.6), so the board then
+    // holds that text, not the sentinel.
+    let mut expected_board: Option<String> = None;
     let result = (|| -> Result<()> {
         set_clipboard(&sentinel)?;
         if !["draft-secure-field", "recover-after-kill", "quit-drain"].contains(&scenario) {
@@ -1000,6 +1322,14 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "settings-live" => {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
                 settings_live(&mut s, ipc, &hello, &mut checks, &mut takes)?;
+            }
+            "per-app-style" => {
+                let ipc = ipc.as_mut().context("agent IPC socket")?;
+                per_app_style(&mut s, ipc, &fillers, &mut checks, &mut takes)?;
+            }
+            "studio-actions" => {
+                studio_actions(&mut s, &dir, &fillers, &hello, &mut checks, &mut takes)?;
+                expected_board = Some(checks_board(&checks));
             }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.
@@ -1538,11 +1868,18 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(800));
         let board = clipboard();
-        checks.push(check(
-            "clipboard_unchanged",
-            board == sentinel,
-            format!("{board:?}"),
-        ));
+        match &expected_board {
+            None => checks.push(check(
+                "clipboard_unchanged",
+                board == sentinel,
+                format!("{board:?}"),
+            )),
+            Some(applied) => checks.push(check(
+                "clipboard_holds_applied_edit",
+                !applied.is_empty() && board == *applied,
+                format!("{board:?} vs {applied:?}"),
+            )),
+        }
         Ok(())
     })();
     // HUD order for the last take: arming → listening → … → done → hidden.

@@ -1,9 +1,10 @@
 //! Studio's state and its handlers (13 §3.3.1 shell, §3.3.2 History, §4.4 keys).
 
-use crate::agent_link::{AgentLink, AgentRequest, LinkError};
+use crate::agent_link::{AgentLink, AgentRequest, LinkEvent};
 use crate::backend::{Backend, ReadyAudio, Reply, Request};
 use crate::search;
-use parliq_core::{PatchId, TakeId};
+use parliq_core::{PatchId, TakeId, TranscriptVersionId};
+use parliq_ipc::{EntityRef, StudioTab, StudioUiState};
 use parliq_store::{CleanData, HistoryCursor, HistoryRow, TakeDetail};
 use rune::{Key, KeyEvent, Player, PlayerState, TextEdit, Tx};
 use std::time::Duration;
@@ -29,6 +30,26 @@ impl Tab {
             "settings" => Tab::Settings,
             _ => return None,
         })
+    }
+
+    /// 02b `StudioTab` (navigation and saved UI state). Tabs Studio doesn't have yet
+    /// open History.
+    pub fn from_ipc(t: StudioTab) -> Tab {
+        match t {
+            StudioTab::Vocabulary => Tab::Vocabulary,
+            StudioTab::Labs => Tab::Labs,
+            StudioTab::Settings => Tab::Settings,
+            StudioTab::History | StudioTab::Onboarding | StudioTab::About => Tab::History,
+        }
+    }
+
+    pub fn to_ipc(self) -> StudioTab {
+        match self {
+            Tab::History => StudioTab::History,
+            Tab::Vocabulary => StudioTab::Vocabulary,
+            Tab::Labs => StudioTab::Labs,
+            Tab::Settings => StudioTab::Settings,
+        }
     }
 
     pub fn rail_label(self) -> &'static str {
@@ -83,6 +104,17 @@ pub struct Studio {
     pub confirm_delete: Option<TakeId>,
     pub export: Option<crate::audio::ExportDir>,
     waker: Option<rune::Waker>,
+    /// The agent stored a held override: copy that version's text once its detail lands
+    /// (13 §2.6 step 4: apply outside the editor copies; nothing is re-pasted).
+    pending_copy: Option<TranscriptVersionId>,
+    /// An agent event changed History: re-read the list (and the open take) once.
+    stale: Option<Option<TakeId>>,
+    /// Held edits applied and copied, and tab switches from the agent, this session
+    /// (counted for the dev harness's waits and the log).
+    pub copied: u32,
+    pub navigated: u32,
+    #[cfg(feature = "dev-harness")]
+    pub harness: Option<crate::harness::Script>,
 }
 
 impl Studio {
@@ -111,6 +143,12 @@ impl Studio {
             confirm_delete: None,
             export,
             waker: None,
+            pending_copy: None,
+            stale: None,
+            copied: 0,
+            navigated: 0,
+            #[cfg(feature = "dev-harness")]
+            harness: None,
         };
         s.reload();
         // Headless runs serve inline: land the first page (and its first detail) now.
@@ -118,8 +156,41 @@ impl Studio {
         s
     }
 
+    /// Restores the UI state the agent kept from the last close (13 §3.3.1). An explicit
+    /// `--tab` from the menu wins over the saved tab.
+    pub fn restore(&mut self, saved: StudioUiState, keep_tab: bool) {
+        tracing::info!(
+            tab = ?saved.tab,
+            selected = saved.selected.is_some(),
+            query = !saved.query.is_empty(),
+            "ui state restored"
+        );
+        if !keep_tab && let Some(t) = saved.tab {
+            self.tab = Tab::from_ipc(t);
+        }
+        if !saved.query.is_empty() {
+            self.search = TextEdit::new(&saved.query);
+            self.query = saved.query;
+            self.reload();
+        }
+        if let Some(take) = saved.selected {
+            self.select(take);
+        }
+        self.pump();
+    }
+
+    /// What 13 §3.3.1 restores next time: tab, selection and query.
+    pub fn ui_state(&self) -> StudioUiState {
+        StudioUiState {
+            tab: Some(self.tab.to_ipc()),
+            selected: self.selected,
+            query: self.query.clone(),
+        }
+    }
+
     pub fn set_waker(&mut self, waker: rune::Waker) {
         self.backend.set_waker(waker.clone());
+        self.link.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -234,8 +305,104 @@ impl Studio {
     fn ask(&mut self, req: AgentRequest, what: &str) {
         self.notice = Some(match self.link.request(req) {
             Ok(()) => format!("{what}: sent to the agent"),
-            Err(e @ LinkError::NotConnected) => format!("{what} · {e}"),
+            Err(e) => format!("{what} · {e}"),
         });
+    }
+
+    /// What the agent reported since the last frame.
+    fn link_events(&mut self) -> bool {
+        let events = self.link.poll();
+        let changed = !events.is_empty();
+        for e in events {
+            match e {
+                LinkEvent::Done { req, result } => {
+                    let what = req.what();
+                    tracing::info!(what, ok = result.is_ok(), "agent request done");
+                    self.notice = Some(match (&req, result) {
+                        (AgentRequest::Rerun { .. }, Ok(_)) => {
+                            "re-run: the agent is transcribing; the new version appears here".into()
+                        }
+                        (
+                            AgentRequest::ApplyHeld { take, .. },
+                            Ok(Some(EntityRef::Transcript(v))),
+                        ) => {
+                            self.pending_copy = Some(v);
+                            self.stale = Some(Some(*take));
+                            "apply held edit: stored as a new version".into()
+                        }
+                        (AgentRequest::Delete { take, .. }, Ok(_)) => {
+                            self.forget(*take);
+                            "deleted the take and its audio".into()
+                        }
+                        (_, Ok(_)) => format!("{what}: done"),
+                        (_, Err(m)) => format!("{what} · {m}"),
+                    });
+                }
+                LinkEvent::HistoryChanged { take } => {
+                    // One re-read per frame, however many commits arrived.
+                    self.stale = Some(match self.stale {
+                        None => take,
+                        Some(prev) if prev == take => prev,
+                        Some(_) => None,
+                    });
+                }
+                LinkEvent::Gone(take) => {
+                    self.forget(take);
+                    self.stale = Some(None);
+                }
+                LinkEvent::Navigate(tab) => {
+                    tracing::info!(?tab, "navigate");
+                    self.tab = Tab::from_ipc(tab);
+                    self.navigated += 1;
+                }
+                LinkEvent::Lost => {
+                    self.notice = Some("the agent went away; History is read-only".into());
+                }
+            }
+        }
+        changed
+    }
+
+    /// Drops a deleted take from the view, its audio included (02b rule 2).
+    fn forget(&mut self, take: TakeId) {
+        self.rows.retain(|r| r.take != take);
+        self.rows_version += 1;
+        if self.selected == Some(take) {
+            self.stop_audio();
+            self.selected = None;
+            self.confirm_delete = None;
+            self.detail = Detail::Failed("this take is gone".into());
+        }
+    }
+
+    /// Re-reads after agent events: the list, and the open take if it may have changed.
+    fn refresh(&mut self) {
+        let Some(which) = self.stale.take() else {
+            return;
+        };
+        self.reload();
+        if let Some(sel) = self.selected
+            && which.is_none_or(|t| t == sel)
+        {
+            self.backend.send(Request::Detail { take: sel });
+        }
+    }
+
+    /// Copies a stored held override's text once its version is in the open detail.
+    fn copy_pending(&mut self, tx: &mut Tx) {
+        let Some(v) = self.pending_copy else { return };
+        let Some(text) = self
+            .detail()
+            .and_then(|d| d.versions.iter().find(|x| x.id == v))
+            .map(|x| x.final_text().to_owned())
+        else {
+            return;
+        };
+        tx.copy(text);
+        self.pending_copy = None;
+        self.copied += 1;
+        self.notice = Some("applied the held edit · copied".into());
+        tracing::info!("held edit applied and copied");
     }
 
     /// `R`: re-transcribe with the current model (02b `Rerun`, through the agent).
@@ -275,8 +442,12 @@ impl Studio {
 
     pub fn apply_patch(&mut self, patch: PatchId) {
         let Some(d) = self.detail() else { return };
+        let Some(version) = d.latest().map(|v| v.id) else {
+            return;
+        };
         let req = AgentRequest::ApplyHeld {
             take: d.summary.take,
+            version,
             expected: d.summary.revision,
             patch,
         };
@@ -400,7 +571,10 @@ impl Studio {
 
     /// Before every frame: replies, the search box, and the playhead while audio plays.
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
-        let mut changed = self.pump();
+        let mut changed = self.link_events();
+        self.refresh();
+        changed |= self.pump();
+        self.copy_pending(tx);
         if self.search.text != self.query {
             self.query = self.search.text.clone();
             self.selected = None;
@@ -415,6 +589,12 @@ impl Studio {
             && matches!(p.state(), PlayerState::Playing)
         {
             tx.wake_after(Duration::from_millis(100));
+            changed = true;
+        }
+        #[cfg(feature = "dev-harness")]
+        if let Some(mut h) = self.harness.take() {
+            h.tick(self, tx);
+            self.harness = Some(h);
             changed = true;
         }
         changed

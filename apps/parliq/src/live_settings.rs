@@ -4,8 +4,9 @@
 //! active or in flight, so a change never alters a running take; it then governs the next
 //! press. Each accepted take is stamped with the revision it was admitted under.
 
+use parliq_audio::capture::CaptureCmd;
 use parliq_core::SettingsRevision;
-use parliq_core::settings::SettingsV1;
+use parliq_core::settings::{ChannelSelection, DeviceSelection, SettingsV1};
 use parliq_deliver::HoldConfig;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +68,11 @@ impl LiveSettings {
         self.current.audio.warm_window.duration()
     }
 
+    /// `audio.device` and `audio.channel` for the capture owner (`CaptureCmd::SetInput`).
+    pub fn input(&self) -> CaptureCmd {
+        input_cmd(&self.current)
+    }
+
     /// The part of 02b `ResolvedTakeSettings` the agent resolves today, versioned. Target
     /// bundle ID, model and cleanup profile digests join as their owners land.
     pub fn resolved_json(&self) -> serde_json::Value {
@@ -81,6 +87,23 @@ impl LiveSettings {
             "lists": s.cleanup.lists_for(style),
             "output": s.output,
         })
+    }
+}
+
+/// 02b `audio.device` / `audio.channel` → the capture owner's input. `SystemDefault`
+/// leaves the choice to the platform default input (`prefer_non_bluetooth` needs device
+/// enumeration, which the Settings › Audio picker brings); `Auto` takes channel 0 (03
+/// step 2, initial).
+pub fn input_cmd(s: &SettingsV1) -> CaptureCmd {
+    CaptureCmd::SetInput {
+        device_uid: match &s.audio.device {
+            DeviceSelection::SystemDefault { .. } => None,
+            DeviceSelection::Explicit { uid } => Some(uid.clone()),
+        },
+        channel: match s.audio.channel {
+            ChannelSelection::Auto => 0,
+            ChannelSelection::Index(n) => usize::from(n),
+        },
     }
 }
 

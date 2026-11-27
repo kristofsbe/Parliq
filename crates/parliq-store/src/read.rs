@@ -4,6 +4,7 @@ use crate::codes::{AudioRowState, Code, OutputRowState, TakeRowState};
 use crate::recover::parse_id;
 use crate::retention::{PurgeKey, PurgeKind};
 use crate::{StoreError, schema};
+pub use parliq_core::history::TakeSummary;
 use parliq_core::{
     AudioArtifactId, CaptureStart, CoverageCause, DraftId, DumpId, OnsetEvidence, Sha256,
     StartCoverage, TakeId, TranscriptVersionId,
@@ -51,24 +52,6 @@ pub struct DraftSummary {
     pub reason: String,
     pub text: String,
     pub sent: bool,
-}
-
-/// The persisted take row, typed (History detail and recovery use it).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TakeSummary {
-    pub take: TakeId,
-    pub dump: DumpId,
-    pub ordinal: u64,
-    pub revision: u64,
-    pub state: TakeRowState,
-    pub output: OutputRowState,
-    pub audio: AudioRowState,
-    pub capture_start: Option<CaptureStart>,
-    pub coverage: Option<StartCoverage>,
-    pub start_uncovered_us: Option<i64>,
-    pub sample_ready_us: Option<i64>,
-    pub ready_cue_us: Option<i64>,
-    pub clip_suspected: Option<OnsetEvidence>,
 }
 
 /// Paste Last eligibility (06):

@@ -1,10 +1,11 @@
 //! Where Studio's History data comes from, off the UI thread.
 //!
-//! [`HistorySource`] is the seam: today [`LocalStore`] reads the agent's database through
-//! a read-only connection and sealed audio through the spool reader (ADR-064 · Studio
-//! reads History before IPC). When agent IPC lands, an IPC client implements the same
-//! trait with `ListHistory`, `GetTake` and `AcquireAudio`/`ReadAudio` (02b) and Studio's
-//! views don't change.
+//! [`HistorySource`] is the seam. [`IpcHistory`] asks the agent (02b `ListHistory`,
+//! `GetTake`, `AcquireAudio`/`ReadAudio` under a playback lease), so a delete or expiry
+//! racing a read is decided by the agent. [`LocalStore`] reads the agent's database
+//! through a read-only connection and sealed audio through the spool reader; it is the
+//! fallback while no agent answers (13 §1: Studio may read the store; never write), and
+//! what headless snapshots on desk-1 use (ADR "Studio over IPC").
 
 use parliq_audio::spool::SpoolReader;
 use parliq_core::{SampleIndex, TakeId};
@@ -81,6 +82,110 @@ impl HistorySource for LocalStore {
             .range(SampleIndex(0)..r.end())
             .map_err(|e| format!("audio unreadable: {e}"))?;
         Ok(TakeAudio { take, pcm })
+    }
+}
+
+/// History over the agent's socket (02b §Studio IPC).
+pub struct IpcHistory(pub std::sync::Arc<crate::ipc_client::Client>);
+
+impl IpcHistory {
+    fn call(&self, req: parliq_ipc::IpcRequest) -> Result<parliq_ipc::IpcResponse, String> {
+        self.0.call(req, crate::ipc_client::CALL_TIMEOUT)
+    }
+}
+
+impl HistorySource for IpcHistory {
+    fn list(
+        &mut self,
+        filter: &HistoryFilter,
+        after: Option<HistoryCursor>,
+    ) -> Result<Vec<HistoryRow>, String> {
+        use parliq_ipc::{IpcRequest, IpcResponse, Page};
+        let page = Page {
+            cursor: after.as_ref().map(parliq_ipc::encode_history_cursor),
+            limit: PAGE as u16,
+        };
+        match self.call(IpcRequest::ListHistory {
+            query: filter.clone(),
+            page,
+        })? {
+            IpcResponse::History(p) => Ok(p.items),
+            other => {
+                Err(crate::ipc_client::refused(&other).unwrap_or_else(|| "unexpected reply".into()))
+            }
+        }
+    }
+
+    fn detail(&mut self, take: TakeId) -> Result<Option<TakeDetail>, String> {
+        use parliq_ipc::{ErrorCode, IpcRequest, IpcResponse, Page};
+        match self.call(IpcRequest::GetTake {
+            take,
+            page: Page::default(),
+        })? {
+            IpcResponse::Take { view } => Ok(Some(*view)),
+            IpcResponse::Error {
+                code: ErrorCode::Gone | ErrorCode::Missing,
+                ..
+            } => Ok(None),
+            other => {
+                Err(crate::ipc_client::refused(&other).unwrap_or_else(|| "unexpected reply".into()))
+            }
+        }
+    }
+
+    /// Reads the whole take under one playback lease, in 02b's bounded chunks, then
+    /// releases it. A delete during the read revokes the lease and the read fails.
+    fn audio(&mut self, take: TakeId, _: &AudioInfo) -> Result<TakeAudio, String> {
+        use parliq_ipc::{ErrorCode, IpcRequest, IpcResponse};
+        let (lease, end) = match self.call(IpcRequest::AcquireAudio { take })? {
+            IpcResponse::AudioLease { lease, end, .. } => (lease, end),
+            IpcResponse::Error {
+                code: ErrorCode::AudioExpired,
+                ..
+            } => return Err("audio expired (retention)".into()),
+            IpcResponse::Error {
+                code: ErrorCode::Gone,
+                ..
+            } => return Err("this take is gone".into()),
+            other => {
+                return Err(crate::ipc_client::refused(&other).map_or_else(
+                    || "unexpected reply".into(),
+                    |m| format!("audio unavailable: {m}"),
+                ));
+            }
+        };
+        let mut pcm = Vec::with_capacity(end.0 as usize);
+        let read = loop {
+            let req = IpcRequest::ReadAudio {
+                lease,
+                start: SampleIndex(pcm.len() as u64),
+                frames: parliq_ipc::MAX_AUDIO_FRAMES,
+            };
+            match self.call(req) {
+                Ok(IpcResponse::AudioChunk {
+                    frames,
+                    pcm_s16le_base64,
+                    end,
+                    ..
+                }) => match parliq_ipc::worker::decode_pcm(&pcm_s16le_base64, frames) {
+                    Ok(chunk) => {
+                        pcm.extend(chunk);
+                        if end || frames == 0 {
+                            break Ok(());
+                        }
+                    }
+                    Err(e) => break Err(e.to_string()),
+                },
+                Ok(other) => {
+                    break Err(crate::ipc_client::refused(&other)
+                        .unwrap_or_else(|| "unexpected reply".into()));
+                }
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = self.call(IpcRequest::ReleaseLease { lease });
+        read.map(|()| TakeAudio { take, pcm })
+            .map_err(|e| format!("audio unreadable: {e}"))
     }
 }
 

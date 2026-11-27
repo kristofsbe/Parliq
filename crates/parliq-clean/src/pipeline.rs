@@ -323,9 +323,18 @@ pub(crate) fn preview(
     }
 }
 
+/// What [`render_with`] needs from a cleanup result: a live `CleanResult` or a stored
+/// `CleanRecord` (History's apply, 02b `ResolveHeld`).
+pub(crate) struct Held<'a> {
+    pub source: &'a str,
+    pub applied: &'a [Patch],
+    pub held_back: &'a [parliq_core::text::HeldBack],
+    pub heard_nothing: bool,
+}
+
 /// User override: applied + extra held patches, S8/S9 recomputed, G0 render integrity only.
 pub(crate) fn render_with(
-    res: &CleanResult<'_>,
+    res: Held<'_>,
     input: &CleanInput,
     rules: &Rules,
     cfg: &CleanConfig,
@@ -368,11 +377,11 @@ pub(crate) fn render_with(
         .filter(|p| !p.stage.is_decorator())
         .cloned()
         .collect();
-    for h in &res.held_back {
+    for h in res.held_back {
         if extra.contains(&h.patch.id) && !h.patch.stage.is_decorator() {
             // A whole list is applied together.
             if let Some(l) = h.patch.list_index() {
-                for g in &res.held_back {
+                for g in res.held_back {
                     if g.patch.list_index() == Some(l)
                         && !content.iter().any(|c| c.id == g.patch.id)
                     {

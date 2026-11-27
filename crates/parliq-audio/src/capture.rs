@@ -78,7 +78,7 @@ impl CaptureConfig {
 }
 
 /// Coordinator → capture owner. Gesture-scoped: a command for another gesture is ignored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureCmd {
     /// Physical press: start the mic if needed and admit a take once coverage is known.
     /// `take` names the take's spool directory and every spool notice.
@@ -107,6 +107,15 @@ pub enum CaptureCmd {
     /// A new `audio.warm_window` (02b, applied live). It governs every window started
     /// from now on; a running idle window ends now if the new one is off or already over.
     SetWarmWindow(Option<Duration>),
+    /// A new `audio.device` / `audio.channel` (02b, applied live between gestures): the
+    /// platform device UID (`None` = system default) and the channel taken from
+    /// multichannel devices. A changed device closes the prepared unit and any warm window,
+    /// so the next press prepares the new one. Sent during a take, it waits for the take
+    /// to end: a running take never changes input.
+    SetInput {
+        device_uid: Option<String>,
+        channel: usize,
+    },
     Shutdown,
 }
 
@@ -269,6 +278,8 @@ struct Owner<D: MicDriver> {
     mic: Mic,
     warm_until: Option<u64>,
     take: Option<Take>,
+    /// A `SetInput` that arrived during a take, applied once it ends.
+    pending_input: Option<(Option<String>, usize)>,
     /// The last reliable `N10`, for the next cold take's onset check.
     noise_ref: Option<NoiseRef>,
     scratch: Vec<f32>,
@@ -293,6 +304,7 @@ impl<D: MicDriver> Owner<D> {
             mic: Mic::Stopped,
             warm_until: None,
             take: None,
+            pending_input: None,
             noise_ref: None,
             scratch: Vec::with_capacity(8192),
             work: Work {
@@ -481,7 +493,32 @@ impl<D: MicDriver> Owner<D> {
                     }
                 }
             }
+            CaptureCmd::SetInput {
+                device_uid,
+                channel,
+            } => {
+                self.pending_input = Some((device_uid, channel));
+                self.apply_input();
+            }
             CaptureCmd::Shutdown => {}
+        }
+    }
+
+    /// Applies a pending `SetInput` once no take is open.
+    fn apply_input(&mut self) {
+        if self.take.is_some() {
+            return;
+        }
+        let Some((uid, channel)) = self.pending_input.take() else {
+            return;
+        };
+        self.cfg.channel = channel;
+        if self.cfg.capture.device_uid != uid {
+            tracing::info!(explicit = uid.is_some(), "input device changed");
+            self.cfg.capture.device_uid = uid;
+            self.stop_mic();
+            let _ = self.driver.close();
+            self.prepared = None;
         }
     }
 
@@ -605,6 +642,9 @@ impl<D: MicDriver> Owner<D> {
     }
 
     fn tick(&mut self) {
+        if self.pending_input.is_some() {
+            self.apply_input();
+        }
         let now = self.now();
         // Coverage for a pending take.
         if let Some(t) = self.take.as_mut()

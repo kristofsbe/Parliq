@@ -36,35 +36,11 @@ use std::borrow::Cow;
 pub use rules::{Owner, Rules, RulesError, RulesWarning, TermSpec, UserRuleSpec};
 pub use wordlists::CommonWords;
 
-/// Output style (07 §6.7). Labs' "cleanup off" means "don't call `clean`".
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum Style {
-    Light,
-    AsIType,
-    Verbatim,
-}
-
-/// The `cleanup.lists` setting (07 §S5L, 02b owns storage).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-pub enum Lists {
-    #[serde(rename = "off")]
-    Off,
-    #[serde(rename = "labels")]
-    Labels,
-    #[serde(rename = "labels+commands")]
-    LabelsCommands,
-}
-
-impl Lists {
-    /// Per-style default: Light `labels+commands`, As I type `labels`, Verbatim `off`.
-    pub fn default_for(style: Style) -> Self {
-        match style {
-            Style::Light => Lists::LabelsCommands,
-            Style::AsIType => Lists::Labels,
-            Style::Verbatim => Lists::Off,
-        }
-    }
-}
+/// Output style (07 §6.7) and the `cleanup.lists` setting (07 §S5L): one type each,
+/// defined in `parliq-core` with the settings that store them (02b `OutputStyle` is a type
+/// alias for 07's `Style`). Wire names are snake-case (`light`, `as_i_type`, `verbatim`;
+/// `off`, `labels`, `labels+commands`). Labs' "cleanup off" means "don't call `clean`".
+pub use parliq_core::settings::{ListsSetting as Lists, OutputStyle as Style};
 
 /// Caret context read during speech (06 prepared delivery), borrowed from
 /// `parliq_core::CaretContext` by the caller.
@@ -245,6 +221,134 @@ impl Default for CleanConfig {
     }
 }
 
+impl StageSet {
+    /// Settings › Cleanup per-stage toggles (02b `cleanup.stages`, S2–S8) onto the
+    /// pipeline's stages. S5L follows S5 (it is part of the dictionary stage's list rules;
+    /// `cleanup.lists` chooses its mode), and S9 join stays on: 07 owns it, not a toggle.
+    pub fn from_settings(s: &parliq_core::settings::CleanupStages) -> Self {
+        Self {
+            commands: s.s2,
+            fillers: s.s3,
+            repairs: s.s4,
+            dictionary: s.s5,
+            lists: s.s5,
+            snap: s.s6,
+            numbers: s.s7,
+            style: s.s8,
+            join: true,
+        }
+    }
+}
+
+/// The current `clean_profile` format (02b: "the complete validated `CleanConfig` from 07
+/// with a version").
+pub const CLEAN_PROFILE_VERSION: u32 = 1;
+
+/// 02b `cleanup.clean_profile`: the tunable part of [`CleanConfig`] with its version.
+/// Stages come from `cleanup.stages`, Labs flags from `labs.*`; neither is repeated here.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanProfile {
+    pub version: u32,
+    pub low_conf: f32,
+    pub snap: SnapConfig,
+    pub paragraph: ParagraphConfig,
+    pub survival_min: f32,
+    pub chunk_graphemes: u32,
+    pub align_cells_max: u32,
+    pub max_rounds: u8,
+}
+
+impl Default for CleanProfile {
+    fn default() -> Self {
+        let c = CleanConfig::default();
+        Self {
+            version: CLEAN_PROFILE_VERSION,
+            low_conf: c.low_conf,
+            snap: c.snap,
+            paragraph: c.paragraph,
+            survival_min: c.survival_min,
+            chunk_graphemes: c.chunk_graphemes,
+            align_cells_max: c.align_cells_max,
+            max_rounds: c.max_rounds,
+        }
+    }
+}
+
+/// Why a saved `clean_profile` was refused.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("clean_profile: {0}")]
+pub struct ProfileError(pub String);
+
+impl CleanProfile {
+    /// Decodes and validates a saved profile. Ranges are the ones 07's guards stay sound
+    /// in: a survival floor below 0.9 or a fourth candidate round would weaken G-checks.
+    pub fn from_json(v: &serde_json::Value) -> Result<Self, ProfileError> {
+        let p: CleanProfile =
+            serde_json::from_value(v.clone()).map_err(|e| ProfileError(e.to_string()))?;
+        p.validate()?;
+        Ok(p)
+    }
+
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        let bad = |m: &str| Err(ProfileError(m.into()));
+        if self.version != CLEAN_PROFILE_VERSION {
+            return bad("unsupported version");
+        }
+        if !(0.0..=1.0).contains(&self.low_conf) {
+            return bad("low_conf outside 0..=1");
+        }
+        if !(0.9..=1.0).contains(&self.survival_min) {
+            return bad("survival_min outside 0.9..=1");
+        }
+        if !(0.5..=1.0).contains(&self.snap.threshold) || !(0.0..=0.5).contains(&self.snap.margin) {
+            return bad("snap threshold or margin out of range");
+        }
+        if self.max_rounds == 0 || self.max_rounds > 3 {
+            return bad("max_rounds outside 1..=3");
+        }
+        if self.chunk_graphemes < 100 || self.align_cells_max < 10_000 {
+            return bad("chunk_graphemes or align_cells_max too small");
+        }
+        Ok(())
+    }
+
+    /// The pipeline config for these values and stages; Labs flags stay at their defaults.
+    pub fn to_config(&self, stages: StageSet) -> CleanConfig {
+        CleanConfig {
+            stages,
+            low_conf: self.low_conf,
+            snap: self.snap,
+            paragraph: self.paragraph,
+            survival_min: self.survival_min,
+            chunk_graphemes: self.chunk_graphemes,
+            align_cells_max: self.align_cells_max,
+            max_rounds: self.max_rounds,
+            ..CleanConfig::default()
+        }
+    }
+}
+
+/// [`CleanResult::render_with`] on a stored record (02b `ResolveHeld` from History): the
+/// record's source, applied and held-back patches, re-rendered with `extra` applied. The
+/// input must be the record's own raw transcript, style and lists, and `rules` must be at
+/// the record's `rules_revision`; a source mismatch is a [`RenderBug`], never a guess.
+pub fn render_record_with(
+    record: &CleanRecord,
+    input: &CleanInput,
+    rules: &Rules,
+    cfg: &CleanConfig,
+    extra: &[PatchId],
+) -> Result<String, RenderBug> {
+    let held = pipeline::Held {
+        source: &record.source,
+        applied: &record.applied,
+        held_back: &record.held_back,
+        heard_nothing: record.heard_nothing,
+    };
+    pipeline::render_with(held, input, rules, cfg, extra)
+}
+
 /// Reusable per-take buffers. Keep one per pipeline thread.
 #[derive(Default)]
 pub struct Scratch {
@@ -303,7 +407,13 @@ impl CleanResult<'_> {
         cfg: &CleanConfig,
         extra: &[PatchId],
     ) -> Result<String, RenderBug> {
-        pipeline::render_with(self, input, rules, cfg, extra)
+        let held = pipeline::Held {
+            source: &self.source,
+            applied: &self.applied,
+            held_back: &self.held_back,
+            heard_nothing: self.heard_nothing,
+        };
+        pipeline::render_with(held, input, rules, cfg, extra)
     }
 
     /// The owned record for persistence (02b `transcript_versions`).
@@ -523,5 +633,52 @@ pub mod testing {
                         | Stage::S9Join
                 ) && !p.replacement.is_empty())
         })
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    // Protects 02b `cleanup.clean_profile` and `cleanup.stages`: the default profile
+    // reproduces `CleanConfig::default()`, a profile that would weaken the guards is
+    // refused, and each S2–S8 toggle reaches exactly its stage (S9 join stays on).
+    #[test]
+    fn profile_and_stages() {
+        let p = CleanProfile::default();
+        let back = CleanProfile::from_json(&serde_json::to_value(p).unwrap()).unwrap();
+        let (c, d) = (back.to_config(StageSet::default()), CleanConfig::default());
+        assert_eq!(
+            (c.low_conf, c.survival_min, c.max_rounds, c.chunk_graphemes),
+            (d.low_conf, d.survival_min, d.max_rounds, d.chunk_graphemes)
+        );
+        for bad in [
+            serde_json::json!({ "survival_min": 0.5 }),
+            serde_json::json!({ "max_rounds": 4 }),
+            serde_json::json!({ "version": 2 }),
+            serde_json::json!({ "unknown": 1 }),
+        ] {
+            let mut v = serde_json::to_value(p).unwrap();
+            for (k, x) in bad.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            assert!(CleanProfile::from_json(&v).is_err(), "{bad}");
+        }
+        let all = parliq_core::settings::CleanupStages::default();
+        assert_eq!(StageSet::from_settings(&all), StageSet::default());
+        let off = |f: fn(&mut parliq_core::settings::CleanupStages)| {
+            let mut s = all;
+            f(&mut s);
+            StageSet::from_settings(&s)
+        };
+        assert!(!off(|s| s.s2 = false).commands);
+        assert!(!off(|s| s.s3 = false).fillers);
+        assert!(!off(|s| s.s4 = false).repairs);
+        let s5 = off(|s| s.s5 = false);
+        assert!(!s5.dictionary && !s5.lists);
+        assert!(!off(|s| s.s6 = false).snap);
+        assert!(!off(|s| s.s7 = false).numbers);
+        let s8 = off(|s| s.s8 = false);
+        assert!(!s8.style && s8.join);
     }
 }

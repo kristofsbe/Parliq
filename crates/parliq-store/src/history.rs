@@ -4,11 +4,15 @@
 //! Studio opens its own read-only connection ([`StoreReader::open_read_only`]); it never
 //! writes. Mutations (re-run, pin, delete, apply held) are agent IPC requests (02b).
 
-use crate::codes::{AttemptSource, AudioRowState, Code, OutputRowState, TakeRowState};
+use crate::codes::{AttemptSource, Code, OutputRowState, TakeRowState};
 use crate::delivery::{ClipboardDisposition, DeliveryEvidence, DeliveryOutcome, PasteRoute};
-use crate::read::{StoreReader, TakeSummary};
+use crate::read::StoreReader;
 use crate::recover::parse_id;
 use crate::{DB_FILE, StoreError, TranscriptPurpose, schema};
+pub use parliq_core::history::{
+    AttemptDetail, AudioInfo, CleanData, HistoryBadge, HistoryCursor, HistoryFilter, HistoryRow,
+    TakeDetail, VersionDetail,
+};
 use parliq_core::{
     AudioArtifactId, CleanRecord, DeliveryAttemptId, DumpId, Sha256, TakeId, TranscriptVersionId,
 };
@@ -17,169 +21,6 @@ use std::path::Path;
 
 /// Canonical sample rate (02 · Core types): 16 kHz mono.
 const SAMPLES_PER_MS: u64 = 16;
-
-/// A badge filter (`is:held`, …; 13 §3.3.2 search).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum HistoryBadge {
-    /// `◆N`: the latest version holds back cleanup edits.
-    Held,
-    /// `⌁`: kept as a draft (nothing was posted).
-    Draft,
-    /// `▣`: pinned to bench.
-    Pinned,
-    /// `✎`: edited later (a kept version exists).
-    Edited,
-    /// `×`: cancelled.
-    Cancelled,
-    /// `→`: sent, not verified.
-    Unconfirmed,
-    /// `✂?`: start not fully covered, or start may be cut.
-    Partial,
-}
-
-/// One History list query. `text` is matched (prefix, every word) against raw and final
-/// text through the FTS index; the filters AND together.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HistoryFilter {
-    pub text: Vec<String>,
-    /// Case-insensitive substring of the target app's name or bundle ID (`app:ghostty`).
-    pub app: Option<String>,
-    pub badges: Vec<HistoryBadge>,
-}
-
-/// Keyset cursor: rows strictly older than this (`accepted_at_ms`, take ID).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HistoryCursor {
-    pub accepted_at_ms: i64,
-    pub take: TakeId,
-}
-
-/// One History row (a take; 13 §3.3.2 list).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryRow {
-    pub take: TakeId,
-    pub dump: DumpId,
-    pub revision: u64,
-    pub accepted_at_ms: i64,
-    pub app_name: Option<String>,
-    pub app_bundle_id: Option<String>,
-    /// The latest version's final text (kept, else clean); empty when none or purged.
-    pub final_text: String,
-    pub duration_ms: Option<u64>,
-    pub state: TakeRowState,
-    pub output: OutputRowState,
-    /// Held-back edits in the latest version's cleanup record.
-    pub held: u32,
-    /// `start_coverage = partial` or `onset_clip_suspected`.
-    pub start_marked: bool,
-    pub pinned: bool,
-    pub edited: bool,
-    pub text_purged: bool,
-    /// Takes in this row's dump (`+n` when more than one).
-    pub dump_takes: u32,
-}
-
-impl HistoryRow {
-    pub fn cursor(&self) -> HistoryCursor {
-        HistoryCursor {
-            accepted_at_ms: self.accepted_at_ms,
-            take: self.take,
-        }
-    }
-}
-
-/// A version's cleanup record as stored (`clean_record_json`, `{"v":1,"record":…}`).
-#[derive(Clone, Debug, PartialEq)]
-pub enum CleanData {
-    /// Cleanup didn't run for this version (raw text delivered).
-    Absent,
-    Record(Box<CleanRecord>),
-    /// The JSON doesn't parse as this build's `CleanRecord` (a newer cleanup format).
-    Unreadable(String),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct VersionDetail {
-    pub id: TranscriptVersionId,
-    pub ordinal: u64,
-    pub purpose: TranscriptPurpose,
-    pub parent: Option<TranscriptVersionId>,
-    pub created_at_ms: i64,
-    pub model_id: String,
-    pub model_sha256: Sha256,
-    pub rule_revision: u64,
-    pub raw_text: String,
-    pub clean_text: String,
-    pub kept_text: Option<String>,
-    pub clean: CleanData,
-    /// `timing_json` (e.g. `key_up_to_transcript_ns`).
-    pub timing: serde_json::Value,
-}
-
-impl VersionDetail {
-    /// What this version delivers: kept text, else clean text.
-    pub fn final_text(&self) -> &str {
-        self.kept_text.as_deref().unwrap_or(&self.clean_text)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AttemptDetail {
-    pub id: DeliveryAttemptId,
-    pub created_at_ms: i64,
-    pub source: AttemptSource,
-    pub version: Option<TranscriptVersionId>,
-    pub outcome: Option<DeliveryOutcome>,
-    pub evidence: Option<DeliveryEvidence>,
-    pub clipboard: Option<ClipboardDisposition>,
-    pub route: Option<PasteRoute>,
-    pub target_name: Option<String>,
-    pub reason: Option<String>,
-    pub payload_bytes: Option<u64>,
-}
-
-/// The sealed audio artifact, as the store records it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AudioInfo {
-    pub artifact: AudioArtifactId,
-    pub state: AudioRowState,
-    pub samples: Option<u64>,
-    pub sha256: Option<Sha256>,
-}
-
-/// One take for the History detail pane.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TakeDetail {
-    pub summary: TakeSummary,
-    pub accepted_at_ms: i64,
-    pub app_name: Option<String>,
-    pub app_bundle_id: Option<String>,
-    pub audio: AudioInfo,
-    pub key_up_sample: Option<u64>,
-    pub fence_sample: Option<u64>,
-    pub model: Option<(String, Sha256)>,
-    pub settings_revision: u64,
-    pub rule_revision: u64,
-    pub timing: serde_json::Value,
-    pub pinned: bool,
-    pub text_purged: bool,
-    /// Oldest first.
-    pub versions: Vec<VersionDetail>,
-    /// Oldest first.
-    pub attempts: Vec<AttemptDetail>,
-}
-
-impl TakeDetail {
-    pub fn latest(&self) -> Option<&VersionDetail> {
-        self.versions.last()
-    }
-    /// The automatic attempt (the take's own delivery), if any.
-    pub fn automatic(&self) -> Option<&AttemptDetail> {
-        self.attempts
-            .iter()
-            .find(|a| a.source == AttemptSource::Automatic)
-    }
-}
 
 /// The latest version's held-back count, `0` without a record.
 const HELD_SQL: &str = "COALESCE(json_array_length(v.clean_record_json, '$.record.held_back'), 0)";

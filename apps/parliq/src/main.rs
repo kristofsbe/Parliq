@@ -18,6 +18,8 @@ mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod history_ops;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod ipc;
 #[cfg(all(test, unix))]
 mod ipc_tests;
@@ -204,16 +206,40 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
 /// stays light). **Thread:** any.
 #[cfg(target_os = "macos")]
 fn open_studio() {
-    let args = [
+    open_studio_with(&[]);
+}
+
+/// [`open_studio`] with extra arguments for a fresh Studio (the harness's script).
+#[cfg(target_os = "macos")]
+fn open_studio_with(extra: &[String]) {
+    let profile = parliq_macos::agent::running_profile();
+    // A running Studio switches tab over IPC (02b `Navigate`); LaunchServices below only
+    // brings it to the front, and passes the arguments to a fresh launch.
+    if let Some(ctx) = IPC.get()
+        && ctx.navigate(parliq_ipc::StudioTab::History)
+    {
+        tracing::info!("studio running: navigate sent");
+    }
+    let mut args = vec![
         "--data-dir".to_owned(),
         history_dir().to_string_lossy().into_owned(),
         "--tab".to_owned(),
         "history".to_owned(),
     ];
-    if let Err(error) = parliq_macos::studio::open(parliq_macos::agent::running_profile(), &args) {
+    if IPC.get().is_some()
+        && let Ok(path) = parliq_macos::ipc::socket_path(profile)
+    {
+        args.extend(["--socket".to_owned(), path.to_string_lossy().into_owned()]);
+    }
+    args.extend(extra.iter().cloned());
+    if let Err(error) = parliq_macos::studio::open(profile, &args) {
         tracing::warn!(%error, "could not open Studio");
     }
 }
+
+/// The IPC service, once listening: Open Studio uses it to reach a running Studio.
+#[cfg(target_os = "macos")]
+static IPC: std::sync::OnceLock<std::sync::Arc<ipc::Context>> = std::sync::OnceLock::new();
 
 /// 06 Quit: never hang more than ~2 s. The drain runs off main; a main-queue timer
 /// terminates regardless at the bound.
@@ -453,11 +479,15 @@ fn history_dir() -> PathBuf {
 #[cfg(target_os = "macos")]
 static HISTORY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// Called on the writer thread after each commit (commit revision, command kind, IDs).
+#[cfg(target_os = "macos")]
+type OnCommit = Box<dyn Fn(u64, &'static str, &parliq_store::CommitIds) + Send>;
+
 /// Opens History under the profile's instance lock (02b). Another running agent holds
 /// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
 fn open_store(
-    on_commit: Box<dyn Fn(u64, &'static str) + Send>,
+    on_commit: OnCommit,
 ) -> anyhow::Result<
     Option<(
         parliq_store::Store,
@@ -484,8 +514,8 @@ fn open_store(
                 parliq_store::StoreEvent::Committed {
                     commit_revision,
                     kind,
-                    ..
-                } => on_commit(commit_revision, kind),
+                    ids,
+                } => on_commit(commit_revision, kind, &ids),
             })),
             ..parliq_store::StoreOptions::default()
         },
@@ -594,6 +624,10 @@ fn start_dictation(
     // The Labs bench thread (09 §1): pre-empted by every gesture through the busy edge.
     let bench = Arc::new(bench::BenchHost::default());
     coord.set_busy_hook(bench.busy_hook());
+    // Cleanup's user rules (07 §6.2.3): only the harness's `--user-rule` until Settings ›
+    // Vocabulary writes rule revisions. History's re-run and apply compile the same ones.
+    #[allow(unused_mut)]
+    let mut user_rules: Vec<parliq_clean::UserRuleSpec> = Vec::new();
     #[cfg(feature = "dev-harness")]
     if let Some(sock) = arg_value(args, "--harness") {
         let d = drain.clone();
@@ -603,7 +637,7 @@ fn start_dictation(
             coord.mailbox(),
             now_ns,
             Box::new(move || quit_drained(d.clone())),
-            Box::new(open_studio),
+            Box::new(|extra: &[String]| open_studio_with(extra)),
             Box::new(move |v| match v.get("bench").and_then(|c| c.as_str()) {
                 Some("start") => match serde_json::from_value(v.clone()) {
                     Ok(spec) => match b.start(spec) {
@@ -618,7 +652,7 @@ fn start_dictation(
         )?;
         observer = Box::new(ipc::Tee(Box::new(obs), observer));
         // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.
-        let rules: Vec<parliq_clean::UserRuleSpec> = args
+        user_rules = args
             .windows(2)
             .filter(|w| w[0] == "--user-rule")
             .filter_map(|w| w[1].split_once('='))
@@ -629,8 +663,8 @@ fn start_dictation(
                 to: to.to_owned(),
             })
             .collect();
-        if !rules.is_empty() {
-            coord.set_user_rules(&rules);
+        if !user_rules.is_empty() {
+            coord.set_user_rules(&user_rules);
         }
     }
     coord.set_observer(observer);
@@ -674,8 +708,8 @@ fn start_dictation(
     #[cfg(not(feature = "dev-harness"))]
     let _ = args;
     let (h, st) = (hub.clone(), status.clone());
-    let (store, lock, report) = match open_store(Box::new(move |rev, kind| {
-        h.committed(&st, rev, kind);
+    let (store, lock, report) = match open_store(Box::new(move |rev, kind, ids| {
+        h.committed(&st, rev, kind, ids);
     })) {
         Ok(Some((store, lock, report))) => {
             let reader = store
@@ -721,7 +755,7 @@ fn start_dictation(
                     store: store.handle(),
                     reader,
                     engine: coord.engine(),
-                    model: Some(model),
+                    model: Some(model.clone()),
                     busy: coord.busy_flag(),
                 });
             }
@@ -768,7 +802,28 @@ fn start_dictation(
     // Studio / CLI IPC (02b): only with History, under the instance lock that makes
     // replacing a stale socket safe.
     if let Some(store) = &store {
-        start_ipc(store, coord.mailbox(), instance_id, status, hub);
+        let ops = history_ops::HistoryOps {
+            engine: Some(coord.engine()),
+            model: Some(model.clone()),
+            busy: coord.busy_flag(),
+            user_rules,
+            spool_root: history_dir().join("takes"),
+            leases: store.leases(),
+        };
+        let retention = retention_job
+            .as_ref()
+            .map(parliq_store::RetentionJob::waker);
+        start_ipc(
+            store,
+            coord.mailbox(),
+            IpcParts {
+                instance_id,
+                status,
+                hub,
+                ops,
+                retention,
+            },
+        );
     }
     let t = tap.clone();
     // Esc only during a gesture, ⌃⌥V only with an eligible payload (06).
@@ -840,15 +895,26 @@ fn dwell_of(d: parliq_core::settings::WarmDwell) -> parliq_engine::Dwell {
     }
 }
 
-/// Binds the profile's IPC socket and serves it on its own threads (02b §Studio IPC).
+/// What the IPC service gets from the dictation loop's setup.
 #[cfg(target_os = "macos")]
-fn start_ipc(
-    store: &parliq_store::Store,
-    mailbox: coordinator::Mailbox,
+struct IpcParts {
     instance_id: String,
     status: std::sync::Arc<ipc::StatusBoard>,
     hub: std::sync::Arc<ipc::Hub>,
-) {
+    ops: history_ops::HistoryOps,
+    retention: Option<parliq_store::RetentionWake>,
+}
+
+/// Binds the profile's IPC socket and serves it on its own threads (02b §Studio IPC).
+#[cfg(target_os = "macos")]
+fn start_ipc(store: &parliq_store::Store, mailbox: coordinator::Mailbox, parts: IpcParts) {
+    let IpcParts {
+        instance_id,
+        status,
+        hub,
+        ops,
+        retention,
+    } = parts;
     let db = store.db_path().to_owned();
     let ctx = std::sync::Arc::new(ipc::Context {
         instance_id,
@@ -873,6 +939,12 @@ fn start_ipc(
             tracing::error!(revision = revision.get(), "settings saved but not applied");
         }),
         settings_lock: std::sync::Mutex::new(()),
+        ops,
+        retention,
+        studio_state: std::sync::Mutex::new(None),
+        nav_ticket: Default::default(),
+        reruns: Default::default(),
+        rerun_gate: Default::default(),
     });
     let profile = parliq_macos::agent::running_profile();
     let bound = parliq_macos::ipc::socket_path(profile)
@@ -880,6 +952,7 @@ fn start_ipc(
     match bound {
         Ok(t) => {
             tracing::info!(path = %t.path().display(), "ipc listening");
+            let _ = IPC.set(ctx.clone());
             if let Err(e) = ipc::spawn(t, ctx) {
                 tracing::error!(error = %e, "ipc thread failed to start");
             }

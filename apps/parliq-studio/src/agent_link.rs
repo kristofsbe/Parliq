@@ -1,13 +1,20 @@
 //! Studio → agent requests (02b Studio IPC). Studio never mutates History itself: re-run,
 //! pin, delete and held-edit actions are agent requests, and live status comes from the
-//! agent. Until the IPC client lands, [`Disconnected`] answers every request with
-//! [`LinkError::NotConnected`], and the view says so instead of pretending.
-//!
-//! The IPC client implements [`AgentLink`] over `parliq-ipc` (`IpcRequest::Rerun`,
-//! `SetPin`, `DeleteHistory` after `PreviewDelete`, `ResolveHeld`, `GetStatus` /
-//! `Subscribe`) and is passed to `Studio::new` in place of `Disconnected`.
+//! agent. [`IpcAgent`] sends them over the agent's socket from a worker thread (the UI
+//! thread never waits) and turns the agent's events into [`LinkEvent`]s. Without an agent,
+//! [`Disconnected`] answers every request with [`LinkError::NotConnected`], and the view
+//! says so instead of pretending.
 
-use parliq_core::{PatchId, TakeId};
+use crate::ipc_client::{CALL_TIMEOUT, Client, refused};
+use parliq_core::{PatchId, TakeId, TranscriptVersionId};
+use parliq_ipc::{
+    EntityRef, HeldAction, HistoryEntity, IpcEvent, IpcRequest, IpcResponse, RerunKind, RerunSpec,
+    SettingsBasis, StatusDelta, StatusSnapshot, StudioTab, StudioUiState, Topic,
+};
+use std::collections::VecDeque;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// A History mutation, mirroring the 02b request it becomes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,36 +31,80 @@ pub enum AgentRequest {
     },
     /// `PreviewDelete` then `DeleteHistory` with the previewed impact digest.
     Delete { take: TakeId, expected: u64 },
-    /// `IpcRequest::ResolveHeld { version, expected, patch, action: Copy | NewDraft }`.
+    /// `IpcRequest::ResolveHeld { version, expected, patch, action: Copy }`: the agent
+    /// stores the override as a new version; Studio then copies its text (13 §2.6).
     ApplyHeld {
         take: TakeId,
+        version: TranscriptVersionId,
         expected: u64,
         patch: PatchId,
     },
 }
 
+impl AgentRequest {
+    pub fn what(&self) -> &'static str {
+        match self {
+            AgentRequest::Rerun { .. } => "re-run",
+            AgentRequest::SetPin { pinned: true, .. } => "pin to bench",
+            AgentRequest::SetPin { pinned: false, .. } => "unpin",
+            AgentRequest::Delete { .. } => "delete",
+            AgentRequest::ApplyHeld { .. } => "apply held edit",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
-    #[error("needs the agent: Studio ↔ agent IPC isn't connected in this build")]
+    #[error("needs the agent: Parliq isn't running or its socket didn't answer")]
     NotConnected,
 }
 
 /// The agent's live status for the header (02b `StatusSnapshot`), as Studio shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentStatus {
-    /// e.g. `idle · 18 MB · nemotron-0.6b`.
+    /// e.g. `agent · warm · mic on`.
     pub line: String,
 }
 
+/// What the agent told Studio since the last poll.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkEvent {
+    /// A request finished: `Ok` with the entity the agent named, or why it was refused.
+    Done {
+        req: AgentRequest,
+        result: Result<Option<EntityRef>, String>,
+    },
+    /// History changed (a take committed, a version arrived, a resnapshot): re-read.
+    HistoryChanged { take: Option<TakeId> },
+    /// A take was deleted: drop what Studio holds of it, audio included (02b rule 2).
+    Gone(TakeId),
+    /// Menu › Open Studio while Studio runs: switch tab, then acknowledge.
+    Navigate(StudioTab),
+    /// The agent went away.
+    Lost,
+}
+
 pub trait AgentLink {
-    /// Sends a mutation. `Ok` means the agent accepted it; the result arrives later as a
-    /// store change (`TakeCommitted` / `StoreChanged`), and History re-reads.
+    /// Sends a mutation. `Ok` means it was sent; its outcome arrives as
+    /// [`LinkEvent::Done`], and the change itself as [`LinkEvent::HistoryChanged`].
     fn request(&mut self, req: AgentRequest) -> Result<(), LinkError>;
     /// The latest status, if connected.
     fn status(&self) -> Option<AgentStatus>;
+    /// Events since the last poll (UI thread, never blocks).
+    fn poll(&mut self) -> Vec<LinkEvent> {
+        Vec::new()
+    }
+    /// The UI state saved at the last close (13 §3.3.1), if the agent kept one.
+    fn saved_state(&mut self) -> Option<StudioUiState> {
+        None
+    }
+    /// Sends the UI state on close; waits briefly (the process is about to exit).
+    fn save_state(&mut self, _state: StudioUiState) {}
+    /// Agent events wake the UI through this.
+    fn set_waker(&mut self, _waker: rune::Waker) {}
 }
 
-/// No agent connection (pre-IPC builds and dev runs against a seeded database).
+/// No agent connection (dev runs against a seeded database, or the agent isn't running).
 pub struct Disconnected;
 
 impl AgentLink for Disconnected {
@@ -63,5 +114,241 @@ impl AgentLink for Disconnected {
     }
     fn status(&self) -> Option<AgentStatus> {
         None
+    }
+}
+
+/// The agent over IPC.
+pub struct IpcAgent {
+    client: Arc<Client>,
+    work: Sender<AgentRequest>,
+    done: Arc<Mutex<VecDeque<LinkEvent>>>,
+    status: Option<StatusSnapshot>,
+    lost: bool,
+}
+
+impl IpcAgent {
+    /// Subscribes to History and status and starts the request worker.
+    pub fn start(client: Arc<Client>) -> Result<Self, String> {
+        let status = match client.call(IpcRequest::GetStatus, CALL_TIMEOUT)? {
+            IpcResponse::Status(s) => Some(s),
+            _ => None,
+        };
+        let sub = client.call(
+            IpcRequest::Subscribe {
+                after_status_revision: status.as_ref().map(|s| s.status_revision),
+                topics: vec![Topic::History, Topic::Status],
+            },
+            CALL_TIMEOUT,
+        )?;
+        if let Some(m) = refused(&sub) {
+            return Err(m);
+        }
+        let (work, rx) = mpsc::channel::<AgentRequest>();
+        let done: Arc<Mutex<VecDeque<LinkEvent>>> = Arc::default();
+        let (c, d) = (client.clone(), done.clone());
+        std::thread::Builder::new()
+            .name("studio-agent".into())
+            .spawn(move || {
+                for req in rx {
+                    let result = perform(&c, &req);
+                    if let Ok(mut q) = d.lock() {
+                        q.push_back(LinkEvent::Done { req, result });
+                    }
+                    // The reply itself woke nothing: the outcome is a UI change.
+                    c.wake();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let a = Self {
+            client,
+            work,
+            done,
+            status,
+            lost: false,
+        };
+        // A navigation still pending from before this Studio connected is for it.
+        if let Some(n) = a.status.as_ref().and_then(|s| s.navigation) {
+            a.ack(n.ticket);
+        }
+        Ok(a)
+    }
+
+    fn ack(&self, ticket: u64) {
+        let c = self.client.clone();
+        // Off the UI thread; the outcome doesn't matter (status drops it on Ack).
+        let _ = std::thread::Builder::new()
+            .name("studio-ack".into())
+            .spawn(move || {
+                let _ = c.call(IpcRequest::AckNavigation { ticket }, CALL_TIMEOUT);
+            });
+    }
+
+    fn apply_delta(&mut self, d: &StatusDelta) {
+        if let Some(s) = self.status.as_mut() {
+            if let Some(r) = d.residency {
+                s.residency = r;
+            }
+            if let Some(r) = d.settings_revision {
+                s.settings_revision = r;
+            }
+            if let Some(m) = d.mic_live {
+                s.mic_live = m;
+            }
+        }
+    }
+}
+
+/// One mutation, blocking on the worker thread.
+fn perform(c: &Client, req: &AgentRequest) -> Result<Option<EntityRef>, String> {
+    let call = |r: IpcRequest| -> Result<IpcResponse, String> {
+        let resp = c.call(r, CALL_TIMEOUT)?;
+        match refused(&resp) {
+            Some(m) => Err(m),
+            None => Ok(resp),
+        }
+    };
+    let ack = |r: IpcResponse| match r {
+        IpcResponse::Ack { entity, .. } => Ok(entity),
+        _ => Err("unexpected reply".to_owned()),
+    };
+    match *req {
+        AgentRequest::Rerun { take, expected } => ack(call(IpcRequest::Rerun {
+            take,
+            expected,
+            spec: RerunSpec {
+                kind: RerunKind::Speech,
+                basis: SettingsBasis::Current,
+                source_version: None,
+                model: None,
+                style: None,
+            },
+        })?),
+        AgentRequest::SetPin {
+            take,
+            expected,
+            pinned,
+        } => ack(call(IpcRequest::SetPin {
+            entity: HistoryEntity::Take(take),
+            expected,
+            pinned,
+        })?),
+        AgentRequest::Delete { take, expected } => {
+            let entity = HistoryEntity::Take(take);
+            let IpcResponse::DeletePreview(impact) = call(IpcRequest::PreviewDelete { entity })?
+            else {
+                return Err("unexpected reply".into());
+            };
+            if impact.revision != expected {
+                return Err("the take changed; look again before deleting".into());
+            }
+            ack(call(IpcRequest::DeleteHistory {
+                entity,
+                expected,
+                impact: impact.digest,
+            })?)
+        }
+        AgentRequest::ApplyHeld {
+            version,
+            expected,
+            patch,
+            ..
+        } => ack(call(IpcRequest::ResolveHeld {
+            version,
+            expected,
+            patch,
+            action: HeldAction::Copy,
+        })?),
+    }
+}
+
+impl AgentLink for IpcAgent {
+    fn request(&mut self, req: AgentRequest) -> Result<(), LinkError> {
+        if self.lost || !self.client.alive() {
+            return Err(LinkError::NotConnected);
+        }
+        tracing::info!(what = req.what(), "agent request");
+        self.work.send(req).map_err(|_| LinkError::NotConnected)
+    }
+
+    fn status(&self) -> Option<AgentStatus> {
+        let s = self.status.as_ref()?;
+        if self.lost {
+            return Some(AgentStatus {
+                line: "agent disconnected · History is read-only".into(),
+            });
+        }
+        let residency = format!("{:?}", s.residency).to_lowercase();
+        let mic = if s.mic_live { "mic on" } else { "mic off" };
+        Some(AgentStatus {
+            line: format!(
+                "agent · {residency} · {mic} · settings r{}",
+                s.settings_revision.get()
+            ),
+        })
+    }
+
+    fn poll(&mut self) -> Vec<LinkEvent> {
+        let mut out: Vec<LinkEvent> = self
+            .done
+            .lock()
+            .map(|mut q| q.drain(..).collect())
+            .unwrap_or_default();
+        for e in self.client.drain_events() {
+            match e {
+                IpcEvent::TakeCommitted { take, .. } => {
+                    out.push(LinkEvent::HistoryChanged { take: Some(take) });
+                }
+                IpcEvent::StoreChanged { topics, .. } if topics.contains(&Topic::History) => {
+                    out.push(LinkEvent::HistoryChanged { take: None });
+                }
+                IpcEvent::Tombstoned {
+                    entity: EntityRef::Take(t),
+                    ..
+                } => out.push(LinkEvent::Gone(t)),
+                IpcEvent::Resnapshot { .. } => {
+                    if let Ok(IpcResponse::Status(s)) = self
+                        .client
+                        .call(IpcRequest::GetStatus, Duration::from_secs(2))
+                    {
+                        self.status = Some(s);
+                    }
+                    out.push(LinkEvent::HistoryChanged { take: None });
+                }
+                IpcEvent::StatusChanged { delta, .. } => self.apply_delta(&delta),
+                IpcEvent::Navigate { ticket, tab } => {
+                    self.ack(ticket);
+                    out.push(LinkEvent::Navigate(tab));
+                }
+                _ => {}
+            }
+        }
+        if !self.lost && !self.client.alive() {
+            self.lost = true;
+            out.push(LinkEvent::Lost);
+        }
+        out
+    }
+
+    fn set_waker(&mut self, waker: rune::Waker) {
+        self.client.set_waker(waker);
+    }
+
+    fn saved_state(&mut self) -> Option<StudioUiState> {
+        match self
+            .client
+            .call(IpcRequest::GetStudioState, Duration::from_secs(2))
+        {
+            Ok(IpcResponse::StudioState(s)) => s,
+            _ => None,
+        }
+    }
+
+    fn save_state(&mut self, state: StudioUiState) {
+        if self.client.alive() {
+            let _ = self.client.call(
+                IpcRequest::SaveStudioState { state },
+                Duration::from_millis(500),
+            );
+        }
     }
 }

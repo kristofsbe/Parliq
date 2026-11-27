@@ -132,6 +132,7 @@ pub fn bundle(o: &BundleOpts) -> Result<()> {
             "--harness exists only in dev bundles (08 §E2E)"
         );
         features.push("parliq/dev-harness");
+        features.push("parliq-studio/dev-harness");
     }
     if o.s8 {
         ensure!(

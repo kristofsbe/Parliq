@@ -6,9 +6,11 @@
 //! Portable: no platform code.
 
 use parliq_clean::{
-    CleanConfig, CleanInput, Lists, Rules, Scratch, Style, Target, UserRuleSpec, clean,
+    CleanConfig, CleanInput, CleanProfile, Lists, Rules, Scratch, StageSet, Style, Target,
+    UserRuleSpec, clean,
 };
 use parliq_core::Transcript;
+use parliq_core::settings::{CleanupSettings, CleanupStages};
 use parliq_core::text::{CleanPath, CleanRecord, HeldBy};
 use parliq_platform::signpost::{Name, SignpostSpan};
 use std::time::Instant;
@@ -21,6 +23,10 @@ pub struct TakeCleanup {
     /// The frozen target's bundle id the style was resolved from.
     pub bundle: Option<String>,
     pub show_held_badge: bool,
+    /// Settings › Cleanup per-stage toggles in force for this take.
+    pub stages: CleanupStages,
+    /// The validated `clean_profile` in force, `None` = 07's defaults.
+    pub profile: Option<serde_json::Value>,
 }
 
 impl TakeCleanup {
@@ -36,8 +42,40 @@ impl TakeCleanup {
                 "lists": self.lists,
                 "target_bundle": self.bundle,
                 "rules_hash": rules_hash.map(|h| format!("{h:016x}")),
+                "stages": self.stages,
+                "clean_profile": self.profile,
             }
         })
+    }
+
+    /// Reads back what [`TakeCleanup::to_json`] stored for a take (History re-runs and
+    /// held-edit applies use the take's own frozen cleanup inputs). `None` when the take
+    /// was stored without cleanup.
+    pub fn from_resolved(resolved: &serde_json::Value) -> Option<Self> {
+        let c = resolved.get("cleanup")?;
+        let style: Style = serde_json::from_value(c.get("style")?.clone()).ok()?;
+        Some(Self {
+            style,
+            lists: c
+                .get("lists")
+                .and_then(|l| serde_json::from_value(l.clone()).ok())
+                .unwrap_or(Lists::default_for(style)),
+            bundle: c
+                .get("target_bundle")
+                .and_then(|b| b.as_str())
+                .map(str::to_owned),
+            show_held_badge: true,
+            stages: c
+                .get("stages")
+                .and_then(|s| serde_json::from_value(s.clone()).ok())
+                .unwrap_or_default(),
+            profile: c.get("clean_profile").filter(|p| !p.is_null()).cloned(),
+        })
+    }
+
+    /// The pipeline config this take ran (or re-runs) with.
+    pub fn config(&self) -> CleanConfig {
+        config_for(&self.stages, self.profile.as_ref())
     }
 }
 
@@ -49,61 +87,35 @@ fn style_name(s: Style) -> &'static str {
     }
 }
 
-fn parse_style(v: &serde_json::Value) -> Option<Style> {
-    match v.as_str()? {
-        "light" => Some(Style::Light),
-        "as_i_type" => Some(Style::AsIType),
-        "verbatim" => Some(Style::Verbatim),
-        _ => None,
-    }
+/// `cleanup.stages` and `cleanup.clean_profile` → the pipeline config. A saved profile
+/// that fails validation is ignored (07's defaults) and logged, never half-applied.
+pub fn config_for(stages: &CleanupStages, profile: Option<&serde_json::Value>) -> CleanConfig {
+    let p = match profile.map(CleanProfile::from_json) {
+        Some(Ok(p)) => p,
+        Some(Err(e)) => {
+            tracing::warn!(error = %e, "clean_profile refused; using 07's defaults");
+            CleanProfile::default()
+        }
+        None => CleanProfile::default(),
+    };
+    p.to_config(StageSet::from_settings(stages))
 }
 
-/// The per-app style table (02b Settings › Cleanup: `default_style`, `per_app_style`,
-/// `lists`, `show_held_badge`). Exact bundle-id matches only, never by prefix or name.
-#[derive(Clone, Debug)]
-pub struct StyleTable {
-    default: Style,
-    per_app: Vec<(String, Style)>,
-    /// A saved explicit `cleanup.lists`; `None` = the style default.
-    lists: Option<Lists>,
-    show_held_badge: bool,
-}
-
-impl StyleTable {
-    /// From the settings `cleanup` group. Unknown or missing values fall back to 02b's
-    /// defaults (Light, no app rules, style-default lists, badge on).
-    pub fn from_settings(cleanup: &serde_json::Value) -> Self {
-        let per_app = cleanup["per_app_style"]
-            .as_object()
-            .map(|m| {
-                m.iter()
-                    .filter_map(|(k, v)| Some((k.clone(), parse_style(v)?)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Self {
-            default: parse_style(&cleanup["default_style"]).unwrap_or(Style::Light),
-            per_app,
-            lists: serde_json::from_value(cleanup["lists"].clone()).ok(),
-            show_held_badge: cleanup["show_held_badge"].as_bool().unwrap_or(true),
-        }
-    }
-
-    /// 02b's revision-1 defaults, until the agent reads saved settings (M4 Settings).
-    pub fn defaults() -> Self {
-        Self::from_settings(&parliq_store::default_settings_v1()["cleanup"])
-    }
-
-    pub fn resolve(&self, bundle: Option<&str>) -> TakeCleanup {
-        let style = bundle
-            .and_then(|b| self.per_app.iter().find(|(k, _)| k == b))
-            .map_or(self.default, |(_, s)| *s);
-        TakeCleanup {
-            style,
-            lists: self.lists.unwrap_or(Lists::default_for(style)),
-            bundle: bundle.map(str::to_owned),
-            show_held_badge: self.show_held_badge,
-        }
+/// Resolves a take's cleanup from the settings `cleanup` group (02b Settings › Cleanup:
+/// `default_style`, exact `per_app_style`, `lists`, `stages`, `show_held_badge`,
+/// `clean_profile`). Exact bundle-id matches only, never by prefix or name.
+pub fn resolve(settings: &CleanupSettings, bundle: Option<&str>) -> TakeCleanup {
+    let style = settings.style_for(bundle);
+    TakeCleanup {
+        style,
+        lists: settings.lists_for(style),
+        bundle: bundle.map(str::to_owned),
+        show_held_badge: settings.show_held_badge,
+        stages: settings.stages,
+        profile: settings
+            .clean_profile
+            .clone()
+            .filter(|p| CleanProfile::from_json(p).is_ok()),
     }
 }
 
@@ -142,30 +154,28 @@ pub struct Cleaned {
 /// Owns the compiled rules and reusable buffers; lives on the coordinator thread.
 pub struct Cleaner {
     rules: Rules,
-    cfg: CleanConfig,
     scratch: Scratch,
-    table: StyleTable,
+    settings: CleanupSettings,
 }
 
 impl Cleaner {
     /// No vocabulary until Settings › Vocabulary exists (M3 S2c, M4); user rules come
     /// only from the dev harness (`--user-rule`) for now.
-    pub fn new(table: StyleTable, user_rules: &[UserRuleSpec]) -> Option<Self> {
-        let rules = match Rules::compile(&[], user_rules) {
-            Ok((rules, _)) => rules,
-            Err(errors) => {
-                tracing::error!(?errors, "cleanup rules failed to compile; cleanup is off");
-                return None;
-            }
-        };
+    pub fn new(settings: CleanupSettings, user_rules: &[UserRuleSpec]) -> Option<Self> {
+        let rules = compile(user_rules)?;
         let mut c = Self {
             rules,
-            cfg: CleanConfig::default(),
             scratch: Scratch::new(),
-            table,
+            settings,
         };
         c.warm_up();
         Some(c)
+    }
+
+    /// A newly applied settings revision's `cleanup` group (between gestures only: the
+    /// coordinator applies settings when no take is active or in flight).
+    pub fn set_settings(&mut self, settings: &CleanupSettings) {
+        self.settings = settings.clone();
     }
 
     /// One clean of a short sentence at startup, so the first take doesn't pay the page
@@ -187,26 +197,25 @@ impl Cleaner {
                 screen_terms: &[],
                 lists: None,
             };
-            let _ = clean(&input, &self.rules, &self.cfg, &mut self.scratch);
+            let _ = clean(
+                &input,
+                &self.rules,
+                &CleanConfig::default(),
+                &mut self.scratch,
+            );
         }
     }
 
     /// Recompiles with these user rules, keeping the style table. On a compile error the
     /// current rules stay.
     pub fn set_user_rules(&mut self, user_rules: &[UserRuleSpec]) {
-        match Rules::compile(&[], user_rules) {
-            Ok((rules, warnings)) => {
-                if !warnings.is_empty() {
-                    tracing::warn!(?warnings, "user rules compiled with warnings");
-                }
-                self.rules = rules;
-            }
-            Err(errors) => tracing::error!(?errors, "user rules rejected"),
+        if let Some(rules) = compile(user_rules) {
+            self.rules = rules;
         }
     }
 
     pub fn resolve(&self, bundle: Option<&str>) -> TakeCleanup {
-        self.table.resolve(bundle)
+        resolve(&self.settings, bundle)
     }
 
     pub fn rules_revision(&self) -> u64 {
@@ -224,10 +233,11 @@ impl Cleaner {
             screen_terms: &[],
             lists: Some(take.lists),
         };
+        let cfg = take.config();
         let t0 = Instant::now();
         let r = {
             let _span = SignpostSpan::begin(Name::CleanPipeline, id);
-            clean(&input, &self.rules, &self.cfg, &mut self.scratch)
+            clean(&input, &self.rules, &cfg, &mut self.scratch)
         };
         let micros = t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         let held = r
@@ -275,6 +285,23 @@ impl Cleaner {
     }
 }
 
+/// Compiles the cleanup rules (no vocabulary yet, user rules from the harness). `None` on
+/// a compile error, which is logged.
+pub fn compile(user_rules: &[UserRuleSpec]) -> Option<Rules> {
+    match Rules::compile(&[], user_rules) {
+        Ok((rules, warnings)) => {
+            if !warnings.is_empty() {
+                tracing::warn!(?warnings, "user rules compiled with warnings");
+            }
+            Some(rules)
+        }
+        Err(errors) => {
+            tracing::error!(?errors, "cleanup rules failed to compile");
+            None
+        }
+    }
+}
+
 fn held_by(by: &HeldBy) -> String {
     match by {
         HeldBy::Protect(k) => format!("protect:{k:?}"),
@@ -291,7 +318,7 @@ mod tests {
     // (`cleanup.lists` defaults per style) on 02b's revision-1 settings.
     #[test]
     fn style_table_defaults() {
-        let t = StyleTable::defaults();
+        let t = CleanupSettings::default();
         for (bundle, style, lists) in [
             (Some("com.mitchellh.ghostty"), Style::AsIType, Lists::Labels),
             (Some("com.apple.Terminal"), Style::AsIType, Lists::Labels),
@@ -316,7 +343,7 @@ mod tests {
             ),
             (None, Style::Light, Lists::LabelsCommands),
         ] {
-            let r = t.resolve(bundle);
+            let r = resolve(&t, bundle);
             assert_eq!((r.style, r.lists), (style, lists), "{bundle:?}");
         }
     }

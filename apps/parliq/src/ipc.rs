@@ -2,20 +2,26 @@
 //!
 //! Threads: one accept thread, and per connection a reader thread (handshake, then one
 //! request at a time; replies are written from it) plus, once it subscribes, an event
-//! thread fed by a bounded queue. Nothing here runs on the coordinator, the HAL thread or
+//! thread fed by a bounded queue. A re-run runs on its own thread after admission. Nothing here runs on the coordinator, the HAL thread or
 //! the release path: the store writer's commit sink and the status board only `try_send`
 //! into per-client queues, and a client that stops reading loses events (then gets
 //! `Resnapshot`) or is disconnected by its write timeout.
 
 use crate::coordinator::Observer;
+use crate::history_ops::{self, HistoryOps, OpError};
 use parliq_core::settings::SettingsV1;
-use parliq_core::{GestureId, PressureLevel, ResidencyState, SettingsRevision};
+use parliq_core::{GestureId, LeaseId, PressureLevel, ResidencyState, SettingsRevision, TakeId};
 use parliq_ipc::{
-    ClientHello, ErrorCode, FrameError, IpcEvent, IpcRequest, IpcResponse, RequestDecodeError,
-    ServerFrame, ServerHello, StatusDelta, StatusSnapshot, Topic, Welcome,
+    ClientHello, ClientKind, EntityRef, ErrorCode, FrameError, HeldAction, HistoryEntity, IpcEvent,
+    IpcRequest, IpcResponse, Navigation, Page, PageOf, PurgeScope, RequestDecodeError, ServerFrame,
+    ServerHello, StatusDelta, StatusSnapshot, StudioTab, StudioUiState, Topic, Welcome,
 };
 use parliq_platform::{HudPhase, IpcConn, IpcTransport};
-use parliq_store::{RequestReceipt, StoreError, StoreHandle, StoreReader};
+use parliq_store::{
+    AudioLease, CommitIds, HeldEdit, HeldEditAction, HistoryEdit, RequestReceipt, RetentionWake,
+    StoreError, StoreHandle, StoreReader,
+};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -31,11 +37,17 @@ const EVENT_QUEUE: usize = 64;
 const MAX_CONNECTIONS: usize = 8;
 /// 02b bounded clock skew for request IDs from the future.
 const MAX_SKEW_MS: u64 = 5 * 60 * 1000;
+/// A playback lease lives this long between reads (02b: renewable, expires on a stall).
+const PLAYBACK_TTL: Duration = Duration::from_secs(60);
+/// History rows carry a preview line, not the whole text (02b `HistoryRow`), so a page of
+/// 50 always fits a frame; the detail (`GetTake`) has the full text.
+const PREVIEW_BYTES: usize = 600;
 
 // ---------------------------------------------------------------- invalidations
 
 struct Subscriber {
     id: u64,
+    client: ClientKind,
     /// Empty = every topic.
     topics: Vec<Topic>,
     tx: SyncSender<IpcEvent>,
@@ -50,13 +62,18 @@ pub struct Hub {
 }
 
 impl Hub {
-    fn subscribe(&self, topics: Vec<Topic>) -> (u64, mpsc::Receiver<IpcEvent>, Arc<AtomicBool>) {
+    fn subscribe(
+        &self,
+        client: ClientKind,
+        topics: Vec<Topic>,
+    ) -> (u64, mpsc::Receiver<IpcEvent>, Arc<AtomicBool>) {
         let (tx, rx) = mpsc::sync_channel(EVENT_QUEUE);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let gap = Arc::new(AtomicBool::new(false));
         if let Ok(mut subs) = self.subs.lock() {
             subs.push(Subscriber {
                 id,
+                client,
                 topics,
                 tx,
                 gap: gap.clone(),
@@ -73,13 +90,24 @@ impl Hub {
 
     /// Never blocks: a full queue marks a gap (the client resnapshots).
     fn publish(&self, topics: &[Topic], event: &IpcEvent) {
+        self.publish_to(None, topics, event);
+    }
+
+    /// `only`: deliver to subscribers of that client kind alone (navigation is Studio's).
+    /// Returns how many subscribers got the event.
+    fn publish_to(&self, only: Option<ClientKind>, topics: &[Topic], event: &IpcEvent) -> usize {
         let Ok(mut subs) = self.subs.lock() else {
-            return;
+            return 0;
         };
+        let mut sent = 0;
         subs.retain(|s| {
+            if only.is_some_and(|k| k != s.client) {
+                return true;
+            }
             if !s.topics.is_empty() && !topics.iter().any(|t| s.topics.contains(t)) {
                 return true;
             }
+            sent += 1;
             match s.tx.try_send(event.clone()) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
@@ -89,12 +117,46 @@ impl Hub {
                 Err(TrySendError::Disconnected(_)) => false,
             }
         });
+        sent
     }
 
-    /// A store commit (called on the writer thread via its event sink): the topics whose
-    /// views changed, from the command kind.
-    pub fn committed(&self, status: &StatusBoard, commit_revision: u64, kind: &str) {
+    /// A store commit (called on the writer thread via its event sink). A take whose row
+    /// still exists gets `TakeCommitted` (13 §2 step 6: Studio adds the row); a deleted
+    /// take gets `Tombstoned` (drop cached text and audio); anything else `StoreChanged`
+    /// with the topics whose views changed.
+    pub fn committed(
+        &self,
+        status: &StatusBoard,
+        commit_revision: u64,
+        kind: &str,
+        ids: &CommitIds,
+    ) {
         status.set_commit(commit_revision);
+        if let (Some(take), Some(dump), Some(take_revision)) =
+            (ids.take, ids.dump, ids.take_revision)
+        {
+            let event = IpcEvent::TakeCommitted {
+                commit_revision,
+                dump,
+                take,
+                take_revision,
+            };
+            self.publish(&[Topic::History], &event);
+            if kind != "draft_saved" {
+                return;
+            }
+        }
+        if matches!(kind, "take_deleted" | "delete_take")
+            && let Some(take) = ids.take
+        {
+            let event = IpcEvent::Tombstoned {
+                commit_revision,
+                entity: EntityRef::Take(take),
+                scope: PurgeScope::Entity,
+            };
+            self.publish(&[Topic::History], &event);
+            return;
+        }
         let topics: &[Topic] = match kind {
             "settings_saved" => &[Topic::Settings],
             "register_model" => &[Topic::Models],
@@ -130,6 +192,7 @@ impl StatusBoard {
                 residency: ResidencyState::Parked,
                 settings_revision,
                 mic_live: false,
+                navigation: None,
             }),
             hub,
         }
@@ -137,6 +200,21 @@ impl StatusBoard {
 
     pub fn snapshot(&self) -> Option<StatusSnapshot> {
         self.snap.lock().ok().map(|s| s.clone())
+    }
+
+    /// Holds a Studio tab switch in the snapshot until the running Studio acknowledges it.
+    fn set_navigation(&self, nav: Option<Navigation>) {
+        if let Ok(mut s) = self.snap.lock() {
+            s.navigation = nav;
+        }
+    }
+
+    fn ack_navigation(&self, ticket: u64) {
+        if let Ok(mut s) = self.snap.lock()
+            && s.navigation.is_some_and(|n| n.ticket == ticket)
+        {
+            s.navigation = None;
+        }
     }
 
     fn set_commit(&self, rev: u64) {
@@ -254,6 +332,35 @@ pub struct Context {
     pub apply_settings: ApplySettings,
     /// Serializes settings saves, so the read-patch-save sequence is atomic per agent.
     pub settings_lock: Mutex<()>,
+    /// Engine, leases and rules for History requests (re-run, held edits, audio).
+    pub ops: HistoryOps,
+    /// Starts a retention pass now, so a delete's queued unlink doesn't wait an hour.
+    pub retention: Option<RetentionWake>,
+    /// Studio's UI state from its last close (13 §3.3.1), for this agent instance.
+    pub studio_state: Mutex<Option<StudioUiState>>,
+    pub nav_ticket: AtomicU64,
+    /// Re-run request IDs admitted in this instance and their digests (02b dedupe for
+    /// work that isn't a durable job yet).
+    pub reruns: Mutex<HashMap<String, [u8; 32]>>,
+    /// One re-run at a time: they share the engine with live dictation.
+    pub rerun_gate: Arc<Mutex<()>>,
+}
+
+impl Context {
+    /// Menu › Open Studio while Studio runs (13 §3.3.1, 02b `Navigate`): publish the tab
+    /// switch to connected Studio clients and keep it in status until acknowledged.
+    /// Returns false when no Studio is subscribed (the caller launches one with `--tab`).
+    pub fn navigate(&self, tab: StudioTab) -> bool {
+        let ticket = self.nav_ticket.fetch_add(1, Ordering::Relaxed) + 1;
+        let event = IpcEvent::Navigate { ticket, tab };
+        let sent = self
+            .hub
+            .publish_to(Some(ClientKind::Studio), &[Topic::Status], &event);
+        if sent > 0 {
+            self.status.set_navigation(Some(Navigation { ticket, tab }));
+        }
+        sent > 0
+    }
 }
 
 /// Starts the accept thread.
@@ -317,7 +424,7 @@ fn send<C: IpcConn>(w: &Writer<C>, frame: &ServerFrame) -> Result<(), FrameError
 }
 
 /// One client, from handshake to close.
-fn serve<C: IpcConn>(mut conn: C, ctx: &Context, busy: bool) {
+fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
     let _ = conn.set_write_timeout(Some(WRITE_TIMEOUT));
     let _ = conn.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let refuse = |conn: &mut C, code, message: String| {
@@ -347,7 +454,18 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Context, busy: bool) {
         instance_id: ctx.instance_id.clone(),
         commit_revision: snap.as_ref().map_or(0, |s| s.commit_revision),
         status_revision: snap.as_ref().map_or(0, |s| s.status_revision),
-        capabilities: vec!["status".into(), "subscribe".into(), "settings".into()],
+        capabilities: [
+            "status",
+            "subscribe",
+            "settings",
+            "history",
+            "audio",
+            "rerun",
+            "held",
+            "navigate",
+        ]
+        .map(String::from)
+        .to_vec(),
     });
     if parliq_ipc::write_json(&mut conn, &welcome).is_err() {
         return conn.shutdown();
@@ -360,8 +478,10 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Context, busy: bool) {
     let writer: Writer<C> = Arc::new(Mutex::new(w));
     let mut session = Session {
         ctx,
+        client,
         reader: None,
         subscription: None,
+        audio: HashMap::new(),
     };
     loop {
         let body = match parliq_ipc::read_frame(&mut conn) {
@@ -398,14 +518,21 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Context, busy: bool) {
     if let Some((id, _)) = session.subscription.take() {
         ctx.hub.unsubscribe(id);
     }
+    // 02b rule 2: playback leases end with their connection.
+    for (lease, _) in session.audio.drain() {
+        ctx.ops.leases.release(lease);
+    }
     conn.shutdown();
 }
 
 struct Session<'a> {
-    ctx: &'a Context,
+    ctx: &'a Arc<Context>,
+    client: ClientKind,
     reader: Option<StoreReader>,
     /// Hub subscriber ID and its event thread.
     subscription: Option<(u64, std::thread::JoinHandle<()>)>,
+    /// This connection's playback leases and their open, digest-checked spool readers.
+    audio: HashMap<LeaseId, (AudioLease, parliq_audio::spool::SpoolReader)>,
 }
 
 impl Session<'_> {
@@ -450,15 +577,452 @@ impl Session<'_> {
                 expected,
                 ref patch,
             } => {
-                if let Err(e) = check_request_id(request_id) {
-                    return e;
-                }
-                // The typed request re-serialized is canonical (fixed field order).
-                let canonical = serde_json::to_vec(req).unwrap_or_default();
-                let receipt = RequestReceipt::new(request_id, &canonical);
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
                 self.update_settings(expected, patch, receipt)
             }
+            IpcRequest::AckNavigation { ticket } => {
+                self.ctx.status.ack_navigation(ticket);
+                IpcResponse::Ack {
+                    entity: None,
+                    revision: None,
+                }
+            }
+            IpcRequest::ListHistory { query, page } => self.list_history(&query, &page),
+            IpcRequest::GetTake { take, .. } => self.get_take(take),
+            IpcRequest::PreviewDelete { entity } => self.preview_delete(entity),
+            IpcRequest::AcquireAudio { take } => self.acquire_audio(take),
+            IpcRequest::ReadAudio {
+                lease,
+                start,
+                frames,
+            } => self.read_audio(lease, start, frames),
+            IpcRequest::ReleaseLease { lease } => {
+                self.audio.remove(&lease);
+                self.ctx.ops.leases.release(lease);
+                IpcResponse::Ack {
+                    entity: None,
+                    revision: None,
+                }
+            }
+            IpcRequest::SaveStudioState { state } => {
+                tracing::info!(
+                    tab = ?state.tab,
+                    selected = state.selected.is_some(),
+                    "studio state saved"
+                );
+                if let Ok(mut s) = self.ctx.studio_state.lock() {
+                    *s = Some(state);
+                }
+                IpcResponse::Ack {
+                    entity: None,
+                    revision: None,
+                }
+            }
+            IpcRequest::GetStudioState => {
+                IpcResponse::StudioState(self.ctx.studio_state.lock().ok().and_then(|s| s.clone()))
+            }
+            ref req @ (IpcRequest::SetPin { .. }
+            | IpcRequest::DeleteHistory { .. }
+            | IpcRequest::Rerun { .. }
+            | IpcRequest::ResolveHeld { .. }) => {
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
+                match self.mutate(request, receipt) {
+                    Ok(r) => r,
+                    Err(OpError(code, message)) => IpcResponse::Error {
+                        code,
+                        current_revision: None,
+                        message,
+                    },
+                }
+            }
         }
+    }
+
+    fn list_history(
+        &mut self,
+        query: &parliq_core::history::HistoryFilter,
+        page: &Page,
+    ) -> IpcResponse {
+        let limit = page.limit.clamp(1, parliq_ipc::MAX_PAGE);
+        let after = match page
+            .cursor
+            .as_deref()
+            .map(parliq_ipc::decode_history_cursor)
+        {
+            Some(None) => {
+                return IpcResponse::error(ErrorCode::InvalidArgument, "stale or foreign cursor");
+            }
+            Some(Some(c)) => Some(c),
+            None => None,
+        };
+        let commit_revision = self.ctx.status.snapshot().map_or(0, |s| s.commit_revision);
+        let reader = match self.reader() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        match reader.history(query, after, u32::from(limit)) {
+            Ok(mut rows) => {
+                for r in &mut rows {
+                    preview(&mut r.final_text);
+                }
+                let next_cursor = (rows.len() == usize::from(limit))
+                    .then(|| {
+                        rows.last()
+                            .map(|r| parliq_ipc::encode_history_cursor(&r.cursor()))
+                    })
+                    .flatten();
+                IpcResponse::History(PageOf {
+                    items: rows,
+                    next_cursor,
+                    commit_revision,
+                })
+            }
+            Err(e) => op_response(history_ops::store_error(e)),
+        }
+    }
+
+    fn get_take(&mut self, take: TakeId) -> IpcResponse {
+        let reader = match self.reader() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        match reader.take_detail(take) {
+            Ok(Some(d)) => IpcResponse::Take { view: Box::new(d) },
+            Ok(None) => gone_or_missing(reader, take),
+            Err(e) => op_response(history_ops::store_error(e)),
+        }
+    }
+
+    fn preview_delete(&mut self, entity: HistoryEntity) -> IpcResponse {
+        let take = match take_scope(entity) {
+            Ok(t) => t,
+            Err(e) => return op_response(e),
+        };
+        let reader = match self.reader() {
+            Ok(r) => r,
+            Err(e) => return e,
+        };
+        match reader.delete_impact(take) {
+            Ok(Some(i)) => IpcResponse::DeletePreview(parliq_ipc::DeleteImpact {
+                entity,
+                revision: i.take_revision,
+                drafts: i.drafts,
+                takes: i.takes,
+                benches: i.bench_runs,
+                digest: i.digest,
+            }),
+            Ok(None) => gone_or_missing(reader, take),
+            Err(e) => op_response(history_ops::store_error(e)),
+        }
+    }
+
+    /// 02b `AcquireAudio`: a playback lease under a live metadata check, and the take's
+    /// spool opened against the digest the store recorded.
+    fn acquire_audio(&mut self, take: TakeId) -> IpcResponse {
+        let ops = &self.ctx.ops;
+        let lease = {
+            let reader = match self.reader() {
+                Ok(r) => r,
+                Err(e) => return e,
+            };
+            match ops.leases.lease_audio(
+                reader,
+                take,
+                parliq_store::LeaseHolder::Playback,
+                PLAYBACK_TTL,
+            ) {
+                Ok(l) => l,
+                Err(e) => return op_response(history_ops::store_error(e)),
+            }
+        };
+        let dir = ops.spool_root.join(take.to_string());
+        match parliq_audio::spool::SpoolReader::open(&dir, lease.digest) {
+            Ok(r) => {
+                self.audio.insert(lease.id, (lease, r));
+                IpcResponse::AudioLease {
+                    lease: lease.id,
+                    artifact: lease.artifact,
+                    end: lease.end,
+                    digest: lease.digest,
+                }
+            }
+            Err(e) => {
+                ops.leases.release(lease.id);
+                IpcResponse::error(ErrorCode::Io, format!("audio unavailable: {e}"))
+            }
+        }
+    }
+
+    /// 02b `ReadAudio`: at most 32 768 samples, capped by the lease's extent; every read
+    /// checks the lease (a delete revokes it) and renews it while renewal is allowed.
+    fn read_audio(
+        &mut self,
+        lease: LeaseId,
+        start: parliq_core::SampleIndex,
+        frames: u32,
+    ) -> IpcResponse {
+        let leases = &self.ctx.ops.leases;
+        if let Err(e) = leases.check(lease) {
+            self.audio.remove(&lease);
+            return op_response(history_ops::store_error(e));
+        }
+        let _ = leases.renew(lease, PLAYBACK_TTL);
+        let Some((l, reader)) = self.audio.get_mut(&lease) else {
+            return IpcResponse::error(ErrorCode::LeaseRevoked, "not this connection's lease");
+        };
+        let end = l.end.0.min(reader.end().0);
+        if start.0 > end {
+            return IpcResponse::error(ErrorCode::InvalidArgument, "start is past the audio");
+        }
+        let n = u64::from(frames.min(parliq_ipc::MAX_AUDIO_FRAMES)).min(end - start.0);
+        let to = parliq_core::SampleIndex(start.0 + n);
+        match reader.range(start..to) {
+            Ok(pcm) => match parliq_ipc::worker::encode_pcm(&pcm) {
+                Ok(b64) => IpcResponse::AudioChunk {
+                    start,
+                    frames: pcm.len() as u32,
+                    pcm_s16le_base64: b64,
+                    end: to.0 >= end,
+                },
+                Err(e) => IpcResponse::error(ErrorCode::Io, e.to_string()),
+            },
+            Err(e) => IpcResponse::error(ErrorCode::Io, e.to_string()),
+        }
+    }
+
+    /// Pin, delete, re-run and held edits (02b): each checked against the take's revision
+    /// in the store writer, with the request receipt in the same transaction.
+    fn mutate(
+        &mut self,
+        request: IpcRequest,
+        receipt: RequestReceipt,
+    ) -> Result<IpcResponse, OpError> {
+        let ctx = self.ctx;
+        let edit = |e: HistoryEdit, r: RequestReceipt| {
+            ctx.store
+                .edit_blocking(e, Some(r))
+                .map_err(history_ops::store_error)
+        };
+        match request {
+            IpcRequest::SetPin {
+                entity,
+                expected,
+                pinned,
+            } => {
+                let take = take_scope(entity)?;
+                let e = edit(
+                    HistoryEdit::SetPin {
+                        take,
+                        expected,
+                        pinned,
+                    },
+                    receipt,
+                )?;
+                tracing::info!(%take, pinned, replayed = e.replayed, "history: pin");
+                Ok(IpcResponse::Ack {
+                    entity: Some(EntityRef::Take(take)),
+                    revision: e.take_revision,
+                })
+            }
+            IpcRequest::DeleteHistory {
+                entity,
+                expected,
+                impact,
+            } => {
+                let take = take_scope(entity)?;
+                let e = edit(
+                    HistoryEdit::Delete {
+                        take,
+                        expected,
+                        impact,
+                    },
+                    receipt,
+                )?;
+                tracing::info!(%take, replayed = e.replayed, "history: deleted");
+                if let Some(w) = &ctx.retention {
+                    w.wake();
+                }
+                Ok(IpcResponse::Ack {
+                    entity: Some(EntityRef::Take(take)),
+                    revision: None,
+                })
+            }
+            IpcRequest::Rerun {
+                take,
+                expected,
+                spec,
+            } => self.rerun(take, expected, spec, receipt),
+            IpcRequest::ResolveHeld {
+                version,
+                expected,
+                patch,
+                action,
+            } => {
+                let action = match action {
+                    HeldAction::Copy => HeldEditAction::Copy,
+                    HeldAction::NewDraft => HeldEditAction::NewDraft,
+                    HeldAction::Dismiss => HeldEditAction::Dismiss,
+                    HeldAction::Editor { .. } => {
+                        return Err(OpError(
+                            ErrorCode::Unsupported,
+                            "editor overrides arrive with the floating editor".into(),
+                        ));
+                    }
+                };
+                let reader = self.reader().map_err(err_of)?;
+                let inputs = reader
+                    .version_inputs(None, Some(version))
+                    .map_err(history_ops::store_error)?
+                    .ok_or_else(|| OpError(ErrorCode::Gone, "that version is gone".into()))?;
+                let take = inputs.take;
+                if inputs.take_revision != expected {
+                    return Err(OpError(
+                        ErrorCode::Conflict,
+                        format!("take revision {} is current", inputs.take_revision),
+                    ));
+                }
+                let rules = crate::cleanup::compile(&ctx.ops.user_rules).ok_or_else(|| {
+                    OpError(
+                        ErrorCode::Precondition,
+                        "cleanup rules don't compile".into(),
+                    )
+                })?;
+                let (result, held) = match action {
+                    HeldEditAction::Dismiss => {
+                        let held = inputs
+                            .record
+                            .as_ref()
+                            .and_then(|r| r.held_back.iter().find(|h| h.patch.id == patch))
+                            .cloned()
+                            .ok_or_else(|| {
+                                OpError(ErrorCode::Missing, "that edit isn't held".into())
+                            })?;
+                        (None, held)
+                    }
+                    _ => {
+                        let (v, h) = history_ops::held_override(&inputs, patch, &rules)?;
+                        (Some(v), h)
+                    }
+                };
+                let draft = match (action, &result) {
+                    (HeldEditAction::NewDraft, Some(v)) => Some(parliq_store::NewDraftRevision {
+                        draft: parliq_core::DraftId::new(),
+                        at_ms: parliq_store::now_ms(),
+                        reason: "held_override".into(),
+                        dump: None,
+                        target: parliq_store::TargetApp::default(),
+                        text: v.clean.as_ref().map(|c| c.text.clone()).unwrap_or_default(),
+                        selection_utf16: None,
+                        sources: vec![take],
+                    }),
+                    _ => None,
+                };
+                let e = edit(
+                    HistoryEdit::Held(Box::new(HeldEdit {
+                        take,
+                        expected,
+                        source: version,
+                        patch,
+                        rule_id: held.patch.rule.0.to_string(),
+                        held_by: serde_json::to_value(&held.by).unwrap_or_default(),
+                        action,
+                        result,
+                        draft,
+                        at_ms: parliq_store::now_ms(),
+                    })),
+                    receipt,
+                )?;
+                tracing::info!(%take, patch = patch.0, ?action, replayed = e.replayed, "history: held edit resolved");
+                Ok(IpcResponse::Ack {
+                    entity: e.version.map(EntityRef::Transcript),
+                    revision: e.take_revision,
+                })
+            }
+            _ => Err(OpError(
+                ErrorCode::Unsupported,
+                "not a History mutation".into(),
+            )),
+        }
+    }
+
+    /// 02b `Rerun`: admitted here (revision, model, audio lease), then run on the re-run
+    /// thread; the reply is the admission. The new version arrives as `TakeCommitted`.
+    /// Re-runs are never delivered (02b rule 1: recovery and rerun never grant output).
+    fn rerun(
+        &mut self,
+        take: TakeId,
+        expected: u64,
+        spec: parliq_ipc::RerunSpec,
+        receipt: RequestReceipt,
+    ) -> Result<IpcResponse, OpError> {
+        let ctx = self.ctx.clone();
+        {
+            let mut seen = ctx
+                .reruns
+                .lock()
+                .map_err(|_| OpError(ErrorCode::Io, "rerun table poisoned".into()))?;
+            match seen.get(&receipt.request_id) {
+                Some(d) if *d == receipt.digest => {
+                    return Ok(IpcResponse::Ack {
+                        entity: Some(EntityRef::Take(take)),
+                        revision: None,
+                    });
+                }
+                Some(_) => {
+                    return Err(OpError(
+                        ErrorCode::DuplicateId,
+                        "request_id was used for a different request".into(),
+                    ));
+                }
+                None => {}
+            }
+            let reader = self.reader().map_err(err_of)?;
+            let settings = reader
+                .current_settings()
+                .map_err(history_ops::store_error)?
+                .settings;
+            let inputs = reader
+                .version_inputs(Some(take), spec.source_version)
+                .map_err(history_ops::store_error)?
+                .ok_or_else(|| OpError(ErrorCode::Gone, "this take has no stored text".into()))?;
+            let job = ctx
+                .ops
+                .admit_rerun(inputs, expected, spec, &settings, reader)?;
+            seen.insert(receipt.request_id.clone(), receipt.digest);
+            let c = ctx.clone();
+            let spawned = std::thread::Builder::new()
+                .name("parliq-rerun".into())
+                .spawn(move || {
+                    let _one = c.rerun_gate.lock();
+                    let t0 = std::time::Instant::now();
+                    let result = c.ops.run_rerun(&job).and_then(|(version, resolved)| {
+                        c.store
+                            .edit_blocking(HistoryEdit::Rerun {
+                                version: Box::new(version),
+                                resolved,
+                            }, None)
+                            .map_err(history_ops::store_error)
+                    });
+                    match result {
+                        Ok(e) => tracing::info!(%take, ms = t0.elapsed().as_millis() as u64, version = ?e.version, "history: re-run stored"),
+                        Err(OpError(code, m)) => tracing::warn!(%take, ?code, error = %m, "history: re-run failed"),
+                    }
+                });
+            if let Err(e) = spawned {
+                seen.remove(&receipt.request_id);
+                return Err(OpError(ErrorCode::Busy, e.to_string()));
+            }
+        }
+        Ok(IpcResponse::Ack {
+            entity: Some(EntityRef::Take(take)),
+            revision: None,
+        })
     }
 
     fn subscribe<C: IpcConn>(
@@ -470,7 +1034,7 @@ impl Session<'_> {
         if let Some((id, _)) = self.subscription.take() {
             self.ctx.hub.unsubscribe(id); // the old event thread ends with its queue
         }
-        let (id, rx, gap) = self.ctx.hub.subscribe(topics);
+        let (id, rx, gap) = self.ctx.hub.subscribe(self.client, topics);
         let snap = self.ctx.status.snapshot();
         let (status_revision, commit_revision) = snap
             .as_ref()
@@ -575,6 +1139,57 @@ impl Session<'_> {
             Err(StoreError::Closed) => IpcResponse::error(ErrorCode::Busy, "store is closing"),
             Err(e) => IpcResponse::error(ErrorCode::Io, e.to_string()),
         }
+    }
+}
+
+/// The receipt for a mutating request: its ID (checked) and the digest of the typed
+/// request re-serialized, which is canonical (fixed field order).
+fn receipt(request_id: &str, req: &IpcRequest) -> Result<RequestReceipt, IpcResponse> {
+    check_request_id(request_id)?;
+    let canonical = serde_json::to_vec(req).unwrap_or_default();
+    Ok(RequestReceipt::new(request_id, &canonical))
+}
+
+fn op_response(OpError(code, message): OpError) -> IpcResponse {
+    IpcResponse::error(code, message)
+}
+
+fn err_of(r: IpcResponse) -> OpError {
+    match r {
+        IpcResponse::Error { code, message, .. } => OpError(code, message),
+        _ => OpError(ErrorCode::Io, "unexpected".into()),
+    }
+}
+
+/// Delete and pin act on takes until append-to-dump ships (every Dump has one Take).
+fn take_scope(entity: HistoryEntity) -> Result<TakeId, OpError> {
+    match entity {
+        HistoryEntity::Take(t) => Ok(t),
+        HistoryEntity::Dump(_) => Err(OpError(
+            ErrorCode::Unsupported,
+            "Dump scope arrives with append-to-dump (M6b); act on the take".into(),
+        )),
+    }
+}
+
+/// A missing take: `Gone` if it was deleted (tombstoned), else `Missing`.
+fn gone_or_missing(reader: &StoreReader, take: TakeId) -> IpcResponse {
+    if reader.tombstoned(take).unwrap_or(false) {
+        IpcResponse::error(ErrorCode::Gone, "this take was deleted")
+    } else {
+        IpcResponse::error(ErrorCode::Missing, "no such take")
+    }
+}
+
+/// Cuts a row's text to its preview line, at a character boundary.
+fn preview(text: &mut String) {
+    if text.len() > PREVIEW_BYTES {
+        let mut at = PREVIEW_BYTES;
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        text.truncate(at);
+        text.push('…');
     }
 }
 
