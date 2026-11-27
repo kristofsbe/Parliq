@@ -608,6 +608,11 @@ impl Session<'_> {
                 }
             }
             IpcRequest::SaveStudioState { state } => {
+                tracing::info!(
+                    tab = ?state.tab,
+                    selected = state.selected.is_some(),
+                    "studio state saved"
+                );
                 if let Ok(mut s) = self.ctx.studio_state.lock() {
                     *s = Some(state);
                 }

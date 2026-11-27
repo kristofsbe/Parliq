@@ -15,6 +15,8 @@ mod agent_link;
 mod app;
 mod audio;
 mod backend;
+#[cfg(feature = "dev-harness")]
+mod harness;
 mod ipc_client;
 mod present;
 mod search;
@@ -44,6 +46,8 @@ fn main() -> anyhow::Result<()> {
             .cloned()
     };
     let given_tab = arg("--tab").as_deref().and_then(Tab::parse);
+    #[cfg(feature = "dev-harness")]
+    let harness_script = arg("--harness-script");
     let tab = given_tab.unwrap_or(Tab::History);
     let headless = std::env::args().any(|a| HEADLESS.contains(&a.as_str()));
     // The agent, when it answers: History through it, mutations to it.
@@ -123,6 +127,10 @@ fn main() -> anyhow::Result<()> {
             let mut s = Studio::new(tab, backend, link, export);
             if let Some(saved) = s.link.saved_state() {
                 s.restore(saved, given_tab.is_some());
+            }
+            #[cfg(feature = "dev-harness")]
+            {
+                s.harness = harness_script.as_deref().and_then(harness::Script::load);
             }
             s
         })

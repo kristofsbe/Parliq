@@ -200,6 +200,12 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
 /// stays light). **Thread:** any.
 #[cfg(target_os = "macos")]
 fn open_studio() {
+    open_studio_with(&[]);
+}
+
+/// [`open_studio`] with extra arguments for a fresh Studio (the harness's script).
+#[cfg(target_os = "macos")]
+fn open_studio_with(extra: &[String]) {
     let profile = parliq_macos::agent::running_profile();
     // A running Studio switches tab over IPC (02b `Navigate`); LaunchServices below only
     // brings it to the front, and passes the arguments to a fresh launch.
@@ -219,6 +225,7 @@ fn open_studio() {
     {
         args.extend(["--socket".to_owned(), path.to_string_lossy().into_owned()]);
     }
+    args.extend(extra.iter().cloned());
     if let Err(error) = parliq_macos::studio::open(profile, &args) {
         tracing::warn!(%error, "could not open Studio");
     }
@@ -616,7 +623,7 @@ fn start_dictation(
             coord.mailbox(),
             now_ns,
             Box::new(move || quit_drained(d.clone())),
-            Box::new(open_studio),
+            Box::new(|extra: &[String]| open_studio_with(extra)),
         )?;
         observer = Box::new(ipc::Tee(Box::new(obs), observer));
         // `--user-rule from=to` (repeatable): fixture user rules for cleanup e2e runs.

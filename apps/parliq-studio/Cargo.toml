@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `--harness-script` for `cargo xtask e2e studio-actions`; only in dev bundles (08 §E2E).
+dev-harness = []
+
 # Studio adds no feature to any crate the agent links (`xtask lint` checks it), so building
 # both in one cargo invocation can't change the agent (AGENTS.md · Agent stays light).
 [dependencies]

@@ -109,6 +109,12 @@ pub struct Studio {
     pending_copy: Option<TranscriptVersionId>,
     /// An agent event changed History: re-read the list (and the open take) once.
     stale: Option<Option<TakeId>>,
+    /// Held edits applied and copied, and tab switches from the agent, this session
+    /// (counted for the dev harness's waits and the log).
+    pub copied: u32,
+    pub navigated: u32,
+    #[cfg(feature = "dev-harness")]
+    pub harness: Option<crate::harness::Script>,
 }
 
 impl Studio {
@@ -139,6 +145,10 @@ impl Studio {
             waker: None,
             pending_copy: None,
             stale: None,
+            copied: 0,
+            navigated: 0,
+            #[cfg(feature = "dev-harness")]
+            harness: None,
         };
         s.reload();
         // Headless runs serve inline: land the first page (and its first detail) now.
@@ -149,6 +159,12 @@ impl Studio {
     /// Restores the UI state the agent kept from the last close (13 §3.3.1). An explicit
     /// `--tab` from the menu wins over the saved tab.
     pub fn restore(&mut self, saved: StudioUiState, keep_tab: bool) {
+        tracing::info!(
+            tab = ?saved.tab,
+            selected = saved.selected.is_some(),
+            query = !saved.query.is_empty(),
+            "ui state restored"
+        );
         if !keep_tab && let Some(t) = saved.tab {
             self.tab = Tab::from_ipc(t);
         }
@@ -337,6 +353,7 @@ impl Studio {
                 LinkEvent::Navigate(tab) => {
                     tracing::info!(?tab, "navigate");
                     self.tab = Tab::from_ipc(tab);
+                    self.navigated += 1;
                 }
                 LinkEvent::Lost => {
                     self.notice = Some("the agent went away; History is read-only".into());
@@ -383,6 +400,7 @@ impl Studio {
         };
         tx.copy(text);
         self.pending_copy = None;
+        self.copied += 1;
         self.notice = Some("applied the held edit · copied".into());
         tracing::info!("held edit applied and copied");
     }
@@ -571,6 +589,12 @@ impl Studio {
             && matches!(p.state(), PlayerState::Playing)
         {
             tx.wake_after(Duration::from_millis(100));
+            changed = true;
+        }
+        #[cfg(feature = "dev-harness")]
+        if let Some(mut h) = self.harness.take() {
+            h.tick(self, tx);
+            self.harness = Some(h);
             changed = true;
         }
         changed

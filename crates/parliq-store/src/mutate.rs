@@ -400,52 +400,44 @@ pub struct VersionInputs {
 }
 
 impl StoreReader {
-    /// The inputs of `version` (the latest when `None`) of `take`; `None` when the take
-    /// or version doesn't exist, or the take's text was purged.
+    /// The inputs of `version` (the latest of `take` when `None`); at least one of the two
+    /// is given. `None` when the take or version doesn't exist, or its text was purged.
     pub fn version_inputs(
         &self,
-        take: TakeId,
+        take: Option<TakeId>,
         version: Option<TranscriptVersionId>,
     ) -> Result<Option<VersionInputs>, StoreError> {
+        if take.is_none() && version.is_none() {
+            return Ok(None);
+        }
         type Row = (
-            String,
-            String,
-            String,
-            String,
-            String,
-            Vec<u8>,
-            i64,
-            Option<String>,
+            (String, String, String, String, String),
+            (Vec<u8>, i64, Option<String>, String),
         );
         let row: Option<Row> = self
             .conn()
             .query_row(
                 "SELECT v.id, v.raw_transcript_json, v.clean_record_json, v.resolved_settings_json,
-                        v.model_id, v.model_sha256, t.revision, d.target_bundle_id
+                        v.model_id, v.model_sha256, t.revision, d.target_bundle_id, t.id
                  FROM transcript_versions v
                  JOIN takes t ON t.id = v.take_id
                  JOIN dumps d ON d.id = t.dump_id
-                 WHERE v.take_id = ?1 AND t.text_purged_at_ms IS NULL
+                 WHERE (?1 IS NULL OR v.take_id = ?1) AND t.text_purged_at_ms IS NULL
                    AND (?2 IS NULL OR v.id = ?2)
                  ORDER BY v.ordinal DESC LIMIT 1",
-                params![take.to_string(), version.map(|v| v.to_string())],
+                params![take.map(|t| t.to_string()), version.map(|v| v.to_string())],
                 |r| {
                     Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
+                        (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?),
+                        (r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?),
                     ))
                 },
             )
             .optional()?;
-        let Some((id, raw, clean, resolved, model, sha, rev, bundle)) = row else {
+        let Some(((id, raw, clean, resolved, model), (sha, rev, bundle, take_id))) = row else {
             return Ok(None);
         };
+        let take = crate::recover::parse_id(&take_id, TakeId)?;
         let raw: serde_json::Value = serde_json::from_str(&raw)?;
         let clean: serde_json::Value = serde_json::from_str(&clean)?;
         let record = match clean.get("record") {

@@ -399,7 +399,7 @@ fn history_edits_compare_and_set() -> R {
         Err(StoreError::Conflict { current }) if current == rev + 1
     ));
 
-    let inputs = r.version_inputs(take, None)?.ok_or("inputs")?;
+    let inputs = r.version_inputs(Some(take), None)?.ok_or("inputs")?;
     assert_eq!(inputs.transcript.text, src);
     let held = HeldEdit {
         take,
