@@ -176,6 +176,15 @@ impl StoreReader {
             .optional()?)
     }
 
+    /// Corpora with explicit History membership (`bench_corpus_takes`), by id.
+    pub fn bench_corpus_ids(&self) -> Result<Vec<String>, StoreError> {
+        let mut st = self
+            .conn()
+            .prepare("SELECT DISTINCT corpus_id FROM bench_corpus_takes ORDER BY 1")?;
+        let rows = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// Runs left `queued`, `running` or `paused` (an agent that stopped mid-run).
     pub fn bench_unfinished_runs(&self) -> Result<Vec<String>, StoreError> {
         let mut st = self.conn().prepare(
@@ -216,6 +225,18 @@ impl StoreReader {
             })?
             .collect::<Result<_, _>>()?;
         Ok(rows)
+    }
+
+    /// The run an attempt belongs to.
+    pub fn bench_attempts_run(&self, attempt_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT run_id FROM bench_attempts WHERE attempt_id = ?1",
+                [attempt_id],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// An attempt's committed units in `(ordinal, pass)` order, after `after` when given.

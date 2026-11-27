@@ -23,6 +23,8 @@ mod history_ops;
 mod ipc;
 #[cfg(all(test, unix))]
 mod ipc_tests;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod labs;
 #[cfg(test)]
 mod lifecycle_tests;
 mod live_settings;
@@ -869,6 +871,15 @@ fn start_dictation(
         let retention = retention_job
             .as_ref()
             .map(parliq_store::RetentionJob::waker);
+        labs::start(
+            store,
+            bench.clone(),
+            hub.clone(),
+            status.clone(),
+            &history_dir(),
+            &data_dir(),
+            BUILD_ID,
+        );
         start_ipc(
             store,
             coord.mailbox(),
