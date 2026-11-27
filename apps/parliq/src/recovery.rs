@@ -76,6 +76,12 @@ impl RecoveryJob {
             match entry {
                 ScanEntry::Recovered(r) => {
                     seen.insert(r.take);
+                    // 02b rule 1: a deleted take's spool waits for the retention job's
+                    // queued unlink; it is never replayed or recreated.
+                    if self.reader.tombstoned(r.take).unwrap_or(false) {
+                        tracing::info!(take = %r.take, "recovery: deleted take; unlink queued");
+                        continue;
+                    }
                     match self.reconcile(&r, &unresolved) {
                         Ok(Some(text)) => texts.push(text),
                         Ok(None) => {}

@@ -178,6 +178,11 @@ pub fn worker_thread_qos(interactive: bool) {
     }
 }
 
+/// The retention job's class (08, 04 §7.3 rule 3: utility for retention).
+pub fn retention_thread_qos() {
+    crate::audio::ffi::set_utility_qos();
+}
+
 // ---------------------------------------------------------------------------------------
 // App Nap bracket (04 §7.3 rule 2)
 

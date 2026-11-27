@@ -3,7 +3,7 @@
 use crate::cmd::*;
 use crate::codes::{AttemptSource, Code};
 use crate::delivery::DeliveryOutcome;
-use crate::{CommitIds, EventSink, Msg, StoreError, StoreEvent, sha256};
+use crate::{AudioLeases, CommitIds, EventSink, Msg, StoreError, StoreEvent, sha256};
 use parliq_core::{DeliveryAttemptId, StartCoverage, TakeId};
 use parliq_platform::signpost::{DISK_ID, Name, SignpostSpan};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -19,6 +19,7 @@ pub(crate) fn run(
     rx: Receiver<Msg>,
     mut events: Option<EventSink>,
     quiet: &AtomicBool,
+    leases: &AudioLeases,
 ) {
     let mut dirty = false;
     loop {
@@ -38,7 +39,7 @@ pub(crate) fn run(
                 let kind = cmd.kind();
                 let ids = ids_of(&cmd);
                 let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
-                let applied = apply(&mut conn, cmd);
+                let applied = apply(&mut conn, leases, cmd);
                 drop(span);
                 let event = match applied {
                     Ok(rev) => {
@@ -60,6 +61,21 @@ pub(crate) fn run(
             }
             Msg::Flush(done) => {
                 let _ = done.send(());
+            }
+            Msg::Retention {
+                now_ms,
+                limit,
+                reply,
+            } => {
+                let span = SignpostSpan::begin(Name::StoreCommit, DISK_ID);
+                let marked = retention_mark(&mut conn, leases, now_ms, limit);
+                drop(span);
+                match &marked {
+                    Ok(r) if r.audio_expired.is_empty() && r.cancelled_deleted.is_empty() => {}
+                    Ok(_) => dirty = true,
+                    Err(error) => tracing::warn!(%error, "retention mark failed"),
+                }
+                let _ = reply.send(marked);
             }
             Msg::Shutdown => break,
         }
@@ -88,7 +104,10 @@ fn ids_of(cmd: &StoreCmd) -> CommitIds {
         | StoreCmd::TakeClosed { take, .. }
         | StoreCmd::AudioClosed { take, .. }
         | StoreCmd::OutputEmpty { take, .. }
-        | StoreCmd::TakeRecovered { take, .. } => ids.take = Some(*take),
+        | StoreCmd::TakeRecovered { take, .. }
+        | StoreCmd::SetPin { take, .. }
+        | StoreCmd::DeleteTake { take, .. } => ids.take = Some(*take),
+        StoreCmd::PurgeUnlinked { key, .. } => ids.take = Some(key.take),
         StoreCmd::TranscriptStored(t) => ids.take = Some(t.take),
         StoreCmd::DeliveryRecorded(a) => {
             ids.take = a.take;
@@ -104,8 +123,55 @@ fn ids_of(cmd: &StoreCmd) -> CommitIds {
     ids
 }
 
+/// The retention decide step: one immediate transaction under the lease table's lock,
+/// committed before the lock is released (see `lease`).
+fn retention_mark(
+    conn: &mut Connection,
+    leases: &AudioLeases,
+    now_ms: i64,
+    limit: u32,
+) -> Result<crate::MarkReport, StoreError> {
+    let mut table = leases.lock();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let report = crate::retention::mark(&tx, &mut table, now_ms, limit).map_err(guard_error)?;
+    if !report.audio_expired.is_empty() || !report.cancelled_deleted.is_empty() {
+        bump_commit(&tx)?;
+    }
+    tx.commit()?;
+    drop(table);
+    Ok(report)
+}
+
+/// Maps the 0002 tombstone triggers' aborts to typed errors.
+fn guard_error(e: StoreError) -> StoreError {
+    match &e {
+        StoreError::Sqlite(rusqlite::Error::SqliteFailure(_, Some(msg))) => {
+            if msg.contains("parliq: tombstoned take") {
+                StoreError::Gone("take")
+            } else if msg.contains("parliq: expired audio") {
+                StoreError::AudioExpired
+            } else {
+                e
+            }
+        }
+        _ => e,
+    }
+}
+
 /// Apply one command in one immediate transaction; returns the new commit revision.
-pub(crate) fn apply(conn: &mut Connection, cmd: StoreCmd) -> Result<u64, StoreError> {
+pub(crate) fn apply(
+    conn: &mut Connection,
+    leases: &AudioLeases,
+    cmd: StoreCmd,
+) -> Result<u64, StoreError> {
+    apply_inner(conn, leases, cmd).map_err(guard_error)
+}
+
+fn apply_inner(
+    conn: &mut Connection,
+    leases: &AudioLeases,
+    cmd: StoreCmd,
+) -> Result<u64, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     match cmd {
         StoreCmd::RegisterModel {
@@ -162,6 +228,38 @@ pub(crate) fn apply(conn: &mut Connection, cmd: StoreCmd) -> Result<u64, StoreEr
             if !crate::recover::mark_recovered(&tx, take, None, at_ms)? {
                 return Err(StoreError::Stale("take"));
             }
+        }
+        StoreCmd::SetPin {
+            take,
+            pinned,
+            at_ms,
+        } => {
+            let n = tx.execute(
+                "UPDATE takes SET pinned_at_ms = CASE WHEN ?2 THEN COALESCE(pinned_at_ms, ?3)
+                                                      ELSE NULL END,
+                                  revision = revision + 1, updated_at_ms = ?3
+                 WHERE id = ?1",
+                params![take.to_string(), pinned, at_ms],
+            )?;
+            expect_one(&tx, n, take)?;
+        }
+        StoreCmd::DeleteTake { take, at_ms } => {
+            // Lease table lock held through commit, as in the retention step.
+            let mut table = leases.lock();
+            if !crate::retention::delete_take(&tx, &mut table, take, at_ms)? {
+                return Err(StoreError::NotFound("take"));
+            }
+            let rev = bump_commit(&tx)?;
+            tx.commit()?;
+            drop(table);
+            return Ok(rev);
+        }
+        StoreCmd::PurgeUnlinked { key, at_ms } => {
+            tx.execute(
+                "UPDATE purge_queue SET unlinked_at_ms = ?3
+                 WHERE kind = ?1 AND entity_id = ?2 AND unlinked_at_ms IS NULL",
+                params![key.kind.as_sql(), key.take.to_string(), at_ms],
+            )?;
         }
     }
     let rev = bump_commit(&tx)?;

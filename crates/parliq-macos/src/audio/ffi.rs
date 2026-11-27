@@ -42,6 +42,17 @@ pub fn set_background_qos() {
     }
 }
 
+/// `QOS_CLASS_UTILITY`.
+const QOS_CLASS_UTILITY: u32 = 0x11;
+
+/// Lowers the calling thread to utility QoS (08: retention).
+pub fn set_utility_qos() {
+    // SAFETY: no preconditions; affects only the calling thread.
+    unsafe {
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+    }
+}
+
 /// Short host name (`mini-m4.local` → `mini-m4`).
 pub fn hostname() -> String {
     let mut buf = [0u8; 256];

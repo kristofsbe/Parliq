@@ -1,0 +1,521 @@
+//! Retention (02b §Recovery and retention, rules 3–5; 01 AC-13.2; M4).
+//!
+//! Text is kept forever; audio expires after `retention.audio` (30 days by default);
+//! pinned takes keep audio for `retention.pinned_audio` (forever by default); unrecovered
+//! cancelled takes are deleted after 24 h.
+//!
+//! A pass has two halves, so file work never runs inside a write transaction (rule 5):
+//!
+//! 1. **Decide** ([`crate::StoreHandle::retention_mark`]), in the writer, in one immediate
+//!    transaction serialized with every edit, pin and delete, while holding the lease
+//!    table's lock. Deadlines come from `accepted_at_ms` and the *current* settings
+//!    revision. A take whose audio is still open, whose capture or output is unresolved,
+//!    that a live lease, a running/paused job or an active bench run holds, or that is
+//!    pinned inside its pinned interval, is skipped. Every other expired take has its
+//!    audio marked `gone` and a purge key (`purge_queue` `audio`) queued in the same
+//!    commit. An expired cancelled take is deleted like an explicit delete (`take` key).
+//! 2. **Unlink** ([`RetentionJob::pass`]), outside the writer: every pending purge key's
+//!    spool directory is removed through the caller's unlinker (the agent derives paths
+//!    from IDs), then the key is marked unlinked. The key row stays as the tombstone. A
+//!    crash anywhere leaves the key pending, and the next pass (or the startup pass)
+//!    finishes it.
+//!
+//! The decide step is bounded ([`PASS_LIMIT`] takes) and the job yields to dictation
+//! between every file operation, so it never competes with a take.
+
+use crate::codes::{Code, codes};
+use crate::lease::Table as LeaseTable;
+use crate::{AudioLeases, StoreError, StoreHandle, StoreReader};
+use parliq_core::TakeId;
+use rusqlite::{OptionalExtension, Transaction, params};
+use std::time::{Duration, Instant};
+
+pub const DAY_MS: i64 = 86_400_000;
+/// 02b §Settings defaults (ADR-020): audio 30 days. Used when the settings revision
+/// carries no readable `retention.audio`.
+pub const DEFAULT_AUDIO_DAYS: u32 = 30;
+/// 02b: unrecovered cancelled Takes expire at 24 h.
+pub const CANCELLED_EXPIRY_MS: i64 = DAY_MS;
+/// Takes decided per pass, and purge keys unlinked per pass.
+pub const PASS_LIMIT: u32 = 32;
+
+/// How long something is kept (02b: typed options with an explicit Forever).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    Forever,
+    Days(u32),
+}
+
+impl Keep {
+    /// The newest `accepted_at_ms` that has expired at `now_ms`; `None` = never expires.
+    fn cutoff(self, now_ms: i64) -> Option<i64> {
+        match self {
+            Keep::Forever => None,
+            Keep::Days(d) => Some(now_ms.saturating_sub(i64::from(d) * DAY_MS)),
+        }
+    }
+
+    /// Parses `{"type":"days","data":N}` / `{"type":"forever"}` (02b settings wire form).
+    fn from_json(v: &serde_json::Value) -> Option<Keep> {
+        match v.get("type")?.as_str()? {
+            "forever" => Some(Keep::Forever),
+            "days" => {
+                let d = u32::try_from(v.get("data")?.as_u64()?).ok()?;
+                (d > 0).then_some(Keep::Days(d))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The audio retention settings a pass applies. Text is kept forever (`retention.text`
+/// other than Forever is not applied yet, see ADR "retention job as built").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetentionPolicy {
+    pub audio: Keep,
+    pub pinned_audio: Keep,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            audio: Keep::Days(DEFAULT_AUDIO_DAYS),
+            pinned_audio: Keep::Forever,
+        }
+    }
+}
+
+impl RetentionPolicy {
+    /// Reads `retention` from a settings document; a missing or unreadable field keeps
+    /// its 02b default (logged), never a shorter window.
+    pub fn from_settings(settings: &serde_json::Value) -> Self {
+        let mut p = Self::default();
+        let r = &settings["retention"];
+        for (key, slot) in [
+            ("audio", &mut p.audio),
+            ("pinned_audio", &mut p.pinned_audio),
+        ] {
+            match Keep::from_json(&r[key]) {
+                Some(k) => *slot = k,
+                None => tracing::warn!(key, "retention setting unreadable; using the default"),
+            }
+        }
+        p
+    }
+}
+
+/// What a purge key removes. Both name the take's spool directory (`takes/<TakeId>/`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PurgeKind {
+    /// The take row was deleted (explicit delete or cancelled expiry).
+    Take,
+    /// Only the audio expired; the row and its text stay.
+    Audio,
+}
+codes!(PurgeKind, "purge_queue.kind", {
+    PurgeKind::Take => "take",
+    PurgeKind::Audio => "audio",
+});
+
+/// One queued unlink (02b "purge key").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PurgeKey {
+    pub kind: PurgeKind,
+    pub take: TakeId,
+}
+
+/// The decide half's result.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MarkReport {
+    pub policy: Option<RetentionPolicy>,
+    /// Audio marked `gone`, purge key queued.
+    pub audio_expired: Vec<TakeId>,
+    /// Unrecovered cancelled takes deleted (row removed, tombstone queued).
+    pub cancelled_deleted: Vec<TakeId>,
+    /// Expired, but a live lease holds it: renewal is now withheld; a later pass expires it.
+    pub held_by_lease: Vec<TakeId>,
+    /// A limit was reached; run another pass soon.
+    pub more: bool,
+}
+
+/// Writer side of [`crate::StoreHandle::retention_mark`]. The caller holds the lease
+/// table lock until after commit.
+pub(crate) fn mark(
+    tx: &Transaction<'_>,
+    leases: &mut LeaseTable,
+    now_ms: i64,
+    limit: u32,
+) -> Result<MarkReport, StoreError> {
+    let settings: String = tx.query_row(
+        "SELECT s.settings_json FROM store_state st
+         JOIN settings_revisions s ON s.id = st.current_settings_id",
+        [],
+        |r| r.get(0),
+    )?;
+    let policy = RetentionPolicy::from_settings(&serde_json::from_str(&settings)?);
+    let mut report = MarkReport {
+        policy: Some(policy),
+        ..MarkReport::default()
+    };
+    let now = Instant::now();
+
+    // Cancelled expiry: never recovered (no transcript, draft or recovery job), not pinned.
+    let cancelled = select_ids(
+        tx,
+        "SELECT t.id FROM takes t
+         WHERE t.state = 'cancelled' AND t.output_state = 'cancelled'
+           AND t.accepted_at_ms <= ?1 AND t.pinned_at_ms IS NULL
+           AND NOT EXISTS (SELECT 1 FROM transcript_versions v WHERE v.take_id = t.id)
+           AND NOT EXISTS (SELECT 1 FROM draft_sources s WHERE s.take_id = t.id)
+           AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.take_id = t.id
+                           AND j.state IN ('queued', 'running', 'paused', 'ready'))
+           AND NOT EXISTS (SELECT 1 FROM bench_corpus_snapshot_items i
+                           JOIN bench_runs r ON r.snapshot_id = i.snapshot_id
+                           WHERE i.take_id = t.id
+                             AND r.status IN ('queued', 'running', 'paused'))
+         ORDER BY t.accepted_at_ms, t.id LIMIT ?2",
+        params![now_ms.saturating_sub(CANCELLED_EXPIRY_MS), limit],
+    )?;
+    report.more |= cancelled.len() as u32 == limit;
+    for take in cancelled {
+        if leases.holds(take, now) {
+            leases.request_expiry(take);
+            report.held_by_lease.push(take);
+        } else {
+            delete_take(tx, leases, take, now_ms)?;
+            report.cancelled_deleted.push(take);
+        }
+    }
+
+    // Audio expiry. Pinned takes use the later of the two deadlines (rule 3: once the
+    // pinned interval has elapsed, the ordinary thresholds apply).
+    if let Some(cutoff) = policy.audio.cutoff(now_ms) {
+        let pinned_cutoff = policy.pinned_audio.cutoff(now_ms);
+        let expired = select_ids(
+            tx,
+            "SELECT t.id FROM takes t
+             WHERE t.audio_state IN ('sealed', 'partial') AND t.accepted_at_ms <= ?1
+               AND t.state != 'capturing' AND t.output_state != 'pending'
+               AND (t.pinned_at_ms IS NULL OR (?2 IS NOT NULL AND t.accepted_at_ms <= ?2))
+               AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.take_id = t.id
+                               AND j.state IN ('running', 'paused'))
+               AND NOT EXISTS (SELECT 1 FROM bench_corpus_snapshot_items i
+                               JOIN bench_runs r ON r.snapshot_id = i.snapshot_id
+                               WHERE i.take_id = t.id
+                                 AND r.status IN ('queued', 'running', 'paused'))
+             ORDER BY t.accepted_at_ms, t.id LIMIT ?3",
+            params![cutoff, pinned_cutoff, limit],
+        )?;
+        report.more |= expired.len() as u32 == limit;
+        for take in expired {
+            if leases.holds(take, now) {
+                leases.request_expiry(take);
+                report.held_by_lease.push(take);
+                continue;
+            }
+            let id = take.to_string();
+            tx.execute(
+                "UPDATE takes SET audio_state = 'gone', revision = revision + 1,
+                                  updated_at_ms = ?2
+                 WHERE id = ?1 AND audio_state IN ('sealed', 'partial')",
+                params![id, now_ms],
+            )?;
+            // Rule 3: expiry retires pending replay of this audio in the same transaction.
+            tx.execute(
+                "UPDATE jobs SET state = 'cancelled', error_code = 'audio_expired',
+                                 revision = revision + 1, updated_at_ms = ?2
+                 WHERE take_id = ?1 AND kind = 'rerun' AND state = 'queued'",
+                params![id, now_ms],
+            )?;
+            queue_purge(tx, PurgeKind::Audio, take, now_ms)?;
+            report.audio_expired.push(take);
+        }
+    }
+    Ok(report)
+}
+
+fn select_ids(
+    tx: &Transaction<'_>,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<TakeId>, StoreError> {
+    let mut stmt = tx.prepare(sql)?;
+    let rows = stmt.query_map(params, |r| r.get::<_, String>(0))?;
+    rows.map(|id| crate::recover::parse_id(&id?, TakeId))
+        .collect()
+}
+
+fn select_strings(tx: &Transaction<'_>, sql: &str, id: &str) -> Result<Vec<String>, StoreError> {
+    let mut stmt = tx.prepare(sql)?;
+    let rows = stmt.query_map([id], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn queue_purge(
+    tx: &Transaction<'_>,
+    kind: PurgeKind,
+    take: TakeId,
+    now_ms: i64,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT OR IGNORE INTO purge_queue(kind, entity_id, created_at_ms) VALUES (?1, ?2, ?3)",
+        params![kind.as_sql(), take.to_string(), now_ms],
+    )?;
+    Ok(())
+}
+
+/// Rule 4 for one Take (explicit delete and cancelled expiry): revoke its leases, drop
+/// affected bench runs and snapshots, linked drafts, the row with every derived row
+/// (versions, attempts and payloads, search rows, held edits, observations, jobs, by
+/// cascade), suggestions left without two observations, and an emptied Dump; then queue
+/// the final unlink under the same ID. Delete wins over any pin or lease. Returns false
+/// if the take does not exist (already deleted or never written); nothing is recreated.
+pub(crate) fn delete_take(
+    tx: &Transaction<'_>,
+    leases: &mut LeaseTable,
+    take: TakeId,
+    now_ms: i64,
+) -> Result<bool, StoreError> {
+    let id = take.to_string();
+    let dump: Option<String> = tx
+        .query_row("SELECT dump_id FROM takes WHERE id = ?1", [&id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(dump) = dump else {
+        return Ok(false);
+    };
+    leases.revoke(take);
+
+    // Bench: choose affected runs before deleting source rows, then drop each whole run
+    // (no aggregate keeps derived evidence) and invalidate the snapshots holding the take.
+    let runs = select_strings(
+        tx,
+        "SELECT r.run_id FROM bench_runs r
+         JOIN bench_corpus_snapshot_items i ON i.snapshot_id = r.snapshot_id
+         WHERE i.take_id = ?1
+         UNION
+         SELECT a.run_id FROM bench_attempts a
+         JOIN bench_take_results x ON x.attempt_id = a.attempt_id
+         WHERE x.take_id = ?1",
+        &id,
+    )?;
+    let snapshots = select_strings(
+        tx,
+        "SELECT DISTINCT snapshot_id FROM bench_corpus_snapshot_items WHERE take_id = ?1",
+        &id,
+    )?;
+    let suggestions = select_strings(
+        tx,
+        "SELECT DISTINCT suggestion_id FROM suggestion_observations WHERE take_id = ?1",
+        &id,
+    )?;
+    for run in &runs {
+        tx.execute(
+            "DELETE FROM entity_revisions WHERE kind = 'bench_run' AND entity_id = ?1",
+            [run],
+        )?;
+        tx.execute("DELETE FROM bench_runs WHERE run_id = ?1", [run])?;
+    }
+    for snapshot in &snapshots {
+        tx.execute(
+            "DELETE FROM bench_corpus_snapshots WHERE snapshot_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM bench_runs WHERE snapshot_id = ?1)",
+            [snapshot],
+        )?;
+    }
+    // Linked drafts, including mixed-source copies (their content can't be separated).
+    tx.execute(
+        "DELETE FROM drafts WHERE id IN (SELECT draft_id FROM draft_sources WHERE take_id = ?1)",
+        [&id],
+    )?;
+    tx.execute("DELETE FROM takes WHERE id = ?1", [&id])?;
+    // 02b: an inbox item needs two distinct observations; accepted terms stay user-authored.
+    for suggestion in &suggestions {
+        tx.execute(
+            "DELETE FROM vocab_suggestions
+             WHERE id = ?1 AND state IN ('collecting', 'pending')
+               AND (SELECT count(*) FROM suggestion_observations WHERE suggestion_id = ?1) < 2",
+            [suggestion],
+        )?;
+    }
+    // Drop an empty Dump with no drafts.
+    tx.execute(
+        "DELETE FROM dumps WHERE id = ?1
+           AND NOT EXISTS (SELECT 1 FROM takes WHERE dump_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM drafts WHERE dump_id = ?1)",
+        [&dump],
+    )?;
+    queue_purge(tx, PurgeKind::Take, take, now_ms)?;
+    Ok(true)
+}
+
+/// What one [`RetentionJob::pass`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PassReport {
+    pub mark: MarkReport,
+    /// Purge keys whose directory is gone and whose key is now marked unlinked.
+    pub unlinked: Vec<PurgeKey>,
+    /// Purge keys whose unlink failed; they stay queued for the next pass.
+    pub unlink_failed: Vec<PurgeKey>,
+    /// Dictation became busy; the pass stopped early.
+    pub yielded: bool,
+    /// More work is waiting (a limit was reached or the pass yielded).
+    pub more: bool,
+}
+
+impl PassReport {
+    pub fn is_empty(&self) -> bool {
+        self.mark.audio_expired.is_empty()
+            && self.mark.cancelled_deleted.is_empty()
+            && self.mark.held_by_lease.is_empty()
+            && self.unlinked.is_empty()
+            && self.unlink_failed.is_empty()
+    }
+}
+
+/// Removes the files a purge key names (the agent: `spool::remove_take`). Must be
+/// idempotent: an already missing directory is success.
+pub type Unlinker = Box<dyn FnMut(PurgeKey) -> std::io::Result<()> + Send>;
+/// True while dictation is active or in flight; the job yields.
+pub type Busy = Box<dyn Fn() -> bool + Send>;
+
+/// When the job runs (ADR "retention job as built").
+#[derive(Clone, Copy, Debug)]
+pub struct Schedule {
+    /// After startup recovery has finished.
+    pub first_delay: Duration,
+    /// Between passes while work remains or after a yield.
+    pub between_batches: Duration,
+    /// Between passes once caught up.
+    pub period: Duration,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self {
+            first_delay: Duration::from_secs(5),
+            between_batches: Duration::from_secs(1),
+            period: Duration::from_secs(3_600),
+        }
+    }
+}
+
+/// The retention job: one thread, bounded passes, never on the release path.
+pub struct RetentionJob {
+    store: StoreHandle,
+    reader: StoreReader,
+    unlink: Unlinker,
+    busy: Busy,
+    pub limit: u32,
+}
+
+impl RetentionJob {
+    pub fn new(store: StoreHandle, reader: StoreReader, unlink: Unlinker, busy: Busy) -> Self {
+        Self {
+            store,
+            reader,
+            unlink,
+            busy,
+            limit: PASS_LIMIT,
+        }
+    }
+
+    /// One bounded pass at wall time `now_ms`: decide, then unlink pending keys (older
+    /// crash leftovers included), yielding to dictation before every step.
+    pub fn pass(&mut self, now_ms: i64) -> Result<PassReport, StoreError> {
+        let mut report = PassReport::default();
+        if (self.busy)() {
+            report.yielded = true;
+            report.more = true;
+            return Ok(report);
+        }
+        report.mark = self.store.retention_mark(now_ms, self.limit)?;
+        let pending = self.reader.pending_purges(self.limit)?;
+        report.more = report.mark.more || pending.len() as u32 == self.limit;
+        for key in pending {
+            if (self.busy)() {
+                report.yielded = true;
+                report.more = true;
+                break;
+            }
+            match (self.unlink)(key) {
+                Ok(()) => {
+                    self.store.post_blocking(crate::StoreCmd::PurgeUnlinked {
+                        key,
+                        at_ms: crate::now_ms(),
+                    })?;
+                    report.unlinked.push(key);
+                }
+                Err(error) => {
+                    tracing::warn!(take = %key.take, ?key.kind, %error, "retention: unlink failed; kept queued");
+                    report.unlink_failed.push(key);
+                }
+            }
+        }
+        self.store.flush_blocking()?;
+        Ok(report)
+    }
+
+    /// Runs the job on its own thread: waits for `after` (startup recovery) to finish,
+    /// then `first_delay`, then passes per `schedule` until the store closes.
+    /// `thread_init` sets the thread's class (08: utility QoS for retention).
+    pub fn spawn(
+        mut self,
+        after: Option<std::thread::JoinHandle<()>>,
+        schedule: Schedule,
+        thread_init: Option<Box<dyn FnOnce() + Send>>,
+    ) -> std::io::Result<std::thread::JoinHandle<()>> {
+        std::thread::Builder::new()
+            .name("parliq-retention".into())
+            .spawn(move || {
+                if let Some(init) = thread_init {
+                    init();
+                }
+                if let Some(h) = after
+                    && h.join().is_err()
+                {
+                    tracing::warn!("retention: recovery thread panicked; continuing");
+                }
+                std::thread::sleep(schedule.first_delay);
+                loop {
+                    let wait = match self.pass(crate::now_ms()) {
+                        Ok(r) => {
+                            if !r.is_empty() {
+                                tracing::info!(
+                                    audio_expired = r.mark.audio_expired.len(),
+                                    cancelled_deleted = r.mark.cancelled_deleted.len(),
+                                    held_by_lease = r.mark.held_by_lease.len(),
+                                    unlinked = r.unlinked.len(),
+                                    unlink_failed = r.unlink_failed.len(),
+                                    more = r.more,
+                                    "retention pass"
+                                );
+                            }
+                            if r.more {
+                                schedule.between_batches
+                            } else {
+                                schedule.period
+                            }
+                        }
+                        Err(StoreError::Closed) => {
+                            tracing::info!("retention: store closed; stopping");
+                            return;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "retention pass failed");
+                            schedule.period
+                        }
+                    };
+                    std::thread::sleep(wait);
+                }
+            })
+    }
+}
+
+impl AudioLeases {
+    /// For tests and diagnostics: whether a live lease holds `take` right now.
+    pub fn holds(&self, take: TakeId) -> bool {
+        self.lock().holds(take, Instant::now())
+    }
+}

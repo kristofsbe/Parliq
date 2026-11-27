@@ -291,3 +291,19 @@ pub(crate) fn write_meta(
 pub(crate) fn read_meta(dir: &Path) -> Result<CaptureMeta, SpoolError> {
     Ok(serde_json::from_slice(&fs::read(dir.join(META_FILE))?)?)
 }
+
+/// Removes `root/<take>/` for retention or delete (02b rule 5). Idempotent: a missing
+/// directory is success, so a purge interrupted by a crash just runs again. The sidecar
+/// goes first, so a half-removed directory is never mistaken for an accepted take by the
+/// startup scan (it would delete it as provisional instead). Never on the release path.
+pub fn remove_take(root: &Path, take: TakeId) -> io::Result<()> {
+    let dir = root.join(take.to_string());
+    let gone = |r: io::Result<()>| match r {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    };
+    gone(fs::remove_file(dir.join(META_FILE)))?;
+    gone(fs::remove_dir_all(&dir))?;
+    sync_dir(root);
+    Ok(())
+}
