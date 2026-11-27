@@ -12,6 +12,9 @@
 //! `model ask-delete <id>` (shows the confirmation), `model delete <id>` (confirms);
 //! waits `wait model <id> downloading <MB>` (at least that much on disk), `wait model <id>
 //! <paused|missing|ready>`, `wait deleted N`, `wait refused N`.
+//! Per-app rules: `remove-app <bundle>`, `wait no-app <bundle>`.
+//! Mic meter (13 §3.3.4): `wait meter <peak>` (levels arrived, the loudest at least that
+//! PCM16 magnitude), `wait meter-off`.
 
 use crate::app::{Studio, Tab};
 use crate::onboarding::{Row, cap};
@@ -46,6 +49,7 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
             None => tracing::error!(step, "harness: unknown warm window"),
         },
         ["stale"] => s.settings.stale_next = true,
+        ["remove-app", bundle] => settings::remove_app(s, bundle),
         ["allow", row] => {
             if let Some(c) = Row::from_slug(row).and_then(Row::capability) {
                 settings::permission(s, c, PermissionAction::Request);
@@ -127,7 +131,14 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
     let p = &s.settings;
     let cur = p.current.as_ref().map(|c| &c.1);
     match w.as_slice() {
-        ["style", ..] | ["add-app", _] | ["warm", _] | ["choose", "warm", _] => p.pending.is_none(),
+        ["style", ..]
+        | ["add-app", _]
+        | ["warm", _]
+        | ["choose", "warm", _]
+        | ["remove-app", _] => p.pending.is_none(),
+        ["wait", "no-app", bundle] => {
+            cur.is_some_and(|c| !c.cleanup.per_app_style.contains_key(*bundle))
+        }
         ["wait", "settings"] => cur.is_some(),
         ["wait", "saved", ..] => p.saved >= n(2),
         ["wait", "refused"] => p.refused >= 1,
@@ -149,6 +160,12 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
         ["model", ..] => p.confirm_delete.is_some() || !w.contains(&"ask-delete"),
         ["wait", "model", id, what, ..] => model_is(s, id, what, n(4) as u64),
         ["wait", "deleted", ..] => p.deleted >= n(2),
+        ["wait", "meter", ..] => {
+            matches!(p.meter.state, crate::settings::MeterState::On(_))
+                && p.meter.reports >= 3
+                && u32::from(p.meter.max_peak) >= n(2)
+        }
+        ["wait", "meter-off"] => p.meter.state == crate::settings::MeterState::Off,
         ["wait", "refused", _] => p.refused >= n(2),
         // "try it" shows the take's final text (not its pending first commit).
         ["wait", "text"] => s

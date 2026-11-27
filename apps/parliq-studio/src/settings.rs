@@ -13,7 +13,7 @@ use parliq_core::settings::{
     AudioSettings, CleanupSettings, DeviceSelection, InputSettings, KeyName, OutputStyle,
     SettingsPatch, SettingsV1, WarmWindow,
 };
-use parliq_core::{ModelId, SettingsRevision};
+use parliq_core::{LeaseId, ModelId, SettingsRevision};
 use parliq_ipc::{
     ErrorCode, InputDeviceView, ModelAction, ModelProgressView, ModelStage, ModelView,
     PermissionAction, PermissionCapability, PermissionSnapshot,
@@ -21,6 +21,29 @@ use parliq_ipc::{
 use rune::{TextEdit, Tx};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+/// Settings › Microphone's live meter (13 §3.3.4): on while the Settings pane is shown,
+/// off when it isn't (or Studio closes, which ends the agent's lease with the socket).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum MeterState {
+    #[default]
+    Off,
+    /// `StartMicTest` sent; the lease hasn't come back yet.
+    Starting,
+    On(LeaseId),
+    /// The agent refused or didn't answer; not retried while Studio runs.
+    Unavailable(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Meter {
+    pub state: MeterState,
+    pub peak: u16,
+    pub rms: u16,
+    /// Since the meter started, for the log line and the dev harness.
+    pub max_peak: u16,
+    pub reports: u32,
+}
 
 /// A status line under the form: what was saved, or why it wasn't.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +63,7 @@ pub struct SettingsPane {
     pub models: Vec<ModelView>,
     pub progress: HashMap<ModelId, ModelProgressView>,
     pub permissions: Option<PermissionSnapshot>,
+    pub meter: Meter,
     /// Settings › Model: the model whose `[delete]` waits for its confirmation (13 §2.11).
     pub confirm_delete: Option<ModelId>,
     /// Deletes and pauses that landed (the dev harness waits on them).
@@ -67,6 +91,7 @@ impl Default for SettingsPane {
             models: Vec::new(),
             progress: HashMap::new(),
             permissions: None,
+            meter: Meter::default(),
             confirm_delete: None,
             deleted: 0,
             paused: 0,
@@ -361,10 +386,42 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         changed = true;
         apply(s, r);
     }
+    changed |= drive_meter(s);
     if let Some(o) = s.onboarding.as_mut() {
         changed |= o.tick(&s.settings, tx);
     }
     changed
+}
+
+/// Starts the live meter while the Settings pane is shown and stops it when it isn't.
+fn drive_meter(s: &mut Studio) -> bool {
+    let want = s.tab == Tab::Settings && s.onboarding.is_none();
+    match (&s.settings.meter.state, want) {
+        (MeterState::Off, true) if s.link.setup().is_some() => {
+            let device = s.settings.shown().audio.device;
+            if send(s, SetupCall::StartMeter(device)) {
+                s.settings.meter = Meter {
+                    state: MeterState::Starting,
+                    ..Meter::default()
+                };
+                return true;
+            }
+            false
+        }
+        (MeterState::On(lease), false) => {
+            let lease = *lease;
+            send(s, SetupCall::StopMeter(lease));
+            let m = &s.settings.meter;
+            tracing::info!(
+                reports = m.reports,
+                max_peak = m.max_peak,
+                "mic meter stopped"
+            );
+            s.settings.meter.state = MeterState::Off;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Agent events for Settings and onboarding (from `AgentLink::poll`).
@@ -375,6 +432,18 @@ pub fn on_event(s: &mut Studio, e: SetupEvent) {
             send(s, SetupCall::GetSettings);
         }
         SetupEvent::Permissions(p) => s.settings.permissions = Some(p),
+        SetupEvent::Meter { lease, peak, rms } => {
+            let m = &mut s.settings.meter;
+            if m.state == MeterState::On(lease) {
+                if m.reports == 0 {
+                    tracing::info!(peak, rms, "mic meter first level");
+                }
+                m.peak = peak;
+                m.rms = rms;
+                m.max_peak = m.max_peak.max(peak);
+                m.reports += 1;
+            }
+        }
         SetupEvent::ModelProgress { model, state } => {
             let end = matches!(
                 state.stage,
@@ -415,6 +484,9 @@ fn apply(s: &mut Studio, r: SetupReply) {
             tracing::info!(revision, what, "settings saved by the agent");
             // The invalidation re-reads too; this covers a lost event.
             send(s, SetupCall::GetSettings);
+        }
+        SetupReply::Refused { what, message, .. } if what == "mic meter" => {
+            p.meter.state = MeterState::Unavailable(message);
         }
         SetupReply::Refused {
             what,
@@ -468,6 +540,17 @@ fn apply(s: &mut Studio, r: SetupReply) {
             p.models = m;
         }
         SetupReply::ModelStarted(m) => tracing::info!(model = %m.id, "model job accepted"),
+        SetupReply::MeterLease(lease) => {
+            if s.tab == Tab::Settings && s.settings.meter.state == MeterState::Starting {
+                tracing::info!("mic meter started");
+                s.settings.meter.state = MeterState::On(lease);
+            } else {
+                // The pane closed while the lease was on its way.
+                send(s, SetupCall::StopMeter(lease));
+                s.settings.meter.state = MeterState::Off;
+            }
+        }
+        SetupReply::MeterStopped => {}
         SetupReply::ModelDeleted { model, freed_bytes } => {
             p.deleted += 1;
             p.progress.remove(&model.id);
@@ -483,6 +566,9 @@ fn apply(s: &mut Studio, r: SetupReply) {
             if let Some(o) = s.onboarding.as_mut() {
                 o.try_detail(d);
             }
+        }
+        SetupReply::Failed { what, message } if what == "mic meter" => {
+            p.meter.state = MeterState::Unavailable(message);
         }
         SetupReply::Failed { what, message } => {
             p.pending = None;

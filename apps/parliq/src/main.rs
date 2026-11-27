@@ -1038,12 +1038,18 @@ fn start_dictation(
             Err(e) => tracing::error!(error = %e, "spool unavailable"),
         }
     }
+    // Settings › Microphone's live meter: idle (no lease, no command) until Studio asks.
+    let mic_test = Arc::new(setup::MicTest::default());
     let capture = CaptureHandle::spawn_with_spool(
         parliq_macos::audio::AuhalDriver::new,
         CaptureConfig::new(now_ns),
-        Box::new(coord.capture_bridge()),
+        Box::new(coord.capture_bridge().with_mic_test(mic_test.clone())),
         spool_feed,
     )?;
+    let meter_ctl = capture.clone();
+    mic_test.set_switch(Box::new(move |on| {
+        meter_ctl.send(parliq_audio::capture::CaptureCmd::Meter(on));
+    }));
     coord.set_capture(capture);
     coord.set_recovered_indicator(Box::new(parliq_macos::agent::set_recovered));
     let mailbox = coord.mailbox();
@@ -1053,7 +1059,8 @@ fn start_dictation(
     // Locked only to start a tap after a late Input Monitoring grant and to set the
     // gesture flags; the event-tap callback never takes it.
     let tap = Arc::new(std::sync::Mutex::new(tap));
-    let setup = setup_services(&tap, coord.mailbox(), args);
+    let mut setup = setup_services(&tap, coord.mailbox(), args);
+    setup.mic = Some(mic_test);
     // Studio / CLI IPC (02b): only with History, under the instance lock that makes
     // replacing a stale socket safe.
     if let Some(store) = &store {
@@ -1236,6 +1243,7 @@ fn setup_services(
         permissions: Some(std::sync::Arc::new(board)),
         devices: Some(Box::new(input_devices)),
         models: Some(std::sync::Arc::new(models)),
+        mic: None,
     }
 }
 

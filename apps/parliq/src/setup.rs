@@ -8,7 +8,7 @@
 //! every OS query is a cheap preflight (08 · Permissions), probed at most about once a
 //! second however often Studio asks.
 
-use parliq_core::ModelId;
+use parliq_core::{LeaseId, ModelId};
 use parliq_ipc::{
     CapabilityView, ErrorCode, GrantState, InputDeviceView, IpcEvent, ModelAction,
     ModelAvailability, ModelKey, ModelProgressView, ModelStage, ModelView, PermissionAction,
@@ -39,6 +39,7 @@ pub struct SetupIpc {
     pub permissions: Option<Arc<PermissionBoard>>,
     pub devices: Option<DeviceLister>,
     pub models: Option<Arc<ModelHost>>,
+    pub mic: Option<Arc<MicTest>>,
 }
 
 impl SetupIpc {
@@ -48,7 +49,81 @@ impl SetupIpc {
             let _ = p.notify.set(notify.clone());
         }
         if let Some(m) = &self.models {
+            let _ = m.notify.set(notify.clone());
+        }
+        if let Some(m) = &self.mic {
             let _ = m.notify.set(notify);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- mic meter
+
+/// Settings › Microphone's live meter (13 §3.3.4, 02b `StartMicTest`). Leases belong to
+/// Studio connections; the capture owner meters while any is held and publishes levels
+/// here from its ingress thread. With no lease (Studio closed, or the pane not shown)
+/// nothing runs: no thread, no timer, no capture command.
+#[derive(Default)]
+pub struct MicTest {
+    /// Turns the capture owner's meter on or off (`CaptureCmd::Meter`).
+    switch: OnceLock<Box<dyn Fn(bool) + Send + Sync>>,
+    leases: Mutex<Vec<LeaseId>>,
+    notify: OnceLock<Arc<dyn Notify>>,
+    /// Levels published since the meter last started (the log line at stop).
+    reports: AtomicU64,
+}
+
+impl MicTest {
+    pub fn set_switch(&self, f: Box<dyn Fn(bool) + Send + Sync>) {
+        let _ = self.switch.set(f);
+    }
+
+    pub fn start(&self) -> LeaseId {
+        let lease = LeaseId::new();
+        let first = self.leases.lock().is_ok_and(|mut l| {
+            l.push(lease);
+            l.len() == 1
+        });
+        if first {
+            self.reports.store(0, Ordering::Relaxed);
+            if let Some(f) = self.switch.get() {
+                f(true);
+            }
+            tracing::info!("mic test started");
+        }
+        lease
+    }
+
+    /// False when the lease wasn't held (already stopped, or another connection's).
+    pub fn stop(&self, lease: LeaseId) -> bool {
+        let Ok(mut l) = self.leases.lock() else {
+            return false;
+        };
+        let Some(i) = l.iter().position(|x| *x == lease) else {
+            return false;
+        };
+        l.swap_remove(i);
+        let last = l.is_empty();
+        drop(l);
+        if last {
+            if let Some(f) = self.switch.get() {
+                f(false);
+            }
+            tracing::info!(
+                reports = self.reports.load(Ordering::Relaxed),
+                "mic test stopped"
+            );
+        }
+        true
+    }
+
+    /// From the capture owner (ingress thread): hand off and return.
+    pub fn level(&self, peak: u16, rms: u16) {
+        let leases = self.leases.lock().map(|l| l.clone()).unwrap_or_default();
+        let Some(n) = self.notify.get() else { return };
+        self.reports.fetch_add(1, Ordering::Relaxed);
+        for lease in leases {
+            n.notify(Topic::Status, &|_| IpcEvent::MicMeter { lease, peak, rms });
         }
     }
 }

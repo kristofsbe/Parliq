@@ -6,8 +6,8 @@
 //! comes back as [`SetupReply::Refused`] and is shown, never swallowed.
 
 use crate::ipc_client::{CALL_TIMEOUT, Client};
-use parliq_core::settings::{SettingsPatch, SettingsV1};
-use parliq_core::{SettingsRevision, TakeId};
+use parliq_core::settings::{DeviceSelection, SettingsPatch, SettingsV1};
+use parliq_core::{LeaseId, SettingsRevision, TakeId};
 use parliq_ipc::{
     ErrorCode, InputDeviceView, IpcRequest, IpcResponse, ModelAction, ModelKey, ModelProgressView,
     ModelView, Page, PermissionAction, PermissionCapability, PermissionSnapshot,
@@ -39,6 +39,9 @@ pub enum SetupCall {
     },
     /// Onboarding's "try it" row shows the first take's raw and final text.
     Take(TakeId),
+    /// Settings › Microphone's live meter while the pane is shown (13 §3.3.4).
+    StartMeter(DeviceSelection),
+    StopMeter(LeaseId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +71,8 @@ pub enum SetupReply {
         freed_bytes: u64,
     },
     Take(Box<TakeDetail>),
+    MeterLease(LeaseId),
+    MeterStopped,
     /// The call didn't reach the agent or got an unexpected reply.
     Failed {
         what: String,
@@ -84,6 +89,12 @@ pub enum SetupEvent {
     ModelProgress {
         model: ModelKey,
         state: ModelProgressView,
+    },
+    /// A live-meter level (02b `MicMeter`).
+    Meter {
+        lease: LeaseId,
+        peak: u16,
+        rms: u16,
     },
 }
 
@@ -134,6 +145,7 @@ fn what(call: &SetupCall) -> String {
         SetupCall::Models => "models".into(),
         SetupCall::Model { model, .. } => model.id.to_string(),
         SetupCall::Take(_) => "take".into(),
+        SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => "mic meter".into(),
     }
 }
 
@@ -168,7 +180,10 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
             take,
             page: Page::default(),
         },
+        SetupCall::StartMeter(device) => IpcRequest::StartMicTest { device },
+        SetupCall::StopMeter(lease) => IpcRequest::StopMicTest { lease },
     };
+    let stopping = matches!(request, IpcRequest::StopMicTest { .. });
     let model = match &request {
         IpcRequest::ModelAction { model, .. } => Some(model.clone()),
         _ => None,
@@ -189,6 +204,8 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         Ok(IpcResponse::Settings {
             revision, settings, ..
         }) => SetupReply::Settings { revision, settings },
+        Ok(IpcResponse::MicTest { lease }) => SetupReply::MeterLease(lease),
+        Ok(IpcResponse::Ack { .. }) if stopping => SetupReply::MeterStopped,
         Ok(IpcResponse::Ack { revision, .. }) if saving => SetupReply::Saved {
             revision: revision.unwrap_or(0),
             what: w,

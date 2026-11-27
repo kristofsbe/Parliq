@@ -48,19 +48,148 @@ fn screenshot(dir: &Path, name: &str) {
         .status();
 }
 
-/// `studio-settings`: a take into TextEdit is Light (fillers go); Studio's Settings tab
-/// then shows a validation error for a bad bundle ID, a compare-and-set conflict for a
-/// stale write, saves `com.apple.TextEdit → verbatim`, and follows a change made by
-/// another client (live invalidation). The next take keeps the fillers: the agent applied
-/// Studio's write without a restart.
+/// The agent's status over IPC: (residency, mic live).
+fn status(ipc: &mut IpcClient) -> Result<(String, bool)> {
+    match ipc.call(parliq_ipc::IpcRequest::GetStatus)? {
+        parliq_ipc::IpcResponse::Status(s) => Ok((format!("{:?}", s.residency), s.mic_live)),
+        other => anyhow::bail!("get_status: {other:?}"),
+    }
+}
+
+/// The first part of `studio-settings` (M4 leftovers, 13 §3.3.4): with the warm window
+/// off and the engine parked, the Settings pane's live meter opens the mic, shows the
+/// fixture's level, and closes the mic with Studio, without starting the warm window,
+/// the engine or a take.
+fn meter(
+    s: &mut Session,
+    ipc: &mut IpcClient,
+    dir: &Path,
+    hello: &Path,
+    checks: &mut Vec<Check>,
+) -> Result<()> {
+    ipc.set("audio.warm_window", Value::from("off"))?;
+    std::thread::sleep(Duration::from_millis(800));
+    let before = status(ipc)?;
+    let steps = [
+        "tab settings",
+        "wait settings",
+        "wait meter 800",
+        "wait ms 1500",
+        "wait ms 800",
+        "close",
+    ];
+    let script = dir.join("studio-script-meter.json");
+    std::fs::write(&script, serde_json::to_string_pretty(&json!(steps))?)?;
+    let (from, agent_from) = (crate::studio::log_len(), super::agent_log().len());
+    let takes_before = s.events.iter().filter(|e| e.get("take").is_some()).count();
+    s.studio_open_with(&[
+        "--tab".into(),
+        "settings".into(),
+        "--harness-script".into(),
+        script.to_string_lossy().into_owned(),
+    ])?;
+    let running = crate::studio::wait_running(Duration::from_secs(15));
+    checks.push(check(
+        "meter_studio_launched",
+        running.is_some(),
+        format!("{running:?}"),
+    ));
+    // The fixture plays into BlackHole (the input) while the meter runs.
+    let t0 = Instant::now();
+    let mut during = None;
+    while t0.elapsed() < Duration::from_secs(40) {
+        let player = super::play(hello)?;
+        std::thread::sleep(Duration::from_millis(700));
+        if during.is_none() {
+            during = Some(status(ipc)?);
+        }
+        let _ = player.wait_with_output();
+        if steps_has(from, "wait meter 800") {
+            break;
+        }
+    }
+    let shown = wait_step(from, "wait meter 800", Duration::from_secs(5));
+    checks.push(check("meter_shows_level", shown, ""));
+    let player = super::play(hello)?;
+    std::thread::sleep(Duration::from_millis(500));
+    screenshot(dir, "studio-meter.png");
+    let _ = player.wait_with_output();
+    let gone = crate::studio::wait_gone(Duration::from_secs(30));
+    checks.push(check(
+        "meter_studio_closes",
+        gone.is_some(),
+        format!("{gone:?}"),
+    ));
+    std::thread::sleep(Duration::from_millis(1500));
+    let after = status(ipc)?;
+    let s_steps = steps_list(from);
+    checks.push(check(
+        "meter_script_steps_ok",
+        s_steps.len() == steps.len() && s_steps.iter().all(|l| l.contains("ok=true")),
+        s_steps.join(" | "),
+    ));
+    checks.push(check(
+        "meter_opens_mic_only_while_shown",
+        !before.1 && during.as_ref().is_some_and(|d| d.1) && !after.1,
+        format!(
+            "mic live before {} · during {:?} · after {}",
+            before.1,
+            during.map(|d| d.1),
+            after.1
+        ),
+    ));
+    checks.push(check(
+        "meter_leaves_engine_alone",
+        before.0 == after.0
+            && s.events.iter().filter(|e| e.get("take").is_some()).count() == takes_before,
+        format!("residency {} → {}", before.0, after.0),
+    ));
+    let alog = super::agent_log();
+    let alog = &alog[agent_from.min(alog.len())..];
+    std::fs::write(dir.join("agent-meter.log"), alog)?;
+    let stopped = alog
+        .lines()
+        .find(|l| l.contains("mic test stopped"))
+        .unwrap_or("");
+    checks.push(check(
+        "agent_meter_started_and_stopped",
+        alog.contains("mic test started")
+            && alog.contains("mic meter on")
+            && alog.contains("mic meter off")
+            && !stopped.contains("reports=0"),
+        stopped.trim().to_owned(),
+    ));
+    let log = crate::studio::log_since(from);
+    std::fs::write(dir.join("studio-meter.log"), &log)?;
+    Ok(())
+}
+
+fn steps_list(from: u64) -> Vec<String> {
+    steps(from)
+}
+
+fn steps_has(from: u64, name: &str) -> bool {
+    let needle = format!("step={name} ok=");
+    steps(from).iter().any(|l| l.contains(&needle))
+}
+
+/// `studio-settings`: first the live meter (above); then a take
+/// into TextEdit is Light (fillers go); Studio's Settings tab then shows a validation
+/// error for a bad bundle ID, a compare-and-set conflict for a stale write, saves
+/// `com.apple.TextEdit → verbatim`, and follows a change made by another client (live
+/// invalidation). The next take keeps the fillers: the agent applied Studio's write
+/// without a restart.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn studio_settings(
     s: &mut Session,
     ipc: &mut IpcClient,
     dir: &Path,
     fillers: &Path,
+    hello: &Path,
     checks: &mut Vec<Check>,
     takes: &mut Vec<Value>,
 ) -> Result<()> {
+    meter(s, ipc, dir, hello, checks)?;
     let light = held_take(s, fillers, true, 0)?;
     let text = light["text"].as_str().unwrap_or_default().to_owned();
     checks.push(check(
@@ -84,7 +213,7 @@ pub(super) fn studio_settings(
         "style com.apple.TextEdit verbatim",
         "wait app com.apple.TextEdit verbatim",
         "wait ms 1200",
-        "wait warm off",
+        "wait warm 120s",
         "wait ms 2000",
         "close",
     ];
@@ -111,8 +240,8 @@ pub(super) fn studio_settings(
     checks.push(check("studio_saved_app_style", saved, ""));
     screenshot(dir, "studio-settings.png");
     // Another client changes a setting while Studio shows it: Studio must re-read.
-    let rev_other = ipc.set("audio.warm_window", Value::from("off"))?;
-    let followed = wait_step(from, "wait warm off", Duration::from_secs(30));
+    let rev_other = ipc.set("audio.warm_window", Value::from("120s"))?;
+    let followed = wait_step(from, "wait warm 120s", Duration::from_secs(30));
     checks.push(check(
         "studio_follows_other_writer",
         followed,

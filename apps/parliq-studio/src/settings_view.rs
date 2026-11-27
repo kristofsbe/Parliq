@@ -178,6 +178,11 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
         );
     }
     c = c.child(line("DEVICE", devs, ink));
+    c = c.child(line("LEVEL", meter(&p.meter, ink), ink));
+    c = c.child(note(
+        "the meter opens the mic only while settings is open · it never starts the warm window",
+        ink,
+    ));
     c = c.child(line(
         "WARM MIC",
         choices(
@@ -457,6 +462,41 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             })
             .child(c),
     )
+}
+
+/// Cells in the meter bar; the bar spans −60…0 dBFS of the peak.
+const METER_CELLS: usize = 30;
+
+/// `LEVEL  ██████████░░░░░░░░  −18 dB`: the live meter while the pane is shown.
+fn meter(m: &settings::Meter, ink: Ink) -> El {
+    use settings::MeterState;
+    let (bar, note) = match &m.state {
+        MeterState::On(_) if m.reports > 0 => {
+            let db = 20.0 * (f32::from(m.peak.max(1)) / 32_767.0).log10();
+            let cells =
+                (((db + 60.0) / 60.0).clamp(0.0, 1.0) * METER_CELLS as f32).round() as usize;
+            (
+                format!("{}{}", "█".repeat(cells), "░".repeat(METER_CELLS - cells)),
+                if m.peak < 33 {
+                    "silence".to_owned()
+                } else {
+                    format!("{db:.0} dB")
+                },
+            )
+        }
+        MeterState::On(_) | MeterState::Starting => {
+            ("░".repeat(METER_CELLS), "starting the mic…".to_owned())
+        }
+        MeterState::Off => ("░".repeat(METER_CELLS), String::new()),
+        MeterState::Unavailable(why) => (String::new(), format!("meter unavailable · {why}")),
+    };
+    row()
+        .gap(8.0)
+        .center_y()
+        .key("meter")
+        .label("input level")
+        .child(mono(bar, ink.fg).single_line())
+        .child(mono(note, ink.muted).single_line().truncate().min_w(0.0))
 }
 
 fn lists_name(l: ListsSetting) -> &'static str {

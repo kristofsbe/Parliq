@@ -12,7 +12,7 @@ use crate::bench::{
     BenchSpec, BenchTakeResultView, CleanupAbSpec, CleanupAbView, ExportFormat,
 };
 use parliq_core::history::{HistoryFilter, HistoryRow, TakeDetail};
-use parliq_core::settings::{OutputStyle, SettingsPatch, SettingsV1};
+use parliq_core::settings::{DeviceSelection, OutputStyle, SettingsPatch, SettingsV1};
 use parliq_core::text::{RulesWarning, VocabularyEdit, VocabularyEntry};
 use parliq_core::{
     AudioArtifactId, DraftId, DumpId, LeaseId, ModelId, PatchId, ResidencyState, SampleIndex,
@@ -262,6 +262,16 @@ pub enum IpcRequest {
         expected: u64,
         action: ModelAction,
     },
+    /// Settings › Microphone's live meter (13 §3.3.4): `MicMeter` events at about 10 Hz
+    /// for the input the agent captures from (`device` is the selection Studio shows; the
+    /// meter follows `audio.device`). The lease ends with `StopMicTest` or the connection.
+    /// It never starts the warm window or the engine (03).
+    StartMicTest {
+        device: DeviceSelection,
+    },
+    StopMicTest {
+        lease: LeaseId,
+    },
 }
 
 impl IpcRequest {
@@ -491,6 +501,10 @@ pub enum IpcResponse {
     Permissions(PermissionSnapshot),
     Devices(Vec<InputDeviceView>),
     Models(PageOf<ModelView>),
+    /// `StartMicTest`: the lease `MicMeter` events carry.
+    MicTest {
+        lease: LeaseId,
+    },
     /// `ModelAction::Delete` (additive to 02b): the bytes the delete freed.
     ModelDeleted {
         model: ModelKey,
@@ -557,6 +571,9 @@ pub enum IpcEvent {
         model: ModelKey,
         state: ModelProgressView,
     },
+    /// The live meter (02b): peak and RMS since the last event, PCM16 magnitudes
+    /// (0..=32767), about 10 Hz while the lease is held. Coalescible.
+    MicMeter { lease: LeaseId, peak: u16, rms: u16 },
     /// Events were dropped (slow client): re-query everything from these revisions.
     Resnapshot {
         status_revision: u64,
@@ -863,6 +880,8 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "list_input_devices",
         "list_models",
         "model_action",
+        "start_mic_test",
+        "stop_mic_test",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

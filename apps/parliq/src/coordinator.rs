@@ -333,6 +333,15 @@ pub struct CaptureBridge {
     routes: Routes,
     meter: Arc<MeterLevel>,
     samples: Arc<Mutex<HashMap<GestureId, u64>>>,
+    /// Settings › Microphone's live meter (Studio's `StartMicTest`), if served.
+    mic_test: Option<Arc<crate::setup::MicTest>>,
+}
+
+impl CaptureBridge {
+    pub fn with_mic_test(mut self, m: Arc<crate::setup::MicTest>) -> Self {
+        self.mic_test = Some(m);
+        self
+    }
 }
 
 impl CaptureOutput for CaptureBridge {
@@ -377,6 +386,12 @@ impl CaptureOutput for CaptureBridge {
 
     fn mic(&mut self, live: bool) {
         self.mailbox.post(Event::Mic(live));
+    }
+
+    fn meter(&mut self, peak: u16, rms: u16) {
+        if let Some(m) = &self.mic_test {
+            m.level(peak, rms);
+        }
     }
 }
 
@@ -766,6 +781,7 @@ impl Coordinator {
             routes: self.routes.clone(),
             meter: self.hud.meter(),
             samples: self.samples.clone(),
+            mic_test: None,
         }
     }
 

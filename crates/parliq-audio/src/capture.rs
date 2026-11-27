@@ -116,8 +116,18 @@ pub enum CaptureCmd {
         device_uid: Option<String>,
         channel: usize,
     },
+    /// Settings › Microphone's live meter (13 §3.3.4, 02b `StartMicTest`) on or off. On, it
+    /// runs the selected input if it's stopped and reports [`CaptureOutput::meter`] at most
+    /// every [`METER_EVERY`]. Samples still go only to the pre-roll ring (no spool, no
+    /// engine), and the meter never starts or extends the warm window: off again, a mic it
+    /// opened stops unless a take or a real warm window holds it.
+    Meter(bool),
     Shutdown,
 }
+
+/// The live meter's report interval: the warm-idle drain timer (ADR-036), so a meter on
+/// an idle mic adds no wakeups beyond the ones a warm window has.
+pub const METER_EVERY: Duration = Duration::from_millis(100);
 
 /// How a take's start relates to the press (03 · Ready cue, start coverage).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +154,46 @@ pub trait CaptureOutput: Send {
     fn failed(&mut self, gesture: Option<GestureId>, error: String);
     /// The device went live or stopped (the warm indicator).
     fn mic(&mut self, live: bool);
+    /// The live meter (`CaptureCmd::Meter`): peak and RMS of the selected channel since
+    /// the last report, as PCM16 magnitudes (0..=32767).
+    fn meter(&mut self, _peak: u16, _rms: u16) {}
+}
+
+/// Peak and sum of squares since the last meter report.
+#[derive(Default)]
+struct MeterAcc {
+    peak: f32,
+    sum_sq: f64,
+    n: u64,
+    last_ns: u64,
+}
+
+impl MeterAcc {
+    fn add(&mut self, samples: &[f32], channels: usize, channel: usize) {
+        for s in samples.iter().skip(channel).step_by(channels.max(1)) {
+            let a = if s.is_finite() { s.abs() } else { 0.0 };
+            self.peak = self.peak.max(a);
+            self.sum_sq += f64::from(a) * f64::from(a);
+            self.n += 1;
+        }
+    }
+
+    /// The report due at `now`, resetting the window.
+    fn take(&mut self, now: u64) -> Option<(u16, u16)> {
+        if self.n == 0 || now.saturating_sub(self.last_ns) < nanos(METER_EVERY) {
+            return None;
+        }
+        let q = |v: f64| (v.clamp(0.0, 1.0) * 32_767.0).round() as u16;
+        let out = (
+            q(f64::from(self.peak)),
+            q((self.sum_sq / self.n as f64).sqrt()),
+        );
+        *self = MeterAcc {
+            last_ns: now,
+            ..MeterAcc::default()
+        };
+        Some(out)
+    }
 }
 
 /// `Send` handle to the capture owner thread.
@@ -282,6 +332,8 @@ struct Owner<D: MicDriver> {
     pending_input: Option<(Option<String>, usize)>,
     /// The last reliable `N10`, for the next cold take's onset check.
     noise_ref: Option<NoiseRef>,
+    /// The live meter is on (`CaptureCmd::Meter`).
+    meter: Option<MeterAcc>,
     scratch: Vec<f32>,
     work: Work,
 }
@@ -306,6 +358,7 @@ impl<D: MicDriver> Owner<D> {
             take: None,
             pending_input: None,
             noise_ref: None,
+            meter: None,
             scratch: Vec::with_capacity(8192),
             work: Work {
                 gate: SpeechGate::new(),
@@ -436,8 +489,52 @@ impl<D: MicDriver> Owner<D> {
         self.out.mic(false);
     }
 
+    /// Nothing needs the mic any more (a take or a warm window ended): stop it, unless the
+    /// live meter is on, which keeps it running for the ring and the meter alone.
+    fn idle_mic(&mut self) {
+        if self.meter.is_some() && self.mic != Mic::Stopped {
+            self.warm_until = None;
+            if let Some(p) = self.prepared.as_ref() {
+                p.ring.set_notify(false);
+            }
+            return;
+        }
+        self.stop_mic();
+    }
+
+    fn set_meter(&mut self, on: bool) {
+        match (on, self.meter.is_some()) {
+            (true, false) => {
+                self.meter = Some(MeterAcc::default());
+                if self.mic == Mic::Stopped {
+                    if let Err(e) = self.start_mic() {
+                        self.out.failed(None, e.to_string());
+                        return;
+                    }
+                    // Idle: drain on the warm-idle timer, not on producer wakes.
+                    if self.take.is_none()
+                        && let Some(p) = self.prepared.as_ref()
+                    {
+                        p.ring.set_notify(false);
+                    }
+                }
+                tracing::info!("mic meter on");
+            }
+            (false, true) => {
+                self.meter = None;
+                // A mic only the meter held stops; a take or a warm window keeps it.
+                if self.take.is_none() && self.warm_until.is_none() {
+                    self.stop_mic();
+                }
+                tracing::info!("mic meter off");
+            }
+            _ => {}
+        }
+    }
+
     fn command(&mut self, cmd: CaptureCmd) {
         match cmd {
+            CaptureCmd::Meter(on) => self.set_meter(on),
             CaptureCmd::Arm {
                 gesture,
                 take,
@@ -467,7 +564,7 @@ impl<D: MicDriver> Owner<D> {
                 // that was already open keeps its old deadline.
                 match t.resume_warm {
                     Some(until) => self.go_warm(until),
-                    None => self.stop_mic(),
+                    None => self.idle_mic(),
                 }
             }
             CaptureCmd::Cancel { gesture } => {
@@ -485,7 +582,7 @@ impl<D: MicDriver> Owner<D> {
                     && let Some(until) = self.warm_until
                 {
                     match w {
-                        None => self.stop_mic(),
+                        None => self.idle_mic(),
                         Some(w) => {
                             let cap = self.now().saturating_add(nanos(w));
                             self.warm_until = Some(until.min(cap));
@@ -607,10 +704,15 @@ impl<D: MicDriver> Owner<D> {
         let spool = &mut self.spool;
         let scratch = &mut self.scratch;
         let work = &mut self.work;
+        let meter = &mut self.meter;
+        let channels = p.geometry.channels.max(1) as usize;
         let mut blocks = 0usize;
         p.ring.drain(|meta, samples| {
             blocks += 1;
             p.preroll.write_block(meta, samples, channel);
+            if let Some(m) = meter.as_mut() {
+                m.add(samples, channels, channel.min(channels - 1));
+            }
             if let Some(t) = take.as_mut()
                 && let Phase::Live(live) = &mut t.phase
             {
@@ -740,7 +842,11 @@ impl<D: MicDriver> Owner<D> {
             && let Some(until) = self.warm_until
             && now >= until
         {
-            self.stop_mic();
+            self.idle_mic();
+        }
+        // The live meter, at most every METER_EVERY.
+        if let Some((peak, rms)) = self.meter.as_mut().and_then(|m| m.take(now)) {
+            self.out.meter(peak, rms);
         }
     }
 
@@ -809,7 +915,7 @@ impl<D: MicDriver> Owner<D> {
         } else {
             match t.resume_warm {
                 Some(until) => self.go_warm(until),
-                None => self.stop_mic(),
+                None => self.idle_mic(),
             }
         }
     }
@@ -823,7 +929,7 @@ impl<D: MicDriver> Owner<D> {
                 let until = self.now().saturating_add(nanos(w));
                 self.go_warm(resume.map_or(until, |r| r.max(until)));
             }
-            _ => self.stop_mic(),
+            _ => self.idle_mic(),
         }
     }
 

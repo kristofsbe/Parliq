@@ -517,6 +517,7 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
         reader: None,
         subscription: None,
         audio: HashMap::new(),
+        mic: Vec::new(),
     };
     loop {
         let body = match parliq_ipc::read_frame(&mut conn) {
@@ -553,9 +554,14 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
     if let Some((id, _)) = session.subscription.take() {
         ctx.hub.unsubscribe(id);
     }
-    // 02b rule 2: playback leases end with their connection.
+    // 02b rule 2: playback leases end with their connection; so does the live meter.
     for (lease, _) in session.audio.drain() {
         ctx.ops.leases.release(lease);
+    }
+    if let Some(m) = &ctx.setup.mic {
+        for lease in session.mic.drain(..) {
+            m.stop(lease);
+        }
     }
     conn.shutdown();
 }
@@ -568,6 +574,8 @@ struct Session<'a> {
     subscription: Option<(u64, std::thread::JoinHandle<()>)>,
     /// This connection's playback leases and their open, digest-checked spool readers.
     audio: HashMap<LeaseId, (AudioLease, parliq_audio::spool::SpoolReader)>,
+    /// This connection's live-meter leases (Settings › Microphone).
+    mic: Vec<LeaseId>,
 }
 
 impl Session<'_> {
@@ -722,6 +730,25 @@ impl Session<'_> {
                     Err((code, msg)) => IpcResponse::error(code, msg),
                 },
                 None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::StartMicTest { .. } => match &self.ctx.setup.mic {
+                Some(m) => {
+                    let lease = m.start();
+                    self.mic.push(lease);
+                    IpcResponse::MicTest { lease }
+                }
+                None => IpcResponse::error(ErrorCode::Unsupported, "no live meter here"),
+            },
+            IpcRequest::StopMicTest { lease } => match &self.ctx.setup.mic {
+                Some(m) if self.mic.contains(&lease) => {
+                    self.mic.retain(|l| *l != lease);
+                    m.stop(lease);
+                    IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    }
+                }
+                _ => IpcResponse::error(ErrorCode::LeaseRevoked, "no such meter lease"),
             },
             ref req @ (IpcRequest::SetPin { .. }
             | IpcRequest::DeleteHistory { .. }

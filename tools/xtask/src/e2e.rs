@@ -1866,7 +1866,15 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             }
             "studio-settings" => {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
-                setup::studio_settings(&mut s, ipc, &dir, &fillers, &mut checks, &mut takes)?;
+                setup::studio_settings(
+                    &mut s,
+                    ipc,
+                    &dir,
+                    &fillers,
+                    &hello,
+                    &mut checks,
+                    &mut takes,
+                )?;
             }
             "studio-models" => {
                 setup::studio_models(
