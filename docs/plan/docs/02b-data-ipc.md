@@ -786,6 +786,8 @@ pub enum EntityRef {
 }
 ```
 
+**Served as of M4 (onboarding and Settings):** `PermissionAction` (every action answers the full `PermissionSnapshot`; `Probe` reuses a probe younger than 900 ms; `Repair` is `Unsupported`), `ListInputDevices` (`selected` from `audio.device`), `ListModels` (the compiled-in catalogue, one page, each `ModelView` with registry `availability` and the list `revision`) and `ModelAction` (`Download` and `Verify`; `expected` is that revision; progress as `ModelProgress`). `GrantState` is `granted | denied | not_asked | restricted | unknown`; AX, listen and post read `not_asked` until the agent has asked in this instance (ADR in 15).
+
 `SettingsV1` (in `parliq_core::settings`) serializes the named groups and typed fields in the settings table. `SettingsPatch` supplies zero or one replacement per group. Each supplied group is complete and validated. Device selection is `SystemDefault { prefer_non_bluetooth: bool }` or `Explicit { uid: String }`. OutputStyle (a type alias for 07's `Style`), TermSpec, UserRuleSpec and RulesWarning use 07's enums and field shapes. `NewTerm` has the same fields as TermSpec minus the server-assigned ID. `BenchSpec` carries a corpus key and expected revision, ordered candidates (model key or cleanup-only, profile, cleanup settings, vocabulary revision/on-off), replay mode, probe timing mode and pass count. Replay/scorer semantics come from 09. The command validates that its frozen inputs fit admission limits before making a run.
 
 The views below specify the accompanying fields. Fields marked `?` serialize as nullable or omitted when absent. Lists of nested views obey page/frame limits.
