@@ -388,7 +388,11 @@ mod tests {
                 "⌁ kept as draft · ⌘↩ insert",
                 3_000,
             ),
-            (out(HudOutcome::InEditor, false, 0), "✎ in editor · 12 w", 900),
+            (
+                out(HudOutcome::InEditor, false, 0),
+                "✎ in editor · 12 w",
+                900,
+            ),
             (out(HudOutcome::Pasted, false, 0), "✓ pasted · 12 w", 900),
         ] {
             assert_eq!(status_text(phase, false), text);

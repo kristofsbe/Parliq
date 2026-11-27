@@ -90,7 +90,9 @@ impl Doc {
             Some(_) if fresh => ("", text),
             Some('\n') if !at_caret => ("", text.trim_start()),
             Some(_) if !at_caret => ("\n\n", text.trim_start()),
-            Some(c) if c.is_alphanumeric() || ".,;:!?)]”'\"".contains(c) => (" ", text.trim_start()),
+            Some(c) if c.is_alphanumeric() || ".,;:!?)]”'\"".contains(c) => {
+                (" ", text.trim_start())
+            }
             Some(_) => ("", text.trim_start()),
         };
         let insert = format!("{lead}{body}");
@@ -149,7 +151,11 @@ mod tests {
         let t1 = take("Ok so the plan.", EditorReason::EditorMode, None);
         d.insert_take(&t1);
         let fresh = d.context().epoch;
-        d.insert_take(&take(" Second thing.", EditorReason::EditorMode, Some(fresh)));
+        d.insert_take(&take(
+            " Second thing.",
+            EditorReason::EditorMode,
+            Some(fresh),
+        ));
         assert_eq!(d.text(), "Ok so the plan. Second thing.");
         // The user types between takes; the next take's context is now stale.
         let stale = d.context().epoch;
@@ -172,7 +178,11 @@ mod tests {
     fn drafts_append_and_selections_survive() {
         let mut d = Doc::new("keep this".into(), 3);
         d.edit.set_selection(0, 4);
-        d.insert_take(&take("Hello world.", EditorReason::Draft("secure_field".into()), None));
+        d.insert_take(&take(
+            "Hello world.",
+            EditorReason::Draft("secure_field".into()),
+            None,
+        ));
         assert_eq!(d.text(), "keep this\n\nHello world.");
         d.edit.set_selection(0, 4);
         d.insert_take(&take("more", EditorReason::EditorMode, None));

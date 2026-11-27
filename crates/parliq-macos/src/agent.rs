@@ -38,6 +38,12 @@ pub struct MenuActions {
     pub paste_recovered: Box<dyn Fn()>,
     /// Open Studio on History (13 §3.3.1): launches the embedded Studio bundle.
     pub open_studio: Box<dyn Fn()>,
+    /// Editor mode on/off (13 §2.8 step 1, the menu twin of ⌃⌥E).
+    pub toggle_editor: Box<dyn Fn()>,
+    /// Realtime text on/off (13 §2.9, the menu twin of ⌃⌥R).
+    pub toggle_realtime: Box<dyn Fn()>,
+    /// Recover the cancelled take into the editor (13 §2.5, the menu twin of ⌃⌥Z).
+    pub recover_cancelled: Box<dyn Fn()>,
 }
 
 define_class!(
@@ -65,6 +71,21 @@ define_class!(
         #[unsafe(method(pqOpenStudio:))]
         fn pq_open_studio(&self, _sender: Option<&AnyObject>) {
             (self.ivars().open_studio)();
+        }
+
+        #[unsafe(method(pqToggleEditor:))]
+        fn pq_toggle_editor(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().toggle_editor)();
+        }
+
+        #[unsafe(method(pqToggleRealtime:))]
+        fn pq_toggle_realtime(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().toggle_realtime)();
+        }
+
+        #[unsafe(method(pqRecoverCancelled:))]
+        fn pq_recover_cancelled(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().recover_cancelled)();
         }
     }
 );
@@ -126,6 +147,19 @@ impl MenuBar {
         // SAFETY: as above.
         unsafe { studio.setTarget(Some(&target)) };
         menu.addItem(&studio);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        // AC-19.3 quick toggles and Recover (13 §2.5, §2.8, §2.9); the keys are global
+        // shortcuts through the tap, so the menu shows them without key equivalents.
+        for (title, action) in [
+            ("Editor mode   ⌃⌥E", sel!(pqToggleEditor:)),
+            ("Realtime text   ⌃⌥R", sel!(pqToggleRealtime:)),
+            ("Recover cancelled take   ⌃⌥Z", sel!(pqRecoverCancelled:)),
+        ] {
+            let item = menu_item(mtm, title, Some(action), "");
+            // SAFETY: as above.
+            unsafe { item.setTarget(Some(&target)) };
+            menu.addItem(&item);
+        }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         let quit = menu_item(mtm, "Quit Parliq", Some(sel!(pqQuit:)), "q");
         // SAFETY: as above.

@@ -722,7 +722,7 @@ fn killed_take_is_recovered_as_an_offered_draft() {
         model: Some(model.clone()),
         busy: Arc::default(),
     };
-    let texts = job(report).run();
+    let texts: Vec<String> = job(report).run().into_iter().map(|(_, t)| t).collect();
     store.handle().flush_blocking().unwrap();
     assert_eq!(texts.len(), 2, "both takes offered as drafts");
 

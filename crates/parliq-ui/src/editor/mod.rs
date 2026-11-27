@@ -22,8 +22,8 @@ use parliq_platform::{
     EditorSurface, EditorTake, Preview,
 };
 use rune::{
-    Align, Availability, Cx, El, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput,
-    OverlayOptions, OverlaySpec, ScreenEdge, Tx, col, edit::Key, el, row, text,
+    Align, Availability, Cx, El, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
+    OverlaySpec, ScreenEdge, Tx, col, edit::Key, el, row, text,
 };
 use rune_kit::Kit;
 use std::sync::{Arc, Mutex};
@@ -254,9 +254,7 @@ fn on_key(s: &mut EditorState, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter if e.mods.cmd => EditorCommand::Send,
         Key::Command('c') if e.mods.shift => EditorCommand::CopyAll,
         Key::Backspace if e.mods.cmd => EditorCommand::Discard,
-        Key::Command('z') if s.discarded.is_some() && !e.mods.shift => {
-            EditorCommand::UndoDiscard
-        }
+        Key::Command('z') if s.discarded.is_some() && !e.mods.shift => EditorCommand::UndoDiscard,
         Key::Command('n') => EditorCommand::NewDraft,
         Key::Escape => EditorCommand::Hide,
         _ => return false,
@@ -360,17 +358,19 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
             .w_full()
             .px(16.0)
             .gap(4.0)
-            .child(text(tail(&p.stable, 160)).font(SANS_15).color(fg).truncate_head())
+            .child(
+                text(tail(&p.stable, 160))
+                    .font(SANS_15)
+                    .color(fg)
+                    .truncate_head(),
+            )
             .child(text(&p.tentative).font(SANS_15).color(ash))
             .child(text("▌").font(SANS_15).color(tokens::color(r.accent)))
     });
 
     let hints = match s.note {
         Some((note, _)) => note.text().to_owned(),
-        None => format!(
-            "{} w    ⌥ talk   ⌘↩ insert   ⌘⇧C copy   esc",
-            s.doc.words()
-        ),
+        None => format!("{} w    ⌥ talk   ⌘↩ insert   ⌘⇧C copy   esc", s.doc.words()),
     };
     let footer = row()
         .key("footer")

@@ -32,7 +32,7 @@ objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSRespo
 objc2-core-foundation = { workspace = true, features = ["std", "CFRunLoop", "CFMachPort", "CFString", "CFBase", "CFDictionary", "CFNumber", "CFDate", "CFURL", "CFError", "CFCGTypes", "CFArray"] }
 objc2-core-graphics = { workspace = true, features = ["std", "libc", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGColor", "CGPath", "CGAffineTransform"] }
 objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "CAShapeLayer", "CATextLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
-objc2-core-text = { workspace = true, features = ["std", "CTFontManager", "CTFontManagerErrors", "CTFont", "CTFontDescriptor"] }
+objc2-core-text = { workspace = true, features = ["std", "CTFontManager", "CTFontManagerErrors", "CTFont", "CTFontDescriptor", "CTStringAttributes"] }
 dispatch2 = { workspace = true, features = ["std"] }
 
 objc2-av-foundation = { workspace = true, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }

@@ -9,6 +9,9 @@ mod handle;
 pub mod residency;
 mod traits;
 
-pub use handle::{EngineHandle, FinalizeReply, Loader, ResidencyObserver, ResidentOptions};
+pub use handle::{
+    EngineHandle, FinalizeReply, Loader, PREVIEW_INTERVAL, PreviewObserver, ResidencyObserver,
+    ResidentOptions,
+};
 pub use residency::{Dwell, Residency, ResidencyAction, ResidencyEvent};
 pub use traits::*;

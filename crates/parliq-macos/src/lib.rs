@@ -5,6 +5,7 @@
 
 #![cfg(target_os = "macos")]
 
+pub mod activate;
 pub mod agent;
 pub mod audio;
 pub mod deliver;

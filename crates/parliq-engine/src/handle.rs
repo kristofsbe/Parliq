@@ -22,7 +22,7 @@ use parliq_core::{
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -73,6 +73,14 @@ pub type Loader = Box<dyn FnMut() -> Result<Rc<dyn SpeechEngine>, EngineError> +
 /// Called on the engine thread at every residency change. Must not block.
 pub type ResidencyObserver = Box<dyn Fn(ResidencyState) + Send + Sync>;
 
+/// Called on the engine thread with a live take's display-only preview (05 §6.2), at most
+/// once per [`PREVIEW_INTERVAL`] and only while a subscriber asked for previews. Must not
+/// block.
+pub type PreviewObserver = Box<dyn Fn(TakeId, crate::StreamUpdate) + Send + Sync>;
+
+/// 05 §6.1 step 5: previews are built at most this often.
+pub const PREVIEW_INTERVAL: Duration = Duration::from_millis(160);
+
 pub struct ResidentOptions {
     /// Must hold the pushes of a take made during a load.
     pub queue: usize,
@@ -86,6 +94,10 @@ struct Shared {
     state: AtomicU8,
     pressure: AtomicU8,
     observer: OnceLock<ResidencyObserver>,
+    /// Realtime display is subscribed (13 §2.9). Read on the engine thread after a push; it
+    /// never reaches a session's decoding (05 §1: RT is display-only).
+    preview: AtomicBool,
+    preview_observer: OnceLock<PreviewObserver>,
 }
 
 /// `Send + Clone` handle to the engine thread.
@@ -131,6 +143,8 @@ impl EngineHandle {
             state: AtomicU8::new(ResidencyState::Parked as u8),
             pressure: AtomicU8::new(PressureLevel::Normal as u8),
             observer: OnceLock::new(),
+            preview: AtomicBool::new(false),
+            preview_observer: OnceLock::new(),
         });
         let thread_shared = shared.clone();
         let ResidentOptions {
@@ -157,6 +171,18 @@ impl EngineHandle {
     /// Installs the one residency observer. Returns false if one is already installed.
     pub fn observe_residency(&self, observer: ResidencyObserver) -> bool {
         self.shared.observer.set(observer).is_ok()
+    }
+
+    /// Installs the one preview observer. Returns false if one is already installed.
+    pub fn observe_preview(&self, observer: PreviewObserver) -> bool {
+        self.shared.preview_observer.set(observer).is_ok()
+    }
+
+    /// Subscribes (or unsubscribes) the realtime display. Lock-free; takes effect at the
+    /// next push. Decoding is the same either way: a preview is a read of what the session
+    /// already decoded (05 §1, AC-9.2).
+    pub fn set_preview(&self, on: bool) {
+        self.shared.preview.store(on, Ordering::Release);
     }
 
     /// Reports system memory pressure. Callable from any thread, including a dispatch
@@ -239,6 +265,8 @@ struct Live {
     /// The take's audio from `SampleIndex(0)`, for the one fenced replay; `None` once a push
     /// arrived out of order (the copy would not be the take).
     audio: Option<Vec<i16>>,
+    /// When this take last emitted a preview.
+    preview_at: Option<Instant>,
 }
 
 /// Canonical PCM is `i16 / 32768` (03), so this round trip is exact.
@@ -478,6 +506,7 @@ impl Thread {
                                 bias,
                                 priority,
                                 audio: Some(Vec::new()),
+                                preview_at: None,
                             },
                         );
                     }
@@ -506,6 +535,20 @@ impl Thread {
                         })
                     {
                         l.failed = Some(e);
+                    }
+                    // Display-only preview (05 §6.2): a read after the push, live takes only.
+                    if l.failed.is_none()
+                        && l.priority == InferencePriority::Dictation
+                        && self.shared.preview.load(Ordering::Acquire)
+                        && let Some(observe) = self.shared.preview_observer.get()
+                    {
+                        let now = Instant::now();
+                        if l.preview_at.is_none_or(|at| now >= at + PREVIEW_INTERVAL)
+                            && let Some(update) = l.session.preview()
+                        {
+                            l.preview_at = Some(now);
+                            observe(take, update);
+                        }
                     }
                 }
             }
@@ -663,6 +706,8 @@ mod tests {
             state: AtomicU8::new(ResidencyState::Parked as u8),
             pressure: AtomicU8::new(PressureLevel::Normal as u8),
             observer: OnceLock::new(),
+            preview: AtomicBool::new(false),
+            preview_observer: OnceLock::new(),
         });
         let (tx, rx) = mpsc::sync_channel(64);
         let take = TakeId::new();
