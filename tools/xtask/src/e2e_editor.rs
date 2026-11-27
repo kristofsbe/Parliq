@@ -214,12 +214,11 @@ pub(super) fn editor_recover(
         words(&recovered) == ["hello", "world"],
         rec["recovered"].to_string(),
     ));
-    let visible = editor(s, "visible")?;
+    // The editor's own `visible` line may predate this connection; ask it instead.
     let snap = snapshot(s)?;
     checks.push(check(
         "recovered_offered_in_editor",
-        visible == true
-            && snap["visible"] == true
+        snap["visible"] == true
             && snap["text"]
                 .as_str()
                 .is_some_and(|t| t.trim() == recovered.trim()),

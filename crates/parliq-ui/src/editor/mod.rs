@@ -530,9 +530,9 @@ impl EditorSurface for RuneEditor {
         self.handle.update(move |s, tx| {
             s.sending = false;
             if delivered {
+                // The coordinator closed the draft as sent; a new one starts here.
                 s.doc.reset();
                 s.publish_context();
-                s.emit(EditorEvent::Discarded);
             } else {
                 s.note(Note::SendFailed, tx);
                 s.set_shown(true);
