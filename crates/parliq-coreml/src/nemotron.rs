@@ -48,6 +48,8 @@ pub const ADAPTER_ID: &str = "coreml-nemotron-en-v2";
 /// The converted predictor + joint pack, at the model root (`tools/convert/decoder_bin.py`).
 pub const DECODER_BIN: &str = "decoder.parliq-bin";
 const SHARED_DIR: &str = "nemotron_coreml_1120ms";
+/// FluidInference's INT8 encoder, where the S1 fetch and `nemotron-en-v2-1120ms` keep it.
+const DEFAULT_ENCODER: &str = "encoder-v2/1120ms/encoder_int8_v2.mlmodelc";
 /// Least synthetic trailing silence appended inside the engine at `finalize` (05 §5.2); the
 /// tail is then padded with silence to the chunk boundary, so the encoder sees more.
 pub const TRAILING_SILENCE_MS: u32 = 320;
@@ -116,6 +118,34 @@ impl Shapes {
 
 struct Models {
     enc: CoreMlModel,
+}
+
+/// The encoder bundle inside a model root: the `.mlmodelc` of the manifest's `encoder`
+/// artifacts when the root is a registry install (another export of the same graph, e.g.
+/// the palettized `nemotron-en-v2-1120ms-lut46`, ADR-104), else the S1 fetch's INT8 path.
+fn encoder_path(dir: &Path) -> Result<String, EngineError> {
+    let text = match std::fs::read_to_string(dir.join("manifest.json")) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DEFAULT_ENCODER.into()),
+        Err(e) => return Err(load_err(e)),
+    };
+    let m: serde_json::Value = serde_json::from_str(&text).map_err(load_err)?;
+    let mut bundles = m["artifacts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["role"] == "encoder")
+        .filter_map(|a| a["path"].as_str())
+        .filter_map(|p| p.find(".mlmodelc/").map(|i| &p[..i + ".mlmodelc".len()]));
+    let first = bundles
+        .next()
+        .ok_or_else(|| EngineError::Load("manifest.json lists no encoder .mlmodelc".into()))?;
+    if bundles.any(|b| b != first) {
+        return Err(EngineError::Load(
+            "manifest.json lists more than one encoder bundle".into(),
+        ));
+    }
+    Ok(first.to_owned())
 }
 
 /// The split Core ML predictor and joint.
@@ -215,8 +245,7 @@ impl NemotronEngine {
         }
         let ane = ComputeUnits::CpuAndNeuralEngine;
         let models = Models {
-            enc: CoreMlModel::load(&dir.join("encoder-v2/1120ms/encoder_int8_v2.mlmodelc"), ane)
-                .map_err(load_err)?,
+            enc: CoreMlModel::load(&dir.join(encoder_path(dir)?), ane).map_err(load_err)?,
         };
         let decoder = match kind {
             DecoderKind::CoreMlStep => Decoder::CoreMl(Rc::new(StepModels::load(&shared)?)),

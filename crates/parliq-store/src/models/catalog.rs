@@ -10,6 +10,8 @@ pub const DEFAULT_MODEL: &str = "nemotron-en-v2-1120ms";
 
 const MANIFESTS: &[&str] = &[
     include_str!("../../catalog/nemotron-en-v2-1120ms.json"),
+    // Not listed: the palettized `nemotron-en-v2-1120ms-lut46` (ADR-104, deferred). The owner
+    // uses downloadable models only for now; its pinned manifest is kept in tools/convert/.
     // The same model through ONNX Runtime: the worker's Labs backend on macOS and the
     // Windows/Linux daily engine candidate (M5, M7 P1).
     include_str!("../../catalog/nemotron-en-ort-1120ms-int8.json"),
@@ -17,6 +19,10 @@ const MANIFESTS: &[&str] = &[
     // graph's quantize/integer-matmul nodes stay on the CPU under CUDA (ADR-094).
     include_str!("../../catalog/nemotron-en-ort-1120ms-fp32.json"),
 ];
+
+/// `source.export_repo` of a model converted on the developer's machine (tools/convert):
+/// no download URL, installed with `cargo xtask model import` (04 §6.3).
+pub const LOCAL_EXPORT: &str = "parliq-local-convert";
 
 /// Adapters some build implements (AC-15.5): imports for other adapters are refused.
 pub const KNOWN_ADAPTERS: &[&str] = &["coreml-nemotron-en-v2", "ort-nemotron-en-sherpa"];
@@ -39,16 +45,20 @@ pub fn default_model() -> ModelId {
 mod tests {
     use super::*;
 
-    // AC-18.2: every compiled-in pin set parses, validates and is downloadable over HTTPS.
+    // AC-18.2: every compiled-in pin set parses and validates, and every published export is
+    // downloadable over HTTPS (a local conversion is installed with `model import`, ADR-104).
     #[test]
     fn catalog_is_valid() {
         assert_eq!(all().count(), MANIFESTS.len());
         for t in MANIFESTS {
             let m = Manifest::parse(t).unwrap();
             assert!(KNOWN_ADAPTERS.contains(&m.adapter_id.as_str()), "{}", m.id);
-            assert!(m.download.is_some(), "{}", m.id);
+            let local = m.source.export_repo.as_deref() == Some(LOCAL_EXPORT);
+            assert_eq!(m.download.is_some(), !local, "{}", m.id);
         }
         let d = get(&default_model()).unwrap();
         assert_eq!(d.audio.lead_in_ms, 160);
+        // Onboarding fetches the default (13 §2.10), so it must have pinned URLs.
+        assert!(d.download.is_some());
     }
 }

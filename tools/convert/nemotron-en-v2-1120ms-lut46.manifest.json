@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "id": "nemotron-en-v2-1120ms-lut46",
+  "display_name": "Nemotron Speech Streaming EN 0.6B, encoder-v2 1120 ms, LUT 6/4-bit (ANE)",
+  "adapter_id": "coreml-nemotron-en-v2",
+  "family": "fastconformer-rnnt",
+  "backend": "coreml-ane",
+  "license": {
+    "upstream": "NVIDIA Open Model License",
+    "export": "Parliq local conversion of the FluidInference INT8 encoder: 6-bit LUTs, feed-forward of layers 0-17 4-bit (tools/convert/encoder_palettize.py)"
+  },
+  "source": {
+    "upstream_repo": "nvidia/nemotron-speech-streaming-en-0.6b",
+    "upstream_sha": "ebe59e5a8171",
+    "export_repo": "parliq-local-convert",
+    "export_sha": "0651794847e50f9687bcaa096c3f8ec696ac6fc4",
+    "converter_version": "tools/convert/encoder_palettize.py"
+  },
+  "capabilities": {
+    "streaming": "cache_aware",
+    "languages": [
+      "en"
+    ],
+    "auto_language_detect": false,
+    "vocabulary": "none",
+    "emits_token_confidence": false,
+    "emits_alternates": false,
+    "emits_word_timestamps": true,
+    "supports_cadence_switch": false,
+    "concurrent_sessions": 1,
+    "punctuation": "full"
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "n_mels": 128,
+    "n_fft": 512,
+    "win_length": 400,
+    "hop_length": 160,
+    "window": "hann",
+    "mel_scale": "slaney",
+    "preemph": 0.97,
+    "log_guard": 5.960464477539063e-08,
+    "center_pad": true,
+    "feature_norm": "none",
+    "pre_encode_cache_frames": 9,
+    "dither": 0.0,
+    "lead_in_ms": 160
+  },
+  "streaming_config": {
+    "state_mode": "explicit_ping_pong",
+    "subsample_factor": 8,
+    "cruise_encoder_frames": 14,
+    "cache_channel_shape": [
+      1,
+      24,
+      70,
+      1024
+    ],
+    "cache_time_shape": [
+      1,
+      24,
+      1024,
+      8
+    ]
+  },
+  "decoder_config": {
+    "kind": "rnnt",
+    "runner": "coreml_step",
+    "vocab_size": 1024,
+    "blank_idx": 1024,
+    "duration_bins": [],
+    "decoder_layers": 2,
+    "decoder_hidden": 640,
+    "encoder_dim": 1024,
+    "tokenizer_type": "sentencepiece_unigram",
+    "strip_lang_tags": false
+  },
+  "artifacts": [
+    {
+      "role": "encoder",
+      "path": "encoder-v2/1120ms/encoder_lut46_v2.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "9dbc41328587dde66269159be11f4b9a5e5ec7072ba728004b111c80578a99e8"
+    },
+    {
+      "role": "encoder",
+      "path": "encoder-v2/1120ms/encoder_lut46_v2.mlmodelc/coremldata.bin",
+      "bytes": 544,
+      "sha256": "a7d86cf7295384939816f30361d5626077b1c1b98ed37e106851a1757939d7fd"
+    },
+    {
+      "role": "encoder",
+      "path": "encoder-v2/1120ms/encoder_lut46_v2.mlmodelc/metadata.json",
+      "bytes": 4823,
+      "sha256": "ce48db826d954eea08d7f91b1d6f4e3be530e4dafd01629a6ffaa3b5e212e722"
+    },
+    {
+      "role": "encoder",
+      "path": "encoder-v2/1120ms/encoder_lut46_v2.mlmodelc/model.mil",
+      "bytes": 841798,
+      "sha256": "0dcc31e58eb8309aa748c9efda57b751d3c1ae43e96b48a6f4f219c5fe164076"
+    },
+    {
+      "role": "encoder",
+      "path": "encoder-v2/1120ms/encoder_lut46_v2.mlmodelc/weights/weight.bin",
+      "bytes": 373647616,
+      "sha256": "7fabb0154ff63443d4b7db92260968604980e3a1d566eb841501bab189b6f749"
+    },
+    {
+      "role": "decoder",
+      "path": "nemotron_coreml_1120ms/decoder.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "1e71eacbdeef85ec32ccb31c70670ce73f478fc3427e18c4a17506fcea69b6f6"
+    },
+    {
+      "role": "decoder",
+      "path": "nemotron_coreml_1120ms/decoder.mlmodelc/coremldata.bin",
+      "bytes": 493,
+      "sha256": "3fd85d6990627323de4d7970c3c43740d5742e251618afbe8363376827a164a8"
+    },
+    {
+      "role": "decoder",
+      "path": "nemotron_coreml_1120ms/decoder.mlmodelc/model.mil",
+      "bytes": 13093,
+      "sha256": "8298f16d3926565b77732b549fa9c64fedebb2e5a29a76e33d0b2e970e93ae69"
+    },
+    {
+      "role": "decoder",
+      "path": "nemotron_coreml_1120ms/decoder.mlmodelc/weights/weight.bin",
+      "bytes": 14429952,
+      "sha256": "d9758e49f9b2b9a0462c933256663d4174209739e62f0ddc14e4147bc50e7818"
+    },
+    {
+      "role": "joint",
+      "path": "nemotron_coreml_1120ms/joint.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "9191ce6547771319e0cefb4bb25c225102d62ffd22035f83bc64c91cae8c6076"
+    },
+    {
+      "role": "joint",
+      "path": "nemotron_coreml_1120ms/joint.mlmodelc/coremldata.bin",
+      "bytes": 401,
+      "sha256": "70798ae506920164d76c1095c0d6227a65965d4288894ce262e0e629356eea0d"
+    },
+    {
+      "role": "joint",
+      "path": "nemotron_coreml_1120ms/joint.mlmodelc/model.mil",
+      "bytes": 5064,
+      "sha256": "73bcc51b58ff73c7620e31a2c32dc5ef4939e8ec2a77ec22242303422bfafba4"
+    },
+    {
+      "role": "joint",
+      "path": "nemotron_coreml_1120ms/joint.mlmodelc/weights/weight.bin",
+      "bytes": 3446978,
+      "sha256": "d1d45514a91da39f24e264712a9f8b5a2a90e9cbce04bad3f3f74242bea106d5"
+    },
+    {
+      "role": "metadata",
+      "path": "nemotron_coreml_1120ms/metadata.json",
+      "bytes": 441,
+      "sha256": "9489bd276338d193970ff35ccdebe6d2d50e11f936f8e87bac67f46104226095"
+    },
+    {
+      "role": "preprocessor",
+      "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/analytics/coremldata.bin",
+      "bytes": 243,
+      "sha256": "895a438eb038d87b1131286e173803545cea3ac39a42a3321357c7b38ea64961"
+    },
+    {
+      "role": "preprocessor",
+      "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/coremldata.bin",
+      "bytes": 431,
+      "sha256": "7581e8d1cd29c65589cf3066cd9ef5878daf1e76008cae211b643d738ec5f8f6"
+    },
+    {
+      "role": "preprocessor",
+      "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/model.mil",
+      "bytes": 18545,
+      "sha256": "24a26b36944798b1884048ae3fb6ae66b16db0f701d977b9ee3bc276c2f90549"
+    },
+    {
+      "role": "preprocessor",
+      "path": "nemotron_coreml_1120ms/preprocessor.mlmodelc/weights/weight.bin",
+      "bytes": 592384,
+      "sha256": "297514e2b211d14b0e53cb97193d679bb89ead98d28e578f3f1d049ddbcc36b3"
+    },
+    {
+      "role": "vocab",
+      "path": "nemotron_coreml_1120ms/tokenizer.json",
+      "bytes": 18374,
+      "sha256": "a87b5b8a0e0a989fa7db3121f279ce6af70e337feb55ab553b8d0658db70b9d3"
+    }
+  ],
+  "root_sha256": "719f2288c6a3272a814a8e7d687ca130cb375746806fd13209175e94810aeb10"
+}

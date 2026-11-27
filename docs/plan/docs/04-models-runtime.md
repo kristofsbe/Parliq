@@ -310,6 +310,9 @@ Upstream Checkpoint (nvidia/nemotron-speech-streaming-en-0.6b, sha ebe59e5a8171)
         │     (a) FP16 baseline (~1.2 GB)
         │     (b) INT8 linear symmetric weight-only per-channel (~564 MB)
         │     (c) LAYERPOS-style mixed INT8 (edge layers) / 6-bit K-means LUT (middle layers, ~380–460 MB)
+        │     As built (ADR-104, mini-m4): `encoder_palettize.py` re-encodes FI's INT8 encoder-v2 as 6-bit
+        │     LUTs with the feed-forward of layers 0–17 at 4 bits (374 MB, ANE share 369 MiB, WER within
+        │     noise on LibriSpeech test-clean/test-other); 4-bit attention/conv or 4-bit FF everywhere lose accuracy
         ├── Compile: xcrun coremlcompiler compile Encoder.mlpackage out/
         └── Gate: MLComputePlan (>=95% preferred ANE) + real M1 Pro timing + PyTorch parity + mixed-cadence WER
 ```
@@ -550,6 +553,7 @@ Under the profile-specific owner-private Application Support root (`~/Library/Ap
 │   │   │   ├── receipt.verified.json      # { schema_version, root_sha256, total_bytes, verified_at_ms, preferred_ane_op_pct, files: [{path, size, mtime_ns, inode}] }
 │   │   │   ├── encoder-v2/1120ms/encoder_int8_v2.mlmodelc/…
 │   │   │   └── nemotron_coreml_1120ms/{preprocessor,decoder,joint}.mlmodelc/…, metadata.json, tokenizer.json
+│   │   ├── nemotron-en-v2-1120ms-lut46/   # the same model, palettized encoder (ADR-104): encoder-v2/1120ms/encoder_lut46_v2.mlmodelc/…, imported
 │   │   ├── <id>.partial/                  # staging: an interrupted install, resumed by the next one
 │   │   └── nemotron-streaming-en-0.6b-ane-v1/   # S3 custom export (later)
 │   │       ├── manifest.json
@@ -700,6 +704,7 @@ stateDiagram-v2
   - **What and when:** the encoder's ANE share (571.5 MiB for the Nemotron EN int8 encoder, about its weight file) is resident from the first prediction until 5–10 s after the last one. Then the OS evicts it while the `MLModel` stays loaded, and the next encoder call reloads it in ~45–50 ms. So `Warm` in practice means "`MLModel` loaded, ANE share evicted" (~77 MiB in the agent), and the share is the cost of `Active` plus a 5–10 s tail.
   - **Billing:** for the LaunchServices-launched agent the share is billed into `phys_footprint`; for a shell process or a worker child it goes to `ri_neural_footprint`. Gates count it either way, so the worker escape hatch below can't pass a footprint gate by moving the share.
   - **Open:** the residency machine decides whether a key-down encoder touch hides the reload for short takes (≲ 1 s), and S5 decides how the share meets the Active budget.
+  - **Lower-bit export (ADR-104, deferred, not in the catalog):** `nemotron-en-v2-1120ms-lut46`, the same graph with LUT-palettized weights, has a 369 MiB share. The adapter takes the encoder bundle from the manifest's `encoder` artifacts, so another export of this graph needs only a catalog entry. Dev bundles load it with `--model <id>` (`xtask perf|e2e --model`).
 - **System / `aned` accounting:** Footprint gates measure `parliq` `phys_footprint` + `ri_neural_footprint` **and report `aned` daemon memory delta separately** ([10-performance.md](10-performance.md) §2.2, Spike S5), so ANE-side memory cannot hide behind a small `parliq` footprint.
 - **Abandoned presses (R2b):** a press abandoned below the intent threshold, or a chord such as Right ⌥ used for typing, cancels the `Parked → Loading` warm-up it started at the next cooperative boundary and returns to `Parked`, unless another accepted take is pending. It never starts the warm-window or residency dwell timers ([03](03-audio.md)).
 - **Launch into `Parked`:** Cold app startup loads **0 ASR weights**. On first key-down from `Parked`, `Loading` begins immediately on the engine thread while audio streams into `Ring` and canonical `Spool` (`takes/<id>/audio.pcm` + `blocks.idx`, [03-audio.md](03-audio.md)).

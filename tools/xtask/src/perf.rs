@@ -124,6 +124,7 @@ impl PerfOpts {
                 "--rejudge",
                 "--arms",
                 "--passes",
+                "--model",
             ]
             .contains(&a.as_str())
             {
@@ -1726,6 +1727,9 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
             "load_avg_start": load_avg_start,
             "load_avg": output(&mut cmd("sysctl", &["-n", "vm.loadavg"])).unwrap_or_default(),
             "hud": "core-animation (ADR-040)",
+            "model": crate::e2e::agent_model()
+                .unwrap_or_else(|| parliq_store::models::catalog::DEFAULT_MODEL.into()),
+            "clock_boost": !o.no_clock_boost,
         },
         "pass": pass,
         "checks": checks,
