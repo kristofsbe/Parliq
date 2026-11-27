@@ -1,0 +1,97 @@
+{
+  "agent_delta_after_mib": -0.984,
+  "agent_delta_open_mib": 0.281,
+  "checks": [
+    {
+      "detail": "quit-event: Some(80.659833ms)",
+      "name": "studio_exits_on_close",
+      "pass": true
+    },
+    {
+      "detail": "+0.281 MiB (±1)",
+      "name": "agent_footprint_unchanged_open",
+      "pass": true
+    },
+    {
+      "detail": "-0.984 MiB (±1)",
+      "name": "agent_footprint_unchanged_after_close",
+      "pass": true
+    }
+  ],
+  "close_method": "quit-event",
+  "commit": "add323d",
+  "host": {
+    "budget_baseline_host": false,
+    "chip": "Apple M4",
+    "host": "mini-m4",
+    "input_device": "BlackHole 2ch",
+    "load_avg_start": [
+      3.42,
+      6.06,
+      6.05
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "Mac16,10",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "pass": true,
+  "scenario": "studio-open-close",
+  "studio_exit_ms": 80.66,
+  "studio_launch_to_pid_ms": 158.395,
+  "windows": [
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.03,
+      "lifetime_max_phys_footprint_mib": 68.298,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "Parked, idle",
+      "own_footprint_mib": 20.704,
+      "phys_footprint_mib": 20.704,
+      "secs": 20.005,
+      "wakeups_per_s": 5.099,
+      "window": "agent · Studio closed"
+    },
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.031,
+      "lifetime_max_phys_footprint_mib": 68.298,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "Studio on History, untouched",
+      "own_footprint_mib": 20.985,
+      "phys_footprint_mib": 20.985,
+      "secs": 20.005,
+      "wakeups_per_s": 4.149,
+      "window": "agent · Studio open"
+    },
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.031,
+      "lifetime_max_phys_footprint_mib": 68.298,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "3 s after close",
+      "own_footprint_mib": 19.72,
+      "phys_footprint_mib": 19.72,
+      "secs": 20.005,
+      "wakeups_per_s": 5.249,
+      "window": "agent · after Studio closed"
+    },
+    {
+      "ane_share_mib": 0.0,
+      "cpu_pct_one_core": 0.017,
+      "lifetime_max_phys_footprint_mib": 137.517,
+      "neural_footprint_mib": null,
+      "neural_in_phys_mib": 0.0,
+      "note": "History, idle",
+      "own_footprint_mib": 30.892,
+      "phys_footprint_mib": 30.892,
+      "secs": 20.086,
+      "wakeups_per_s": 0.896,
+      "window": "parliq-studio · open"
+    }
+  ]
+}
