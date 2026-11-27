@@ -239,3 +239,48 @@ fn shutdown_drops_the_model_on_the_engine_thread_before_returning() {
         "only one shutdown waits"
     );
 }
+
+// Protects the daily-model switch (04 §7.1 `Warm → Unloaded`, ADR-0XX): a switch drops a
+// Warm model at once, a take that is using the model finishes on it and the model goes when
+// it ends, and in both cases the engine is Parked again and the next take loads anew.
+#[test]
+fn model_switch_drops_the_old_model() {
+    let alive = Arc::new(AtomicUsize::new(0));
+    let loads = Arc::new(AtomicUsize::new(0));
+    let engine = spawn(&alive, &loads, Dwell::KeepHot);
+    assert_eq!(take(&engine, 5).text, "800");
+    wait_for("warm", || engine.residency() == ResidencyState::Warm);
+    engine.model_changed().expect("switch");
+    wait_for("dropped while warm", || {
+        engine.residency() == ResidencyState::Parked && alive.load(Ordering::SeqCst) == 0
+    });
+    // A switch mid-take: the take finishes on the model it began with.
+    let id = TakeId::new();
+    engine
+        .begin(id, BiasContext::default(), InferencePriority::Dictation)
+        .expect("begin");
+    engine
+        .push(id, SampleIndex(0), vec![0.0; 160])
+        .expect("push");
+    engine.model_changed().expect("switch");
+    engine
+        .push(id, SampleIndex(160), vec![0.0; 160])
+        .expect("push");
+    let fence = ReleaseFence {
+        key_up_sample: SampleIndex(320),
+        fence_sample: SampleIndex(320),
+        key_up_host_ns: 0,
+        extended_for_speech: false,
+    };
+    let t = engine
+        .finalize(id, fence)
+        .expect("finalize")
+        .wait()
+        .expect("text");
+    assert_eq!(t.text, "320");
+    wait_for("dropped after the take", || {
+        engine.residency() == ResidencyState::Parked && alive.load(Ordering::SeqCst) == 0
+    });
+    assert_eq!(take(&engine, 1).text, "160");
+    assert_eq!(loads.load(Ordering::SeqCst), 3);
+}

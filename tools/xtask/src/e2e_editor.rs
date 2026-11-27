@@ -286,7 +286,13 @@ pub(super) fn realtime_parity(
     checks: &mut Vec<Check>,
     takes: &mut Vec<Value>,
 ) -> Result<()> {
-    let (wav, _, sha) = say_fixture(root, "5s")?;
+    // A pause-segmented model (ADR-0XX) previews once per finished segment, and the 5 s
+    // script has no pause long enough to cut; the 30 s one has several.
+    let segmented = crate::e2e::agent_model()
+        .and_then(|id| parliq_core::ModelId::new(id).ok())
+        .and_then(|id| parliq_store::models::catalog::get(&id))
+        .is_some_and(|m| m.adapter_id == "transcribe-cpp-gguf");
+    let (wav, _, sha) = say_fixture(root, if segmented { "30s" } else { "5s" })?;
     let run = |s: &mut Session, rt: bool| -> Result<(Value, usize)> {
         s.send(&json!({ "output": { "realtime": rt } }))?;
         std::thread::sleep(Duration::from_millis(1_500));

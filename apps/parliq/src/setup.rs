@@ -622,8 +622,8 @@ pub type InUse = Box<dyn Fn(&ModelId) -> Option<String> + Send + Sync>;
 pub struct ModelHost {
     registry: Registry,
     daily: ModelId,
-    /// The adapter the agent's daily engine implements (others are Labs-only).
-    agent_adapter: &'static str,
+    /// The adapters a daily engine runs (others are Labs-only).
+    agent_adapters: &'static [&'static str],
     /// Verified copies to clone from before downloading (the S1 fetch).
     seeds: Vec<PathBuf>,
     job: Arc<Mutex<Option<Job>>>,
@@ -636,13 +636,13 @@ impl ModelHost {
     pub fn new(
         registry: Registry,
         daily: ModelId,
-        agent_adapter: &'static str,
+        agent_adapters: &'static [&'static str],
         seeds: Vec<PathBuf>,
     ) -> Self {
         Self {
             registry,
             daily,
-            agent_adapter,
+            agent_adapters,
             seeds,
             job: Arc::default(),
             revision: Arc::new(AtomicU64::new(1)),
@@ -709,7 +709,7 @@ impl ModelHost {
                     bytes: m.total_bytes(),
                     availability,
                     daily: m.id == self.daily,
-                    runnable: m.adapter_id == self.agent_adapter,
+                    runnable: self.agent_adapters.contains(&m.adapter_id.as_str()),
                 }
             })
             .collect()
@@ -1107,7 +1107,7 @@ mod tests {
     fn delete_and_pause_refusals() {
         let dir = std::env::temp_dir().join(format!("parliq-setup-{}", std::process::id()));
         let daily = models::default_model();
-        let host = ModelHost::new(Registry::new(&dir), daily.clone(), "x", Vec::new());
+        let host = ModelHost::new(Registry::new(&dir), daily.clone(), &["x"], Vec::new());
         let key = |id: &str| {
             let m = models::catalog::get(&ModelId::new(id).unwrap()).unwrap();
             ModelKey {
@@ -1134,7 +1134,7 @@ mod tests {
             code(host.act(&int8, rev + 7, ModelAction::Delete)),
             Err(ErrorCode::Conflict)
         );
-        let host = ModelHost::new(Registry::new(&dir), daily, "x", Vec::new())
+        let host = ModelHost::new(Registry::new(&dir), daily, &["x"], Vec::new())
             .with_in_use(Box::new(|_| Some("a Labs bench is running".into())));
         assert_eq!(
             code(host.act(&int8, rev, ModelAction::Delete)),

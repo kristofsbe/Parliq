@@ -415,9 +415,12 @@ fn sha256(bytes: &[u8]) -> Sha256 {
     Sha256(sha2::Sha256::digest(bytes).into())
 }
 
+/// `(length, digest, [(offset, chunk)])` of a staged result.
+type Staged = (u32, Sha256, Vec<(u32, String)>);
+
 /// A result's staged form: its JSON length and digest, and the JSON in chunks of at most
 /// [`MAX_TEXT_CHUNK`] bytes on UTF-8 boundaries, each with its offset.
-fn staged(result: &WorkerResult) -> Result<(u32, Sha256, Vec<(u32, String)>), CodecError> {
+fn staged(result: &WorkerResult) -> Result<Staged, CodecError> {
     let json = serde_json::to_string(result).map_err(|e| CodecError::ResultJson(e.to_string()))?;
     if json.len() > MAX_RESULT_BYTES as usize {
         return Err(CodecError::ResultTooLarge(json.len()));

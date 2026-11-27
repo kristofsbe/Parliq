@@ -877,7 +877,7 @@ pub fn start(
 
 /// `Contents/Helpers/parliq-worker` beside `Contents/MacOS/parliq` in a bundle (08); the
 /// sibling binary in an unbundled build.
-fn worker_path() -> PathBuf {
+pub fn worker_path() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
     let bundled = dir.parent().map(|c| c.join("Helpers/parliq-worker"));

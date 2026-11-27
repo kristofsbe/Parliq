@@ -64,9 +64,18 @@ pub fn load(
         )?)),
         // Batch models decode pause-delimited segments (ADR-0XX) on every path.
         #[cfg(feature = "backend-transcribe-cpp")]
-        gguf::ADAPTER_ID => Ok(Rc::new(parliq_engine::SegmentedEngine::new(
-            gguf::GgufDecoder::load(root, opts.engine_threads)?,
-        ))),
+        gguf::ADAPTER_ID => {
+            let d = gguf::GgufDecoder::load(root, opts.engine_threads)?;
+            // Dev A/B only: `PARLIQ_PAUSE_SEGMENTATION=off` decodes whole takes at key-up.
+            Ok(Rc::new(
+                if std::env::var("PARLIQ_PAUSE_SEGMENTATION").as_deref() == Ok("off") {
+                    tracing::info!("pause segmentation off: whole-take decode");
+                    parliq_engine::SegmentedEngine::whole_take(d)
+                } else {
+                    parliq_engine::SegmentedEngine::new(d)
+                },
+            ))
+        }
         #[cfg(all(feature = "backend-coreml", target_os = "macos"))]
         parliq_coreml::nemotron::ADAPTER_ID => Ok(Rc::new(
             parliq_coreml::nemotron::NemotronEngine::load(root, manifest_lead_in(root)?)?,

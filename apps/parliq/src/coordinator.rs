@@ -113,6 +113,11 @@ pub enum Event {
     },
     /// System memory pressure (04 §7.2), from the platform monitor or the harness.
     Pressure(PressureLevel),
+    /// The daily model was switched (04 §5.2): later takes name it in History.
+    DailyModel {
+        model: ModelRef,
+        manifest: serde_json::Value,
+    },
     /// A committed settings revision (02b), applied once no gesture is in flight.
     Settings {
         revision: SettingsRevision,
@@ -451,6 +456,8 @@ pub struct Coordinator {
     vocabulary: VocabularyCell,
     /// Settings › Engine `vocabulary_bias` (02b), applied between gestures.
     vocabulary_bias: bool,
+    /// Settings › Engine `language` (02b): the take's language hint, applied between gestures.
+    language: Option<String>,
     clock: fn() -> u64,
     /// Gestures between key-up and their settled outcome, with the key-up time. While any
     /// is open, History writes and spool seals wait in `deferred`.
@@ -514,6 +521,7 @@ impl Coordinator {
             )),
             vocabulary: VocabularyCell::default(),
             vocabulary_bias: true,
+            language: None,
             clock,
             window: HashMap::new(),
             deferred: RefCell::new(Vec::new()),
@@ -603,6 +611,7 @@ impl Coordinator {
             c.set_settings(&settings.cleanup);
         }
         self.vocabulary_bias = settings.engine.vocabulary_bias;
+        self.language.clone_from(&settings.engine.language);
         self.apply_output_settings(&settings.output);
         self.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
         self.send(self.live.input());
@@ -936,6 +945,16 @@ impl Coordinator {
                     o.engine(state, t_ns);
                 }
             }
+            Event::DailyModel { model, manifest } => {
+                if self.store.is_some() {
+                    self.post(StoreCmd::RegisterModel {
+                        model: model.clone(),
+                        manifest,
+                        at_ms: parliq_store::now_ms(),
+                    });
+                }
+                self.model = Some(model);
+            }
             Event::Pressure(level) => {
                 self.engine.memory_pressure(level);
                 if let Some(o) = self.observer.as_mut() {
@@ -1177,12 +1196,13 @@ impl Coordinator {
                 }
                 let engine_at_press = Some(self.engine.residency());
                 let vocab = self.vocabulary.current();
-                if let Err(e) = self.engine.begin_traced(
-                    id,
-                    vocab.bias_context(self.vocabulary_bias),
-                    InferencePriority::Dictation,
-                    gesture.0,
-                ) {
+                // The take's language (02b `engine.language`): a hint for models that take one.
+                let mut bias = vocab.bias_context(self.vocabulary_bias);
+                bias.language.clone_from(&self.language);
+                if let Err(e) =
+                    self.engine
+                        .begin_traced(id, bias, InferencePriority::Dictation, gesture.0)
+                {
                     tracing::error!(error = %e, "engine begin failed");
                 }
                 self.takes.insert(

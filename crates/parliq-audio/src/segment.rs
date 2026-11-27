@@ -261,7 +261,8 @@ mod tests {
     #[test]
     fn cut_rule_table() {
         let ms = |c: &Cut| (c.at / MS, c.decided_at / MS, c.forced);
-        let cases: &[(&str, Vec<f32>, &[(u64, u64, bool)])] = &[
+        type Case = (&'static str, Vec<f32>, &'static [(u64, u64, bool)]);
+        let cases: &[Case] = &[
             (
                 "one 600 ms pause after 4 s cuts mid-pause",
                 utterance(&[(4_000, 1_000), (2_000, 0)]),

@@ -495,7 +495,7 @@ Zero C++ `sentencepiece` dependency:
 
 | OS | Daily engine (in `parliq`) | Execution | Worker-only (Labs) | Milestone |
 |---|---|---|---|---|
-| macOS | `parliq-coreml` | ANE (+CPU) | `backend-ort` (M5); `backend-transcribe-cpp`, `backend-whisper-cpp` after M6b (ADR-032) | M0–M6 |
+| macOS | `parliq-coreml` in-process for `coreml-nemotron-en-v2`; every other daily model in the **daily worker** (§5.2) | ANE (+CPU); Metal or CPU in the worker | `backend-ort` (M5), `backend-transcribe-cpp` (ADR-0XX "daily worker"); `backend-whisper-cpp` later | M0–M6 |
 | Windows | `parliq-ort` | DirectML EP, CPU EP fallback | `backend-transcribe-cpp` (Vulkan/CPU) | M7 |
 | Linux | `parliq-ort` | CUDA EP where present, CPU EP otherwise | `backend-transcribe-cpp` (Vulkan/CPU) | M8 |
 
@@ -519,10 +519,22 @@ Zero C++ `sentencepiece` dependency:
 
 | Cargo Feature (macOS: Worker Only) | Underlying Crate / Bridge | Models Unlocked | v1 Status & Cost |
 |---|---|---|---|
-| `backend-transcribe-cpp` | `transcribe-cpp` (ggml + Metal) | Parakeet Unified/Ultra/v3 GGUF, Qwen3-ASR 0.6B/1.7B, Cohere Transcribe, Moonshine v2 GGUF, Whisper large-v3-turbo, Nemotron 3.5 GGUF | **Deferred until after M6b (ADR-032)**; then the broadest Labs backend; CMake + C++/ObjC++; ~117 MiB Metal `g_device` reclaimed 100% on worker exit |
+| `backend-transcribe-cpp` | `transcribe-cpp` =0.4.1 (ggml + Metal; crates.io, `transcribe-cpp-sys` 0.4.2) | every GGUF transcribe.cpp loads: Parakeet v2/v3/Ultra/Unified and fine-tunes, Whisper (incl. legacy whisper.cpp `.bin`), Qwen3-ASR, Cohere Transcribe, SenseVoice, Granite Speech, GigaAM, Nemotron 3.5 | **Built** (ADR-0XX "daily worker"): adapter `transcribe-cpp-gguf` (§6.2 GGUF models), the daily worker engine (§5.2) and Labs; on by default in the worker; CMake + C++/ObjC++; Metal memory reclaimed on worker exit (park) |
 | `backend-ort` | `ort` (`onnxruntime`) via `parliq-ort` | HF ONNX exports (`sherpa-onnx`, Moonshine ONNX), Parakeet/Nemotron ONNX | **macOS: the M5 Labs backend** (+30–60 MB dylib; CoreML EP often falls back to CPU). **Windows/Linux: daily engine** (table above) |
 | `backend-whisper-cpp` | `whisper-rs` (`whisper.cpp`) | Standalone Whisper GGML + Core ML hybrid | **Staged / Labs later** (redundant when `backend-transcribe-cpp` is present) |
 | `backend-apple-speech` | objc2 bindings to `SpeechAnalyzer` / `SpeechTranscriber`, **only if reachable from Rust without Swift** `[unverified]` | OS-managed `en` + `nl-BE`/`nl-NL` | **Staged / post-MVP, conditional** (S7 first checks for a Swift-free path; if none, the backend is dropped) |
+
+### 5.2 Daily worker engine (as built, ADR-0XX "daily worker")
+
+The agent dictates with any catalog or imported model a worker adapter runs, while it keeps linking no optional runtime (`xtask lint`'s `cargo tree` check is unchanged):
+
+- **Dispatch** (`apps/parliq/src/daily_engine.rs`). The residency loader reads the daily selection at every load and builds the engine by `adapter_id`: `coreml-nemotron-en-v2` in-process (`NemotronEngine`); `transcribe-cpp-gguf` and `ort-nemotron-en-sherpa` as a `parliq_labs::daily::DailyWorkerEngine`; any other adapter fails the load with a typed error. Settings › Model marks exactly these adapters runnable (the ORT model is no longer "labs only").
+- **One resident worker, owned by residency.** `DailyWorkerEngine::load` spawns `Contents/Helpers/parliq-worker` in role `Daily` (02b, protocol 1.1), sends `Prepare` with interactive timing (the worker clears an inherited background policy and runs user-interactive, §7.3) and `prewarm: true`, and returns once the model is loaded and warmed. The engine thread blocks for that load exactly as for a Core ML load; the take's audio queues behind it. Park (dwell, Warn/Critical pressure, model switch) drops the engine: `Shutdown`, EOF, reap off the engine thread; the worker's Metal/ORT memory goes with the process. A daily worker never exits on idle by itself, and exits on EOF if the agent dies.
+- **Takes.** `begin` → `TakeBegin { take, kind, language }`; pushes are batched to 100 ms `TakeSamples` of canonical `i16` (exact, no credit wait); `finalize` → `TakeEnd { fence }` and waits for the staged, digest-checked result (30 s + the take's duration at most; a wedged worker is killed). The worker's own session generates the manifest lead-in, so the 04 §2.2 parity rule holds on this path too. Previews (`TakePreview`) are display-only and drained without blocking at each push. Several takes may be open at once (a recovery take paused for live dictation).
+- **Failure.** A worker that exits or stops answering fails its open takes with `EngineError::Inference`; the engine thread runs its one fenced replay (05 §7) through `transcribe_batch`, for which the engine respawns the worker, and the result carries `fallback_reason: backend_recovery`. If the replay fails too, the take fails like any engine failure: its audio is already in the spool (03), recovery offers it and never pastes it (06), and nothing is pasted twice. Proof: `apps/parliq-worker/tests/daily.rs` (crash mid-take; park ends the process; the next press loads a new one).
+- **Switching models** at run time: `DailyEngine::switch(engine, id)` verifies the new model, makes the loader use it and calls `EngineHandle::model_changed()` (`Warm → Unloaded → Parked`; an `Active` model goes when its take ends, and live takes finish on the model they began with). The agent calls it from the settings hook when `engine.daily_model` changes (settings apply only with no gesture in flight), then posts `coordinator::Event::DailyModel` so History names the new model. Dev runs use `--model <id>`.
+- **Language.** `engine.language` (02b settings) goes into every take's `BiasContext.language`; the GGUF adapter turns it into a hint per its manifest (§6.2 GGUF models).
+- **Footprint.** The agent holds no inference memory for worker models; the gates count the agent and the worker together, as for the S5 escape hatch above. Numbers: ADR-0XX "daily worker".
 
 ### 5.1 Worker Isolation Protocol (`Contents/Helpers/parliq-worker`)
 
@@ -658,6 +670,30 @@ Artifact paths are relative to the model directory and keep the export's own lay
 - **`root_sha256`** is the SHA-256 of `"<sha256>  <path>\n"` lines sorted by path bytes, i.e. `sha256sum <files> | LC_ALL=C sort -k2 | sha256sum` run in the model directory. History stores it with every take as the model SHA (AC-13.1).
 - **`download`** (catalog models only): `{ "base_url": "https://huggingface.co/<repo>/resolve/<pinned commit>/" }`; an artifact's URL is `base_url` + `path`.
 - **`audio.lead_in_ms`** is what the agent passes to the engine (03's deterministic lead-in). The live default model's is 160.
+
+#### GGUF models (`adapter_id: "transcribe-cpp-gguf"`, ADR-0XX "daily worker")
+
+One GGUF (or legacy whisper.cpp `.bin`) per model, run by transcribe.cpp. The manifest contract shared by the catalog and Settings/HF imports (additive to v1; the registry checks only the v1 rules above, the adapter the rest):
+
+| Field | Value |
+|---|---|
+| `adapter_id` / `backend` | `"transcribe-cpp-gguf"` / `"transcribe-cpp"` |
+| `family` | the GGUF `general.architecture` (`parakeet`, `whisper`, `qwen3_asr`, `cohere_asr`, `sensevoice`, `granite_speech5_ctc`, `gigaam`, …; Hex's `architecture`) |
+| `download.base_url` | `https://huggingface.co/<org>/<repo>/resolve/<40-hex commit>/` |
+| `artifacts` | exactly one `{ "role": "gguf", "path": "<filename>", "bytes": N, "sha256": "<hex>" }` |
+| `capabilities.streaming` | `"none"` or `"native"` (transcribe.cpp streams the architecture: Parakeet Unified, Nemotron 3.5). **As built, `"native"` models also run pause-segmented** (native streaming isn't wired yet) |
+| `capabilities.languages` | ISO codes, or `["*"]` for any |
+| `capabilities.auto_language_detect` | bool |
+| `capabilities.accepts_language_hint` | bool (new) |
+| other `capabilities` keys | as for every model (`punctuation`: `full` / `terminal` / `none`, …) |
+| `decoder_config.gguf` | `{ "architecture": "<same as family>", "variant": "q8_0" \| … }`, optional `"language_map": { "<take language>": "<runtime code>" }` (Nemotron 3.5: `en` → `en-US`; Whisper: `fil` → `tl`) |
+| `audio` | `{ "sample_rate": 16000, "lead_in_ms": 160 }` |
+
+- **Load.** The adapter refuses a manifest without exactly one `gguf` artifact or without `decoder_config.gguf.architecture`, and a file whose `general.architecture` differs from it. ggml picks Metal on Apple silicon (`Backend::Auto`, weights memory-mapped), CPU elsewhere.
+- **Lead-in: 160 ms**, prepended as digital zeros to **every segment** a take decodes (not only the first), on every path. Why 160 ms: it is the default model's proven value, it costs ≤ 1% of a segment's compute, and the GGUF Parakeet heads were trained on segmented utterances like the Nemotron one (the first-word risk §2.2 describes). A model whose first-word recall doesn't improve may set 0 after an S2b-style check.
+- **Decode.** Buffers shorter than 1.5 s are padded with trailing zeros (Hex pads every Parakeet clip to 1.5 s; shorter ones lose words). The language hint is the take's language when `accepts_language_hint` (a BCP 47 tag falls back to its primary subtag when only that is listed, then `language_map` applies); with no usable language a model that can't detect gets `en` if listed, else its first language; otherwise none. A decode stopped for repetition or at its output cap keeps its partial text. `<|…|>` tags and `<unk>` are stripped (§2.1). Word times come from transcribe.cpp's word rows; no confidences or alternates.
+- **Segmentation.** `capabilities.streaming: "none"` (and, as built, `"native"`) models are wrapped in `parliq_engine::SegmentedEngine` (ADR-0XX "pause segmentation", 05 §9): live takes decode pause-delimited segments during the hold, and `transcribe_batch` runs the same rule, so History re-run and recovery return the delivered text.
+- **Vocabulary.** Not passed yet (`VocabularySupport::None`): Whisper/Qwen3-ASR prompts and Parakeet rescoring need Hex's patched transcribe.cpp or prompt-echo guards; a follow-up.
 
 ### 6.3 Download, Verification & Manual Import
 

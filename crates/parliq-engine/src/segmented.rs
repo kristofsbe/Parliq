@@ -49,11 +49,24 @@ pub trait SegmentDecoder {
 /// A batch decoder run segment by segment.
 pub struct SegmentedEngine<D> {
     decoder: D,
+    /// False: one segment per take, decoded at `finalize` (the A/B baseline).
+    segment: bool,
 }
 
 impl<D: SegmentDecoder> SegmentedEngine<D> {
     pub fn new(decoder: D) -> Self {
-        Self { decoder }
+        Self {
+            decoder,
+            segment: true,
+        }
+    }
+
+    /// The same engine without pause cuts: the whole take decodes at `finalize` (dev A/B).
+    pub fn whole_take(decoder: D) -> Self {
+        Self {
+            decoder,
+            segment: false,
+        }
     }
 
     pub fn decoder(&self) -> &D {
@@ -180,7 +193,7 @@ impl<D: SegmentDecoder + 'static> SpeechEngine for SegmentedEngine<D> {
         cancel: &CancelToken,
     ) -> Result<Transcript, EngineError> {
         // The live session's own code over [0, len): same cuts, same pieces, same join.
-        let mut s = Segmented::new(bias.clone(), priority);
+        let mut s = Segmented::new(bias.clone(), priority, self.segment);
         s.push(&self.decoder, samples_16k, cancel)?;
         let end = samples_16k.len() as u64;
         s.finish(&self.decoder, end)
@@ -191,9 +204,10 @@ impl<D: SegmentDecoder + 'static> SpeechEngine for SegmentedEngine<D> {
         bias: BiasContext,
         priority: InferencePriority,
     ) -> Result<Box<dyn EngineSession>, EngineError> {
+        let state = Segmented::new(bias, priority, self.segment);
         Ok(Box::new(SegmentedSession {
             engine: self,
-            state: Segmented::new(bias, priority),
+            state,
         }))
     }
 }
@@ -208,16 +222,19 @@ struct Segmented {
     audio: Vec<f32>,
     /// Segments decoded during the hold, in order.
     done: Vec<Piece>,
+    /// False: no cuts (one segment per take).
+    segment: bool,
 }
 
 impl Segmented {
-    fn new(bias: BiasContext, priority: InferencePriority) -> Self {
+    fn new(bias: BiasContext, priority: InferencePriority, segment: bool) -> Self {
         Self {
             bias,
             priority,
             segmenter: PauseSegmenter::new(),
             audio: Vec::new(),
             done: Vec::new(),
+            segment,
         }
     }
 
@@ -228,6 +245,9 @@ impl Segmented {
         cancel: &CancelToken,
     ) -> Result<(), EngineError> {
         self.audio.extend_from_slice(samples);
+        if !self.segment {
+            return Ok(());
+        }
         let new: Vec<u64> = self.segmenter.push(samples).iter().map(|c| c.at).collect();
         for at in new {
             if cancel.is_cancelled() {

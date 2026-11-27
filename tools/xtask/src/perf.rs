@@ -93,6 +93,9 @@ pub struct PerfOpts {
     pub passes: usize,
     /// Launch the agent with `--no-clock-boost` (A/B runs of ADR-097's release boost).
     pub no_clock_boost: bool,
+    /// Launch the agent with `--no-pause-segmentation`: batch models decode the whole take
+    /// at key-up (A/B runs of ADR-0XX "pause segmentation").
+    pub no_pause_segmentation: bool,
 }
 
 impl PerfOpts {
@@ -177,6 +180,7 @@ impl PerfOpts {
             arms: val("--arms"),
             passes: num("--passes", 3)? as usize,
             no_clock_boost: rest.iter().any(|a| a == "--no-clock-boost"),
+            no_pause_segmentation: rest.iter().any(|a| a == "--no-pause-segmentation"),
         })
     }
 }
@@ -497,6 +501,9 @@ struct Rusage {
     /// LaunchServices-launched app, ADR-047), from `footprint`; window ends only.
     neural_in_phys: Option<u64>,
     at: Option<Instant>,
+    /// The agent's daily worker (04 §5.2) at the same moment, when one runs: its PID,
+    /// `phys_footprint` (+ neural) and CPU time. Gates count agent + worker.
+    worker: Option<(i32, u64, u64)>,
 }
 
 #[cfg(target_os = "macos")]
@@ -653,6 +660,18 @@ fn window(label: &str, a: &Rusage, b: &Rusage, note: &str) -> Value {
         "own_footprint_mib": b
             .neural_in_phys
             .map(|n| mib(b.phys_footprint.saturating_sub(n))),
+        // The daily worker (04 §5.2): its footprint at `b`, its CPU over the window when
+        // the same process spans it, and agent + worker.
+        "worker_footprint_mib": b.worker.map(|(_, f, _)| mib(f)),
+        "worker_cpu_pct_one_core": match (a.worker, b.worker) {
+            (Some((pa, _, ca)), Some((pb, _, cb))) if pa == pb && secs > 0.0 => {
+                Some(round3(100.0 * cb.saturating_sub(ca) as f64 / 1e9 / secs))
+            }
+            _ => None,
+        },
+        "combined_footprint_mib": mib(
+            b.phys_footprint + b.neural_footprint + b.worker.map_or(0, |(_, f, _)| f)
+        ),
         "note": note,
     })
 }
@@ -666,7 +685,23 @@ fn agent_pid() -> Result<i32> {
 }
 
 fn sample(pid: i32) -> Rusage {
-    rusage(pid).unwrap_or_default()
+    let mut r = rusage(pid).unwrap_or_default();
+    r.worker = daily_worker(pid).and_then(|w| {
+        let u = rusage(w)?;
+        Some((w, u.phys_footprint + u.neural_footprint, u.cpu_ns))
+    });
+    r
+}
+
+/// The agent's `parliq-worker` child, if one runs (the daily worker; a Labs bench worker
+/// never runs during perf scenarios).
+fn daily_worker(agent: i32) -> Option<i32> {
+    let out = crate::sh::output(&mut cmd(
+        "pgrep",
+        &["-P", &agent.to_string(), "parliq-worker"],
+    ))
+    .ok()?;
+    out.split_whitespace().next()?.parse().ok()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1280,6 +1315,9 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
     if o.no_clock_boost {
         extra.push("--no-clock-boost");
     }
+    if o.no_pause_segmentation {
+        extra.push("--no-pause-segmentation");
+    }
     let extra = &extra[..];
     crate::e2e::use_run_history(&dir.join("history"));
     launch_with(&app, extra)?;
@@ -1730,6 +1768,7 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
             "model": crate::e2e::agent_model()
                 .unwrap_or_else(|| parliq_store::models::catalog::DEFAULT_MODEL.into()),
             "clock_boost": !o.no_clock_boost,
+            "pause_segmentation": !o.no_pause_segmentation,
         },
         "pass": pass,
         "checks": checks,
