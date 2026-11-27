@@ -117,6 +117,8 @@ pub fn lint() -> Result<()> {
         }
         bail!("{} boundary problem(s)", problems.len());
     }
+    println!("== README numbers");
+    crate::readme::readme(&["--check".to_owned()])?;
     println!("== fmt");
     run(cmd("cargo", &["fmt", "--all", "--check"]).current_dir(&root))?;
     println!("== clippy");

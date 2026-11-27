@@ -342,7 +342,7 @@ Single-stamp events (same subsystem and payload):
 `cargo xtask perf [m1|ready-cue|end-to-end-target|residency|dictation-during-bench] [--takes N] [--trials N] [--idle-secs S] [--dwell-ms MS] [--cycles N] [--no-bundle] [--record]`, run from desk-1 as `cargo xtask mini perf …` (it takes the mini-wide app lock). It installs the dev bundle with `dev-harness`, builds and launches the **instrumented target app** (`tools/target-app`, wrapped as an ad-hoc-signed `target/perf/Parliq Target.app`: an `NSTextView` with an Edit menu that appends every change's full text and every focus/activation change, stamped with `mach_absolute_time` × timebase, to `target.jsonl`), drives the agent through its harness socket, reads the run's signposts back from the unified log and samples the agent PID with `proc_pid_rusage` (§2.1).
 
 - **`ready-cue`** (subset of #3b): `--trials` cold then `--trials` warm presses on BlackHole. A trial is down → `listening` → Esc → up before the intent threshold: an abandoned press (`too short · discarded`), which never starts or extends the warm window (03), so cold trials stay cold and warm trials stay inside the window of the last accepted take. Reports press → `sample_ready_us`, press → `hud.first_frame`, press → `capture.ready_cue` per cohort, verifies each cohort from the sign of `sample_ready_us`, and checks `ready_cue_us ≥ sample_ready_us` in every trial.
-- **`end-to-end-target`** (subset of #4): `--takes` held takes of `fixtures/e2e/hello.wav` with the target frontmost (checked from its focus log at every key-up; screenshot kept). Reports `I0` (`take.fence_wait`), `I1` (`take.fence_ready` → `take.transcript`), key-up → transcript, and `I2` / `I0–I3` (key-up → a target change that inserted exactly the take's text). Until delivery posts ⌘V, `I2` and `I0–I3` are reported as **unavailable** with the outcomes seen; they are never estimated.
+- **`end-to-end-target`** (subset of #4): `--takes` held takes of `fixtures/e2e/hello.wav` with the target frontmost (checked from its focus log at every key-up; screenshot kept). Reports `I0` (`take.fence_wait`), `I1` (`take.fence_ready` → `take.transcript`), key-up → transcript, key-up → paste dispatched (`take.key_up` → `deliver.post`, `I0+I1+I2`, the quiet-release row), and `I2` / `I0–I3` (key-up → a target change that inserted exactly the take's text). Until delivery posts ⌘V, `I2` and `I0–I3` are reported as **unavailable** with the outcomes seen; they are never estimated.
 - **`m1`** (default): idle sample (`--idle-secs`, after a 10 s settle) → cold cue trials → takes → warm cue trials → a sample inside the warm-mic window. Process windows report CPU % of one core, rusage wakeups/s, `phys_footprint`, lifetime max and neural footprint. At each window end they also report the ANE share (`footprint <pid>`'s neural-tagged memory inside `phys_footprint`, plus `ri_neural_footprint`) and the agent's own share, `phys_footprint` without it (ADR-047).
 
 - **`residency`** (S5; subsets of #1, #2 and #9): the agent runs with `--warm-dwell-ms` (default 45 s). Parked at launch (sample) → `--takes` takes (the first loads from `Parked`) → Warm, sampled after a 12 s wait for the ANE share's eviction → the dwell park, with snapshots at the park and 2 s after it → a Parked sample → `--cycles` press-from-`Parked` takes (the first after the dwell park, the rest after an injected `warn`) → one more park, held until the warm mic window has closed. Snapshots report the agent's `phys_footprint`, ANE share and own share, **`aned` RSS** (its `phys_footprint` needs root), `vm_stat` wired and compressor pages, and the load average. After the agent quits, a last system-only snapshot shows what the OS still holds. Reload is `loading` → `active` from the agent's residency events (engine-thread Mach ns), and press → engine ready. A reload counts as hidden if it ends before key-up. Reclaim = (agent `phys_footprint` + `aned` RSS) from Warm to 2 s after the unload, over Warm minus Parked at launch. `footprint <pid>` tables are kept for Parked at launch, Warm and Parked with the mic closed.
@@ -431,27 +431,58 @@ Before formal runs, `cargo xtask perf` checks and stamps:
 
 ## 4. Local Regression CI & README Publication
 
-```bash
-# Fast ~90 s smoke gate before merging perf-sensitive commits (no sudo)
-cargo xtask perf --gate
-# Runs: idle-parked (15 s), hud-active (10 s), first-word (warm subset), cleanup-microbench (cleanup-full),
-# check-portable (cargo check for the Windows and Linux targets), smoke paced set (5 short 5-10 s clips,
-# ~35 s total audio, clearly labeled as smoke endpoints), end-to-end-target smoke (5 takes), studio-open-close
+Perf CI is one command on this Mac, run by hand (there is no scheduler; see below):
 
-# Full formal benchmark + README table export (prompts sudo once for powermetrics)
-cargo xtask perf --full --powermetrics --export bench/scorecards/$(date +%Y-%m-%d).jsonl --markdown
+```bash
+cargo xtask perf suite --record     # the full suite, ~25 min, then commit bench/perf/<host>/
+cargo xtask perf suite --gate       # ~5 min smoke subset before a perf-sensitive commit
+cargo xtask readme                  # rewrite README.md's Numbers block from what was recorded
 ```
 
-**Distinction between `--gate` and `--full`:** `--gate` runs a bounded ~90 s **smoke fixture set** (explicitly labeled smoke in JSONL output) so developers run it before every perf-sensitive commit; `--full` runs the formal 50-take 10–120 s paced suite, `end-to-end-target`, `dictation-during-bench`, `long-take`, and `powermetrics` SoC energy integration for README publication.
+**Suite steps, in this fixed order** (`--gate` runs the ones marked *g*, with 5 takes, 5 cue trials per cohort and 10 s idle windows):
 
-### Regression Gate Thresholds (`--gate` / `--full`)
+| Step | What it is | Budget rows it feeds |
+|---|---|---|
+| `cleanup-microbench` *g* | `cargo bench -p parliq-clean` (320-word dump, Light and As I type) | cleanup + guards p50/p95 |
+| `m1` *g* | §3.1a `m1`: idle sample, cold/warm cue trials, 20 takes into the target, warm-mic window | key-up → text, quiet key-up → paste, `I1`, HUD first frame, ready cue, Parked fallback, warm-mic CPU/wakeups |
+| `residency` | §3.1a `residency` | Parked, Warm and Active footprint, Parked CPU/wakeups, reload |
+| `dictation-during-bench` | §3.1a | bench vs quiet degradation |
+| `asr-gpu-contention` | `end-to-end-target --gpu-load`, compared with `m1`'s takes | GPU-contention degradation |
+| `studio-open-close` *g* | §3 #12 | Studio footprint (and its own checks) |
+| `physical` *g* | `perf physical` over the dev profile's `timings.jsonl` (§3.1c), skipped if there is none | key-up → text, quiet key-up → paste, ready cue, from physical presses |
 
-Gate values are read from this doc's tables (§1); suite membership (cleanup cases, fast subsets) is generated from 07. Compares against `bench/baseline.json`:
-- **Hard fail (exit 1):**
-  - Any first-word gate in §1.4 missed.
-  - Any budget in §1 exceeded (`idle > 45 MiB`, `inference Metal > 0`, `HUD CPU > 2%` without an accepted ADR, or above the ADR-recorded value (never above 3%), `cold ready cue p95 > 150 ms` once S8 confirms it, `cleanup p95 > 1.0 ms`, `end-to-end p50 > 150 ms` or `p95 > 300 ms`, `quiet dispatch p95 > 110 ms`, blocking `fsync` on paste critical path, `NER < 98.0%`, `false_term_insertions > 0`).
-  - Relative regression `> +10%` on `I0–I3` p50/p95 or `> +15%` on `phys_footprint` vs `bench/baseline.json`.
-- **Artifacts:** Appends to `bench/history.jsonl` and emits a copy-pasteable README Markdown table via `--markdown`.
+Steps that play fixtures need BlackHole 2ch; on a Mac without it they are recorded as skipped, not failed. The suite bundles once, then runs every step against that build. `long-take` isn't a step: it has no §1 budget (its flatness check is M2's exit).
+
+**Judging, row by row.** The budgets are a table in `tools/xtask/src/perf/suite.rs`, one row per §1 limit, and a unit test fails if any limit there isn't written the same way in its §1 row, so the two can't drift. Each row takes its number from the first source that is eligible, else the first that measured it, and is `budget_eligible` only when:
+
+- **key-edge rows** (key-up → …, key-down → …, degradation ratios): physical edges on the M1 Pro, so in practice from the `physical` step;
+- **host rows** (footprint, idle CPU and wakeups, `I1`, reload, the cleanup bench): the M1 Pro, whatever drove the agent, because no key edge or microphone enters the number;
+- **real-mic rows** (cold cue from the harness, warm-mic window): the M1 Pro with a real input, never BlackHole;
+- never, when the scenario's window isn't what the budget defines (the residency `warm_idle` window still has the warm mic open, while §1.3's Warm row assumes it closed).
+
+An eligible row passes or fails; any other row says `within (preliminary)` or `over (preliminary)` and judges nothing. Budgets with no scenario yet (cold launch → tap, Studio first frame, HUD metering, which `xtask sui2` measures) are listed as not measured. The suite fails if a step errors or a scenario check fails, or if an eligible row fails; preliminary rows never fail it.
+
+**Output.** `results/perf/<unix>-suite/summary.{json,md}` (`schema: parliq.perf-suite.v1`): machine label, commit, host stamp, every step with its status and report path, and every row with budget, measured p50/p95 or value, source report, `budget_eligible` and verdict. `--record` also writes `bench/perf/<host>/<date>-suite.{json,md}` and copies each step's report to `bench/perf/<host>/<date>-suite/<step>.{json,md}`; the recorded summary's sources point at those copies.
+
+**README publication.** `cargo xtask readme` rewrites the block between `<!-- perf:begin … -->` and `<!-- perf:end -->` in README.md from the latest recorded suite summary of each machine (the M1 Pro first) and the latest `compare-hex` report (§5). It re-derives every row from the scenario reports the summary names, refuses a source file that is missing or not committed, and refuses a summary that disagrees with its sources. Every row carries its machine label, verdict and a link to its source. `xtask lint` runs `readme --check`, so a hand-edited or stale block fails lint.
+
+**On the owner's MacBook Pro.** The same `cargo xtask perf suite --record` there gives the budget run: footprint, CPU, `I1`, reload and cleanup rows are eligible from the harness, and the key-edge rows become eligible from the physical-take log of the owner's daily use. Without BlackHole the harness steps are skipped and only the bench, Studio and physical rows are measured. `bench/mbp-session-m6a.md` is the sheet. A scheduled run (for example a nightly launchd job) is deliberately not installed: it would run while the owner works, and the owner chooses when the Mac is quiet. Anyone who wants one can wrap the command themselves.
+
+**Not built yet:** relative regression against `bench/baseline.json` (> +10 % on `I0–I3`, > +15 % on `phys_footprint`), `powermetrics` energy rows (`sudo`), the `hud-active`, `first-word` and paced `asr-stream-*` scenarios. Their rows stay "not measured" until a step feeds them.
+
+## 5. Same-Mac Comparison with Hex (`cargo xtask perf compare-hex`)
+
+Parliq's pitch is speed and lightness, so it is measured against [Hex](https://github.com/anomalyco/hex/tree/4c07a743dabbf999fad02ff882b428378067753e) at the pinned rev, on the same Mac, by the same harness.
+
+- **Hex build:** `HEX_TEST_BUILD=1 scripts/build-app.sh` in `~/Code/t/hex` (Hex's own script; `Hex Test.app`, ad-hoc signed, updates compiled out), never installed. Data in `~/Code/t/hex/data` (`HEX_APPLICATION_SUPPORT_DIR`): Hex's settings as shipped, except the hotkey (F19, so it can't collide with Parliq's Right Option), sounds off and onboarding marked done. Its default English model, Parakeet Unified 0.6B Q8_0 on Metal, plus its Silero VAD, fetched from Hex's own pinned URLs with their SHA-256 checked.
+- **Driving:** Parliq through its harness socket, Hex through its local API (`POST /control`, `dictation start`/`stop`, exactly what `hex dictation start|stop` sends; `stop` pastes). Both hear `fixtures/e2e/hello.wav` played into BlackHole 2ch (both use the default input), with the instrumented target app frontmost.
+- **Release → text observed:** xtask stamps the Mach host clock just before it sends the release command, and the target stamps the change that inserted the take's words on the same clock. Both apps get the same command-to-text path, and neither app's own timing is used. The release follows the fixture by 300 ms of silence, as in `held_take`.
+- **Footprint:** `proc_pid_rusage` `phys_footprint`, CPU and wakeups of each app's one process (Hex runs inference in-process, as Parliq's agent does): idle 10 s after launch, the take loop (peak = lifetime max of that fresh process), and idle 12 s after the last take (past Parliq's ANE-share eviction, ADR-047). Both apps' engine memory (Parliq's ANE share, Hex's Metal weights) is billed to their `phys_footprint`, because both are launched through LaunchServices.
+- **Blocks:** Parliq, Hex, Parliq, Hex (`--blocks 2`), one app running at a time, each block a fresh launch with one unmeasured warm-up take and `--takes` (default 10) measured takes.
+- **Claims:** a row says "Parliq lighter/faster" only if every Parliq block beats every Hex block and the medians differ by at least 5 %; the same the other way round; otherwise "no clear difference". The README shows the table as generated.
+- **Defaults differ, on purpose:** each app runs as shipped. Hex keeps its microphone open while idle; Parliq opens it on a press and keeps it warm for 120 s after a take. That difference is part of what is compared and is named in the table's notes.
+- **Grants:** Hex accepts a dictation only when `Hex Test.app` has Accessibility and Microphone (its listener waits for both). `cargo xtask perf compare-hex --setup` opens Hex's setup window so the owner grants them once on each Mac (a rebuild of the ad-hoc bundle needs them again); `--check-hex` confirms. Until then compare-hex stops before measuring.
+- **Labels:** on mini-m4 the table is preliminary. On the M1 Pro it is the published comparison; both apps are driven by commands, not keys, so it compares the apps' own release-to-text paths, not the physical key path (§1.2's headline row stays with `perf physical`).
 
 ## R2 changes
 

@@ -674,3 +674,35 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
   - The S6 gate also counts an all-caps ASR acronym (`ACRONYM`) like a common word.
   - Fixtures C139 and C140; 07 §6.9.3 now has 137 live cases.
 - **Cost:** a few snaps that leaned on the old list's gaps are gone. Baseline cleanup-only recall on S2c went from 14/36 to 11/36, with 0 insertions instead of 2. `Rules::compile` builds a 12k-word set, about 1 ms, once per vocabulary revision, off the release path.
+
+### ADR-0XX · Perf CI is `xtask perf suite`, judged row by row (Accepted, M6a)
+- **Decision:** `cargo xtask perf suite` runs every perf scenario that measures a 10 §1 budget, in a fixed order (cleanup bench, `m1`, `residency`, `dictation-during-bench`, `asr-gpu-contention`, `studio-open-close`, `physical`), then judges each budget from the scenario reports into one summary. `--gate` is the ~5 minute subset. `--record` commits the summary and copies of every scenario report under `bench/perf/<host>/`. 10 §4 describes it.
+- **Eligibility is per row, not per run.** The old rule made a whole harness run ineligible, which would leave the M1 Pro with no footprint numbers at all, because nothing but the harness launches the agent in a known state. Now:
+  - a row timed from a key edge counts only from physical edges on the M1 Pro (in practice the `perf physical` log);
+  - footprint, idle CPU and wakeups, `I1`, reload and the cleanup bench count on the M1 Pro from the harness, because no key edge or microphone enters them;
+  - rows that depend on the microphone never count from BlackHole;
+  - a window that isn't what the budget defines never counts (residency's `warm_idle` still has the warm mic open).
+- **Budgets live in code, checked against 10.** `perf/suite.rs` holds one row per §1 limit. A unit test finds each row's line in 10 and fails unless every limit is written there the same way (`≤ 150 ms`, `< 0.1%`, `≤ +10%`), so a change to 10 or to the code without the other fails `cargo test`.
+- **GPU contention** compares `end-to-end-target --gpu-load` with `m1`'s takes from the same suite run, not with alternating blocks. That is simpler, and it's preliminary until the M1 Pro's physical run anyway. If thermal drift shows up on the MBP, switch to A/B blocks.
+- **No scheduler.** "Perf CI on this Mac" is a command the owner runs when the Mac is quiet. A launchd job would measure during the owner's own work and fight other runs for the one dev bundle; nobody installs one.
+- **Skipped, not failed:** steps that need BlackHole are skipped on a Mac without it (the MBP may not have it), so the same command works there and still measures the bench, Studio and physical rows.
+- **Not built:** relative regression against a baseline, `powermetrics` energy, and the `hud-active`, `first-word` and paced-replay scenarios. Their rows say "not measured".
+
+### ADR-0XX · README numbers are generated from committed reports and re-derived on every run (Accepted, M6a)
+- **Decision:** `cargo xtask readme` rewrites only the block between `<!-- perf:begin … -->` and `<!-- perf:end -->` in README.md. It reads the latest recorded `perf suite` summary of each machine (the M1 Pro first) and the latest `compare-hex` report.
+- **Why re-derive:** a summary is itself a file someone could edit. The generator re-runs the suite's judging over the scenario reports the summary names and refuses the summary if any row's measured value, verdict, source or eligibility differs. A source must exist and, in a git checkout, be committed. So a number is shown only next to the committed file it came from, and the README links that file on every row.
+- **Enforced by lint:** `xtask lint` runs `readme --check`, so a stale or hand-edited block fails lint on desk-1 and mini-m4.
+- **Labels:** each machine gets its own table with its host and chip, the commit and the summary link. Numbers from any Mac other than the M1 Pro say `preliminary`, and rows that no step measured are listed as not measured rather than left out.
+
+### ADR-0XX · Same-Mac comparison with Hex: test build, its local API, command-to-text on one clock (Accepted, M6a)
+- **Context:** M6a needs a reproducible Parliq vs Hex table (key-up → text, idle and active footprint). Hex at the pinned rev is a Rust/Rune app with one process, in-process transcribe.cpp on Metal, and a token-protected local API whose `dictation start|stop` is what its CLI sends. It builds on mini-m4 with its own script (`HEX_TEST_BUILD=1 scripts/build-app.sh`, ~3.5 min, `Hex Test.app` ad-hoc signed, updates compiled out).
+- **Decision (10 §5):**
+  - Drive both apps by command: Parliq through the harness socket, Hex through `POST /control`. Synthetic key events were rejected: posting them needs Accessibility for the posting process (sshd here) and would test a different path in each app.
+  - Measure release command → text observed. xtask stamps the Mach host clock before it sends the release, and the instrumented target stamps the insertion on the same clock. Same path for both, and neither app's own timing is trusted.
+  - Footprint from `proc_pid_rusage` of each app's single process, in idle-after-launch, take-loop (peak) and idle-after-takes windows.
+  - Alternating fresh-launch blocks (Parliq, Hex, Parliq, Hex), one app at a time, one warm-up take per block.
+  - Each app as shipped, except Hex's hotkey (F19, so Right Option stays Parliq's), its sounds (off), and its onboarding (marked done). Hex's default model, Parakeet Unified English 0.6B Q8_0, is the closest to Parliq's 0.6B int8 English streaming model, and is fetched from Hex's pinned URL with its SHA-256 checked. The audio-path differences are part of what is compared: Hex keeps its mic open while idle, Parliq's warm window lasts 120 s.
+  - Claim rule: "lighter"/"faster" only if every block of one app beats every block of the other and the medians differ by ≥ 5 %.
+- **Grants (human step):** Hex's dictation listener won't start without Accessibility and Microphone. Its local API answers `status` with what's missing, and `HEX_AUDIO_FIXTURE` can stand in for the mic, but nothing stands in for Accessibility. So `Hex Test.app` needs both grants once per Mac, given by the owner in Hex's setup window (`perf compare-hex --setup`). compare-hex stops before measuring until `--check-hex` shows them. The ad-hoc bundle is built once from the pinned rev and not rebuilt, so the grants last.
+- **Rejected:** Hex's zero-grant modes (`hex transcribe`, `hex service` + `/transcriptions`) measure only its engine, not the release-to-paste path or the resident app.
+- **Labels:** preliminary on mini-m4. On the M1 Pro this is the published comparison, of the apps' own release-to-text paths. The physical key path stays with `perf physical`.

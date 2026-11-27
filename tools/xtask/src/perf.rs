@@ -40,8 +40,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod during_bench;
+pub(crate) mod hex;
 mod residency;
 mod studio;
+pub(crate) mod suite;
 
 const AGENT_PATTERN: &str = "Parliq Dev.app/Contents/MacOS/parliq";
 const TARGET_APP: &str = "Parliq Target.app";
@@ -64,6 +66,15 @@ pub struct PerfOpts {
     pub physical: bool,
     /// `dictation-during-bench`: the gap after every take (default 6.5 s).
     pub gap_ms: u64,
+    /// `suite`: the smoke subset (10 §4 `--gate`).
+    pub gate: bool,
+    /// `compare-hex`: blocks per app, Hex's checkout, `--setup` / `--check-hex`.
+    pub blocks: usize,
+    pub hex_dir: Option<PathBuf>,
+    pub setup: bool,
+    pub check_hex: bool,
+    /// `--takes` was given (scenarios with their own default).
+    pub takes_given: bool,
 }
 
 impl PerfOpts {
@@ -89,6 +100,8 @@ impl PerfOpts {
                 "--dwell-ms",
                 "--cycles",
                 "--gap-ms",
+                "--blocks",
+                "--hex-dir",
             ]
             .contains(&a.as_str())
             {
@@ -121,6 +134,12 @@ impl PerfOpts {
             record: rest.iter().any(|a| a == "--record"),
             gpu_load: rest.iter().any(|a| a == "--gpu-load"),
             physical: rest.iter().any(|a| a == "--physical"),
+            gate: rest.iter().any(|a| a == "--gate"),
+            blocks: num("--blocks", 2)? as usize,
+            hex_dir: val("--hex-dir").map(PathBuf::from),
+            setup: rest.iter().any(|a| a == "--setup"),
+            check_hex: rest.iter().any(|a| a == "--check-hex"),
+            takes_given: rest.iter().any(|a| a == "--takes"),
         })
     }
 }
@@ -916,7 +935,70 @@ fn ms_or_null(v: Option<f64>) -> Value {
     v.map_or(Value::Null, |x| json!(round3(x)))
 }
 
+/// One finished scenario: its results directory, `report.json` and `report.md`.
+pub(crate) struct Done {
+    pub(crate) dir: PathBuf,
+    pub(crate) report: Value,
+    pub(crate) md: String,
+}
+
+impl Done {
+    pub(crate) fn pass(&self) -> bool {
+        self.report["pass"] == true
+    }
+}
+
 pub fn perf(o: &PerfOpts) -> Result<()> {
+    if o.scenario == "suite" {
+        return suite::suite(o);
+    }
+    if o.scenario == "compare-hex" {
+        return hex::compare(o);
+    }
+    let done = run_scenario(o)?;
+    if o.record {
+        let arm = match (o.physical, o.gpu_load) {
+            (true, true) => "-physical-gpu-load",
+            (true, false) => "-physical",
+            (false, true) => "-gpu-load",
+            (false, false) => "",
+        };
+        let gap = if o.scenario == "dictation-during-bench" && o.gap_ms != 6_500 {
+            format!("-gap{}ms", o.gap_ms)
+        } else {
+            String::new()
+        };
+        record(&done.report, &done.md, &format!("{}{arm}{gap}", o.scenario))?;
+    }
+    ensure!(done.pass(), "perf {} checks failed", o.scenario);
+    Ok(())
+}
+
+/// The host directory a run records into: `bench/perf/<hostname -s>/`.
+pub(crate) fn host_dir(report: &Value) -> PathBuf {
+    let host = report["host"]["host"]
+        .as_str()
+        .filter(|h| !h.is_empty())
+        .unwrap_or("unknown");
+    crate::root().join("bench/perf").join(host)
+}
+
+/// Writes `bench/perf/<host>/<date>-<name>.{json,md}` (committed numbers, 10 §3.1a).
+pub(crate) fn record(report: &Value, md: &str, name: &str) -> Result<PathBuf> {
+    let out = host_dir(report);
+    std::fs::create_dir_all(&out)?;
+    let date = output(&mut cmd("date", &["+%Y-%m-%d"]))?;
+    let base = out.join(format!("{date}-{name}"));
+    let json = base.with_extension("json");
+    std::fs::write(&json, serde_json::to_string_pretty(report)?)?;
+    std::fs::write(base.with_extension("md"), md)?;
+    println!("recorded {}", json.display());
+    Ok(json)
+}
+
+/// Runs one scenario and writes `results/perf/<run>/report.{json,md}`; failing checks
+/// are in the report (`pass: false`), not an error.
+pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
     ensure!(
         cfg!(target_os = "macos"),
         "run on mini-m4 (or the MBP): `cargo xtask mini perf {}`",
@@ -926,9 +1008,6 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         !o.physical || o.scenario == "long-take",
         "--physical runs with long-take only"
     );
-    if !o.physical {
-        crate::e2e::route_input_to_blackhole()?;
-    }
     ensure!(
         [
             "m1",
@@ -962,6 +1041,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let dir = root.join(format!("results/perf/{ts}-{}", o.scenario));
     std::fs::create_dir_all(&dir)?;
     if o.scenario == "studio-open-close" {
+        // Studio's footprint needs no audio, so this one runs without BlackHole too.
         let mut r = studio::run(o, &dir)?;
         r["scenario"] = json!(o.scenario);
         r["commit"] = json!(git_rev());
@@ -970,14 +1050,17 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             .as_array()
             .is_some_and(|c| c.iter().all(|c| c["pass"] == true));
         r["pass"] = json!(pass);
+        let md = studio::markdown(&r);
         std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&r)?)?;
-        std::fs::write(dir.join("report.md"), studio::markdown(&r))?;
+        std::fs::write(dir.join("report.md"), &md)?;
         println!("{}", serde_json::to_string_pretty(&r)?);
         println!("wrote {}", dir.join("report.json").display());
-        ensure!(pass, "perf studio-open-close failed");
-        return Ok(());
+        return Ok(Done { dir, report: r, md });
     }
 
+    if !o.physical {
+        crate::e2e::route_input_to_blackhole()?;
+    }
     if !o.no_bundle {
         bundle(&BundleOpts {
             profile,
@@ -1123,6 +1206,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let mut i1 = Vec::new();
     let mut up_tr = Vec::new();
     let mut i2 = Vec::new();
+    let mut up_post = Vec::new();
     let mut clean_ms = Vec::new();
     let mut observed = Vec::new();
     let mut take_rows = Vec::new();
@@ -1162,6 +1246,8 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         let fence_tr = m.and_then(|m| m.event_ms("take.fence_ready", "take.transcript"));
         let key_tr = m.and_then(|m| m.event_ms("take.key_up", "take.transcript"));
         let tr_post = m.and_then(|m| m.event_ms("take.transcript", "deliver.post"));
+        // 10 §1.2 warm quiet release: key-up → native paste dispatch (`I0+I1+I2`).
+        let key_post = m.and_then(|m| m.event_ms("take.key_up", "deliver.post"));
         // 07 cleanup on the coordinator thread, inside I2 (10 §2.4 `clean.pipeline`).
         let clean = m.and_then(|m| m.interval_ms("clean.pipeline"));
         let harness_key_tr = match (t["transcript_at_ns"].as_u64(), t["key_up_ns"].as_u64()) {
@@ -1200,6 +1286,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         i1.extend(fence_tr);
         up_tr.extend(key_tr);
         i2.extend(tr_post);
+        up_post.extend(key_post);
         clean_ms.extend(clean);
         observed.extend(seen_ms);
         if let Some(l) = length {
@@ -1223,6 +1310,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "fence_ready_to_transcript_ms": ms_or_null(fence_tr),
             "key_up_to_transcript_ms": ms_or_null(key_tr),
             "transcript_to_paste_dispatched_ms": ms_or_null(tr_post),
+            "key_up_to_paste_dispatched_ms": ms_or_null(key_post),
             "clean_pipeline_ms": ms_or_null(clean),
             "key_up_to_text_observed_ms": ms_or_null(seen_ms),
             "exact_text_observed": seen.map(|c| c.inserted == text),
@@ -1352,6 +1440,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
         "fence_ready_to_transcript_ms_I1": take_metric(&i1, false),
         "key_up_to_transcript_ms": take_metric(&up_tr, false),
         "transcript_to_paste_dispatched_ms_I2": take_metric(&i2, true),
+        "key_up_to_paste_dispatched_ms_I0_I2": take_metric(&up_post, true),
         "clean_pipeline_ms": take_metric(&clean_ms, false),
         "key_up_to_text_observed_ms_I0_I3": take_metric(&observed, true),
     });
@@ -1445,35 +1534,7 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     std::fs::write(dir.join("report.md"), &md)?;
     println!("{md}");
     println!("wrote {}", dir.join("report.json").display());
-    if o.record {
-        let host_dir = host["host"]
-            .as_str()
-            .filter(|h| !h.is_empty())
-            .unwrap_or("unknown");
-        let out = root.join("bench/perf").join(host_dir);
-        std::fs::create_dir_all(&out)?;
-        let date = output(&mut cmd("date", &["+%Y-%m-%d"]))?;
-        let arm = match (o.physical, o.gpu_load) {
-            (true, true) => "-physical-gpu-load",
-            (true, false) => "-physical",
-            (false, true) => "-gpu-load",
-            (false, false) => "",
-        };
-        let gap = if o.scenario == "dictation-during-bench" && o.gap_ms != 6_500 {
-            format!("-gap{}ms", o.gap_ms)
-        } else {
-            String::new()
-        };
-        let base = out.join(format!("{date}-{}{arm}{gap}", o.scenario));
-        std::fs::write(
-            base.with_extension("json"),
-            serde_json::to_string_pretty(&report)?,
-        )?;
-        std::fs::write(base.with_extension("md"), &md)?;
-        println!("recorded {}", base.with_extension("json").display());
-    }
-    ensure!(pass, "perf {} checks failed", o.scenario);
-    Ok(())
+    Ok(Done { dir, report, md })
 }
 
 /// The generated Markdown summary (copy it verbatim; never retype numbers).
@@ -1523,8 +1584,13 @@ fn markdown(r: &Value) -> String {
         "fence_ready_to_transcript_ms_I1",
         "key_up_to_transcript_ms",
         "transcript_to_paste_dispatched_ms_I2",
+        "key_up_to_paste_dispatched_ms_I0_I2",
         "key_up_to_text_observed_ms_I0_I3",
     ] {
+        // Reports from before a metric existed leave it out.
+        if m[key].is_null() {
+            continue;
+        }
         row(&mut s, key, "takes", &m[key]);
     }
     if let Some(o) = m["by_length"].as_object().filter(|o| !o.is_empty()) {
