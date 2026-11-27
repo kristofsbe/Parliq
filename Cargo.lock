@@ -2675,10 +2675,12 @@ dependencies = [
  "parliq-clean",
  "parliq-core",
  "parliq-ipc",
+ "parliq-store",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "ulid",
  "unicode-segmentation",
 ]
 

@@ -11,11 +11,15 @@ parliq-core.workspace = true
 parliq-audio.workspace = true
 parliq-ipc.workspace = true
 parliq-clean.workspace = true
+parliq-store.workspace = true
 unicode-segmentation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+ulid.workspace = true
 
 [lints]
 workspace = true
