@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod during_bench;
+mod idle_ui;
 mod residency;
 mod studio;
 
@@ -64,6 +65,8 @@ pub struct PerfOpts {
     pub physical: bool,
     /// `dictation-during-bench`: the gap after every take (default 6.5 s).
     pub gap_ms: u64,
+    /// `idle-ui`: `sudo -n powermetrics` beside each idle window (owner runs).
+    pub powermetrics: bool,
 }
 
 impl PerfOpts {
@@ -112,7 +115,7 @@ impl PerfOpts {
                 },
             )? as usize,
             trials: num("--trials", 20)? as usize,
-            idle_secs: num("--idle-secs", 20)?,
+            idle_secs: num("--idle-secs", if scenario == "idle-ui" { 30 } else { 20 })?,
             dwell_ms: num("--dwell-ms", 45_000)?,
             cycles: num("--cycles", 6)? as usize,
             gap_ms: num("--gap-ms", 6_500)?,
@@ -121,6 +124,7 @@ impl PerfOpts {
             record: rest.iter().any(|a| a == "--record"),
             gpu_load: rest.iter().any(|a| a == "--gpu-load"),
             physical: rest.iter().any(|a| a == "--physical"),
+            powermetrics: rest.iter().any(|a| a == "--powermetrics"),
         })
     }
 }
@@ -937,10 +941,11 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             "residency",
             "long-take",
             "studio-open-close",
-            "dictation-during-bench"
+            "dictation-during-bench",
+            "idle-ui"
         ]
         .contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench)",
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench, idle-ui)",
         o.scenario
     );
     let profile = Profile::Dev;
@@ -961,8 +966,13 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir = root.join(format!("results/perf/{ts}-{}", o.scenario));
     std::fs::create_dir_all(&dir)?;
-    if o.scenario == "studio-open-close" {
-        let mut r = studio::run(o, &dir)?;
+    if o.scenario == "studio-open-close" || o.scenario == "idle-ui" {
+        let idle_ui = o.scenario == "idle-ui";
+        let mut r = if idle_ui {
+            idle_ui::run(o, &dir)?
+        } else {
+            studio::run(o, &dir)?
+        };
         r["scenario"] = json!(o.scenario);
         r["commit"] = json!(git_rev());
         r["host"] = host_stamp();
@@ -971,10 +981,15 @@ pub fn perf(o: &PerfOpts) -> Result<()> {
             .is_some_and(|c| c.iter().all(|c| c["pass"] == true));
         r["pass"] = json!(pass);
         std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&r)?)?;
-        std::fs::write(dir.join("report.md"), studio::markdown(&r))?;
+        let md = if idle_ui {
+            idle_ui::markdown(&r)
+        } else {
+            studio::markdown(&r)
+        };
+        std::fs::write(dir.join("report.md"), md)?;
         println!("{}", serde_json::to_string_pretty(&r)?);
         println!("wrote {}", dir.join("report.json").display());
-        ensure!(pass, "perf studio-open-close failed");
+        ensure!(pass, "perf {} failed", o.scenario);
         return Ok(());
     }
 
