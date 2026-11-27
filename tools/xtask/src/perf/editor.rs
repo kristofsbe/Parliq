@@ -38,6 +38,18 @@ fn measure(pid: i32, idle: Duration, name: &str, note: &str) -> (Value, f64) {
     (window(name, &a, &end, note), mib(end.phys_footprint))
 }
 
+/// `footprint` and `vmmap --summary` of the agent, to diff where retained memory sits.
+fn dump(pid: i32, dir: &Path, name: &str) {
+    for (tool, args) in [("footprint", vec![]), ("vmmap", vec!["--summary"])] {
+        let mut a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        a.push(pid.to_string());
+        let refs: Vec<&str> = a.iter().map(String::as_str).collect();
+        if let Ok(out) = output(&mut cmd(tool, &refs)) {
+            let _ = std::fs::write(dir.join(format!("{tool}-{name}.txt")), out);
+        }
+    }
+}
+
 fn editor_mode(s: &mut Session, on: bool) -> Result<()> {
     s.send(&json!({ "output": { "editor_mode": on } }))?;
     s.until("editor visibility", |v| v["editor"]["visible"] == on)?;
@@ -74,6 +86,7 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
     let (shown, shown_mib) = measure(pid, idle, "agent · editor shown", "empty draft, untouched");
     editor_mode(&mut s, false)?;
     let (after, after_mib) = measure(pid, idle, "agent · editor hidden again", "3 s after hide");
+    dump(pid, dir, "after-first-hide");
     // The footprint after each hide: a leak climbs every cycle, allocator high water levels off.
     let mut per_cycle = Vec::new();
     for _ in 0..CYCLES {
@@ -81,6 +94,7 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         editor_mode(&mut s, false)?;
         per_cycle.push(round3(mib(sample_end(pid).phys_footprint)));
     }
+    dump(pid, dir, "after-cycles");
     let (cycled, cycled_mib) = measure(
         pid,
         idle,
