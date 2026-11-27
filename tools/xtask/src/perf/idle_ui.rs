@@ -321,7 +321,6 @@ impl Powermetrics {
                 "powermetrics",
                 "--samplers",
                 "tasks",
-                "--show-process-wakeups",
                 "--show-process-energy",
                 "-i",
                 "1000",

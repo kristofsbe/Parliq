@@ -14,7 +14,8 @@
 # Done when: it exits 0 and results/perf/<run>-idle-ui/report.md shows 0 HUD commits, a
 # meter thread at 0 ms and powermetrics samples for both idle windows. Send the report path.
 set -eu
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+# The mini copy is an rsync of desk-1 with no .git, so locate the root from this path.
+cd "$(dirname "$0")/../.."
 sudo -v
 ( while sleep 50; do sudo -n true || exit 0; done ) &
 keep=$!

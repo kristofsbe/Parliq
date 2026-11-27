@@ -134,6 +134,22 @@ The app must be proven by using it, not by a pile of unit tests.
 - **End-to-end proof (`cargo xtask e2e <scenario>`, 08 §End-to-end harness)** runs the real dev bundle on mini-m4. Afterwards **look at the evidence**: read the JSON verdict, extract frames from the MP4 (`ffmpeg -i run.mp4 -vf fps=2 frames/%03d.png`) and inspect the ones that matter (bubble states, pasted text, `◆`/`✂?` markers). Your final message gives the scenario, pass/fail, the MP4 and JSON paths, and one line on what the frames show. Never claim a UI or delivery change works from unit tests alone.
 - **Not provable by the harness:** physical key timing, a real voice and real-mic onset. These stay human-only sessions on the MacBook Pro (S8, S-UI2, S9); ask for them with `ACTION NEEDED on mbp-m1:`.
 
+## Agent routing (which model does what)
+The owner approved cross-provider delegation (2026-11-27). The thread's own model (normally Claude Opus 5.5, high effort) keeps everything that writes or judges code: design, implementation, merges and conflict resolution, desk-1 perf and speed work, spec and ADR changes, and the final "done" call. Hand these to other models with T3 `delegate_task` (call `orchestrator_capabilities` once per thread first; ids as of 2026-11-27):
+
+| Task | Model |
+|---|---|
+| Watching mini-m4 runs: `xtask mini lint/e2e/perf`, lock waits, ssh-255 retries, reading `verdict.json`/`report.json`, reporting pass/fail with paths | Codex `gpt-6.2-sol`, `reasoningEffort: high` |
+| Computer and browser use: clicking through app windows on mini-m4 (Hex Test, Studio exploratory QA, Parliq Dev), web pages | Codex `gpt-6.2-sol`, high |
+| Video and frame analysis of e2e MP4s (bubble states, pasted text, Piq placement, `◆`/`✂?` markers) | Antigravity `gemini-4-neon`, `thought_level: high` (fallback: Codex `gpt-6.2-sol` high) |
+| Second-opinion review of a branch before merging (give it the diff, not your conclusion) | Codex `gpt-6.2-sol` high or `gemini-4-neon` high |
+
+Rules for these children:
+- The brief names the checkout, its `PARLIQ_MINI_DIR`, the scenarios, and what pass looks like. Children never commit, push, merge, or edit source.
+- The same human-only limits apply: no sudo, no TCC switches, password or Keychain dialogs; stop and report `ACTION NEEDED on <machine>:`. No AppleScript/System Events scripting on mini-m4 (on-screen computer use by a Codex child is allowed). Never auto-paste recovered takes.
+- Frame-analysis children return a verdict per check plus the paths of the 1–3 frames that prove it; the parent looks at those frames itself before claiming done (Testing policy still holds).
+- On-screen computer use on mini-m4 runs in a child on the mini's T3 environment, not on desk-1.
+
 ## Human-only steps
 A coding agent can't do these; stop and ask the developer:
 - **Notify, don't wait silently.** When a step needs the developer on a machine's screen (a TCC prompt on mini-m4, a Keychain dialog, a physical key press on the MBP), end the turn with a message that starts with **`ACTION NEEDED on <machine>:`**, then says what to click or do, why, and how to confirm it worked (e.g. `cargo xtask doctor` shows the grant). Never poll, sleep or retry while waiting for a human step. Batch the requests: trigger every prompt you will need, then ask once.
