@@ -74,6 +74,8 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
     let base = mib(closed_end.phys_footprint);
     let delta_open = round3(mib(open_end.phys_footprint) - base);
     let delta_after = round3(mib(after_end.phys_footprint) - base);
+    // Growth only: Studio must not leave the agent bigger. The agent shrinking while
+    // Studio is open or after it closes (the allocator returning pages) is not a leak.
     let checks = vec![
         check(
             "studio_exits_on_close",
@@ -82,13 +84,13 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         ),
         check(
             "agent_footprint_unchanged_open",
-            delta_open.abs() <= TOLERANCE_MIB,
-            format!("{delta_open:+} MiB (±{TOLERANCE_MIB})"),
+            delta_open <= TOLERANCE_MIB,
+            format!("{delta_open:+} MiB (≤ +{TOLERANCE_MIB})"),
         ),
         check(
             "agent_footprint_unchanged_after_close",
-            delta_after.abs() <= TOLERANCE_MIB,
-            format!("{delta_after:+} MiB (±{TOLERANCE_MIB})"),
+            delta_after <= TOLERANCE_MIB,
+            format!("{delta_after:+} MiB (≤ +{TOLERANCE_MIB})"),
         ),
     ];
     Ok(json!({
