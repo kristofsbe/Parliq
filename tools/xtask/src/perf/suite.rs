@@ -205,7 +205,7 @@ pub(crate) const BUDGETS: &[Budget] = &[
                 base: E2E,
                 loaded: E2E,
             },
-            Timing::KeyEdges,
+            GPU_UNPAIRED,
         )],
         ..B
     },
@@ -547,6 +547,10 @@ pub(crate) const BUDGETS: &[Budget] = &[
     },
 ];
 
+const GPU_UNPAIRED: Timing = Timing::Never(
+    "loaded takes vs `m1`'s from earlier in the run, not paired blocks; on mini-m4 a busy host gives a faster `I1` than a quiet one, so this ratio isn't a degradation",
+);
+
 const WARM_MIC_OPEN: Timing = Timing::Never(
     "the warm mic window is still open in this window; 10 §3.1 #2 samples Warm with it off",
 );
@@ -742,6 +746,7 @@ fn row(b: &Budget, reports: &Reports) -> Value {
         within(b.op, m.p50, b.p50) && within(b.op, m.p95, b.p95) && within(b.op, m.value, b.value);
     let el = eligible(s, r);
     let verdict = match (el, ok) {
+        _ if matches!(s.timing, Timing::Never(_)) => "not comparable",
         (true, true) => "pass",
         (true, false) => "fail",
         (false, true) => "within (preliminary)",
@@ -828,7 +833,47 @@ fn run_step(step: &str, gate: bool) -> Result<Option<Done>> {
     }))
 }
 
+/// `perf suite --rejudge <summary.json>`: judges a recorded summary again from its
+/// committed sources (after a budget or rule changes in 10), without measuring anything.
+fn rejudge(path: &Path) -> Result<()> {
+    let root = crate::root();
+    let mut summary: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let mut reports = Reports::new();
+    for st in summary["steps"].as_array().into_iter().flatten() {
+        if let (Some(step), Some(src)) = (st["step"].as_str(), st["source"].as_str()) {
+            reports.insert(
+                step.to_owned(),
+                (src.to_owned(), crate::readme::source(&root, src)?),
+            );
+        }
+    }
+    let rows = evaluate(&reports);
+    let failed: Vec<Value> = rows
+        .iter()
+        .filter(|r| r["verdict"] == "fail")
+        .map(|r| r["id"].clone())
+        .collect();
+    let steps_ok = summary["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .all(|s| s["status"] == "ok" || s["status"] == "skipped");
+    summary["budget_eligible_rows"] =
+        json!(rows.iter().filter(|r| r["budget_eligible"] == true).count());
+    summary["pass"] = json!(steps_ok && failed.is_empty());
+    summary["failed_budgets"] = json!(failed);
+    summary["rows"] = json!(rows);
+    summary["rejudged_at_commit"] = json!(git_rev());
+    std::fs::write(path, serde_json::to_string_pretty(&summary)?)?;
+    std::fs::write(path.with_extension("md"), markdown(&summary))?;
+    println!("rejudged {}", path.display());
+    Ok(())
+}
+
 pub(crate) fn suite(o: &PerfOpts) -> Result<()> {
+    if let Some(p) = &o.rejudge {
+        return rejudge(p);
+    }
     let gate = o.gate;
     let steps = if gate { GATE_STEPS } else { STEPS };
     let root = crate::root();

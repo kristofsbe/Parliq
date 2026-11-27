@@ -171,7 +171,9 @@ fn machine_block(root: &Path, path: &Path, summary: &Value) -> Result<String> {
         summary["commit"].as_str().unwrap_or("?"),
         summary["label"].as_str().unwrap_or(""),
     );
-    s.push_str("| What | Budget | Measured | Verdict | Source |\n|---|---|---|---|---|\n");
+    s.push_str(
+        "| What | Budget | Measured | Verdict | Source | Note |\n|---|---|---|---|---|---|\n",
+    );
     let mut missing = Vec::new();
     for r in &rows {
         let what = r["what"].as_str().unwrap_or("");
@@ -181,10 +183,11 @@ fn machine_block(root: &Path, path: &Path, summary: &Value) -> Result<String> {
         };
         let step = r["step"].as_str().unwrap_or("source");
         s.push_str(&format!(
-            "| {what} | {} | {} | {} | [{step}]({src}) |\n",
+            "| {what} | {} | {} | {} | [{step}]({src}) | {} |\n",
             suite::budget_text(r),
             suite::measured_text(r),
             suite::verdict_text(r),
+            r["note"].as_str().unwrap_or(""),
         ));
     }
     if !missing.is_empty() {

@@ -447,7 +447,7 @@ cargo xtask readme                  # rewrite README.md's Numbers block from wha
 | `m1` *g* | §3.1a `m1`: idle sample, cold/warm cue trials, 20 takes into the target, warm-mic window | key-up → text, quiet key-up → paste, `I1`, HUD first frame, ready cue, Parked fallback, warm-mic CPU/wakeups |
 | `residency` | §3.1a `residency` | Parked, Warm and Active footprint, Parked CPU/wakeups, reload |
 | `dictation-during-bench` | §3.1a | bench vs quiet degradation |
-| `asr-gpu-contention` | `end-to-end-target --gpu-load`, compared with `m1`'s takes | GPU-contention degradation |
+| `asr-gpu-contention` | `end-to-end-target --gpu-load`, compared with `m1`'s takes | GPU-contention degradation (reported as `not comparable` until the blocks are paired: on mini-m4 a busy host gives a faster `I1` than a quiet one, ADR) |
 | `studio-open-close` *g* | §3 #12 | Studio footprint (and its own checks) |
 | `physical` *g* | `perf physical` over the dev profile's `timings.jsonl` (§3.1c), skipped if there is none | key-up → text, quiet key-up → paste, ready cue, from physical presses |
 
@@ -468,7 +468,9 @@ An eligible row passes or fails; any other row says `within (preliminary)` or `o
 
 **On the owner's MacBook Pro.** The same `cargo xtask perf suite --record` there gives the budget run: footprint, CPU, `I1`, reload and cleanup rows are eligible from the harness, and the key-edge rows become eligible from the physical-take log of the owner's daily use. Without BlackHole the harness steps are skipped and only the bench, Studio and physical rows are measured. `bench/mbp-session-m6a.md` is the sheet. A scheduled run (for example a nightly launchd job) is deliberately not installed: it would run while the owner works, and the owner chooses when the Mac is quiet. Anyone who wants one can wrap the command themselves.
 
-**Not built yet:** relative regression against `bench/baseline.json` (> +10 % on `I0–I3`, > +15 % on `phys_footprint`), `powermetrics` energy rows (`sudo`), the `hud-active`, `first-word` and paced `asr-stream-*` scenarios. Their rows stay "not measured" until a step feeds them.
+`cargo xtask perf suite --rejudge <summary.json>` judges a recorded summary again from its committed sources after a rule or budget changes, without measuring.
+
+**Not built yet:** paired quiet/loaded GPU-contention blocks, relative regression against `bench/baseline.json` (> +10 % on `I0–I3`, > +15 % on `phys_footprint`), `powermetrics` energy rows (`sudo`), the `hud-active`, `first-word` and paced `asr-stream-*` scenarios. Their rows stay "not measured" until a step feeds them.
 
 ## 5. Same-Mac Comparison with Hex (`cargo xtask perf compare-hex`)
 

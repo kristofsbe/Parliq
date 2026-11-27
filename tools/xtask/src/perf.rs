@@ -75,6 +75,8 @@ pub struct PerfOpts {
     pub check_hex: bool,
     /// `--takes` was given (scenarios with their own default).
     pub takes_given: bool,
+    /// `suite --rejudge <summary.json>`.
+    pub rejudge: Option<PathBuf>,
 }
 
 impl PerfOpts {
@@ -102,6 +104,7 @@ impl PerfOpts {
                 "--gap-ms",
                 "--blocks",
                 "--hex-dir",
+                "--rejudge",
             ]
             .contains(&a.as_str())
             {
@@ -140,6 +143,7 @@ impl PerfOpts {
             setup: rest.iter().any(|a| a == "--setup"),
             check_hex: rest.iter().any(|a| a == "--check-hex"),
             takes_given: rest.iter().any(|a| a == "--takes"),
+            rejudge: val("--rejudge").map(PathBuf::from),
         })
     }
 }

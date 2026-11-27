@@ -58,7 +58,7 @@ usage: cargo xtask <command>
                                  results/bench/<run>/scorecard.{json,md,csv} (`bench --help`)
   model <status|fetch|verify|import> [<id>|<dir>] [--dev] [--adapter <id>] [--root <dir>]
                                  model registry (04 §6): pinned HTTPS fetch, verify, import
-  perf suite [--gate] [--record] [--no-bundle]
+  perf suite [--gate] [--record] [--no-bundle] | --rejudge <summary.json>
                                  perf CI (10 §4): every scenario with a 10 budget in a fixed order, one
                                  summary (results/perf/<run>-suite/summary.{json,md}; bench/perf/<host>/ with --record)
   perf compare-hex [--takes N] [--blocks N] [--idle-secs S] [--record] [--setup] [--check-hex]

@@ -24,6 +24,7 @@
   "machine": "mini-m4 (Apple M4)",
   "mode": "full",
   "pass": true,
+  "rejudged_at_commit": "905ac41-dirty",
   "rows": [
     {
       "budget": {
@@ -113,12 +114,12 @@
         "p95": -13.4,
         "value": null
       },
-      "note": "20 vs 20 takes; p50 67.6 vs 108.5 ms",
+      "note": "20 vs 20 takes; p50 67.6 vs 108.5 ms; loaded takes vs `m1`'s from earlier in the run, not paired blocks; on mini-m4 a busy host gives a faster `I1` than a quiet one, so this ratio isn't a degradation",
       "op": "≤",
       "source": "bench/perf/mini-m4/2026-11-27-suite/asr-gpu-contention.json",
       "step": "asr-gpu-contention",
       "unit": "% vs quiet",
-      "verdict": "within (preliminary)",
+      "verdict": "not comparable",
       "what": "Key-up → text under 90% GPU load, vs quiet"
     },
     {
@@ -510,7 +511,7 @@
       "source": "bench/perf/mini-m4/2026-11-27-suite/residency.json",
       "step": "residency",
       "unit": "% of one core",
-      "verdict": "over (preliminary)",
+      "verdict": "not comparable",
       "what": "Agent idle, Warm: CPU"
     },
     {
@@ -534,7 +535,7 @@
       "source": "bench/perf/mini-m4/2026-11-27-suite/residency.json",
       "step": "residency",
       "unit": "/s",
-      "verdict": "over (preliminary)",
+      "verdict": "not comparable",
       "what": "Agent idle, Warm: wakeups"
     },
     {
