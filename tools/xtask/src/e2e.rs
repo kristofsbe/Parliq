@@ -1755,7 +1755,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 let ipc = ipc.as_mut().context("agent IPC socket")?;
                 per_app_style(&mut s, ipc, &fillers, &mut checks, &mut takes)?;
             }
-            "studio-labs" => studio_labs::run(&mut s, &dir, &hello, &mut checks, &mut takes)?,
+            "studio-labs" => studio_labs::run(&mut s, &dir, &app, &hello, &mut checks, &mut takes)?,
             "studio-vocabulary" => {
                 studio_vocabulary(&mut s, &dir, &mut checks, &mut takes)?;
             }

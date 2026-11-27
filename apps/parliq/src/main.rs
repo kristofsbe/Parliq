@@ -497,6 +497,12 @@ impl Drain {
         }) {
             wait(rx, "coordinator");
         }
+        // A running Labs bench is parked as `paused` for the next launch (09 resume).
+        labs::park_for_quit(
+            deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .min(std::time::Duration::from_millis(500)),
+        );
         if let Some(store) = self.store.take() {
             if let Err(e) = store.handle().flush_blocking() {
                 tracing::warn!(error = %e, "quit: store flush failed");

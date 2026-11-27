@@ -27,7 +27,9 @@ parliq-macos.workspace = true
 
 [dev-dependencies]
 parliq-platform.workspace = true
-parliq-labs.workspace = true
+# `store`: the resume test runs a stored run through the store writer.
+parliq-labs = { workspace = true, features = ["store"] }
+parliq-store.workspace = true
 serde_json.workspace = true
 
 [lints]

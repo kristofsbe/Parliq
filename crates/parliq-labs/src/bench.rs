@@ -704,6 +704,11 @@ pub trait ResultSink {
     fn committed(&self) -> BTreeSet<(u32, u16)> {
         BTreeSet::new()
     }
+    /// The committed units as results, for a resumed attempt's scorecard (they are
+    /// skipped, not run again).
+    fn prior(&self) -> Vec<TakeResult> {
+        Vec::new()
+    }
     fn commit(&mut self, result: &TakeResult) -> Result<(), String>;
 }
 
@@ -759,6 +764,7 @@ pub fn run_candidate_with(
         }
     };
     let mut done = ctl.sink.as_ref().map(|s| s.committed()).unwrap_or_default();
+    report.items = ctl.sink.as_ref().map(|s| s.prior()).unwrap_or_default();
     let mut cold_load = None;
     let mut meter = Meter::default();
     let pauses_before = ctl.guard.map_or(0, |g| g.records().len());
@@ -806,6 +812,7 @@ pub fn run_candidate_with(
             })
             .collect();
     }
+    report.items.sort_by_key(|i| (i.pass, i.ordinal));
     report.resources = meter.window();
     report.scorecard = summarize(&report.items, cold_load, report.resources.as_ref());
     report
@@ -881,14 +888,14 @@ fn gate(
     job: JobId,
     h: &WorkerHandle,
 ) -> Result<bool, LabsError> {
-    let Some(g) = guard else {
-        return Ok(false);
-    };
     let never = AtomicBool::new(false);
     let stop = stop.unwrap_or(&never);
     if stop.load(std::sync::atomic::Ordering::Acquire) {
         return Err(LabsError::Stopped);
     }
+    let Some(g) = guard else {
+        return Ok(false);
+    };
     if g.admitted() && h.is_gone() {
         return Err(LabsError::Closed("hard-stopped".into()));
     }

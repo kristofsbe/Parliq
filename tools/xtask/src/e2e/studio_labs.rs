@@ -9,7 +9,7 @@
 //! none once the runs are done. The checks read the run's History: both runs and every
 //! attempt completed, and the exported CSV's rows and numbers are the stored ones.
 
-use super::{Check, agent_log, check, held_take, run_db, words};
+use super::{Check, agent_log, check, held_take, kill_agent, launch, run_db, words};
 use crate::e2e::Session;
 use anyhow::Result;
 use serde_json::json;
@@ -23,6 +23,7 @@ type StoredUnit = (String, i64, i64, Option<f64>, Option<f64>);
 pub(super) fn run(
     s: &mut Session,
     dir: &Path,
+    app: &Path,
     hello: &Path,
     checks: &mut Vec<Check>,
     takes: &mut Vec<serde_json::Value>,
@@ -262,6 +263,7 @@ pub(super) fn run(
         md_text.contains(&first) && models.iter().all(|m| md_text.contains(m)),
         format!("{} bytes, models {models:?}", md_text.len()),
     ));
+    resume_after_kill(s, dir, app, checks)?;
     let idle_line = menu(s, "line")?;
     checks.push(check(
         "menu_line_gone_after_runs",
@@ -290,4 +292,169 @@ fn bench_line(l: &str) -> bool {
     let head = rest.split(" · ").next().unwrap_or("");
     head.split_once('/')
         .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+}
+
+/// One stored unit's key and commit time.
+type UnitKey = (String, i64, i64, i64);
+
+fn units_of(run: &str) -> Result<Vec<UnitKey>> {
+    let c = rusqlite::Connection::open_with_flags(
+        run_db(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    let rows = c
+        .prepare(
+            "SELECT t.attempt_id, t.snapshot_ordinal, t.pass_index, t.completed_at_ms
+             FROM bench_take_results t JOIN bench_attempts a ON a.attempt_id = t.attempt_id
+             WHERE a.run_id = ?1 ORDER BY a.candidate_ordinal, t.snapshot_ordinal, t.pass_index",
+        )?
+        .query_map([run], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+fn run_status(run: &str) -> Result<String> {
+    let c = rusqlite::Connection::open_with_flags(
+        run_db(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    c.busy_timeout(Duration::from_secs(5))?;
+    Ok(c.query_row(
+        "SELECT status FROM bench_runs WHERE run_id = ?1",
+        [run],
+        |r| r.get(0),
+    )?)
+}
+
+/// 09 resume (ADR-0XX bench resume): a run started over IPC, the agent killed (`-9`) after
+/// a few units, relaunched: the run resumes on its own, the units from before the kill stay
+/// exactly as stored, it completes with every unit once, and nothing is pasted.
+fn resume_after_kill(
+    s: &mut Session,
+    dir: &Path,
+    app: &Path,
+    checks: &mut Vec<Check>,
+) -> Result<()> {
+    use parliq_ipc::bench::{BenchCandidate, BenchSpec, REFERENCE_CLIPS};
+    use parliq_ipc::{IpcRequest, IpcResponse, Page};
+    let sock = crate::ipc::socket_path(parliq_core::Profile::Dev)?;
+    let mut ipc = crate::ipc::IpcClient::connect(&sock, Duration::from_secs(15))?;
+    let models = match ipc.call(IpcRequest::ListBenchCorpora {
+        page: Page {
+            cursor: None,
+            limit: 50,
+        },
+    })? {
+        IpcResponse::Corpora(c) => c.models,
+        other => anyhow::bail!("ListBenchCorpora: {other:?}"),
+    };
+    let passes = 3u16;
+    let spec = BenchSpec {
+        corpus: REFERENCE_CLIPS.into(),
+        filter: Default::default(),
+        candidates: models
+            .iter()
+            .map(|m| BenchCandidate {
+                model: m.id.clone(),
+                cleanup: None,
+                lists: None,
+            })
+            .collect(),
+        passes,
+        timing: parliq_ipc::worker::TimingMode::Background,
+    };
+    let run = match ipc.call(IpcRequest::StartBench { spec })? {
+        IpcResponse::BenchAccepted { run } => run,
+        other => anyhow::bail!("StartBench: {other:?}"),
+    };
+    drop(ipc);
+    let t0 = std::time::Instant::now();
+    while units_of(&run)?.len() < 2 && t0.elapsed() < Duration::from_secs(180) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    kill_agent();
+    let before = units_of(&run)?;
+    let killed_status = run_status(&run)?;
+    checks.push(check(
+        "resume_killed_mid_run",
+        before.len() >= 2 && killed_status == "running",
+        format!("{} units stored, run {killed_status}", before.len()),
+    ));
+    let alog_from = agent_log().len();
+    launch(app)?;
+    *s = Session::connect(&dir.join("events-after-resume.jsonl"))?;
+    // The agent waits 5 s after launch, then resumes; the menu shows the line again.
+    std::thread::sleep(Duration::from_secs(9));
+    let line = menu(s, "open")?;
+    std::thread::sleep(Duration::from_millis(2500));
+    menu(s, "close")?;
+    let resumed_from = line
+        .as_deref()
+        .and_then(|l| l.strip_prefix("bench "))
+        .and_then(|l| l.split('/').next())
+        .and_then(|n| n.parse::<usize>().ok());
+    checks.push(check(
+        "menu_shows_resumed_bench_line",
+        line.as_deref().is_some_and(bench_line) && resumed_from >= Some(before.len()),
+        format!("{line:?} after {} stored units", before.len()),
+    ));
+    let t0 = std::time::Instant::now();
+    let mut status = run_status(&run)?;
+    while matches!(status.as_str(), "queued" | "running" | "paused")
+        && t0.elapsed() < Duration::from_secs(900)
+    {
+        std::thread::sleep(Duration::from_millis(500));
+        status = run_status(&run)?;
+    }
+    let after = units_of(&run)?;
+    let items: i64 = rusqlite::Connection::open_with_flags(
+        run_db(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?
+    .query_row(
+        "SELECT s.item_count FROM bench_runs r
+         JOIN bench_corpus_snapshots s ON s.snapshot_id = r.snapshot_id WHERE r.run_id = ?1",
+        [&run],
+        |r| r.get(0),
+    )?;
+    let expected = models.len() * passes as usize * items as usize;
+    checks.push(check(
+        "resumed_run_completed_every_unit_once",
+        status == "completed" && after.len() == expected,
+        format!("run {status}, {} units of {expected}", after.len()),
+    ));
+    let kept = before.iter().all(|b| after.contains(b));
+    checks.push(check(
+        "resume_kept_units_from_before_the_kill",
+        kept && !before.is_empty(),
+        format!(
+            "{} units from before the kill, all unchanged: {kept}",
+            before.len()
+        ),
+    ));
+    let alog = agent_log();
+    let alog = &alog[alog_from.min(alog.len())..];
+    let resumed: Vec<&str> = alog
+        .lines()
+        .filter(|l| l.contains("labs: bench resumed"))
+        .map(str::trim)
+        .collect();
+    checks.push(check(
+        "agent_resumed_the_run",
+        resumed.iter().any(|l| l.contains(&run)),
+        resumed.join(" | "),
+    ));
+    // A bench never delivers: no take, nothing pasted after the relaunch.
+    let takes: Vec<&serde_json::Value> = s
+        .events
+        .iter()
+        .filter(|e| e.get("take").is_some())
+        .collect();
+    checks.push(check(
+        "nothing_pasted_after_resume",
+        takes.is_empty(),
+        format!("{} takes after the relaunch", takes.len()),
+    ));
+    Ok(())
 }

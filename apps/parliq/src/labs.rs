@@ -8,6 +8,10 @@
 //! - Progress goes to `Topic::Bench` subscribers as `BenchProgress` after every committed
 //!   unit; a small ticker, alive only during a run, reports `paused · dictating` while the
 //!   guard holds admission closed.
+//! - A run left open by a stopped or crashed agent resumes at the next launch from its first
+//!   unfinished unit ([`LabsHost::resume_unfinished`]); Quit parks a running one as `paused`
+//!   for that ([`park_for_quit`]). A bench never delivers text, so nothing is ever pasted.
+//! - The status item's menu shows a running bench as one line ([`menu_line`], 13 §3.4).
 //! - Exports are rendered from the stored rows (`parliq_labs::export`) into a short-lived
 //!   in-memory lease that the client reads in chunks and writes where the user chose (02b:
 //!   no private paths in DTOs).
@@ -28,7 +32,7 @@ use parliq_labs::bench::{BenchItem, RunOptions};
 use parliq_labs::cleanup_ab::{self, AbItem};
 use parliq_labs::eta::{self, Eta};
 use parliq_labs::export::StoredRun;
-use parliq_labs::run::{self, AttemptControl, RunCandidate};
+use parliq_labs::run::{self, AttemptControl, PlannedAttempt, RunCandidate};
 use parliq_labs::views;
 use parliq_store::models::{InstalledModel, ModelStatus, Registry, catalog};
 use parliq_store::{AudioLeases, StoreHandle, StoreReader};
@@ -36,6 +40,19 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// What the run thread shares with the ticker and the host.
+struct RunThread {
+    guard: BenchGuard,
+    stop: Arc<AtomicBool>,
+    park: Arc<AtomicBool>,
+    progress: Arc<Mutex<BenchProgressView>>,
+    eta: Arc<Mutex<Eta>>,
+}
+
+/// After launch, how long the agent waits before resuming an unfinished run: launch work
+/// settles first, and a press in that time still closes admission (09 §1 rule 3).
+const RESUME_DELAY: Duration = Duration::from_secs(5);
 
 /// At most this many candidates per run (a frame holds their attempt views).
 const MAX_CANDIDATES: usize = 8;
@@ -76,6 +93,8 @@ pub struct LabsHost {
 struct Active {
     run_id: String,
     stop: Arc<AtomicBool>,
+    /// Set with `stop` when the agent quits: the run is left `paused` for the next launch.
+    park: Arc<AtomicBool>,
     progress: Arc<Mutex<BenchProgressView>>,
     /// Time left for the menu's status line (13 §3.4).
     eta: Arc<Mutex<Eta>>,
@@ -111,12 +130,100 @@ impl LabsHost {
         }
     }
 
-    /// Runs an earlier agent left unfinished are cancelled (no resume yet).
-    pub fn close_stale(&self, reader: &StoreReader) {
-        match run::close_stale(&self.store, reader) {
-            Ok(0) => {}
-            Ok(n) => tracing::info!(runs = n, "labs: closed unfinished bench runs"),
-            Err(e) => tracing::warn!(error = %e, "labs: unfinished runs not closed"),
+    /// Resumes the newest run an earlier agent left unfinished (stopped, quit or crashed)
+    /// after [`RESUME_DELAY`], on a thread of its own; older unfinished runs are cancelled.
+    /// Committed units stay; the run continues from its first unfinished unit under the
+    /// same guard as any run. A bench never delivers text, so nothing is pasted.
+    pub fn resume_unfinished(self: &Arc<Self>, reader: StoreReader) {
+        let host = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("parliq-labs-resume".into())
+            .spawn(move || {
+                std::thread::sleep(RESUME_DELAY);
+                if let Err(e) = host.resume_newest(&reader) {
+                    tracing::warn!(error = %e, "labs: unfinished runs not resumed");
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "labs: resume thread failed to start");
+        }
+    }
+
+    fn resume_newest(self: &Arc<Self>, reader: &StoreReader) -> Result<(), String> {
+        let mut runs = Vec::new();
+        for id in reader.bench_unfinished_runs().map_err(|e| e.to_string())? {
+            if let Some(r) = reader.bench_run(&id).map_err(|e| e.to_string())? {
+                runs.push(r);
+            }
+        }
+        if runs.is_empty() {
+            return Ok(());
+        }
+        // A run Studio started since launch is running, not stale: leave everything for
+        // the next launch.
+        if self.active.lock().map(|a| a.is_some()).unwrap_or(true) || self.bench.looping() {
+            tracing::info!("labs: a bench is running; unfinished runs wait");
+            return Ok(());
+        }
+        runs.sort_by_key(|r| std::cmp::Reverse((r.created_at_ms, r.run_id.clone())));
+        for older in &runs[1..] {
+            tracing::info!(run = %older.run_id, "labs: older unfinished run cancelled");
+            run::finish_open(
+                &self.store,
+                reader,
+                &older.run_id,
+                "cancelled",
+                "the agent stopped during this attempt; only the newest run resumes",
+            )?;
+        }
+        let run_id = runs[0].run_id.clone();
+        let plan = run::resume_plan(
+            reader,
+            &self.leases,
+            &self.takes_dir,
+            &self.installed(),
+            &run_id,
+        );
+        let r = match plan {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(run = %run_id, error = %e, "labs: run can't be resumed");
+                return run::finish_open(
+                    &self.store,
+                    reader,
+                    &run_id,
+                    "failed",
+                    &format!("not resumed after the agent stopped: {e}"),
+                );
+            }
+        };
+        let guard = self.bench.labs_guard()?;
+        let done = r.done();
+        let total = r.items.len() as u32 * u32::from(r.run.passes) * r.plan.len() as u32;
+        tracing::info!(run = %run_id, done, total, "labs: bench resumed");
+        if let Err(e) = self.launch(r.run, r.timing, r.plan, r.items, guard, done) {
+            // Taken in the meantime: the run stays open for the next launch.
+            tracing::info!(run = %run_id, error = %e, "labs: resume deferred");
+        }
+        Ok(())
+    }
+
+    /// Quit (06): parks a running bench as `paused` so the next launch resumes it, waiting
+    /// at most `bound` for the run thread to store that.
+    pub fn park_for_quit(&self, bound: Duration) {
+        let Some(flags) = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|a| a.as_ref().map(|a| (a.park.clone(), a.stop.clone())))
+        else {
+            return;
+        };
+        flags.0.store(true, Ordering::Release);
+        flags.1.store(true, Ordering::Release);
+        let t0 = Instant::now();
+        while t0.elapsed() < bound && self.active.lock().map(|a| a.is_some()).unwrap_or(false) {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -299,25 +406,10 @@ impl LabsHost {
             Err(e) => return IpcResponse::error(ErrorCode::Io, e),
         };
         let items = std::mem::take(&mut frozen.items);
-        let total = (items.len() * cands.len()) as u32 * u32::from(stored.passes);
-        let progress = Arc::new(Mutex::new(BenchProgressView {
-            stage: BenchStage::Running,
-            candidate: 0,
-            candidates: cands.len() as u32,
-            model: cands[0].candidate.model.model.to_string(),
-            done: 0,
-            total,
-        }));
-        let stop = Arc::new(AtomicBool::new(false));
-        let eta = Arc::new(Mutex::new(Eta::start(Instant::now(), 0)));
-        if let Ok(mut a) = self.active.lock() {
-            *a = Some(Active {
-                run_id: stored.run_id.clone(),
-                stop: stop.clone(),
-                progress: progress.clone(),
-                eta: eta.clone(),
-            });
-        }
+        let plan = match run::queue(&self.store, &stored, &cands) {
+            Ok(p) => p,
+            Err(e) => return IpcResponse::error(ErrorCode::Io, e),
+        };
         tracing::info!(
             run = %stored.run_id,
             corpus = %spec.corpus,
@@ -326,46 +418,106 @@ impl LabsHost {
             passes = stored.passes,
             "labs: bench started"
         );
+        match self.launch(stored, spec.timing, plan, items, guard, 0) {
+            Ok(run_id) => IpcResponse::BenchAccepted { run: run_id },
+            Err(e) => IpcResponse::error(ErrorCode::Io, e),
+        }
+    }
+
+    /// Takes the one bench slot and runs `plan` on the run thread; `done` units are
+    /// already committed (a resumed run).
+    fn launch(
+        self: &Arc<Self>,
+        stored: run::StoredRun,
+        timing: TimingMode,
+        plan: Vec<PlannedAttempt>,
+        items: Vec<BenchItem>,
+        guard: BenchGuard,
+        done: u32,
+    ) -> Result<String, String> {
+        let total = (items.len() * plan.len()) as u32 * u32::from(stored.passes);
+        let first = plan
+            .iter()
+            .position(|p| matches!(p.status.as_str(), "queued" | "running" | "paused"))
+            .unwrap_or(0);
+        let progress = Arc::new(Mutex::new(BenchProgressView {
+            stage: BenchStage::Running,
+            candidate: first as u32,
+            candidates: plan.len() as u32,
+            model: plan
+                .get(first)
+                .map(|p| p.cand.candidate.model.model.to_string())
+                .unwrap_or_default(),
+            done,
+            total,
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let park = Arc::new(AtomicBool::new(false));
+        let eta = Arc::new(Mutex::new(Eta::start(Instant::now(), done)));
+        {
+            let mut a = self.active.lock().map_err(|_| "labs state poisoned")?;
+            if a.is_some() || !self.bench.set_labs_running(true) {
+                return Err("a bench is already running".into());
+            }
+            *a = Some(Active {
+                run_id: stored.run_id.clone(),
+                stop: stop.clone(),
+                park: park.clone(),
+                progress: progress.clone(),
+                eta: eta.clone(),
+            });
+        }
         let host = self.clone();
         let opts = RunOptions {
             worker_exe: self.worker.clone(),
             worker_env: vec![("PARLIQ_WORKER_LOG".into(), "warn".into())],
             passes: stored.passes,
-            timing_mode: spec.timing,
+            timing_mode: timing,
             engine_threads: None,
             prepare_timeout: Duration::from_secs(180),
             unit_timeout: Duration::from_secs(600),
-            warmup: spec.timing == TimingMode::Interactive,
+            warmup: timing == TimingMode::Interactive,
             cleanup: Default::default(),
             vocab: Vec::new(),
             repeat: false,
         };
         let run_id = stored.run_id.clone();
+        let ctl = RunThread {
+            guard,
+            stop,
+            park,
+            progress,
+            eta,
+        };
         let spawned = std::thread::Builder::new()
             .name("parliq-labs-run".into())
-            .spawn(move || host.run(stored, opts, cands, items, guard, stop, progress, eta));
+            .spawn(move || host.run(stored, opts, plan, items, ctl));
         if let Err(e) = spawned {
             tracing::error!(error = %e, "labs: run thread failed to start");
             if let Ok(mut a) = self.active.lock() {
                 *a = None;
             }
-            return IpcResponse::error(ErrorCode::Io, e.to_string());
+            self.bench.set_labs_running(false);
+            return Err(e.to_string());
         }
-        IpcResponse::BenchAccepted { run: run_id }
+        Ok(run_id)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run(
         self: Arc<Self>,
         stored: run::StoredRun,
         opts: RunOptions,
-        cands: Vec<RunCandidate>,
+        plan: Vec<PlannedAttempt>,
         items: Vec<BenchItem>,
-        guard: BenchGuard,
-        stop: Arc<AtomicBool>,
-        progress: Arc<Mutex<BenchProgressView>>,
-        eta: Arc<Mutex<Eta>>,
+        ctl: RunThread,
     ) {
+        let RunThread {
+            guard,
+            stop,
+            park,
+            progress,
+            eta,
+        } = ctl;
         let run_id = stored.run_id.clone();
         let emit = |p: &BenchProgressView| {
             (self.publish)(IpcEvent::BenchProgress {
@@ -431,15 +583,16 @@ impl LabsHost {
             };
             emit(&state);
         };
-        let result = run::run_attempts(
+        let result = run::execute(
             &self.store,
             &stored,
             &opts,
-            &cands,
+            &plan,
             &items,
             AttemptControl {
                 guard: Some(&guard),
                 stop: Some(&stop),
+                park: Some(&park),
                 progress: Some(&on_progress),
             },
         );
@@ -467,6 +620,7 @@ impl LabsHost {
         if let Ok(mut a) = self.active.lock() {
             *a = None;
         }
+        self.bench.set_labs_running(false);
     }
 
     fn control(&self, run_id: &str, action: BenchAction) -> IpcResponse {
@@ -684,9 +838,8 @@ fn env_stamp(build_id: &str) -> String {
 }
 
 /// Builds and installs the agent's Labs host: the profile's registry, History (a run-local
-/// one in e2e runs), the
-/// bundle's worker, `Topic::Bench` events through the IPC hub. Closes runs a previous agent
-/// left unfinished.
+/// one in e2e runs), the bundle's worker, `Topic::Bench` events through the IPC hub.
+/// Resumes the newest run a previous agent left unfinished.
 pub fn start(
     store: &parliq_store::Store,
     bench: Arc<BenchHost>,
@@ -712,7 +865,7 @@ pub fn start(
         build_id,
     ));
     match store.reader() {
-        Ok(r) => host.close_stale(&r),
+        Ok(r) => host.resume_unfinished(r),
         Err(e) => tracing::warn!(error = %e, "labs: no reader"),
     }
     tracing::info!(worker = %host.worker.display(), "labs ready");
@@ -728,6 +881,13 @@ fn worker_path() -> PathBuf {
     match bundled {
         Some(p) if p.exists() => p,
         _ => dir.join("parliq-worker"),
+    }
+}
+
+/// Quit (06): parks a running Labs bench for the next launch, within `bound`.
+pub fn park_for_quit(bound: Duration) {
+    if let Some(h) = HOST.get() {
+        h.park_for_quit(bound);
     }
 }
 

@@ -81,6 +81,8 @@ pub struct BenchHost {
     run: Mutex<Option<Running>>,
     /// Freezes the worker on a missed pause grace; `None` hard-stops instead.
     suspend: Option<Arc<dyn ProcessSuspend>>,
+    /// A Studio Labs run holds the bench (one bench at a time, `labs::LabsHost`).
+    labs: AtomicBool,
 }
 
 impl BenchHost {
@@ -118,7 +120,7 @@ impl BenchHost {
 
     pub fn start(&self, spec: LoopSpec) -> Result<(), String> {
         let mut run = self.run.lock().map_err(|_| "bench state poisoned")?;
-        if run.is_some() {
+        if run.is_some() || self.labs.load(Ordering::SeqCst) {
             return Err("a bench is already running".into());
         }
         let guard = match self.guard.get() {
@@ -220,6 +222,17 @@ impl BenchHost {
         let g = BenchGuard::new().map_err(|e| e.to_string())?;
         let _ = self.guard.set(g.clone());
         Ok(self.guard.get().cloned().unwrap_or(g))
+    }
+
+    /// A Labs run takes (`true`) or gives back the bench. Taking it fails while the
+    /// looping bench runs; [`Self::start`] fails while a Labs run holds it.
+    pub fn set_labs_running(&self, on: bool) -> bool {
+        self.labs.store(on, Ordering::SeqCst);
+        if on && self.looping() {
+            self.labs.store(false, Ordering::SeqCst);
+            return false;
+        }
+        true
     }
 
     /// The harness's looping bench is running (one bench at a time).

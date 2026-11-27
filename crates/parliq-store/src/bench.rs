@@ -200,7 +200,8 @@ impl StoreReader {
             "SELECT a.attempt_id, a.candidate_ordinal, a.model_id, a.model_sha256, a.adapter_id,
                     a.backend, a.cleanup_style, a.status, a.worker_pid, a.completed_passes,
                     a.scorecard_json, a.error_tail, a.started_at_ms, a.completed_at_ms,
-                    (SELECT count(*) FROM bench_take_results t WHERE t.attempt_id = a.attempt_id)
+                    (SELECT count(*) FROM bench_take_results t WHERE t.attempt_id = a.attempt_id),
+                    a.cleanup_config_json
              FROM bench_attempts a WHERE a.run_id = ?1 ORDER BY a.candidate_ordinal",
         )?;
         let rows = st
@@ -221,6 +222,7 @@ impl StoreReader {
                     started_at_ms: r.get(12)?,
                     completed_at_ms: r.get(13)?,
                     committed_units: r.get(14)?,
+                    cleanup_config_json: r.get(15)?,
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -322,6 +324,36 @@ impl StoreReader {
         Ok(rows)
     }
 
+    /// A snapshot's frozen items in replay order, with what a resumed run needs to replay
+    /// and score them (the take's `capture_start` comes from its row).
+    pub fn bench_snapshot_items(&self, snapshot_id: &str) -> Result<Vec<FrozenItem>, StoreError> {
+        let mut st = self.conn().prepare(
+            "SELECT i.ordinal, i.take_id, i.external_asset_id, i.audio_sha256, i.audio_samples,
+                    i.reference_text, i.reference_reviewed_at_ms, i.expected_terms_json,
+                    i.tags_json, t.capture_start
+             FROM bench_corpus_snapshot_items i LEFT JOIN takes t ON t.id = i.take_id
+             WHERE i.snapshot_id = ?1 ORDER BY i.ordinal",
+        )?;
+        let rows = st
+            .query_map([snapshot_id], |r| {
+                let take: Option<String> = r.get(1)?;
+                Ok(FrozenItem {
+                    ordinal: r.get(0)?,
+                    take: take.and_then(|t| t.parse().ok()).map(TakeId),
+                    external_asset_id: r.get(2)?,
+                    audio_sha256: r.get(3)?,
+                    audio_samples: r.get::<_, i64>(4)? as u64,
+                    reference_text: r.get(5)?,
+                    reviewed: r.get::<_, Option<i64>>(6)?.is_some(),
+                    expected_terms: json_list(&r.get::<_, String>(7)?),
+                    tags: json_list(&r.get::<_, String>(8)?),
+                    capture_start: r.get(9)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
     /// `(status, scorecard_json)` of an attempt, for reports.
     pub fn bench_attempt_status(
         &self,
@@ -400,6 +432,8 @@ pub struct AttemptRow {
     pub started_at_ms: Option<i64>,
     pub completed_at_ms: Option<i64>,
     pub committed_units: u32,
+    /// The frozen `CleanConfig` snapshot (a resumed attempt runs with exactly this).
+    pub cleanup_config_json: String,
 }
 
 /// One frozen item's reference (09 `bench_corpus_snapshot_items`).
@@ -411,6 +445,22 @@ pub struct SnapshotRef {
     pub reference_text: String,
     pub reviewed: bool,
     pub audio_samples: u64,
+}
+
+/// One stored snapshot item, as a resumed run reads it back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrozenItem {
+    pub ordinal: u32,
+    pub take: Option<TakeId>,
+    pub external_asset_id: Option<String>,
+    /// Canonical PCM SHA-256 (hex) the replayed audio must match.
+    pub audio_sha256: String,
+    pub audio_samples: u64,
+    pub reference_text: String,
+    pub reviewed: bool,
+    pub expected_terms: Vec<String>,
+    pub tags: Vec<String>,
+    pub capture_start: Option<String>,
 }
 
 /// One item of a snapshot being frozen (09 `bench_corpus_snapshot_items`).
@@ -532,6 +582,18 @@ pub enum BenchWrite {
     CreateRun(NewRun),
     /// Also moves the run to `running`.
     StartAttempt(NewAttempt),
+    /// Stores an attempt `queued` (a run queues all its candidates at the start, so a
+    /// resumed run knows the ones that never began).
+    QueueAttempt(NewAttempt),
+    /// Starts or continues a queued, running or paused attempt; moves the run to `running`.
+    BeginAttempt {
+        attempt_id: String,
+    },
+    /// The agent is quitting mid-run: the run and its running attempts become `paused`,
+    /// to be resumed at the next launch.
+    PauseRun {
+        run_id: String,
+    },
     /// Commits once: an identical repeat acknowledges the existing row, a different one
     /// for the same `(attempt, ordinal, pass)` fails closed with `Conflict`.
     CommitResult(Box<ResultRow>),
@@ -671,6 +733,57 @@ pub(crate) fn apply(tx: &Transaction<'_>, w: &BenchWrite, now: i64) -> Result<bo
             tx.execute(
                 "UPDATE bench_runs SET status = 'running' WHERE run_id = ?1 AND status = 'queued'",
                 [&a.run_id],
+            )?;
+        }
+        BenchWrite::QueueAttempt(a) => {
+            tx.execute(
+                "INSERT INTO bench_attempts (attempt_id, run_id, candidate_ordinal, model_id,
+                  model_sha256, adapter_id, backend, cleanup_style, cleanup_config_json,
+                  vocab_enabled, vocab_revision, vocab_sha256, status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'queued')",
+                params![
+                    a.attempt_id,
+                    a.run_id,
+                    a.candidate_ordinal,
+                    a.model_id,
+                    a.model_sha256,
+                    a.adapter_id,
+                    a.backend,
+                    a.cleanup_style,
+                    a.cleanup_config_json,
+                    a.vocab_enabled,
+                    a.vocab_revision,
+                    a.vocab_sha256,
+                ],
+            )?;
+        }
+        BenchWrite::BeginAttempt { attempt_id } => {
+            let n = tx.execute(
+                "UPDATE bench_attempts SET status = 'running',
+                  started_at_ms = COALESCE(started_at_ms, ?2)
+                 WHERE attempt_id = ?1 AND status IN ('queued', 'running', 'paused')",
+                params![attempt_id, now],
+            )?;
+            if n == 0 {
+                return Err(StoreError::NotFound("open bench attempt"));
+            }
+            tx.execute(
+                "UPDATE bench_runs SET status = 'running'
+                 WHERE run_id = (SELECT run_id FROM bench_attempts WHERE attempt_id = ?1)
+                   AND status IN ('queued', 'paused')",
+                [attempt_id],
+            )?;
+        }
+        BenchWrite::PauseRun { run_id } => {
+            tx.execute(
+                "UPDATE bench_attempts SET status = 'paused'
+                 WHERE run_id = ?1 AND status = 'running'",
+                [run_id],
+            )?;
+            tx.execute(
+                "UPDATE bench_runs SET status = 'paused'
+                 WHERE run_id = ?1 AND status IN ('queued', 'running')",
+                [run_id],
             )?;
         }
         BenchWrite::CommitResult(r) => {
