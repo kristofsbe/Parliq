@@ -108,6 +108,7 @@ The full list is in `08-platform-build.md`.
 ```sh
 cargo xtask doctor          # toolchain, SDK, signing identity, TCC state
 cargo xtask bundle          # build + assemble Parliq.app (Studio embedded) + sign
+cargo xtask update          # daily install: refuse local changes, pull --ff-only, bundle --install (waits for idle)
 cargo xtask verify          # codesign/entitlements/bundle checks
 cargo xtask lint            # clippy, fmt, dependency-boundary checks
 cargo xtask check-portable  # cargo check of portable crates for Windows and Linux targets

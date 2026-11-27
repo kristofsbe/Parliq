@@ -588,6 +588,7 @@ Plain forms. Sections are separated by mono rule headers (`── talk key ─�
 
 | Section | Controls |
 |---|---|
+| General | **Open at login**: off (default) / on (ADR-0XX). The agent registers its own bundle with the OS (`SMAppService.mainAppService`); the line under it reads the OS's state (`off`, `on: parliq opens when you log in`, `waiting for you: allow parliq in system settings › general › login items`, or `macos can't find this parliq…`), so a change made in System Settings shows here too. |
 | Talk key | Key recorder (default Right ⌥); hold threshold (300 ms); "tap to start / tap to stop" default; latch double-tap window (350 ms) |
 | Microphone | Device picker by UID; live meter; "prefer built-in mic when AirPods are connected" (on); **warm mic** after dictating: off / **2 min** / always (`audio.warm_window`, default 120 s), with the line "macOS shows the orange mic dot while it's warm. nothing is saved until you hold the key." While a Bluetooth mic is the input, the control shows "skipped: bluetooth mic". |
 | Model | Catalogue (§2.11); active model; unload after idle: 1 / **3** / 5 / 10 / 30 min / keep hot (default 3 min; memory pressure parks earlier; spike S5 may move the default) |
@@ -639,7 +640,7 @@ The numbers above are illustrative, not measurements. `HELD%` is 09's `held_take
 ┌──────────────────────────────────────────────────────────┐
 │ ░▒▓ dithered scene: Piq hatching from an egg ▓▒░         │
 │                                                          │
-│  PARLIQ · setup                           [step 2 of 7]  │
+│  PARLIQ · setup                           [step 2 of 8]  │
 │  ────────────────────────────────────────────────────    │
 │  [✓] 01  microphone        granted     ▁▂▅▇▅▂  test      │
 │  [ ] 02  accessibility     needed      [open settings]   │
@@ -652,12 +653,14 @@ The numbers above are illustrative, not measurements. `HELD%` is 09's `held_take
 │  [ ] 06  model             nemotron-0.6b 564 MB [get]    │
 │  [ ] 07  try it            hold right ⌥, wait for fill:  │
 │          "omarchy runs on the mbp-m1, not the mini"      │
+│  [ ] 08  open at login     ( ) yes, open at login ( ) not now │
 │                                                          │
 │  something stuck? → [fix stale permissions]              │
 └──────────────────────────────────────────────────────────┘
 ```
 
 - Shown inside the Studio window in place of the tabs until all rows are done or skipped.
+- Row 08 offers open at login once, at the end (ADR-0XX): either answer settles it, and it's already ticked when the login item is on. It changes the same OS registration as Settings › General.
 - This is the only Studio view that polls: permission status via IPC at 1 Hz, while visible.
 - Rows tick with a 120 ms inverse flash. No confetti.
 
