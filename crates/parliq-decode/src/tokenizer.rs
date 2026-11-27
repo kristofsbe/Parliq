@@ -93,6 +93,16 @@ impl Tokenizer {
             .map_or(0, |p| p.trim_start_matches(WORD_START).chars().count())
     }
 
+    /// Every non-special piece with its id (the vocabulary trie indexes them).
+    pub fn pieces(&self) -> impl Iterator<Item = (u32, &str)> {
+        self.pieces
+            .iter()
+            .zip(&self.special)
+            .enumerate()
+            .filter(|(_, (_, special))| !**special)
+            .map(|(i, (p, _))| (i as u32, p.as_str()))
+    }
+
     fn piece(&self, id: u32) -> Option<&str> {
         self.pieces.get(id as usize).map(String::as_str)
     }
@@ -114,6 +124,7 @@ impl Tokenizer {
             first: u32,
             end: u32,
             anomaly: bool,
+            biased: bool,
         }
         let mut groups: Vec<Acc> = Vec::new();
         let mut open = false;
@@ -133,6 +144,7 @@ impl Tokenizer {
                     first: p.start_frame,
                     end,
                     anomaly: false,
+                    biased: false,
                 });
                 open = true;
             }
@@ -144,6 +156,7 @@ impl Tokenizer {
                 g.text.push_str(body);
                 g.end = end;
                 g.anomaly |= p.duration_anomaly;
+                g.biased |= p.biased;
             }
         }
         let spf = map.samples_per_frame;
@@ -175,6 +188,9 @@ impl Tokenizer {
             if g.anomaly {
                 flags |= WordFlags::DURATION_ANOMALY;
             }
+            if g.biased {
+                flags |= WordFlags::VOCAB_BIASED;
+            }
             out.words.push(WordToken {
                 text: g.text,
                 byte_range: Some(b0..b1),
@@ -203,6 +219,7 @@ mod tests {
             top2_margin: 0.0,
             alt_token: None,
             duration_anomaly: false,
+            biased: false,
         }
     }
 

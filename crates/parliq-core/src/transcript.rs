@@ -17,6 +17,9 @@ bitflags::bitflags! {
     pub struct WordFlags: u32 {
         const DURATION_ANOMALY = 1 << 0;
         const FRAME_DERIVED = 1 << 1;
+        /// The decoder's vocabulary shadow trie chose this word over its greedy path
+        /// (04 §8.1).
+        const VOCAB_BIASED = 1 << 2;
     }
 }
 

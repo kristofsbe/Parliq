@@ -81,8 +81,17 @@ pub struct BiasContext {
 pub struct BiasTerm {
     pub term_id: u32,
     pub canonical: String,
+    /// The As-I-type spelling (07 `TermSpec::typed`), also spelled in the trie.
+    pub typed: Option<String>,
+    /// What the user says; cleanup's S5 maps these. The decoder trie spells only the
+    /// written forms, because the model must emit the term, not the sound.
     pub sounds_like: Vec<String>,
     pub weight_scale: f32,
+}
+
+impl BiasContext {
+    /// 04 §2.1 `boost_nats` Normal.
+    pub const NORMAL_BOOST: f32 = 2.5;
 }
 
 /// Lossy display-only preview; `finalize()` owns the final `Transcript`.

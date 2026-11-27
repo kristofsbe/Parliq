@@ -6,16 +6,20 @@
 //! [`decode_transducer_chunk`] is the greedy TDT/RNN-T loop over encoder frames;
 //! [`Tokenizer`] turns the emitted pieces into `Transcript` text and words.
 
+mod bias;
 mod net;
 mod tokenizer;
 mod transducer;
 mod weights;
 
+pub use bias::{
+    BiasConfig, BiasPhrase, BiasState, BiasStats, BiasTrie, MAX_BIAS_TERMS, PieceIndex,
+};
 pub use net::{CpuDecoderRunner, NetRunner, PortableKernels, StepKernels};
 pub use tokenizer::{FrameMap, Tokenizer, Words};
 pub use transducer::{
     DecodedPiece, DecoderRunner, DecoderScratch, DecoderSpec, DecoderState, LstmState,
-    MAX_SYMBOLS_PER_STEP, decode_transducer_chunk,
+    MAX_SYMBOLS_PER_STEP, decode_transducer_chunk, decode_transducer_chunk_biased,
 };
 pub use weights::{DecoderWeights, LstmLayer};
 
