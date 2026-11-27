@@ -57,13 +57,16 @@ impl Plan {
     }
 
     pub fn summary(&self) -> String {
+        let rows = self.rows.len();
+        let adds = self.count(|k| matches!(k, RowKind::Adds(_)));
+        let errors = self.count(|k| matches!(k, RowKind::Error(_)));
         format!(
-            "{} rows · {} new · {} add spellings · {} already there · {} errors",
-            self.rows.len(),
+            "{rows} {} · {} new · {adds} {} spellings · {} already there · {errors} {}",
+            if rows == 1 { "row" } else { "rows" },
             self.count(|k| *k == RowKind::New),
-            self.count(|k| matches!(k, RowKind::Adds(_))),
+            if adds == 1 { "adds" } else { "add" },
             self.count(|k| matches!(k, RowKind::Same | RowKind::Merged(_))),
-            self.count(|k| matches!(k, RowKind::Error(_))),
+            if errors == 1 { "error" } else { "errors" },
         )
     }
 }
@@ -380,7 +383,7 @@ mod tests {
         );
         assert_eq!(
             p.summary(),
-            "5 rows · 1 new · 1 add spellings · 2 already there · 1 errors"
+            "5 rows · 1 new · 1 adds spellings · 2 already there · 1 error"
         );
     }
 }
