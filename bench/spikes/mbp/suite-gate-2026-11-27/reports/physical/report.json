@@ -1,0 +1,112 @@
+{
+  "budget_eligible": true,
+  "clock": "Mach host ns on the agent (key edges, renderer cue, delivery attempt)",
+  "commit": "4adfa31",
+  "edges": "physical-take log: tap timestamps for physical edges; harness lines are counted, never judged",
+  "host": {
+    "host": "mbp-m1"
+  },
+  "label": "budget run: 24 physical takes on the M1 Pro (of 69 lines)",
+  "scenario": "physical",
+  "schema": "parliq.perf.v1",
+  "source": {
+    "chips": [
+      "Apple M1 Pro"
+    ],
+    "file": "<home>/Library/Application Support/Parliq Dev/timings.jsonl",
+    "unparsed_lines": 0
+  },
+  "started_unix": 1795815046,
+  "summary": {
+    "budget_eligible": true,
+    "eligible_lines": 24,
+    "harness_lines": 45,
+    "lines": 69,
+    "onset_flagged": 0,
+    "outcomes": {
+      "draft": 5,
+      "empty": 0,
+      "failed": 0,
+      "inserted": 64,
+      "unconfirmed": 0
+    },
+    "partial_coverage": 10,
+    "pass": false,
+    "physical_lines": 24,
+    "rows": [
+      {
+        "budget_p50_ms": 150.0,
+        "budget_p95_ms": 300.0,
+        "cohort": "warm takes ≤ 120 s",
+        "field": "key_up_to_text_observed_ms",
+        "metric": "key_up_to_text_observed",
+        "n": 12,
+        "note": "headline F1 gate; only takes whose evidence proved the exact text (Inserted)",
+        "p50_ms": 80.661,
+        "p95_ms": 191.785,
+        "pass": true
+      },
+      {
+        "budget_p50_ms": 65.0,
+        "budget_p95_ms": 110.0,
+        "cohort": "warm quiet release",
+        "field": "key_up_to_paste_posted_ms",
+        "metric": "key_up_to_paste_posted_quiet",
+        "n": 12,
+        "note": "`I0+I1+I2` on releases with no speech-extended tail; budget [unverified]",
+        "p50_ms": 65.331,
+        "p95_ms": 185.116,
+        "pass": false
+      },
+      {
+        "budget_p50_ms": null,
+        "budget_p95_ms": 24.0,
+        "cohort": "warm mic",
+        "field": "press_to_ready_cue_ms",
+        "metric": "press_to_ready_cue_warm",
+        "n": 17,
+        "note": "p50 budget is \"same frame as the HUD's first frame\"; p95 ≤ 24 ms",
+        "p50_ms": 8.448,
+        "p95_ms": 13.262,
+        "pass": true
+      },
+      {
+        "budget_p50_ms": 90.0,
+        "budget_p95_ms": 150.0,
+        "cohort": "cold mic, all inputs",
+        "field": "press_to_ready_cue_ms",
+        "metric": "press_to_ready_cue_cold",
+        "n": 7,
+        "note": "10 reports device classes separately; the log doesn't split them yet; budget [unverified, S8]",
+        "p50_ms": 79.748,
+        "p95_ms": 84.777,
+        "pass": true
+      },
+      {
+        "budget_p50_ms": null,
+        "budget_p95_ms": null,
+        "cohort": "all takes",
+        "field": "key_up_to_fence_ready_ms",
+        "metric": "key_up_to_fence_ready",
+        "n": 24,
+        "note": "`I0` as the coordinator saw it (report only)",
+        "p50_ms": 25.291,
+        "p95_ms": 33.59,
+        "pass": null
+      },
+      {
+        "budget_p50_ms": null,
+        "budget_p95_ms": null,
+        "cohort": "all takes",
+        "field": "key_up_to_transcript_ms",
+        "metric": "key_up_to_transcript",
+        "n": 24,
+        "note": "`I0+I1` (report only)",
+        "p50_ms": 74.985,
+        "p95_ms": 183.091,
+        "pass": null
+      }
+    ],
+    "verified_text": 64
+  }
+}
