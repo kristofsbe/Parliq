@@ -102,6 +102,39 @@ pub struct StreamUpdate {
     pub stable_through: SampleIndex,
 }
 
+impl StreamUpdate {
+    /// 05 §6.2: every decoded word but the last is the stable preview, the last one is
+    /// tentative. Built from the same detokenized words `finalize` uses, so a preview is a
+    /// read and RT on/off can't change the transcript. `None` before the first word.
+    pub fn from_words(words: &parliq_decode::Words) -> Option<Self> {
+        let last = words.words.last()?;
+        let cut = last
+            .byte_range
+            .as_ref()
+            .map(|r| r.start as usize)
+            .filter(|&at| words.text.is_char_boundary(at));
+        let (stable, tentative) = match cut {
+            Some(at) => (
+                words.text[..at].trim().to_owned(),
+                words.text[at..].trim().to_owned(),
+            ),
+            None => (words.text.trim().to_owned(), String::new()),
+        };
+        let stable_through = words
+            .words
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|w| w.samples.as_ref().map(|r| r.end))
+            .unwrap_or(SampleIndex(0));
+        Some(Self {
+            stable_preview: stable,
+            tentative_preview: tentative,
+            stable_through,
+        })
+    }
+}
+
 /// Cooperative cancellation, checked at call boundaries.
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
