@@ -315,6 +315,19 @@ pub mod hud {
     pub const BAR_MIN_H: f32 = 2.0;
     pub const BAR_MAX_H: f32 = 20.0;
     pub const DOCK_GAP: f32 = 64.0;
+    /// Inner padding of the bubble.
+    pub const PAD: f32 = 8.0;
+    /// Piq's sprite (13 §3.1.3): 24 pt square at (6, 6), 2 pt per art px.
+    pub const PIQ_X: f32 = 6.0;
+    pub const PIQ_SIZE: f32 = 24.0;
+    /// The ready dot (6 pt) and the first bar, right of Piq.
+    pub const DOT_X: f32 = 34.0;
+    pub const DOT: f32 = 6.0;
+    pub const BARS_X: f32 = 46.0;
+    /// Where the status line starts when Piq shows beside it.
+    pub const STATUS_X_PIQ: f32 = 34.0;
+    /// Room the right-aligned `✂?` mark takes from the status line.
+    pub const MARK_SLOT: f32 = 18.0;
     /// `arming`: ink fill, 1 pt paper border at this alpha, dashed (13 §3.1.2).
     pub const ARMING_BORDER_ALPHA: f32 = 0.55;
     /// Dash and gap length of the `arming` border, in points.

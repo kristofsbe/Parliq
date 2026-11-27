@@ -15,14 +15,21 @@
 //! Cost model (same as the Rune HUD, S-UI2): the panel is ordered in once and
 //! stays; `hidden` hides the root layer. Silence changes nothing. The first
 //! committed `listening` state per generation is the `ready_cue_us` stamp.
+//!
+//! Piq (13 §6): one layer whose contents are the HUD atlas (`piq_hud.png`, nearest
+//! sampling, 2 pt per art px). A state change sets `contentsRect`; states that play
+//! (`thinking`, `done`, `held`, `error`) get a discrete keyframe animation on
+//! `contentsRect`, which the render server steps, so the agent does no per-frame work.
+//! `listening` swaps the rect only when the RMS bucket changes, inside the meter's own
+//! transaction. Hidden removes the animation: nothing animates while the HUD is hidden.
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSImage, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFRetained, CFString, CFType, CFURL, CGFloat, CGPoint, CGRect, CGSize,
@@ -32,14 +39,18 @@ use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontManagerRegisterFontsForURL, CTFontManagerScope,
     kCTFontCascadeListAttribute, kCTFontNameAttribute,
 };
-use objc2_foundation::{NSArray, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSData, NSNumber, NSString, NSValue};
 use objc2_quartz_core::{
-    CALayer, CAShapeLayer, CATextLayer, CATransaction, kCAAlignmentCenter, kCAAlignmentRight,
+    CAKeyframeAnimation, CALayer, CAMediaTiming, CAShapeLayer, CATextLayer, CATransaction,
+    kCAAlignmentCenter, kCAAlignmentRight, kCAAnimationDiscrete, kCAFillModeForwards,
+    kCAFilterNearest,
 };
+use parliq_core::design::piq::hud as atlas;
+use parliq_core::design::sprite::{Mode, State};
 use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
 use parliq_platform::hud::{
     Heights, MIN_HEIGHTS, MeterTicker, ONSET_GLYPH, ONSET_TEXT, ONSET_WARNING, coverage_mark,
-    phase_timer, status_text, timer_text,
+    phase_timer, piq_bucket, piq_shows, piq_state, status_text, timer_text,
 };
 use parliq_platform::signpost::{self, Name};
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
@@ -49,14 +60,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// Left edge of the first bar: 8 pt padding, the 6 pt ready dot, an 8 pt gap.
-const BARS_X: f64 = 22.0;
-const PAD: f64 = 8.0;
+const BARS_X: f64 = dims::BARS_X as f64;
+const PAD: f64 = dims::PAD as f64;
 /// Text layers are one 11 pt line tall.
 const LINE_H: f64 = 14.0;
 const TIMER_W: f64 = 48.0;
-/// Room the right-aligned `✂?` mark takes from the status line.
-const MARK_SLOT: f64 = 18.0;
+const MARK_SLOT: f64 = dims::MARK_SLOT as f64;
+/// The key of Piq's frame animation on its layer.
+const PIQ_ANIM: &str = "piq";
 
 /// What other threads can see: the ready-cue stamp and commit counts.
 #[derive(Default)]
@@ -245,6 +256,13 @@ struct HudView {
     /// Onset evidence during the take: an ember `◆` in the dot's place and the warning text.
     diamond: Retained<CATextLayer>,
     warn: Retained<CATextLayer>,
+    /// Piq's sprite; `None` if the atlas didn't decode (the HUD works without it).
+    piq: Option<Retained<CALayer>>,
+    /// The `listening` frame on screen (the RMS bucket), so the rect changes only with it.
+    piq_bucket: Option<u32>,
+    /// The bubble state Piq was last set up for: a flash or onset redraw of the same state
+    /// doesn't restart its frames.
+    piq_for: Option<(HudPhase, u64)>,
     onset: bool,
     colors: Colors,
     phase: HudPhase,
@@ -348,8 +366,14 @@ impl HudView {
         dashed.setHidden(true);
         bubble.addSublayer(&dashed);
 
+        let piq = piq_layer(scale);
+        if let Some(p) = &piq {
+            bubble.addSublayer(p);
+        }
+
         let dot = CALayer::new();
-        dot.setFrame(rect(PAD, (h - 6.0) / 2.0, 6.0, 6.0));
+        let d = f64::from(dims::DOT);
+        dot.setFrame(rect(f64::from(dims::DOT_X), (h - d) / 2.0, d, d));
         dot.setBackgroundColor(Some(&colors.ember));
         bubble.addSublayer(&dot);
 
@@ -381,12 +405,21 @@ impl HudView {
         mark.setForegroundColor(Some(&colors.ash));
         mark.setHidden(true);
         bubble.addSublayer(&mark);
-        let diamond = text_layer(scale, rect(PAD - 2.0, (h - LINE_H) / 2.0, 12.0, LINE_H));
+        let diamond = text_layer(
+            scale,
+            rect(
+                f64::from(dims::DOT_X) - 2.0,
+                (h - LINE_H) / 2.0,
+                12.0,
+                LINE_H,
+            ),
+        );
         diamond.setForegroundColor(Some(&colors.ember));
         diamond.setHidden(true);
         bubble.addSublayer(&diamond);
+        // Right after the bars: `start may be cut` needs all 112 pt to the right padding.
         let warn_x =
-            BARS_X + f64::from(dims::BARS as u32 * (dims::BAR_W + dims::BAR_GAP) as u32) + 6.0;
+            BARS_X + f64::from(dims::BARS as u32 * (dims::BAR_W + dims::BAR_GAP) as u32) + 2.0;
         let warn = text_layer(
             scale,
             rect(warn_x, (h - LINE_H) / 2.0, w - PAD - warn_x, LINE_H),
@@ -413,6 +446,9 @@ impl HudView {
             mark,
             diamond,
             warn,
+            piq,
+            piq_bucket: None,
+            piq_for: None,
             onset: false,
             colors,
             phase: HudPhase::Hidden,
@@ -478,6 +514,7 @@ impl HudView {
         self.secs = secs;
         self.commit(shared, |v| {
             v.apply_bars();
+            v.apply_piq_bucket();
             if secs_changed {
                 v.set_text(&v.timer, &timer_text(v.secs));
             }
@@ -507,6 +544,7 @@ impl HudView {
         let phase = self.phase;
         self.root.setHidden(phase == HudPhase::Hidden);
         if phase == HudPhase::Hidden {
+            self.hide_piq();
             return;
         }
         let arming = phase == HudPhase::Arming;
@@ -545,16 +583,99 @@ impl HudView {
             &self.colors.paper
         };
         self.status.setForegroundColor(Some(color));
-        self.set_text(&self.status, &status_text(phase, self.slow_arming));
+        let status = status_text(phase, self.slow_arming);
+        self.set_text(&self.status, &status);
         let mark = coverage_mark(phase);
         self.mark.setHidden(mark.is_empty());
         self.set_text(&self.mark, mark);
-        // The status line is centred between the dot and the `✂?` slot when it shows,
-        // so a long outcome line (`◆ N kept as said`) never runs under the mark.
+        // The status line is centred between Piq (when it shows) and the `✂?` slot, so a
+        // long outcome line (`◆ N kept as said`) never runs under the mark or the sprite.
+        let piq = piq_shows(phase, &status, mark);
         let (w, h) = (f64::from(dims::W), f64::from(dims::H));
         let slot = if mark.is_empty() { 0.0 } else { MARK_SLOT };
+        let x = if piq {
+            f64::from(dims::STATUS_X_PIQ)
+        } else {
+            PAD
+        };
         self.status
-            .setFrame(rect(PAD, (h - LINE_H) / 2.0, w - 2.0 * PAD - slot, LINE_H));
+            .setFrame(rect(x, (h - LINE_H) / 2.0, w - x - PAD - slot, LINE_H));
+        if piq {
+            self.show_piq(phase);
+        } else {
+            self.hide_piq();
+        }
+    }
+
+    /// Piq for a new phase: a still rect, or the state's frames as a discrete keyframe
+    /// animation the render server plays (Reduce Motion: a still frame, 13 §5.8).
+    fn show_piq(&mut self, phase: HudPhase) {
+        let (Some(layer), Some((state, plays))) = (&self.piq, piq_state(phase)) else {
+            return;
+        };
+        if self.piq_for == Some((phase, self.generation)) {
+            return;
+        }
+        self.piq_for = Some((phase, self.generation));
+        layer.removeAnimationForKey(&NSString::from_str(PIQ_ANIM));
+        layer.setHidden(false);
+        self.piq_bucket = None;
+        let still = !plays || reduce_motion();
+        let held_frame = match state.mode {
+            Mode::Once | Mode::Hold if !still => state.frames - 1,
+            _ => 0,
+        };
+        layer.setContentsRect(frame_rect(state, held_frame));
+        if state.mode == Mode::Bucket && !still {
+            self.piq_bucket = Some(0);
+            return;
+        }
+        if still || state.fps == 0 || state.frames < 2 {
+            return;
+        }
+        let anim =
+            CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("contentsRect")));
+        let values: Vec<Retained<AnyObject>> = (0..state.frames)
+            // SAFETY: valueWithRect boxes a plain CGRect.
+            .map(|i| unsafe { NSValue::valueWithRect(frame_rect(state, i)) })
+            .map(|v| Retained::into_super(Retained::into_super(v)))
+            .collect();
+        let values = NSArray::from_retained_slice(&values);
+        // SAFETY: an NSArray of NSValue-boxed CGRects, as `contentsRect` keyframes expect.
+        unsafe { anim.setValues(Some(&values)) };
+        // SAFETY: a valid calculation mode constant.
+        anim.setCalculationMode(unsafe { kCAAnimationDiscrete });
+        anim.setDuration(f64::from(state.frames) / f64::from(state.fps));
+        if state.mode == Mode::Loop {
+            anim.setRepeatCount(f32::INFINITY);
+        } else {
+            // Plays once and holds the last frame (also the layer's model value).
+            anim.setRemovedOnCompletion(false);
+            // SAFETY: a valid fill mode constant.
+            anim.setFillMode(unsafe { kCAFillModeForwards });
+        }
+        layer.addAnimation_forKey(&anim, Some(&NSString::from_str(PIQ_ANIM)));
+    }
+
+    fn hide_piq(&mut self) {
+        if let Some(layer) = &self.piq {
+            layer.removeAnimationForKey(&NSString::from_str(PIQ_ANIM));
+            layer.setHidden(true);
+        }
+        self.piq_bucket = None;
+        self.piq_for = None;
+    }
+
+    /// `listening`: Piq's frame follows the newest bar's RMS bucket, changing only with it.
+    fn apply_piq_bucket(&mut self) {
+        let (Some(layer), Some(shown)) = (&self.piq, self.piq_bucket) else {
+            return;
+        };
+        let bucket = piq_bucket(&self.heights);
+        if bucket != shown {
+            layer.setContentsRect(frame_rect(atlas::LISTENING, bucket));
+            self.piq_bucket = Some(bucket);
+        }
     }
 
     fn apply_bars(&self) {
@@ -577,6 +698,42 @@ impl HudView {
         // SAFETY: CATextLayer accepts an NSString.
         unsafe { layer.setString(Some(obj)) };
     }
+}
+
+/// Piq's layer at (6, 6, 24, 24) holding the HUD atlas, sampled nearest so each art px
+/// is a crisp 2 × 2 pt block. `None` if the embedded PNG doesn't decode.
+fn piq_layer(scale: CGFloat) -> Option<Retained<CALayer>> {
+    let data = NSData::with_bytes(atlas::ATLAS.png);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        tracing::warn!("Piq atlas did not decode; the HUD shows no sprite");
+        return None;
+    };
+    let layer = CALayer::new();
+    let (x, s) = (f64::from(dims::PIQ_X), f64::from(dims::PIQ_SIZE));
+    layer.setFrame(rect(x, (f64::from(dims::H) - s) / 2.0, s, s));
+    layer.setContentsScale(scale);
+    // SAFETY: a valid filter constant.
+    layer.setMagnificationFilter(unsafe { kCAFilterNearest });
+    layer.setMinificationFilter(unsafe { kCAFilterNearest });
+    let obj: &AnyObject = &image;
+    // SAFETY: CALayer accepts an NSImage as contents on macOS.
+    unsafe { layer.setContents(Some(obj)) };
+    layer.setContentsRect(frame_rect(atlas::LISTENING, 0));
+    layer.setHidden(true);
+    Some(layer)
+}
+
+/// A frame's `contentsRect`. An image's unit space starts at its bottom-left on macOS,
+/// even under the geometry-flipped host (e2e hello on mini-m4 showed mirrored rows), so
+/// the atlas's top-left rect is flipped vertically.
+fn frame_rect(state: State, i: u32) -> CGRect {
+    let [x, y, w, h] = atlas::ATLAS.unit_rect(state, i);
+    rect(x, 1.0 - y - h, w, h)
+}
+
+/// 13 §5.8: under Reduce Motion Piq holds a still frame.
+fn reduce_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 fn text_layer(scale: CGFloat, frame: CGRect) -> Retained<CATextLayer> {
