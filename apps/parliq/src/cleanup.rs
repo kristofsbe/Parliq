@@ -6,8 +6,7 @@
 //! Portable: no platform code.
 
 use parliq_clean::{
-    CleanConfig, CleanInput, CleanProfile, Lists, Rules, Scratch, StageSet, Style, Target,
-    UserRuleSpec, clean,
+    CleanConfig, CleanInput, CleanProfile, Lists, Rules, Scratch, StageSet, Style, Target, clean,
 };
 use parliq_core::Transcript;
 use parliq_core::settings::{CleanupSettings, CleanupStages};
@@ -270,9 +269,10 @@ impl Cleaner {
     }
 }
 
-/// Compiles the cleanup rules (no vocabulary yet, user rules from the harness). `None` on
-/// a compile error, which is logged.
-pub fn compile(user_rules: &[UserRuleSpec]) -> Option<Rules> {
+/// Compiles user rules alone (tests seed takes with them). `None` on a compile error,
+/// which is logged.
+#[cfg(test)]
+pub fn compile(user_rules: &[parliq_clean::UserRuleSpec]) -> Option<Rules> {
     match Rules::compile(&[], user_rules) {
         Ok((rules, warnings)) => {
             if !warnings.is_empty() {

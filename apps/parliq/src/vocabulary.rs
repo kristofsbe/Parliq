@@ -192,6 +192,7 @@ pub fn save_and_publish(
 
 /// `--vocab-term "Canonical|sounds like|another"` (dev harness, repeatable): adds terms
 /// through the real store path at startup, for e2e.
+#[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
 pub fn parse_term_arg(v: &str) -> Option<parliq_core::text::NewTerm> {
     let mut parts = v.split('|').map(str::trim);
     let canonical = parts.next().filter(|c| !c.is_empty())?.to_owned();
