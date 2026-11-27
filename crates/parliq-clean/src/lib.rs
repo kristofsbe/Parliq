@@ -10,6 +10,7 @@
 
 mod align;
 mod canon;
+pub mod classify;
 mod decor;
 mod doc;
 mod guards;
