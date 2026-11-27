@@ -11,6 +11,7 @@ parliq-core.workspace = true
 parliq-engine.workspace = true
 parliq-decode.workspace = true
 parliq-audio.workspace = true
+parliq-platform.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

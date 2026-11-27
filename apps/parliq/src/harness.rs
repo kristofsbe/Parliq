@@ -250,6 +250,9 @@ impl Observer for HarnessObserver {
 }
 
 /// Listens on `path` and returns the observer to install on the coordinator.
+/// Opens a fresh Studio with the given arguments.
+pub type OpenStudio = dyn Fn(&[String]) + Send + Sync;
+
 /// `quit`: what the menu's Quit item does (`{"edge":"quit"}` runs the same drain).
 /// `open_studio`: what the menu's Open Studio item does (`{"studio":"open"}`), with any
 /// `"args"` passed on to a fresh Studio (e.g. its `--harness-script`).

@@ -12,6 +12,7 @@
 //! Until a sink is installed every call is one atomic load and a return. Sinks must not
 //! block, allocate or lock: callers include the ingress thread and main.
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 /// What a mark does on the timeline.
@@ -198,23 +199,60 @@ pub fn event_at(name: Name, id: u64, t_ns: u64, value: i64) {
     mark(Kind::Event, name, id, Some(t_ns), value);
 }
 
+thread_local! {
+    /// The gesture id the calling thread is working for, for stages that don't know it
+    /// (the engine backend's `engine.*` spans). 0 = none.
+    static TRACE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Sets the gesture id this thread's [`SignpostSpan::traced`] spans carry (0 = none). The
+/// engine thread sets it around each command of a traced take.
+#[inline]
+pub fn set_thread_trace(id: u64) {
+    TRACE.with(|t| t.set(id));
+}
+
+/// The id set by [`set_thread_trace`] on this thread.
+#[inline]
+pub fn thread_trace() -> u64 {
+    TRACE.with(Cell::get)
+}
+
 /// RAII interval for stages that begin and end on one thread (`engine.decode`,
 /// `clean.pipeline`, `deliver.paste`): begins now, ends on drop.
 #[must_use = "the interval ends when the guard drops"]
 pub struct SignpostSpan {
     name: Name,
     id: u64,
+    live: bool,
 }
 
 impl SignpostSpan {
     pub fn begin(name: Name, id: u64) -> Self {
         begin(name, id);
-        Self { name, id }
+        Self {
+            name,
+            id,
+            live: true,
+        }
+    }
+
+    /// Begins `name` under this thread's trace id ([`set_thread_trace`]); a thread with no
+    /// trace (prewarm, Labs, recovery) emits nothing.
+    pub fn traced(name: Name) -> Self {
+        let id = thread_trace();
+        let live = id != 0;
+        if live {
+            begin(name, id);
+        }
+        Self { name, id, live }
     }
 }
 
 impl Drop for SignpostSpan {
     fn drop(&mut self) {
-        end(self.name, self.id);
+        if self.live {
+            end(self.name, self.id);
+        }
     }
 }

@@ -446,6 +446,10 @@ pub struct Coordinator {
     /// Called on every busy edge (09 §1 rule 3: the bench guard). Constant time.
     busy_hook: Option<Box<dyn FnMut(bool) + Send>>,
     was_busy: bool,
+    /// Called with `true` at every key-up and `false` once no released take still waits
+    /// for its transcript and cleanup (ADR-097: the release clock boost). Constant time,
+    /// never blocks.
+    release_hook: Option<Box<dyn FnMut(bool) + Send>>,
     /// Quit is draining; called once every in-flight take has settled.
     quitting: Option<Box<dyn FnOnce() + Send>>,
     /// Shows or hides the recovered-take indicator (count of recovered drafts).
@@ -501,6 +505,7 @@ impl Coordinator {
             busy: Arc::default(),
             busy_hook: None,
             was_busy: false,
+            release_hook: None,
             quitting: None,
             on_recovered: None,
             live: Default::default(),
@@ -518,6 +523,14 @@ impl Coordinator {
     /// gesture, take or delivery is in flight. It runs on the coordinator thread at the end
     /// of the turn, so it must be constant-time and non-blocking (the bench guard's
     /// atomics and an unpark).
+    /// `hook(true)` at each key-up, before anything else of the release runs, and
+    /// `hook(false)` at the end of every turn in which no released take is still waiting
+    /// for its transcript (it was handed to delivery, the editor, or failed). Runs on the
+    /// coordinator thread: constant time, non-blocking (ADR-097).
+    pub fn set_release_hook(&mut self, hook: Box<dyn FnMut(bool) + Send>) {
+        self.release_hook = Some(hook);
+    }
+
     pub fn set_busy_hook(&mut self, hook: Box<dyn FnMut(bool) + Send>) {
         self.busy_hook = Some(hook);
     }
@@ -669,6 +682,13 @@ impl Coordinator {
             open
         });
         self.flush_deferred();
+        // The boost ends once every released take has handed its text to delivery (or
+        // ended otherwise): the paste follows within a few ms on clocks still high.
+        if !self.takes.values().any(|t| t.released)
+            && let Some(hook) = self.release_hook.as_mut()
+        {
+            hook(false);
+        }
         self.apply_pending_settings();
         if let Some(st) = &self.store {
             st.set_quiet(!self.window.is_empty());
@@ -1141,10 +1161,11 @@ impl Coordinator {
                 }
                 let engine_at_press = Some(self.engine.residency());
                 let vocab = self.vocabulary.current();
-                if let Err(e) = self.engine.begin(
+                if let Err(e) = self.engine.begin_traced(
                     id,
                     vocab.bias_context(self.vocabulary_bias),
                     InferencePriority::Dictation,
+                    gesture.0,
                 ) {
                     tracing::error!(error = %e, "engine begin failed");
                 }
@@ -1255,6 +1276,9 @@ impl Coordinator {
     }
 
     fn release(&mut self, gesture: GestureId, key_up_ns: u64, draft_only: bool) {
+        if let Some(hook) = self.release_hook.as_mut() {
+            hook(true);
+        }
         let now = (self.clock)();
         signpost::event_at(Name::KeyUp, gesture.0, key_up_ns, 0);
         signpost::begin_at(Name::TakeFenceWait, gesture.0, key_up_ns);

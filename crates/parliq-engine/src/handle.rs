@@ -20,6 +20,7 @@ use parliq_core::{
     AudioFrame, FallbackReason, PressureLevel, ReleaseFence, ResidencyState, SampleIndex, TakeId,
     Transcript,
 };
+use parliq_platform::signpost;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -34,6 +35,8 @@ enum EngineCmd {
         take: TakeId,
         bias: BiasContext,
         priority: InferencePriority,
+        /// The gesture's signpost id for the backend's `engine.*` spans (0 = untraced).
+        trace: u64,
     },
     Push {
         take: TakeId,
@@ -241,10 +244,23 @@ impl EngineHandle {
         bias: BiasContext,
         priority: InferencePriority,
     ) -> Result<(), EngineError> {
+        self.begin_traced(take, bias, priority, 0)
+    }
+
+    /// [`begin`](Self::begin), with the gesture's signpost id: the backend's `engine.*`
+    /// spans for this take carry it (10 §2.4), so `xtask perf` can split `I1`.
+    pub fn begin_traced(
+        &self,
+        take: TakeId,
+        bias: BiasContext,
+        priority: InferencePriority,
+        trace: u64,
+    ) -> Result<(), EngineError> {
         self.post(EngineCmd::Begin {
             take,
             bias,
             priority,
+            trace,
         })
     }
 
@@ -284,6 +300,22 @@ impl EngineHandle {
     }
 }
 
+/// Sets the engine thread's signpost trace id for one command; cleared on drop.
+struct Trace;
+
+impl Trace {
+    fn set(id: u64) -> Self {
+        signpost::set_thread_trace(id);
+        Self
+    }
+}
+
+impl Drop for Trace {
+    fn drop(&mut self) {
+        signpost::set_thread_trace(0);
+    }
+}
+
 struct Live {
     session: Box<dyn crate::EngineSession>,
     /// The first push error; reported by `finalize`.
@@ -295,6 +327,8 @@ struct Live {
     audio: Option<Vec<i16>>,
     /// When this take last emitted a preview.
     preview_at: Option<Instant>,
+    /// The gesture's signpost id (0 = untraced).
+    trace: u64,
 }
 
 /// Canonical PCM is `i16 / 32768` (03), so this round trip is exact.
@@ -499,6 +533,7 @@ impl Thread {
                 take,
                 bias,
                 priority,
+                trace,
             } => {
                 self.load_error = None;
                 if self.apply(ResidencyEvent::Lease) == Some(ResidencyAction::Deferred) {
@@ -538,6 +573,7 @@ impl Thread {
                                 priority,
                                 audio: Some(Vec::new()),
                                 preview_at: None,
+                                trace,
                             },
                         );
                     }
@@ -552,6 +588,7 @@ impl Thread {
                 samples,
             } => {
                 if let Some(l) = self.live.get_mut(&take) {
+                    let _trace = Trace::set(l.trace);
                     // Kept even after a session error: the replay needs the whole take.
                     match &mut l.audio {
                         Some(a) if a.len() as u64 == start.0 => {
@@ -585,7 +622,10 @@ impl Thread {
             }
             EngineCmd::Finalize { take, fence, reply } => {
                 let result = match (self.live.remove(&take), self.begin_errors.remove(&take)) {
-                    (Some(l), _) => finish(self.engine.as_ref(), l, fence),
+                    (Some(l), _) => {
+                        let _trace = Trace::set(l.trace);
+                        finish(self.engine.as_ref(), l, fence)
+                    }
                     (None, Some(e)) => Err(e),
                     (None, None) => Err(EngineError::NoSession),
                 };
@@ -747,6 +787,7 @@ mod tests {
             take,
             bias: BiasContext::default(),
             priority: InferencePriority::Dictation,
+            trace: 0,
         })
         .unwrap();
         for (i, b) in audio.chunks(160).enumerate() {
