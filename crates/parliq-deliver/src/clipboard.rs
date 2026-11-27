@@ -2,7 +2,8 @@
 //! the stalled-read cap, the lease floor and the restore-if-still-ours check.
 //! Native reads and writes live in the platform clipboard owner.
 
-use parliq_platform::{ClipboardGeneration, OwnedBoard};
+use crate::preflight::BaselineCheck;
+use parliq_platform::{ClipboardGeneration, DeliverError, OwnedBoard};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -13,6 +14,16 @@ pub const SNAPSHOT_DEADLINE: Duration = Duration::from_millis(150);
 pub const MAX_STALLED_READS: usize = 1;
 /// Snapshot size cap across all items and types (06: initial 32 MiB).
 pub const SNAPSHOT_SIZE_CAP: usize = 32 * 1024 * 1024;
+/// How often a live take checks the board's generation (ADR-092: initial 250 ms). A
+/// `changeCount` read costs about 0.5 µs on mini-m4.
+pub const BASELINE_POLL: Duration = Duration::from_millis(250);
+/// Deadline for a catch-up read started after release because the board moved since the
+/// newest snapshot (ADR-092: initial 10 ms; an eager 30 MiB board reads in ≤ 6 ms on
+/// mini-m4, typical text in ~0.2 ms). A lazy provider misses it and the take is a Draft.
+pub const RELEASE_READ_DEADLINE: Duration = Duration::from_millis(10);
+/// Reads tried for one generation before the take gives up on that board (a provider
+/// that fails or stalls each time). Refused reads (saturated gate) don't count.
+pub const READS_PER_GENERATION: u32 = 3;
 /// Restore after this long when the target gives no consumption evidence (06: initial 500 ms).
 pub const LEASE_FLOOR: Duration = Duration::from_millis(500);
 /// Post-dispatch observation deadline (06: initial 700 ms).
@@ -189,6 +200,155 @@ impl<T> SnapshotRead<T> {
             }
         }
     }
+
+    /// Takes the result without waiting: `None` while the read runs and is in time.
+    /// A read past its deadline is abandoned here.
+    pub fn try_take(&self, now: Instant) -> Option<Result<T, ReadMissed>> {
+        if now >= self.deadline {
+            self.expire(now);
+        }
+        let mut s = self.lock();
+        match &mut *s {
+            ReadState::Running => None,
+            ReadState::Done(v) => Some(v.take().ok_or(ReadMissed)),
+            ReadState::Abandoned | ReadState::Late => Some(Err(ReadMissed)),
+        }
+    }
+}
+
+/// What one snapshot read yields: the board and the generation it was read at.
+pub type BoardRead<S> = Result<(S, ClipboardGeneration), DeliverError>;
+
+/// What the live take should do about the board now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// The newest snapshot is current, a read is running, or this board was given up on.
+    Nothing,
+    /// The board moved since the newest snapshot: start a read.
+    Read,
+}
+
+/// Keeps a take's clipboard baseline current while it is live (ADR-092, 06 step 4
+/// "clipboard change (refresh snapshot)"). The press starts the first read; each poll of
+/// the board's generation during the hold, and once more at release, starts another read
+/// when the board moved. At release the newest snapshot is the baseline, so a copy made
+/// during the hold is what the restore puts back, and the take is still delivered.
+///
+/// Pure bookkeeping: the platform owner reads the generation, starts readers through the
+/// [`StallGate`] and reports back. One take owns one watch.
+#[derive(Debug)]
+pub struct BaselineWatch<S> {
+    ready: Option<(Arc<S>, i64)>,
+    inflight: Option<(Arc<SnapshotRead<BoardRead<S>>>, i64)>,
+    /// Newest generation polled.
+    seen: Option<i64>,
+    /// Generation whose reads failed, and how many did.
+    failed: Option<(i64, u32)>,
+    /// The last read we wanted was refused: a stalled reader is outstanding.
+    saturated: bool,
+    /// Reads started (the press read included).
+    pub reads: u32,
+}
+
+impl<S> Default for BaselineWatch<S> {
+    fn default() -> Self {
+        Self {
+            ready: None,
+            inflight: None,
+            seen: None,
+            failed: None,
+            saturated: false,
+            reads: 0,
+        }
+    }
+}
+
+impl<S> BaselineWatch<S> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a finished read (never waits).
+    pub fn harvest(&mut self, now: Instant) {
+        let Some((read, generation)) = &self.inflight else {
+            return;
+        };
+        let Some(result) = read.try_take(now) else {
+            return;
+        };
+        let generation = *generation;
+        self.inflight = None;
+        self.settle_read(result, generation);
+    }
+
+    fn settle_read(&mut self, result: Result<BoardRead<S>, ReadMissed>, generation: i64) {
+        match result {
+            Ok(Ok((snap, g))) => {
+                if self.ready.as_ref().is_none_or(|(_, r)| g.0 >= *r) {
+                    self.ready = Some((Arc::new(snap), g.0));
+                }
+                self.failed = self.failed.filter(|(f, _)| *f > g.0);
+                self.seen = Some(self.seen.map_or(g.0, |s| s.max(g.0)));
+            }
+            Ok(Err(_)) | Err(ReadMissed) => {
+                let tries = match self.failed {
+                    Some((f, n)) if f == generation => n + 1,
+                    _ => 1,
+                };
+                self.failed = Some((generation, tries));
+            }
+        }
+    }
+
+    /// Given the board's generation now, decides whether a read should start.
+    pub fn poll(&mut self, generation: i64, now: Instant) -> Need {
+        self.harvest(now);
+        self.seen = Some(self.seen.map_or(generation, |s| s.max(generation)));
+        if self.inflight.is_some() {
+            return Need::Nothing;
+        }
+        if self.ready.as_ref().is_some_and(|(_, g)| *g >= generation) {
+            self.saturated = false;
+            return Need::Nothing;
+        }
+        if matches!(self.failed, Some((g, n)) if g == generation && n >= READS_PER_GENERATION) {
+            return Need::Nothing;
+        }
+        Need::Read
+    }
+
+    /// A read started for `generation` (the one passed to [`poll`](Self::poll)).
+    pub fn started(&mut self, read: Arc<SnapshotRead<BoardRead<S>>>, generation: i64) {
+        self.saturated = false;
+        self.reads += 1;
+        self.inflight = Some((read, generation));
+    }
+
+    /// The gate refused the read: a stalled reader is outstanding.
+    pub fn refused(&mut self) {
+        self.saturated = true;
+    }
+
+    /// Release: waits for a running read (bounded by its own deadline, never joined).
+    pub fn wait(&mut self) {
+        if let Some((read, generation)) = self.inflight.take() {
+            let result = read.wait();
+            self.settle_read(result, generation);
+        }
+    }
+
+    /// The baseline for the final boundary. `Ready` only when the newest snapshot covers
+    /// the newest generation seen; main still compares it with the board just before
+    /// staging, so a change after this point is a Draft (`clipboard_changed`).
+    pub fn baseline(&self) -> (Option<Arc<S>>, BaselineCheck) {
+        match (&self.ready, self.seen) {
+            (Some((snap, g)), seen) if seen.is_none_or(|s| *g >= s) => {
+                (Some(snap.clone()), BaselineCheck::Ready { generation: *g })
+            }
+            _ if self.saturated => (None, BaselineCheck::Saturated),
+            _ => (None, BaselineCheck::Missing),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -287,5 +447,221 @@ mod tests {
         assert!(restore_due(Duration::from_millis(20), true));
         assert!(!restore_due(Duration::from_millis(499), false));
         assert!(restore_due(LEASE_FLOOR, false));
+    }
+
+    /// A fake general pasteboard: one text item, a generation, and our attempt marker.
+    struct Board {
+        generation: i64,
+        text: String,
+        marker: Option<u32>,
+        unreadable: bool,
+    }
+
+    impl Board {
+        fn copy(&mut self, text: &str) {
+            self.generation += 1;
+            self.text = text.into();
+            self.marker = None;
+        }
+        fn read(&self) -> BoardRead<String> {
+            if self.unreadable {
+                return Err(DeliverError::Unsnapshotable("promised".into()));
+            }
+            Ok((self.text.clone(), ClipboardGeneration(self.generation)))
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Ev {
+        /// Something else writes the board (a copy, Universal Clipboard, a manager).
+        Copy(&'static str),
+        /// New reads fail (a promised board that can't be materialized).
+        Unreadable,
+        /// The next read never returns before its deadline.
+        Stall,
+        /// The watch's poll during the hold.
+        Poll,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum End {
+        /// Pasted, then the restore left `board` on the clipboard.
+        Delivered {
+            restored: bool,
+            board: String,
+        },
+        Draft(crate::DeliveryReason),
+    }
+
+    /// Runs one take: the press read, the hold's events, release (poll + wait), the final
+    /// boundary (`validate` against the board), staging and the restore. `before_stage`
+    /// and `before_restore` are copies racing those steps.
+    fn take(
+        hold: &[Ev],
+        before_stage: Option<&'static str>,
+        before_restore: Option<&'static str>,
+    ) -> End {
+        use crate::preflight::{FocusCheck, Preflight, validate};
+        let gate = StallGate::new(MAX_STALLED_READS);
+        let mut board = Board {
+            generation: 10,
+            text: "before the take".into(),
+            marker: None,
+            unreadable: false,
+        };
+        let mut w = BaselineWatch::<String>::new();
+        let mut t = Instant::now();
+        let mut stall_next = false;
+        let mut stalled = Vec::new();
+        let mut tick = |w: &mut BaselineWatch<String>,
+                        board: &Board,
+                        stall_next: &mut bool,
+                        t: Instant,
+                        deadline: Duration| {
+            if w.poll(board.generation, t) == Need::Read {
+                match gate.begin::<BoardRead<String>>(t, deadline) {
+                    Ok(read) => {
+                        w.started(read.clone(), board.generation);
+                        if std::mem::take(stall_next) {
+                            read.expire(t + deadline);
+                            stalled.push(read);
+                        } else {
+                            read.complete(board.read());
+                        }
+                    }
+                    Err(Saturated) => w.refused(),
+                }
+            }
+        };
+        // The press.
+        tick(&mut w, &board, &mut stall_next, t, SNAPSHOT_DEADLINE);
+        for ev in hold {
+            t += BASELINE_POLL;
+            match ev {
+                Ev::Copy(s) => board.copy(s),
+                Ev::Unreadable => board.unreadable = true,
+                Ev::Stall => stall_next = true,
+                Ev::Poll => tick(&mut w, &board, &mut stall_next, t, SNAPSHOT_DEADLINE),
+            }
+        }
+        // Release: one more poll (a catch-up read), then wait for any read.
+        tick(&mut w, &board, &mut stall_next, t, RELEASE_READ_DEADLINE);
+        w.wait();
+        let (snap, baseline) = w.baseline();
+        if let Some(s) = before_stage {
+            board.copy(s);
+        }
+        let pre = Preflight {
+            editor_requested: false,
+            deadline_elapsed: false,
+            target_alive: true,
+            target_front: true,
+            focus: FocusCheck::Same,
+            secure_field: false,
+            secure_input: false,
+            post_permitted: true,
+            layout_ready: true,
+            baseline,
+            clipboard_generation: board.generation,
+            modifiers_held: false,
+        };
+        if let Err(r) = validate(&pre) {
+            assert_ne!(board.text, "the transcript", "a draft never stages");
+            return End::Draft(r);
+        }
+        let snap = snap.unwrap_or_else(|| panic!("Ready without a snapshot"));
+        // Stage (clear + write bumps the generation once) and paste.
+        board.generation += 1;
+        board.text = "the transcript".into();
+        board.marker = Some(7);
+        let owned = OwnedBoard::Staged(ClipboardGeneration(board.generation));
+        if let Some(s) = before_restore {
+            board.copy(s);
+        }
+        let ours = may_restore(owned, ClipboardGeneration(board.generation), |_| {
+            board.marker == Some(7)
+        });
+        if ours {
+            board.generation += 1;
+            board.text = (*snap).clone();
+            board.marker = None;
+        }
+        End::Delivered {
+            restored: ours,
+            board: board.text,
+        }
+    }
+
+    // Protects the M1 Pro bug of 2026-11-27 (5 of 9 long takes kept as drafts with
+    // `clipboard_changed`: Universal Clipboard wrote the board during the hold) and
+    // AGENTS.md · Clipboard (restore exactly what the user copied last, never clobber a
+    // copy made after we staged). ADR-092.
+    #[test]
+    fn clipboard_changed_during_the_hold() {
+        use crate::DeliveryReason as R;
+        use Ev::*;
+        let delivered = |board: &str| End::Delivered {
+            restored: true,
+            board: board.into(),
+        };
+        // (name, hold, copy before staging, copy before the restore, outcome)
+        type Case<'a> = (&'a str, &'a [Ev], Option<&'a str>, Option<&'a str>, End);
+        let cases: &[Case] = &[
+            (
+                "no change",
+                &[Poll, Poll],
+                None,
+                None,
+                delivered("before the take"),
+            ),
+            (
+                "copy mid-hold, polled: the latest copy is restored",
+                &[Poll, Copy("mid-hold copy"), Poll, Poll],
+                None,
+                None,
+                delivered("mid-hold copy"),
+            ),
+            (
+                "two copies, the second just before release: the release read catches it",
+                &[Copy("first"), Poll, Copy("second")],
+                None,
+                None,
+                delivered("second"),
+            ),
+            (
+                "copy after the baseline, before staging: nothing touched",
+                &[Copy("mid-hold copy"), Poll],
+                Some("late copy"),
+                None,
+                End::Draft(R::ClipboardChanged),
+            ),
+            (
+                "copy after staging: the restore yields to it",
+                &[Copy("mid-hold copy"), Poll],
+                None,
+                Some("copy after the paste"),
+                End::Delivered {
+                    restored: false,
+                    board: "copy after the paste".into(),
+                },
+            ),
+            (
+                "new board can't be read: no baseline, nothing touched",
+                &[Unreadable, Copy("promised"), Poll, Poll, Poll, Poll],
+                None,
+                None,
+                End::Draft(R::NoBaseline),
+            ),
+            (
+                "the read of the new board stalls: saturated, nothing touched",
+                &[Stall, Copy("lazy"), Poll, Poll],
+                None,
+                None,
+                End::Draft(R::BaselineSaturated),
+            ),
+        ];
+        for (name, hold, before_stage, before_restore, want) in cases {
+            assert_eq!(take(hold, *before_stage, *before_restore), *want, "{name}");
+        }
     }
 }

@@ -8,8 +8,11 @@
 //!   and calls the receipt callback. Attempts are serialized, so one clipboard lease
 //!   is outstanding at a time.
 //! - The **AX worker** (`parliq-ax`) makes every AX call.
-//! - A **snapshot reader** thread per press reads the original board under the 150 ms
-//!   deadline; at most one stalled reader may be outstanding.
+//! - A **snapshot reader** thread per read takes the board under the 150 ms deadline;
+//!   at most one stalled reader may be outstanding. The press starts the first read; a
+//!   `changeCount` poll every 250 ms on a utility dispatch queue starts another while the
+//!   take is live and the board moved, and release starts one more (10 ms deadline) if it
+//!   moved since (ADR-092).
 //! - **Main** (the agent's Rune/winit loop, or the probe's pump) runs the TIS lookup,
 //!   the final pre-post checks, staging, the post and the restore, through
 //!   `DispatchQueue::main()`. Nothing here blocks main.
@@ -33,22 +36,22 @@ use objc2::MainThreadMarker;
 use objc2_core_graphics::CGPreflightPostEventAccess;
 use parliq_core::{DeliveryAttemptId, GestureId};
 use parliq_deliver::clipboard::{
-    MAX_STALLED_READS, OBSERVE_DEADLINE, SNAPSHOT_DEADLINE, restore_due,
+    BASELINE_POLL, BaselineWatch, BoardRead, MAX_STALLED_READS, Need, OBSERVE_DEADLINE,
+    RELEASE_READ_DEADLINE, SNAPSHOT_DEADLINE, restore_due,
 };
 use parliq_deliver::outcome::{judge, unconfirmed_evidence};
 use parliq_deliver::preflight::{modifier_grace, validate};
 use parliq_deliver::{
     Attempt, AxFocusId, BaselineCheck, ClipboardDisposition, DeliveryEvidence, DeliveryReason,
-    DeliveryReceipt, DispatchSlot, FocusCheck, Grace, PasteRoute, Preflight, SnapshotRead,
-    StallGate, Step, Verdict,
+    DeliveryReceipt, DispatchSlot, FocusCheck, Grace, PasteRoute, Preflight, Saturated,
+    SnapshotRead, StallGate, Step, Verdict,
 };
 use parliq_platform::{
-    ClipboardGeneration, ClipboardTxn, DeliverError, OwnedBoard, PasteSender, RestoreResult,
-    StageFault,
+    ClipboardTxn, DeliverError, OwnedBoard, PasteSender, RestoreResult, StageFault,
 };
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 /// Overall AX preparation budget per read (06: bounded preparation).
@@ -63,11 +66,79 @@ const MAIN_BUDGET: Duration = Duration::from_millis(500);
 const RESTORE_BUDGET: Duration = Duration::from_secs(2);
 const OBSERVE_POLL: Duration = Duration::from_millis(8);
 
-type SnapResult = Result<(Snapshot, ClipboardGeneration), DeliverError>;
+type SnapResult = BoardRead<Snapshot>;
 
-enum Baseline {
-    Saturated,
-    Read(Arc<SnapshotRead<SnapResult>>),
+/// Starts one snapshot read on its own reader thread, abandoned by generation at its
+/// deadline (never joined), or refuses while a stalled read is outstanding.
+fn start_read(
+    gate: &Arc<StallGate>,
+    deadline: Duration,
+) -> Result<Arc<SnapshotRead<SnapResult>>, Saturated> {
+    let read = gate.begin::<SnapResult>(Instant::now(), deadline)?;
+    let reader = read.clone();
+    let spawned = std::thread::Builder::new()
+        .name("parliq-clip-snapshot".into())
+        .spawn(move || {
+            reader.complete(MacClipboard.snapshot());
+        });
+    if let Err(e) = spawned {
+        read.complete(Err(DeliverError::Platform(e.to_string())));
+    }
+    let expiring = read.clone();
+    if let Ok(when) = DispatchTime::try_from(deadline + Duration::from_millis(5)) {
+        let q = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::UserInitiated,
+        ));
+        let _ = q.after(when, move || {
+            expiring.expire(Instant::now());
+        });
+    }
+    Ok(read)
+}
+
+/// One take's clipboard baseline, kept current while the take is live (ADR-092). The
+/// poll stops when delivery takes the watch or the take is dropped.
+struct Watch {
+    gate: Arc<StallGate>,
+    state: Mutex<Option<BaselineWatch<Snapshot>>>,
+}
+
+impl Watch {
+    /// Polls the board's generation and starts a read if it moved. False once stopped.
+    fn tick(&self, deadline: Duration) -> bool {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(w) = st.as_mut() else {
+            return false;
+        };
+        let generation = MacClipboard.generation().0;
+        if w.poll(generation, Instant::now()) == Need::Read {
+            match start_read(&self.gate, deadline) {
+                Ok(read) => w.started(read, generation),
+                Err(Saturated) => w.refused(),
+            }
+        }
+        true
+    }
+
+    /// Delivery takes the watch: no poll runs after this.
+    fn stop(&self) -> Option<BaselineWatch<Snapshot>> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// The next poll, on a utility queue, holding the watch weakly.
+    fn schedule(this: Weak<Self>) {
+        let Ok(when) = DispatchTime::try_from(BASELINE_POLL) else {
+            return;
+        };
+        let q = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::Utility,
+        ));
+        let _ = q.after(when, move || {
+            if this.upgrade().is_some_and(|w| w.tick(SNAPSHOT_DEADLINE)) {
+                Self::schedule(this);
+            }
+        });
+    }
 }
 
 /// Everything prepared at the physical press (06 steps 1–3), consumed once by
@@ -75,7 +146,7 @@ enum Baseline {
 pub struct Prepared {
     gesture: GestureId,
     target: Option<FrozenTarget>,
-    baseline: Baseline,
+    watch: Arc<Watch>,
     focus: Option<mpsc::Receiver<FocusRead>>,
     keymap: mpsc::Receiver<Result<PasteChord, String>>,
     forced_route: Option<PasteRoute>,
@@ -112,6 +183,11 @@ pub struct AttemptFacts {
     pub input_source: Option<String>,
     pub route: Option<PasteRoute>,
     pub baseline_items: Option<usize>,
+    /// Snapshot reads this take started: the press read plus one per board change seen
+    /// during the hold or at release (ADR-092).
+    pub baseline_reads: Option<u32>,
+    /// The generation the restore snapshot was read at.
+    pub baseline_generation: Option<i64>,
     pub staged_generation: Option<i64>,
     pub observations: u32,
 }
@@ -191,41 +267,16 @@ impl Deliverer {
     }
 
     /// At the physical press: freezes the frontmost target, starts the clipboard
-    /// snapshot, the AX focus probe and the main-thread layout lookup. Non-blocking.
+    /// snapshot (kept current while the take is live), the AX focus probe and the
+    /// main-thread layout lookup. Non-blocking.
     pub fn prepare(&self, gesture: GestureId) -> Prepared {
-        let started = Instant::now();
         let target = FrozenTarget::frontmost();
-        let baseline = match self
-            .inner
-            .gate
-            .begin::<SnapResult>(started, SNAPSHOT_DEADLINE)
-        {
-            Err(_) => Baseline::Saturated,
-            Ok(read) => {
-                let reader = read.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("parliq-clip-snapshot".into())
-                    .spawn(move || {
-                        reader.complete(MacClipboard.snapshot());
-                    });
-                if let Err(e) = spawned {
-                    read.complete(Err(DeliverError::Platform(e.to_string())));
-                }
-                // Abandon by generation at the deadline; never join the reader.
-                let expiring = read.clone();
-                if let Ok(when) =
-                    DispatchTime::try_from(SNAPSHOT_DEADLINE + Duration::from_millis(5))
-                {
-                    let q = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
-                        DispatchQoS::UserInitiated,
-                    ));
-                    let _ = q.after(when, move || {
-                        expiring.expire(Instant::now());
-                    });
-                }
-                Baseline::Read(read)
-            }
-        };
+        let watch = Arc::new(Watch {
+            gate: self.inner.gate.clone(),
+            state: Mutex::new(Some(BaselineWatch::new())),
+        });
+        watch.tick(SNAPSHOT_DEADLINE);
+        Watch::schedule(Arc::downgrade(&watch));
         let focus = target.as_ref().map(|t| {
             let pid = t.pid;
             self.inner.ax.submit(move |st| st.probe_focus(pid))
@@ -239,7 +290,7 @@ impl Deliverer {
         Prepared {
             gesture,
             target,
-            baseline,
+            watch,
             focus,
             keymap: krx,
             forced_route: None,
@@ -499,17 +550,29 @@ fn run_attempt(
         .recv_timeout(KEYMAP_BUDGET)
         .ok()
         .and_then(Result::ok);
-    let (snapshot, baseline) = match p.baseline {
-        Baseline::Saturated => (None, BaselineCheck::Saturated),
-        Baseline::Read(read) => match read.wait() {
-            Ok(Ok((snap, g))) => (
-                Some(Arc::new(snap)),
-                BaselineCheck::Ready { generation: g.0 },
-            ),
-            _ => (None, BaselineCheck::Missing),
-        },
+    // The newest snapshot is the baseline. If the board moved since it, one catch-up
+    // read with a short deadline (ADR-092); main still compares the generation just
+    // before staging.
+    let (snapshot, baseline) = match p.watch.stop() {
+        Some(mut w) => {
+            w.wait();
+            let generation = MacClipboard.generation().0;
+            if w.poll(generation, Instant::now()) == Need::Read {
+                match start_read(&p.watch.gate, RELEASE_READ_DEADLINE) {
+                    Ok(read) => w.started(read, generation),
+                    Err(Saturated) => w.refused(),
+                }
+                w.wait();
+            }
+            facts.baseline_reads = Some(w.reads);
+            w.baseline()
+        }
+        None => (None, BaselineCheck::Missing),
     };
     facts.baseline_items = snapshot.as_ref().map(|s| s.items.len());
+    if let BaselineCheck::Ready { generation } = baseline {
+        facts.baseline_generation = Some(generation);
+    }
 
     // Field recheck near dispatch, on the AX worker.
     let mut focus_id: Option<AxFocusId> = None;
