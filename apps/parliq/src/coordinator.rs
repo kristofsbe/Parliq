@@ -7,7 +7,7 @@
 //! M1 slice: hold-to-talk → capture → engine → cleanup (07) → output sink. The store,
 //! spool and the full delivery transaction plug in behind `OutputSink` and the capture output.
 
-use crate::cleanup::{CleanSummary, Cleaner, StyleTable, TakeCleanup};
+use crate::cleanup::{CleanSummary, Cleaner, TakeCleanup};
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
 use parliq_audio::spool::{SealKind, SpoolHandle, SpoolNotice, SpoolOutput};
 use parliq_core::{
@@ -407,7 +407,7 @@ impl Coordinator {
             model_loading: Box::new(|| false),
             timings: None,
             edge_source: None,
-            cleaner: Cleaner::new(StyleTable::defaults(), &[]),
+            cleaner: Cleaner::new(parliq_core::settings::CleanupSettings::default(), &[]),
             clock,
             window: HashMap::new(),
             deferred: RefCell::new(Vec::new()),
@@ -471,11 +471,15 @@ impl Coordinator {
         {
             return;
         }
-        let Some((revision, _)) = self.live.take_pending() else {
+        let Some((revision, settings)) = self.live.take_pending() else {
             return;
         };
         self.reducer.set_config(self.live.hold_config());
+        if let Some(c) = self.cleaner.as_mut() {
+            c.set_settings(&settings.cleanup);
+        }
         self.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
+        self.send(self.live.input());
         tracing::info!(revision = revision.get(), "settings applied");
         if let Some(o) = self.observer.as_mut() {
             o.settings(revision);
@@ -679,6 +683,7 @@ impl Coordinator {
 
     pub fn set_capture(&mut self, capture: CaptureHandle) {
         capture.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
+        capture.send(self.live.input());
         self.capture = Some(capture);
     }
 
