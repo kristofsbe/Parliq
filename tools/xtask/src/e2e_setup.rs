@@ -20,7 +20,7 @@ fn steps(from: u64) -> Vec<String> {
 }
 
 /// Waits until Studio logged step `name` (done or timed out); true when it passed.
-fn wait_step(from: u64, name: &str, limit: Duration) -> bool {
+pub(super) fn wait_step(from: u64, name: &str, limit: Duration) -> bool {
     let needle = format!("step={name} ok=");
     let t0 = Instant::now();
     while t0.elapsed() < limit {
@@ -32,7 +32,7 @@ fn wait_step(from: u64, name: &str, limit: Duration) -> bool {
     false
 }
 
-fn all_ok(checks: &mut Vec<Check>, from: u64, expected: usize) {
+pub(super) fn all_ok(checks: &mut Vec<Check>, from: u64, expected: usize) {
     let s = steps(from);
     checks.push(check(
         "every_script_step_ok",
@@ -41,7 +41,7 @@ fn all_ok(checks: &mut Vec<Check>, from: u64, expected: usize) {
     ));
 }
 
-fn screenshot(dir: &Path, name: &str) {
+pub(super) fn screenshot(dir: &Path, name: &str) {
     let _ = std::process::Command::new("screencapture")
         .args(["-x", "-C"])
         .arg(dir.join(name))

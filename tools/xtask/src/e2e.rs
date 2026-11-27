@@ -24,6 +24,8 @@ pub(crate) const SOCK: &str = "/tmp/parliq-e2e.sock";
 
 #[path = "e2e_editor.rs"]
 mod editor;
+#[path = "e2e_models.rs"]
+mod models;
 #[path = "e2e_setup.rs"]
 mod setup;
 
@@ -1670,7 +1672,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, studio-models, stale-grant, onboarding, editor-draft, editor-recover, realtime-parity";
+pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, studio-models, studio-model-switch, studio-model-hf, stale-grant, onboarding, editor-draft, editor-recover, realtime-parity";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1751,8 +1753,15 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     // studio-models: Settings › Model on a registry of the run's own (clones).
     let models_home;
     let models_arg;
-    if scenario == "studio-models" {
-        models_home = setup::prepare_models_home(&dir)?;
+    let prepared = match scenario {
+        "studio-models" => Some(setup::prepare_models_home(&dir)?),
+        // ADR-0XX: the daily-model switch and the Hugging Face add, each on its own registry.
+        "studio-model-switch" => Some(models::prepare_switch_home(&dir)?),
+        "studio-model-hf" => Some(models::prepare_hf_home(&dir)?),
+        _ => None,
+    };
+    if let Some(home) = prepared {
+        models_home = home;
         models_arg = models_home.to_string_lossy().into_owned();
         extra.extend(["--harness-models-dir", &models_arg]);
     } else {
@@ -1786,6 +1795,8 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
         "studio-vocabulary",
         "studio-settings",
         "studio-models",
+        "studio-model-switch",
+        "studio-model-hf",
     ]
     .contains(&scenario);
     let ipc_wait = Duration::from_secs(if needs_ipc { 30 } else { 5 });
@@ -2045,6 +2056,28 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             }
             "stale-grant" => {
                 setup::stale_grant(&dir, studio_from, agent_from, &mut checks)?;
+            }
+            "studio-model-switch" => {
+                models::studio_model_switch(
+                    &mut s,
+                    &dir,
+                    &models_home,
+                    &hello,
+                    agent_from,
+                    &mut checks,
+                    &mut takes,
+                )?;
+            }
+            "studio-model-hf" => {
+                models::studio_model_hf(
+                    &mut s,
+                    &dir,
+                    &models_home,
+                    &hello,
+                    agent_from,
+                    &mut checks,
+                    &mut takes,
+                )?;
             }
             "studio-models" => {
                 setup::studio_models(

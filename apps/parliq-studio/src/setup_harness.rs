@@ -15,7 +15,7 @@
 //! Daily model and adds (ADR-0XX, `e2e studio-model-switch`, `studio-model-hf`): `model use
 //! <id>`, `details <id>`, `language <code|auto>`, `hf-link <url>` (types it and looks it up),
 //! `hf-add <path>`, `disk-add <path>`; waits `wait daily <id>`, `wait language <code|auto>`,
-//! `wait listing`, `wait added N`, `wait add-refused N`.
+//! `wait listing`, `wait added N`, `wait add-refused N`, `wait no-model <id>` (gone from the list).
 //! Permissions repair (13 §2.10, `e2e stale-grant`): `ask-repair <mic|ax|listen>` (shows
 //! the confirmation), `repair <row>` (confirms); waits `wait stale <row>`, `wait repairs N`.
 //! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
@@ -206,6 +206,9 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
             cur.is_some_and(|c| c.engine.language.as_deref().unwrap_or("auto") == *l)
         }
         ["wait", "listing"] => p.hf_listing.is_some(),
+        ["wait", "no-model", id] => {
+            !p.models.is_empty() && !p.models.iter().any(|m| m.model.id.as_str() == *id)
+        }
         ["wait", "added", ..] => p.added >= n(2),
         ["wait", "add-refused", ..] => p.add_refused >= n(2),
         ["wait", "model", id, what, ..] => model_is(s, id, what, n(4) as u64),

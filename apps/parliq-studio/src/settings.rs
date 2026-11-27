@@ -678,7 +678,8 @@ fn apply(s: &mut Studio, r: SetupReply) {
             message,
         } => {
             p.pending = None;
-            if what == "hugging face link" || what.starts_with("add") {
+            let adding = what == "hugging face link" || what.starts_with("add");
+            if adding {
                 p.hf_busy = false;
                 p.add_refused += 1;
             }
@@ -690,6 +691,10 @@ fn apply(s: &mut Studio, r: SetupReply) {
                         current_revision.unwrap_or(0)
                     )
                 }
+                ErrorCode::InvalidArgument if adding => {
+                    p.refused += 1;
+                    format!("! {what}: {message}")
+                }
                 ErrorCode::InvalidArgument => {
                     p.refused += 1;
                     format!("! {what}: not saved · {message}")
@@ -699,7 +704,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
                     format!("! {what}: {code:?} · {message}")
                 }
             };
-            tracing::info!(?code, what, "agent refused a setup request");
+            tracing::info!(?code, what, %message, "agent refused a setup request");
             if p.repairing
                 .is_some_and(|c| format!("{c:?}").to_lowercase() == what)
             {
