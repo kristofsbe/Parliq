@@ -1,0 +1,58 @@
+{
+  "budget_eligible": true,
+  "checks": [],
+  "commit": "4adfa31",
+  "config": {
+    "command": "cargo bench --locked -p parliq-clean --bench clean",
+    "percentiles": "sorted samples, index (len − 1) × q"
+  },
+  "edges": "none (in-process microbench)",
+  "host": {
+    "budget_baseline_host": true,
+    "chip": "Apple M1 Pro",
+    "host": "mbp-m1",
+    "input_device": "MacBook Pro Microphone",
+    "load_avg_start": [
+      3.82,
+      2.37,
+      2.38
+    ],
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "model": "MacBookPro18,1",
+    "power": "Now drawing from 'AC Power'",
+    "thermal": "Note: No thermal warning level has been recorded; Note: No performance warning level has been recorded; Note: No CPU power status has been recorded"
+  },
+  "label": "mbp-m1 (Apple M1 Pro): in-process microbench (no keys, no mic)",
+  "metrics": {
+    "clean_ait_320w_ms": {
+      "n": 2000,
+      "p50": 0.346,
+      "p95": 0.398
+    },
+    "clean_identity_60w_ms": {
+      "n": 5000,
+      "p50": 0.015,
+      "p95": 0.016
+    },
+    "clean_light_320w_ms": {
+      "n": 2000,
+      "p50": 0.329,
+      "p95": 0.363
+    },
+    "clean_worst_holdback_ms": {
+      "n": 1000,
+      "p50": 0.496,
+      "p95": 0.558
+    },
+    "rules_compile_500_ms": {
+      "n": 50,
+      "p50": 4.355,
+      "p95": 4.484
+    }
+  },
+  "pass": true,
+  "scenario": "cleanup-microbench",
+  "schema": "parliq.perf.v1",
+  "started_unix": 1795814928
+}
