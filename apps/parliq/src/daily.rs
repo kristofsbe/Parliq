@@ -189,3 +189,150 @@ impl Switcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parliq_core::settings::ModelChoice;
+    use parliq_engine::{Dwell, EngineError, ResidentOptions};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A GGUF file with `arch` and two declared languages, imported into `reg`.
+    fn import(reg: &Registry, dir: &std::path::Path, name: &str, arch: &str) -> ModelRef {
+        let mut b = b"GGUF".to_vec();
+        b.extend_from_slice(&3u32.to_le_bytes());
+        b.extend_from_slice(&0u64.to_le_bytes());
+        b.extend_from_slice(&3u64.to_le_bytes());
+        let s = |b: &mut Vec<u8>, v: &str| {
+            b.extend_from_slice(&(v.len() as u64).to_le_bytes());
+            b.extend_from_slice(v.as_bytes());
+        };
+        for (k, v) in [("general.architecture", arch), ("general.name", name)] {
+            s(&mut b, k);
+            b.extend_from_slice(&8u32.to_le_bytes());
+            s(&mut b, v);
+        }
+        s(&mut b, "general.languages");
+        b.extend_from_slice(&9u32.to_le_bytes());
+        b.extend_from_slice(&8u32.to_le_bytes());
+        b.extend_from_slice(&2u64.to_le_bytes());
+        s(&mut b, "en");
+        s(&mut b, "nl");
+        let f = dir.join(format!("{name}.gguf"));
+        std::fs::write(&f, b).unwrap();
+        reg.import_gguf_file(&f).unwrap().model_ref()
+    }
+
+    fn settings(model: Option<&ModelRef>, language: Option<&str>) -> SettingsV1 {
+        let mut s = SettingsV1::default();
+        s.engine.daily_model = model.map(|m| ModelChoice {
+            id: m.id.clone(),
+            sha256: m.sha256,
+        });
+        s.engine.language = language.map(str::to_owned);
+        s
+    }
+
+    // ADR-0XX (choose the daily model): a revision switches the engine only to an installed
+    // model its adapter list runs, and again only when the model or a hinted language
+    // changes; `--model` pins the startup model; History's cell follows each switch.
+    #[test]
+    fn switch_rules() {
+        let dir = std::env::temp_dir().join(format!("parliq-daily-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let reg = Registry::with_catalog(&dir, Vec::new());
+        let whisper = import(&reg, &dir, "w", "whisper"); // takes a hint
+        let parakeet = import(&reg, &dir, "p", "parakeet"); // no hint input
+        let engine = EngineHandle::spawn_resident(
+            Box::new(|| Err(EngineError::Load("test".into()))),
+            ResidentOptions {
+                queue: 8,
+                dwell: Dwell::DEFAULT,
+                thread_init: None,
+            },
+        )
+        .unwrap();
+        let loads = std::sync::Arc::new(AtomicUsize::new(0));
+        let made = loads.clone();
+        let make = move || -> MakeLoader {
+            let made = made.clone();
+            Box::new(move |_spec: LoadSpec| {
+                made.fetch_add(1, Ordering::SeqCst);
+                Some(Box::new(|| Err(EngineError::Load("t".into()))) as Loader)
+            })
+        };
+        let cell = DailyCell::default();
+        let startup = parliq_store::models::default_model();
+        let mut sw = Switcher::new(
+            reg.clone(),
+            vec![gguf::ADAPTER_ID],
+            make(),
+            engine.clone(),
+            cell.clone(),
+            startup.clone(),
+            false,
+        );
+        // No choice: the default, which this registry doesn't hold, so nothing moves.
+        assert!(sw.on_settings(&settings(None, None)).is_none());
+        let got = sw.on_settings(&settings(Some(&whisper), None)).unwrap();
+        assert_eq!(got.0, whisper);
+        assert_eq!(cell.get(), Some(whisper.clone()));
+        assert!(sw.on_settings(&settings(Some(&whisper), None)).is_none());
+        // A hinted language the model offers is a new loader; one it doesn't reads auto.
+        assert!(
+            sw.on_settings(&settings(Some(&whisper), Some("nl")))
+                .is_some()
+        );
+        assert!(
+            sw.on_settings(&settings(Some(&whisper), Some("fr")))
+                .is_some()
+        );
+        assert!(sw.on_settings(&settings(Some(&whisper), None)).is_none());
+        // A model without a hint input ignores the language.
+        assert!(
+            sw.on_settings(&settings(Some(&parakeet), Some("nl")))
+                .is_some()
+        );
+        assert!(sw.on_settings(&settings(Some(&parakeet), None)).is_none());
+        assert_eq!(loads.load(Ordering::SeqCst), 4);
+        // Not installed (deleted behind its back): kept on the current model.
+        let gone = ModelRef {
+            id: ModelId::new("custom-0000000000000000").unwrap(),
+            sha256: whisper.sha256,
+        };
+        assert!(sw.on_settings(&settings(Some(&gone), None)).is_none());
+        assert_eq!(cell.id(), Some(parakeet.id.clone()));
+        // An adapter this engine doesn't run is refused before any loader is made.
+        let mut coreml_only = Switcher::new(
+            reg.clone(),
+            vec!["coreml-nemotron-en-v2"],
+            make(),
+            engine.clone(),
+            DailyCell::default(),
+            startup.clone(),
+            false,
+        );
+        assert!(
+            coreml_only
+                .on_settings(&settings(Some(&whisper), None))
+                .is_none()
+        );
+        // `--model` pins the startup model.
+        let mut pinned = Switcher::new(
+            reg,
+            vec![gguf::ADAPTER_ID],
+            make(),
+            engine,
+            DailyCell::default(),
+            startup,
+            true,
+        );
+        assert!(
+            pinned
+                .on_settings(&settings(Some(&whisper), None))
+                .is_none()
+        );
+        assert_eq!(loads.load(Ordering::SeqCst), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
