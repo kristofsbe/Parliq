@@ -413,6 +413,17 @@ fn tail(s: &str, n: usize) -> String {
     s.chars().skip(skip).collect()
 }
 
+/// What happens to the editor's window and GPU surface when it hides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuPolicy {
+    /// Destroyed at once (13 §3.2, `release_gpu_when_hidden`).
+    ReleaseWhenHidden,
+    /// Destroyed after staying hidden this long.
+    ReleaseAfter(Duration),
+    /// Kept after the first show.
+    Keep,
+}
+
 /// The floating editor, registered on the agent's app before `try_run`.
 #[derive(Clone)]
 pub struct RuneEditor {
@@ -424,6 +435,12 @@ impl RuneEditor {
     /// Registers the editor overlay (13 §3.2: bottom right, floating level). Nothing native
     /// exists until the first `show`; every hide gives the window and GPU surface back.
     pub fn install<S: 'static>(app: &mut rune::App<S>) -> Self {
+        Self::install_with(app, GpuPolicy::ReleaseWhenHidden)
+    }
+
+    /// [`install`](Self::install) with a GPU policy (the footprint comparison in
+    /// `perf editor-open-close`).
+    pub fn install_with<S: 'static>(app: &mut rune::App<S>, gpu: GpuPolicy) -> Self {
         let context = Arc::new(Mutex::new(EditorContext::default()));
         let spec = OverlaySpec {
             edge: ScreenEdge::Bottom,
@@ -440,10 +457,14 @@ impl RuneEditor {
                 input: OverlayInput::All,
                 ..Default::default()
             })
-            .release_gpu_when_hidden()
             .macos_level(FLOATING_LEVEL)
             .on_key(on_key)
             .poll(poll);
+        let configured = match gpu {
+            GpuPolicy::ReleaseWhenHidden => configured.release_gpu_when_hidden(),
+            GpuPolicy::ReleaseAfter(after) => configured.release_gpu_after(after),
+            GpuPolicy::Keep => configured,
+        };
         let handle = app.overlay(configured, EditorState::new(context.clone()));
         let h = handle.clone();
         handle.update_if(move |s, _| {

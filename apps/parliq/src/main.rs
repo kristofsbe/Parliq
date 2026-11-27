@@ -163,8 +163,20 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         // `--harness-no-editor` (dev-harness): leave it out, the "before" side of
         // `perf editor-open-close`.
         let skip = cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--harness-no-editor");
-        let editor =
-            (!skip).then(|| std::sync::Arc::new(parliq_ui::editor::RuneEditor::install(&mut app)));
+        // `--harness-editor-gpu keep|<ms>` (dev-harness): the GPU policy compared there.
+        use parliq_ui::editor::GpuPolicy;
+        let gpu = match arg_value(args, "--harness-editor-gpu")
+            .filter(|_| cfg!(feature = "dev-harness"))
+        {
+            Some(v) if v == "keep" => GpuPolicy::Keep,
+            Some(v) => v.parse().map_or(GpuPolicy::ReleaseWhenHidden, |ms| {
+                GpuPolicy::ReleaseAfter(std::time::Duration::from_millis(ms))
+            }),
+            None => GpuPolicy::ReleaseWhenHidden,
+        };
+        let editor = (!skip).then(|| {
+            std::sync::Arc::new(parliq_ui::editor::RuneEditor::install_with(&mut app, gpu))
+        });
         // Keep the tap, store and instance lock alive for the life of the process.
         let agent = start_dictation(args, hud, editor)?;
         install_menu_bar(&app, Some(&agent));

@@ -101,6 +101,16 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         "agent · hidden after 8 more cycles",
         "3 s after the last hide",
     );
+    // The same cycles with the window and surface kept after the first show.
+    let (mut k, kpid) = launch_settled(&app, dir, "keep", &["--harness-editor-gpu", "keep"])?;
+    let keep_hidden = round3(mib(sample_end(kpid).phys_footprint));
+    let mut keep_cycle = Vec::new();
+    for _ in 0..CYCLES {
+        editor_mode(&mut k, true)?;
+        editor_mode(&mut k, false)?;
+        keep_cycle.push(round3(mib(sample_end(kpid).phys_footprint)));
+    }
+    dump(kpid, dir, "keep-after-cycles");
     quit_agent();
 
     let registered = round3(hidden_mib - none_mib);
@@ -141,6 +151,7 @@ pub(super) fn run(o: &PerfOpts, dir: &Path) -> Result<Value> {
         "after_hide_delta_mib": after_delta,
         "cycles_delta_mib": cycled_delta,
         "after_each_hide_mib": per_cycle,
+        "keep_gpu": { "never_shown_mib": keep_hidden, "after_each_hide_mib": keep_cycle },
         "windows": [none, hidden, shown, after, cycled],
         "checks": checks,
     }))
