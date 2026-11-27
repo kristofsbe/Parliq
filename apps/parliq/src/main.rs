@@ -677,7 +677,10 @@ fn start_dictation(
     let mut observer: Box<dyn coordinator::Observer> =
         Box::new(ipc::StatusObserver(status.clone()));
     // The Labs bench thread (09 §1): pre-empted by every gesture through the busy edge.
-    let bench = Arc::new(bench::BenchHost::default());
+    // A missed pause grace freezes the worker (SIGSTOP) rather than killing it.
+    let bench = Arc::new(bench::BenchHost::new(Some(Arc::new(
+        parliq_macos::process::Signals,
+    ))));
     coord.set_busy_hook(bench.busy_hook());
     // Extra cleanup user rules from the harness's `--user-rule` (never stored); they ride
     // along with the stored vocabulary below.
@@ -754,7 +757,9 @@ fn start_dictation(
     });
     let mut pressure = parliq_macos::residency::DispatchPressure::default();
     let pressure_mailbox = coord.mailbox();
+    let bench_pressure = bench.pressure_hook();
     pressure.start(Box::new(move |level| {
+        bench_pressure(level);
         pressure_mailbox.post(coordinator::Event::Pressure(level));
     }));
     #[cfg(not(feature = "dev-harness"))]
