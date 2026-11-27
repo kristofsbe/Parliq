@@ -18,6 +18,8 @@ parliq-ipc.workspace = true
 # `e2e retention` ages takes in the stopped dev agent's DB and reads the verdict back.
 rusqlite.workspace = true
 read-fonts.workspace = true
+# `assets`: Piq's RGBA atlases (13 §6.2).
+png.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

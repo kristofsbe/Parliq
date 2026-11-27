@@ -52,6 +52,7 @@ unicode-segmentation = "1.12"
 proptest = "1.6"
 toml = "1"
 # xtask only: reads font cmaps for `assets --check-glyphs` (already in the tree via Rune's text stack).
+png = "0.18"
 read-fonts = { version = "0.41", default-features = false, features = ["std"] }
 
 # UI: Rune at Hex's tested pin. Bump together with every [patch.crates-io] entry below.

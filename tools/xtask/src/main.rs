@@ -14,6 +14,7 @@ mod lint;
 mod model;
 mod perf;
 mod physical;
+mod piq;
 mod s10;
 mod s8;
 mod s9;
