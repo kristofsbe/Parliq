@@ -1,16 +1,17 @@
 //! The release clock boost (ADR-0XX, 10 §1.2 `I1`): one prespawned thread that busy-spins
-//! from key-up until the take's outcome settles, capped, so the CPU cluster and the SoC
+//! from key-up until the take's text goes to delivery, capped, so the CPU cluster and the SoC
 //! fabric are clocked up while the engine runs the terminal chunk.
 //!
 //! Why: on an idle Apple-silicon host the engine thread's short bursts between ANE calls
 //! never ramp the clocks, and the same finalize takes 2–3× longer than on a busy host
 //! (mini-m4: 36 ms quiet vs 14 ms with one busy core; `finalize_probe`). Thread QoS and the
 //! Mach time-constraint policy don't change that; a busy core does. The spin is bounded by
-//! the release window and by `cap`, so it costs one core for well under half a second per
-//! take and nothing while idle or while holding the key.
+//! the transcript hand-off and by `cap`, so it costs one core for `I0 + I1 + cleanup` per take
+//! (tens of ms after a quiet release, up to ~250 ms mid-speech) and nothing while idle or
+//! while the key is held.
 //!
 //! `start`/`stop` are constant-time (two atomics and an unpark) and never block: they are
-//! called on the coordinator thread at key-up and at the end of the release window.
+//! called on the coordinator thread at key-up and once the text is handed to delivery.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

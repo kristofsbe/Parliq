@@ -822,7 +822,7 @@ fn start_dictation(
         parliq_macos::process::Signals,
     ))));
     coord.set_busy_hook(bench.busy_hook());
-    // ADR-0XX: a busy core from key-up until the outcome settles keeps the clocks up for
+    // ADR-0XX: a busy core from key-up until the text goes to delivery keeps the clocks up for
     // the terminal chunk (an idle host otherwise runs it 2–3× slower). Dev bundles take
     // `--no-clock-boost` for A/B runs.
     let no_boost = cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--no-clock-boost");

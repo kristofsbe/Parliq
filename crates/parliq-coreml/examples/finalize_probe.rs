@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--spin-qos" => {
                 spin_qos = match val()?.as_str() {
                     "utility" => 0x11,
+                    "background" => 0x09,
                     "default" => 0x15,
                     "user-initiated" => 0x19,
                     _ => 0x21,

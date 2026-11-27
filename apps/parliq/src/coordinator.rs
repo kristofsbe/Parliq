@@ -446,8 +446,9 @@ pub struct Coordinator {
     /// Called on every busy edge (09 §1 rule 3: the bench guard). Constant time.
     busy_hook: Option<Box<dyn FnMut(bool) + Send>>,
     was_busy: bool,
-    /// Called with `true` at every key-up and `false` once no release window is open
-    /// (ADR-0XX: the release clock boost). Constant time, never blocks.
+    /// Called with `true` at every key-up and `false` once no released take still waits
+    /// for its transcript and cleanup (ADR-0XX: the release clock boost). Constant time,
+    /// never blocks.
     release_hook: Option<Box<dyn FnMut(bool) + Send>>,
     /// Quit is draining; called once every in-flight take has settled.
     quitting: Option<Box<dyn FnOnce() + Send>>,
@@ -523,8 +524,9 @@ impl Coordinator {
     /// of the turn, so it must be constant-time and non-blocking (the bench guard's
     /// atomics and an unpark).
     /// `hook(true)` at each key-up, before anything else of the release runs, and
-    /// `hook(false)` at the end of the turn that closed the last release window. Runs on
-    /// the coordinator thread: constant time, non-blocking (ADR-0XX).
+    /// `hook(false)` at the end of every turn in which no released take is still waiting
+    /// for its transcript (it was handed to delivery, the editor, or failed). Runs on the
+    /// coordinator thread: constant time, non-blocking (ADR-0XX).
     pub fn set_release_hook(&mut self, hook: Box<dyn FnMut(bool) + Send>) {
         self.release_hook = Some(hook);
     }
@@ -680,7 +682,9 @@ impl Coordinator {
             open
         });
         self.flush_deferred();
-        if self.window.is_empty()
+        // The boost ends once every released take has handed its text to delivery (or
+        // ended otherwise): the paste follows within a few ms on clocks still high.
+        if !self.takes.values().any(|t| t.released)
             && let Some(hook) = self.release_hook.as_mut()
         {
             hook(false);
