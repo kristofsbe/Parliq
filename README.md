@@ -42,6 +42,24 @@ mini-m4 (Apple M4): preliminary; not the M1 Pro, so no row passes or fails a 10 
 
 Not measured in this run: Cold launch (Parked) → active hotkey tap (no scenario times launch → active tap yet); Studio launch → first frame (`studio-open-close` times launch → process start, not the first frame); HUD metering: CPU (measured by `xtask sui2` (S-UI2) on the MacBook Pro, outside the suite).
 
+#### Same Mac, Hex at [`4c07a74`](https://github.com/anomalyco/hex/tree/4c07a743dabbf999fad02ff882b428378067753e) · mini-m4 (Apple M4) · commit `15f2a64` · [report](bench/perf/mini-m4/2026-11-27-compare-hex.json)
+
+mini-m4 (Apple M4): preliminary, not the M1 Pro; both apps driven by their control channels (harness edges, not physical keys)
+
+| Metric | Parliq | Hex | Claim |
+|---|---|---|---|
+| Release → text observed in the target (ms) | p50 105.3 / p95 109.5 (n 20) | p50 451.6 / p95 476.8 (n 20) | Parliq faster |
+| Idle after launch: phys_footprint (MiB) | 21.2 · 21.3 | 150.3 · 148.6 | Parliq lighter |
+| Idle after launch: CPU (% of one core) | 0.0 · 0.2 | 1.5 · 1.5 | Parliq lighter |
+| Idle after launch: wakeups (/s) | 4.5 · 4.1 | 256.4 · 250.3 | Parliq lighter |
+| Dictating: peak phys_footprint (MiB) | 668.5 · 668.1 | 472.0 · 317.0 | Hex lighter |
+| Dictating: CPU (takes and gaps) (% of one core) | 3.1 · 3.1 | 11.5 · 11.5 | Parliq lighter |
+| Idle after takes: phys_footprint (MiB) | 96.7 · 96.3 | 116.9 · 115.3 | Parliq lighter |
+| Idle after takes: CPU (% of one core) | 0.3 · 0.2 | 1.7 · 1.5 | Parliq lighter |
+| Idle after takes: wakeups (/s) | 18.5 · 18.3 | 289.6 · 287.5 | Parliq lighter |
+
+Footprint cells list each block's value. A claim needs every block to agree and the medians to differ by at least 5%; otherwise the row says so.
+
 <!-- perf:end -->
 
 ## Docs
