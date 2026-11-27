@@ -4,17 +4,21 @@
 //! The coordinator's busy edge (key-down → every take's work done) feeds
 //! [`parliq_labs::admission::BenchGuard`] through [`BenchHost::busy_hook`]: two atomics
 //! and an unpark, off the release path. The guard's own thread pauses the worker within
-//! the 40 ms grace or hard-stops it; the bench thread resumes 5 s after the last take.
+//! the 40 ms grace, or freezes it (`SIGSTOP` through the platform's `ProcessSuspend`), or
+//! hard-stops it without one; the worker is thawed and the bench resumes 5 s after the
+//! last take. Memory pressure kills a frozen worker ([`BenchHost::pressure_hook`]).
 //!
 //! The guard thread exists only once a bench has started. Today the harness starts and
 //! stops the bench (`xtask perf dictation-during-bench`); Studio's Labs tab will call the
 //! same [`BenchHost::start`] over IPC.
 
+use parliq_core::PressureLevel;
 use parliq_ipc::worker::{TimingMode, VerifiedModelInput};
-use parliq_labs::admission::BenchGuard;
+use parliq_labs::admission::{BenchGuard, FREEZE_LIMIT, FreezeEnd, PAUSE_GRACE, RESUME_QUIET};
 use parliq_labs::bench::{
     BenchItem, Candidate, CleanupSpec, RunControl, RunOptions, load_wav_i16, run_candidate_with,
 };
+use parliq_platform::ProcessSuspend;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -52,9 +56,28 @@ struct Stats {
 pub struct BenchHost {
     guard: Arc<OnceLock<BenchGuard>>,
     run: Mutex<Option<Running>>,
+    /// Freezes the worker on a missed pause grace; `None` hard-stops instead.
+    suspend: Option<Arc<dyn ProcessSuspend>>,
 }
 
 impl BenchHost {
+    pub fn new(suspend: Option<Arc<dyn ProcessSuspend>>) -> Self {
+        Self {
+            suspend,
+            ..Self::default()
+        }
+    }
+
+    /// For the memory-pressure monitor: lock-free, a no-op until a bench has started.
+    pub fn pressure_hook(&self) -> impl Fn(PressureLevel) + Send + Sync + 'static {
+        let cell = self.guard.clone();
+        move |level| {
+            if let Some(g) = cell.get() {
+                g.memory_pressure(level);
+            }
+        }
+    }
+
     /// For `Coordinator::set_busy_hook`: lock-free, allocation-free, a no-op until a bench
     /// has started.
     pub fn busy_hook(&self) -> Box<dyn FnMut(bool) + Send> {
@@ -78,7 +101,13 @@ impl BenchHost {
         let guard = match self.guard.get() {
             Some(g) => g.clone(),
             None => {
-                let g = BenchGuard::new().map_err(|e| e.to_string())?;
+                let g = BenchGuard::freezing(
+                    PAUSE_GRACE,
+                    RESUME_QUIET,
+                    FREEZE_LIMIT,
+                    self.suspend.clone(),
+                )
+                .map_err(|e| e.to_string())?;
                 let _ = self.guard.set(g.clone());
                 g
             }
@@ -198,11 +227,21 @@ impl BenchHost {
                     "cooperative": p.cooperative(),
                     "outcome": match p.outcome {
                         Some(parliq_labs::PauseOutcome::Paused { .. }) => "paused",
+                        Some(parliq_labs::PauseOutcome::Frozen { .. }) => "frozen",
                         Some(parliq_labs::PauseOutcome::HardStopped { .. }) => "hard_stopped",
                         None => "worker_gone",
                     },
                     "wake_ms": p.wake_delay.as_secs_f64() * 1e3,
                     "total_ms": p.total().map(|d| d.as_secs_f64() * 1e3),
+                    "frozen_ms": p.frozen_for.map(|d| d.as_secs_f64() * 1e3),
+                    "freeze_end": p.freeze_end.map(|e| match e {
+                        FreezeEnd::Thawed => "thawed",
+                        FreezeEnd::OverLimit => "killed_over_limit",
+                        FreezeEnd::MemoryPressure => "killed_memory_pressure",
+                        FreezeEnd::Detached => "detached",
+                        FreezeEnd::ThawFailed => "killed_thaw_failed",
+                    }),
+                    "lost_work": p.lost_work(),
                 })
             })
             .collect();
