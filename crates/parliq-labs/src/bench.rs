@@ -1352,6 +1352,53 @@ impl BenchReport {
     }
 }
 
+/// One take through a fresh worker (History › re-run with a chosen model, 13 §2.12 step 5,
+/// ADR-0XX): load `model`, stream `pcm` once at background QoS, return the transcript, and
+/// let the worker exit. `wait` runs before every frame and while the worker computes; it
+/// blocks while dictation is busy and returns true when it waited (the unit's timeout
+/// restarts). Nothing is scored or stored here.
+pub fn transcribe_take(
+    worker_exe: &Path,
+    model: VerifiedModelInput,
+    pcm: &[i16],
+    wait: &mut dyn FnMut() -> bool,
+    timeout: Duration,
+) -> Result<Transcript, LabsError> {
+    let mut worker = WorkerControl::spawn(worker_exe, &[("PARLIQ_WORKER_LOG", "warn")])?;
+    let job = JobId::new();
+    worker.prepare(
+        job,
+        model,
+        WorkerConfig {
+            schema_version: 1,
+            timing_mode: TimingMode::Background,
+            engine_threads: None,
+            prewarm: false,
+        },
+        Duration::from_secs(180),
+    )?;
+    let unit = WorkUnit {
+        job,
+        attempt: None,
+        snapshot_ordinal: 0,
+        pass: 0,
+        generation: 1,
+        lease: LeaseId::new(),
+    };
+    let input = WorkInput {
+        source: InputSource::External {
+            asset_id: "rerun".into(),
+        },
+        audio_samples: pcm.len() as u64,
+        audio_sha256: pcm_sha256(pcm),
+        key_up_offset_ms: Some(pcm.len() as f64 / 16.0),
+        replay_mode: ReplayMode::Offline,
+    };
+    let r = worker.run_unit_gated(unit, input, pcm, timeout, &mut |_| Ok(wait()));
+    worker.shutdown(Duration::from_secs(2));
+    Ok(r?.transcript)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
