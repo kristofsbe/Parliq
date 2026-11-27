@@ -74,6 +74,7 @@ objc2-core-audio = { version = "0.3", default-features = false }
 objc2-core-audio-types = { version = "0.3", default-features = false }
 objc2-quartz-core = { version = "0.3", default-features = false }
 objc2-core-text = { version = "0.3", default-features = false }
+objc2-service-management = { version = "0.3", default-features = false }
 dispatch2 = { version = "0.3", default-features = false }
 cpal = { version = "0.18", default-features = false }
 # ONNX Runtime (04 §5): parliq-ort only, behind the worker's `backend-ort` feature on macOS.

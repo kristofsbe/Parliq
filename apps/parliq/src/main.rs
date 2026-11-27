@@ -1085,6 +1085,19 @@ fn start_dictation(
     let tap = Arc::new(std::sync::Mutex::new(tap));
     let mut setup = setup_services(&tap, coord.mailbox(), args);
     setup.mic = Some(mic_test);
+    // `cargo xtask update`: the coordinator calls the menu's Quit drain at its first idle
+    // turn (08 §Install).
+    let (quit_box, quit_drain, busy) = (coord.mailbox(), drain.clone(), coord.busy_flag());
+    setup.quit_when_idle = Some(Box::new(move || {
+        let drain = quit_drain.clone();
+        let posted = quit_box.post(coordinator::Event::QuitWhenIdle {
+            quit: Box::new(move || quit_drained(drain)),
+        });
+        if !posted {
+            tracing::warn!("quit when idle: coordinator queue full");
+        }
+        busy.load(std::sync::atomic::Ordering::Acquire)
+    }));
     // Studio / CLI IPC (02b): only with History, under the instance lock that makes
     // replacing a stale socket safe.
     if let Some(store) = &store {
@@ -1284,6 +1297,8 @@ fn setup_services(
         app_behind: Some(Box::new(|| {
             parliq_macos::activate::app_behind_parliq().map(|d| (d.bundle_id, d.name))
         })),
+        autostart: Some(std::sync::Arc::new(parliq_macos::login_item::LoginItem)),
+        quit_when_idle: None,
     }
 }
 

@@ -1,4 +1,4 @@
-//! Studio › Onboarding elements (13 §3.3.6): `PARLIQ · setup  [step N of 7]` and seven
+//! Studio › Onboarding elements (13 §3.3.6): `PARLIQ · setup  [step N of 8]` and eight
 //! rows `[✓] 01  microphone  granted  …`. A row ticks with a 120 ms inverse flash; no
 //! confetti. The dithered hatching scene is the ui-assets work; until it lands the header
 //! keeps its place with the mono `░▒▓` band.
@@ -387,6 +387,11 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                 }
             }
         }
+        Row::Login => {
+            let (state, a) = login_detail(o, p, actions, &mut help, ink);
+            actions = a;
+            state
+        }
         Row::TryIt => {
             let key = key_name(p.shown().input.talk_key.key);
             help.push(mono(
@@ -454,6 +459,48 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
         }
     };
     (state, actions, help)
+}
+
+/// The last row (ADR-0XX): open Parliq at login, asked once. Either answer settles it.
+fn login_detail(
+    o: &Onboarding,
+    p: &SettingsPane,
+    actions: El,
+    help: &mut Vec<El>,
+    ink: Ink,
+) -> (String, El) {
+    let on = p.login == Some(parliq_ipc::LoginItemState::Enabled);
+    let current = if o.login_ok || on { Some(on) } else { None };
+    let actions = actions.child(choices(
+        "onb-login",
+        &[(Some(true), "yes, open at login"), (Some(false), "not now")],
+        current,
+        ink,
+        |s, v| {
+            if let Some(on) = v {
+                settings::set_login(s, on);
+            }
+            if let Some(o) = s.onboarding.as_mut() {
+                o.login_ok = true;
+            }
+        },
+    ));
+    help.push(mono(
+        "parliq starts in the menu bar when you log in, so the talk key always works. change it any time in settings › general",
+        ink.muted,
+    ).wrap());
+    if p.login.is_some_and(|l| {
+        l != parliq_ipc::LoginItemState::Off && l != parliq_ipc::LoginItemState::Enabled
+    }) {
+        help.push(mono(settings::login_word(p.login), ink.fg).wrap());
+    }
+    let state = match (current, p.login_pending) {
+        (_, true) => "saving…",
+        (Some(true), _) => "on",
+        (Some(false), _) => "not now",
+        (None, _) => "choose",
+    };
+    (state.to_owned(), actions)
 }
 
 fn key_name(k: KeyName) -> &'static str {

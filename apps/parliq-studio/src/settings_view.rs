@@ -11,7 +11,8 @@ use parliq_core::settings::{
     WarmDwell, WarmWindow,
 };
 use parliq_ipc::{
-    ModelAction, ModelAvailability, ModelStage, ModelView, PermissionAction, PermissionCapability,
+    LoginItemState, ModelAction, ModelAvailability, ModelStage, ModelView, PermissionAction,
+    PermissionCapability,
 };
 use rune::{El, ScrollSpec, col, row, text, text_input};
 use std::rc::Rc;
@@ -100,6 +101,35 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     } else if let Some(w) = &p.pending {
         c = c.child(mono(format!("{w}: saving…"), ink.muted).key("settings-notice"));
     }
+
+    // ── general
+    c = c.child(section("general", ink));
+    let login_on = matches!(
+        p.login,
+        Some(LoginItemState::Enabled | LoginItemState::RequiresApproval)
+    );
+    c = c.child(line(
+        "OPEN AT LOGIN",
+        choices(
+            "login",
+            &[(false, "off"), (true, "on")],
+            login_on,
+            ink,
+            settings::set_login,
+        ),
+        ink,
+    ));
+    c = c.child(
+        note(
+            if p.login_pending {
+                "saving…"
+            } else {
+                settings::login_word(p.login)
+            },
+            ink,
+        )
+        .key("login-state"),
+    );
 
     // ── talk key
     c = c.child(section("talk key", ink));

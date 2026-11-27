@@ -15,8 +15,8 @@ use parliq_core::settings::{
 };
 use parliq_core::{LeaseId, ModelId, SettingsRevision};
 use parliq_ipc::{
-    ErrorCode, InputDeviceView, ModelAction, ModelProgressView, ModelStage, ModelView,
-    PermissionAction, PermissionCapability, PermissionSnapshot,
+    ErrorCode, InputDeviceView, LoginItemState, ModelAction, ModelProgressView, ModelStage,
+    ModelView, PermissionAction, PermissionCapability, PermissionSnapshot,
 };
 use rune::{TextEdit, Tx};
 use std::collections::HashMap;
@@ -64,6 +64,10 @@ pub struct SettingsPane {
     pub models: Vec<ModelView>,
     pub progress: HashMap<ModelId, ModelProgressView>,
     pub permissions: Option<PermissionSnapshot>,
+    /// Settings › General "open at login": the OS's state, as the agent last read it.
+    pub login: Option<LoginItemState>,
+    /// A login-item change in flight (the toggle shows `saving…`).
+    pub login_pending: bool,
     pub meter: Meter,
     /// Permissions: the capability whose `[repair…]` waits for its confirmation.
     pub confirm_repair: Option<PermissionCapability>,
@@ -101,6 +105,8 @@ impl Default for SettingsPane {
             models: Vec::new(),
             progress: HashMap::new(),
             permissions: None,
+            login: None,
+            login_pending: false,
             meter: Meter::default(),
             confirm_repair: None,
             reveal_repair: false,
@@ -155,8 +161,35 @@ pub fn ensure_loaded(s: &mut Studio) {
             capability: PermissionCapability::Microphone,
             action: PermissionAction::Probe,
         },
+        SetupCall::LoginItem(None),
     ] {
         send(s, call);
+    }
+}
+
+/// Settings › General and onboarding's last row: open Parliq at login, or not. The agent
+/// registers its own bundle with the OS (ADR-0XX); the answer is the OS's state.
+pub fn set_login(s: &mut Studio, on: bool) {
+    tracing::info!(on, "open at login");
+    if send(s, SetupCall::LoginItem(Some(on))) {
+        s.settings.login_pending = true;
+    } else {
+        s.settings.notice = Some(Notice::Err("open at login · needs the agent".into()));
+    }
+}
+
+/// How a login-item state reads in Settings and onboarding.
+pub fn login_word(state: Option<LoginItemState>) -> &'static str {
+    match state {
+        None => "checking…",
+        Some(LoginItemState::Enabled) => "on: parliq opens when you log in",
+        Some(LoginItemState::Off) => "off",
+        Some(LoginItemState::RequiresApproval) => {
+            "waiting for you: allow parliq in system settings › general › login items"
+        }
+        Some(LoginItemState::NotFound) => {
+            "macos can't find this parliq: open it from ~/Applications, then try again"
+        }
     }
 }
 
@@ -549,6 +582,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
             message,
         } => {
             p.pending = None;
+            p.login_pending = false;
             let line = match code {
                 ErrorCode::Conflict => {
                     p.conflicts += 1;
@@ -661,6 +695,16 @@ fn apply(s: &mut Studio, r: SetupReply) {
             )));
             send(s, SetupCall::Models);
         }
+        SetupReply::LoginItem { state, changed } => {
+            p.login = Some(state);
+            if changed {
+                p.login_pending = false;
+                p.notice = Some(Notice::Ok(format!(
+                    "open at login: {}",
+                    login_word(Some(state))
+                )));
+            }
+        }
         SetupReply::Take(d) => {
             if let Some(o) = s.onboarding.as_mut() {
                 o.try_detail(d);
@@ -671,6 +715,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
         }
         SetupReply::Failed { what, message } => {
             p.pending = None;
+            p.login_pending = false;
             p.notice = Some(Notice::Err(format!("! {what}: {message}")));
         }
     }

@@ -514,6 +514,48 @@ fn quit_keeps_a_held_take_as_a_draft() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Protects ADR-0XX (`cargo xtask update`): QuitWhenIdle never cuts a take short. Asked
+// while a take is held, the quit waits; once the take is released and delivered (pasted,
+// not kept as a draft) the quit runs, exactly once.
+#[test]
+fn quit_when_idle_waits_for_the_take() {
+    let engine = EngineHandle::spawn(
+        || Ok(Rc::new(HashEngine(caps(160))) as Rc<dyn SpeechEngine>),
+        8192,
+    )
+    .unwrap();
+    let root = tmp_root("quit-idle");
+    let rig = Rig::start(engine, &root);
+    rig.mailbox.post(edge(Edge::TalkDown));
+    thread::sleep(Duration::from_millis(900)); // accepted and speaking
+    let (tx, rx) = std::sync::mpsc::channel();
+    rig.mailbox.post(Event::QuitWhenIdle {
+        quit: Box::new(move || {
+            let _ = tx.send(());
+        }),
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(600)).is_err(),
+        "no quit while the take is held"
+    );
+    rig.mailbox.post(edge(Edge::TalkUp));
+    let texts = wait("delivered", 30, || {
+        let t = rig.texts.lock().unwrap().clone();
+        (!t.is_empty()).then_some(t)
+    });
+    assert!(!texts[0].1, "delivered normally, not kept as a draft");
+    assert!(
+        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "quit once idle"
+    );
+    assert!(
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "only once"
+    );
+    rig.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn assert_parity(live: &Fed, replay: &Fed, lead_in: usize) {
     assert!(
         live.input.len() > lead_in + fixture().len(),

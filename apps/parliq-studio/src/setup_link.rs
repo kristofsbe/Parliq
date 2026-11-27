@@ -9,8 +9,8 @@ use crate::ipc_client::{CALL_TIMEOUT, Client};
 use parliq_core::settings::{DeviceSelection, SettingsPatch, SettingsV1};
 use parliq_core::{LeaseId, SettingsRevision, TakeId};
 use parliq_ipc::{
-    ErrorCode, InputDeviceView, IpcRequest, IpcResponse, ModelAction, ModelKey, ModelProgressView,
-    ModelView, Page, PermissionAction, PermissionCapability, PermissionSnapshot,
+    ErrorCode, InputDeviceView, IpcRequest, IpcResponse, LoginItemState, ModelAction, ModelKey,
+    ModelProgressView, ModelView, Page, PermissionAction, PermissionCapability, PermissionSnapshot,
 };
 use parliq_store::TakeDetail;
 use std::collections::VecDeque;
@@ -44,6 +44,8 @@ pub enum SetupCall {
     StopMeter(LeaseId),
     /// Settings › per-app style: the app the user was in before Studio.
     Frontmost,
+    /// Settings › General "open at login": read (`None`) or set the agent's login item.
+    LoginItem(Option<bool>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +80,11 @@ pub enum SetupReply {
     Frontmost {
         bundle_id: String,
         name: String,
+    },
+    /// The OS's login-item state after a `LoginItem` call; `changed` when it set one.
+    LoginItem {
+        state: LoginItemState,
+        changed: bool,
     },
     /// The call didn't reach the agent or got an unexpected reply.
     Failed {
@@ -153,6 +160,7 @@ fn what(call: &SetupCall) -> String {
         SetupCall::Take(_) => "take".into(),
         SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => "mic meter".into(),
         SetupCall::Frontmost => "frontmost app".into(),
+        SetupCall::LoginItem(_) => "open at login".into(),
     }
 }
 
@@ -190,7 +198,9 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         SetupCall::StartMeter(device) => IpcRequest::StartMicTest { device },
         SetupCall::StopMeter(lease) => IpcRequest::StopMicTest { lease },
         SetupCall::Frontmost => IpcRequest::FrontmostApp,
+        SetupCall::LoginItem(enable) => IpcRequest::LoginItem { enable },
     };
+    let changed = matches!(request, IpcRequest::LoginItem { enable: Some(_) });
     let stopping = matches!(request, IpcRequest::StopMicTest { .. });
     let model = match &request {
         IpcRequest::ModelAction { model, .. } => Some(model.clone()),
@@ -235,6 +245,7 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
             SetupReply::ModelDeleted { model, freed_bytes }
         }
         Ok(IpcResponse::Take { view }) => SetupReply::Take(view),
+        Ok(IpcResponse::LoginItem { state }) => SetupReply::LoginItem { state, changed },
         Ok(_) => SetupReply::Failed {
             what: w,
             message: "unexpected reply".into(),

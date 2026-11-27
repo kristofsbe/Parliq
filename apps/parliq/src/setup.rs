@@ -42,9 +42,27 @@ pub struct SetupIpc {
     pub mic: Option<Arc<MicTest>>,
     /// The app the user was in before Studio: `(bundle id, display name)`.
     pub app_behind: Option<AppBehind>,
+    /// Settings › General "open at login" (ADR-0XX): the OS's login item for the agent.
+    pub autostart: Option<Arc<dyn parliq_platform::Autostart>>,
+    /// `QuitWhenIdle` (08 §Install, `cargo xtask update`): asks the coordinator to quit
+    /// once no take is running; returns whether one is running now.
+    pub quit_when_idle: Option<QuitWhenIdle>,
 }
 
 pub type AppBehind = Box<dyn Fn() -> Option<(String, String)> + Send + Sync>;
+pub type QuitWhenIdle = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// The IPC view of the OS's login-item state.
+pub fn login_item_state(s: parliq_platform::AutostartState) -> parliq_ipc::LoginItemState {
+    use parliq_ipc::LoginItemState as L;
+    use parliq_platform::AutostartState as A;
+    match s {
+        A::Enabled => L::Enabled,
+        A::Off => L::Off,
+        A::RequiresApproval => L::RequiresApproval,
+        A::NotFound => L::NotFound,
+    }
+}
 
 impl SetupIpc {
     /// Starts publishing changes through `notify` (the status board exists after these).

@@ -1,5 +1,6 @@
-//! Studio › Onboarding (13 §2.10, §3.3.6): the seven-row checklist shown in place of the
-//! tabs until every row is done or skipped.
+//! Studio › Onboarding (13 §2.10, §3.3.6): the eight-row checklist shown in place of the
+//! tabs until every row is done or skipped. The last row offers "open at login" once
+//! (ADR-0XX).
 //!
 //! The grants come from the agent's live probes (it is the one that asks, so TCC
 //! attributes the prompts to it); Studio polls them at 1 Hz while the checklist is
@@ -27,10 +28,12 @@ pub enum Row {
     WarmMic,
     Model,
     TryIt,
+    /// Open at login: offered once, at the end (ADR-0XX).
+    Login,
 }
 
 impl Row {
-    pub const ALL: [Row; 7] = [
+    pub const ALL: [Row; 8] = [
         Row::Microphone,
         Row::Accessibility,
         Row::InputMonitoring,
@@ -38,6 +41,7 @@ impl Row {
         Row::WarmMic,
         Row::Model,
         Row::TryIt,
+        Row::Login,
     ];
 
     pub fn number(self) -> usize {
@@ -53,6 +57,7 @@ impl Row {
             Row::WarmMic => "warm mic",
             Row::Model => "model",
             Row::TryIt => "try it",
+            Row::Login => "open at login",
         }
     }
 
@@ -76,6 +81,7 @@ impl Row {
             Row::WarmMic => "warm",
             Row::Model => "model",
             Row::TryIt => "try",
+            Row::Login => "login",
         }
     }
 
@@ -100,6 +106,8 @@ pub struct Onboarding {
     pub talk_ok: bool,
     /// The user chose a warm-mic option.
     pub warm_ok: bool,
+    /// The user answered "open at login" (yes or not now).
+    pub login_ok: bool,
     pub try_take: Option<TakeId>,
     pub try_text: Option<TryText>,
     /// Where the "try it" sentence is pasted (ordinary delivery from the agent).
@@ -123,6 +131,7 @@ impl Default for Onboarding {
             skipped: HashSet::new(),
             talk_ok: false,
             warm_ok: false,
+            login_ok: false,
             try_take: None,
             try_text: None,
             try_field: TextEdit::new(""),
@@ -161,6 +170,8 @@ impl Onboarding {
                 .iter()
                 .any(|m| m.daily && matches!(m.availability, ModelAvailability::Ready { .. })),
             Row::TryIt => self.try_take.is_some(),
+            // Already on (an earlier setup, or System Settings) needs no answer.
+            Row::Login => self.login_ok || pane.login == Some(parliq_ipc::LoginItemState::Enabled),
         }
     }
 
@@ -168,7 +179,7 @@ impl Onboarding {
         self.done(row, pane) || self.skipped.contains(&row)
     }
 
-    /// `step N of 7`: the first row still open (8 when all are settled).
+    /// `step N of 8`: the first row still open (8 when all are settled).
     pub fn step(&self, pane: &SettingsPane) -> usize {
         Row::ALL
             .iter()

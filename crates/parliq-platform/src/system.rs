@@ -91,9 +91,27 @@ pub trait StatusItem {
     fn set_listening(&mut self, listening: bool);
 }
 
-pub trait Autostart {
-    fn enabled(&self) -> bool;
-    fn set_enabled(&mut self, on: bool) -> Result<(), String>;
+/// What the OS says about Parliq opening at login (macOS `SMAppService.mainAppService`,
+/// later the Windows Run key or an XDG autostart entry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutostartState {
+    /// Registered: Parliq opens at login.
+    Enabled,
+    /// Not registered (the default).
+    Off,
+    /// Registered, but the user has to allow it in the OS's login-items settings.
+    RequiresApproval,
+    /// The OS can't find this app (an unsigned or moved bundle).
+    NotFound,
+}
+
+/// Open at login (13 §3.3.4 Settings › General). The agent owns it; Studio asks over IPC.
+/// The OS keeps the state, so there is nothing to store: the user can also change it in
+/// the OS's own settings. **Thread:** any (no main-thread objects).
+pub trait Autostart: Send + Sync {
+    fn state(&self) -> AutostartState;
+    /// Registers (`true`) or unregisters (`false`) and returns the state that follows.
+    fn set_enabled(&self, on: bool) -> Result<AutostartState, String>;
 }
 
 /// HUD bubble states (13 §3.1). Bubble-level: arming is outline only, listening is filled.

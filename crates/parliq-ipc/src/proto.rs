@@ -288,6 +288,19 @@ pub enum IpcRequest {
     /// verified frontmost bundle ID with one action"): the app the user was in before
     /// Studio, as the agent sees it. Additive to 02b.
     FrontmostApp,
+    /// Settings › General "open at login" (13 §3.3.4, ADR-0XX): read the OS's login-item
+    /// state (`enable: None`), or register / unregister the agent's own bundle. The agent
+    /// does it, so the entry names the agent. Answers [`IpcResponse::LoginItem`]. Additive
+    /// to 02b.
+    LoginItem {
+        #[serde(default)]
+        enable: Option<bool>,
+    },
+    /// `cargo xtask update` / `bundle --install` (08 §Install): quit as soon as no take is
+    /// held, in flight or being delivered, through the menu's Quit drain (06 Quit). Answers
+    /// [`IpcResponse::Quitting`] at once; the connection closes when the agent exits.
+    /// Additive to 02b.
+    QuitWhenIdle,
 }
 
 impl IpcRequest {
@@ -536,6 +549,14 @@ pub enum IpcResponse {
         model: ModelKey,
         freed_bytes: u64,
     },
+    /// `LoginItem`: the state after the request.
+    LoginItem {
+        state: LoginItemState,
+    },
+    /// `QuitWhenIdle`: accepted; `busy` says a take is still running (the quit waits for it).
+    Quitting {
+        busy: bool,
+    },
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -751,6 +772,18 @@ impl PermissionSnapshot {
     }
 }
 
+/// The OS's login-item state for the agent (13 §3.3.4 "open at login").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginItemState {
+    Enabled,
+    Off,
+    /// Registered, waiting for the user in System Settings › General › Login Items.
+    RequiresApproval,
+    /// The OS can't find this bundle (moved, or not signed).
+    NotFound,
+}
+
 /// 02b `InputDeviceView`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputDeviceView {
@@ -929,6 +962,8 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "frontmost_app",
         "term_usage",
         "import_vocabulary",
+        "login_item",
+        "quit_when_idle",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

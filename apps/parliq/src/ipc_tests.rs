@@ -1062,3 +1062,67 @@ fn mic_meter_lease_lives_with_its_connection() {
         "off with the connection"
     );
 }
+
+/// Open at login (13 §3.3.4 General) and `cargo xtask update`'s quit reach the agent's
+/// services; both were once rejected as "not served by this agent" (bug, ADR-0XX).
+#[test]
+fn login_item_and_quit_when_idle_are_served() {
+    use parliq_ipc::*;
+    use parliq_platform::{Autostart, AutostartState};
+    #[derive(Default)]
+    struct FakeLogin(Mutex<bool>);
+    impl Autostart for FakeLogin {
+        fn state(&self) -> AutostartState {
+            if *self.0.lock().unwrap() {
+                AutostartState::Enabled
+            } else {
+                AutostartState::Off
+            }
+        }
+        fn set_enabled(&self, on: bool) -> Result<AutostartState, String> {
+            *self.0.lock().unwrap() = on;
+            Ok(self.state())
+        }
+    }
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let a = asked.clone();
+    let agent = Agent::start_setup(
+        None,
+        Vec::new(),
+        crate::setup::SetupIpc {
+            autostart: Some(Arc::new(FakeLogin::default())),
+            quit_when_idle: Some(Box::new(move || {
+                a.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                true
+            })),
+            ..Default::default()
+        },
+    );
+    let mut c = agent.client();
+    assert!(matches!(
+        c.hello_as(1, ClientKind::Studio),
+        ServerHello::Welcome(_)
+    ));
+    let mut ev = Vec::new();
+    let state = |r| match r {
+        IpcResponse::LoginItem { state } => state,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        state(c.call(IpcRequest::LoginItem { enable: None }, &mut ev)),
+        LoginItemState::Off
+    );
+    assert_eq!(
+        state(c.call(IpcRequest::LoginItem { enable: Some(true) }, &mut ev)),
+        LoginItemState::Enabled
+    );
+    assert_eq!(
+        state(c.call(IpcRequest::LoginItem { enable: None }, &mut ev)),
+        LoginItemState::Enabled
+    );
+    assert_eq!(
+        c.call(IpcRequest::QuitWhenIdle, &mut ev),
+        IpcResponse::Quitting { busy: true }
+    );
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

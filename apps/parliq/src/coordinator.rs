@@ -102,6 +102,12 @@ pub enum Event {
     Quit {
         done: Box<dyn FnOnce() + Send>,
     },
+    /// `cargo xtask update` (IPC `QuitWhenIdle`): call `quit` at the end of the first turn
+    /// with no gesture held and no take in flight or being delivered. `quit` runs the
+    /// ordinary Quit drain, so a take that starts in between is kept as a draft (06 Quit).
+    QuitWhenIdle {
+        quit: Box<dyn FnOnce() + Send>,
+    },
     /// Stop: flush what is deferred, shut capture down, call `done`, return from `run`.
     Exit {
         done: Box<dyn FnOnce() + Send>,
@@ -467,6 +473,8 @@ pub struct Coordinator {
     release_hook: Option<Box<dyn FnMut(bool) + Send>>,
     /// Quit is draining; called once every in-flight take has settled.
     quitting: Option<Box<dyn FnOnce() + Send>>,
+    /// `QuitWhenIdle`: called at the end of the first idle turn.
+    quit_when_idle: Option<Box<dyn FnOnce() + Send>>,
     /// Shows or hides the recovered-take indicator (count of recovered drafts).
     on_recovered: Option<Box<dyn Fn(usize) + Send>>,
     /// The settings record new takes are admitted under (02b).
@@ -522,6 +530,7 @@ impl Coordinator {
             was_busy: false,
             release_hook: None,
             quitting: None,
+            quit_when_idle: None,
             on_recovered: None,
             live: Default::default(),
             editor: None,
@@ -717,6 +726,13 @@ impl Coordinator {
             if let Some(hook) = self.busy_hook.as_mut() {
                 hook(busy);
             }
+        }
+        if !busy
+            && self.quitting.is_none()
+            && let Some(quit) = self.quit_when_idle.take()
+        {
+            tracing::info!("quit when idle: idle now");
+            quit();
         }
         if self.quitting.is_some() && self.takes.is_empty() && self.delivering.is_empty() {
             self.window.clear();
@@ -1105,6 +1121,7 @@ impl Coordinator {
                 }
             }
             Event::Quit { done } => self.begin_quit(done),
+            Event::QuitWhenIdle { quit } => self.quit_when_idle = Some(quit),
             // Handled in `run`.
             Event::Exit { done } => done(),
         }

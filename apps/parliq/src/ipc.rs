@@ -782,6 +782,35 @@ impl Session<'_> {
                 },
                 None => IpcResponse::error(ErrorCode::Unsupported, "not on this platform yet"),
             },
+            IpcRequest::LoginItem { enable } => match &self.ctx.setup.autostart {
+                Some(a) => {
+                    let state = match enable {
+                        None => Ok(a.state()),
+                        Some(on) => a.set_enabled(on),
+                    };
+                    match state {
+                        Ok(state) => {
+                            tracing::info!(?enable, ?state, "login item");
+                            IpcResponse::LoginItem {
+                                state: crate::setup::login_item_state(state),
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(?enable, error = %e, "login item change failed");
+                            IpcResponse::error(ErrorCode::Precondition, e)
+                        }
+                    }
+                }
+                None => IpcResponse::error(ErrorCode::Unsupported, "not on this platform yet"),
+            },
+            IpcRequest::QuitWhenIdle => match &self.ctx.setup.quit_when_idle {
+                Some(q) => {
+                    let busy = q();
+                    tracing::info!(busy, "quit when idle requested");
+                    IpcResponse::Quitting { busy }
+                }
+                None => IpcResponse::error(ErrorCode::Unsupported, "no quit hook"),
+            },
             IpcRequest::StartMicTest { .. } => match &self.ctx.setup.mic {
                 Some(m) => {
                     let lease = m.start();

@@ -15,6 +15,8 @@
 //! Permissions repair (13 §2.10, `e2e stale-grant`): `ask-repair <mic|ax|listen>` (shows
 //! the confirmation), `repair <row>` (confirms); waits `wait stale <row>`, `wait repairs N`.
 //! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
+//! Open at login (13 §3.3.4 General, ADR-0XX): `login <on|off>`, `choose login <yes|no>`
+//! (onboarding's last row); `wait login <on|off|known>`.
 //! Mic meter (13 §3.3.4): `wait meter <peak>` (levels arrived, the loudest at least that
 //! PCM16 magnitude), `wait meter-off`.
 
@@ -82,6 +84,15 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
             }
         }
         ["finish"] => crate::onboarding_view::finish(s),
+        ["login", v] => settings::set_login(s, *v == "on"),
+        ["choose", "login", v] => {
+            if *v == "yes" {
+                settings::set_login(s, true);
+            }
+            if let Some(o) = s.onboarding.as_mut() {
+                o.login_ok = true;
+            }
+        }
         ["model", what, id] => {
             let Some(v) = s
                 .settings
@@ -149,6 +160,12 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
         | ["warm", _]
         | ["choose", "warm", _]
         | ["remove-app", _] => p.pending.is_none(),
+        ["login", _] | ["choose", "login", _] => !p.login_pending,
+        ["wait", "login", v] => match *v {
+            "on" => p.login == Some(parliq_ipc::LoginItemState::Enabled),
+            "off" => p.login == Some(parliq_ipc::LoginItemState::Off),
+            _ => p.login.is_some(),
+        },
         ["wait", "no-app", bundle] => {
             cur.is_some_and(|c| !c.cleanup.per_app_style.contains_key(*bundle))
         }
