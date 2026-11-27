@@ -38,4 +38,12 @@ impl ProcessSuspend for Signals {
     fn resume(&self, pid: u32) -> std::io::Result<()> {
         signal(pid, SIGCONT)
     }
+
+    /// Own process group: if the agent dies with the worker stopped, the orphaned group
+    /// gets `SIGHUP` + `SIGCONT` from the kernel (checked on macOS 27 and Linux), so the
+    /// worker exits instead of staying stopped. It still exits on stdin EOF when running.
+    fn isolate_child(&self, cmd: &mut std::process::Command) {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 }

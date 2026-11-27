@@ -179,4 +179,9 @@ pub trait IpcTransport: Send {
 pub trait ProcessSuspend: Send + Sync {
     fn suspend(&self, pid: u32) -> std::io::Result<()>;
     fn resume(&self, pid: u32) -> std::io::Result<()>;
+    /// Configures a child before it is spawned so that, suspended, it can't outlive the
+    /// parent: on Unix its own process group, which the kernel hangs up and continues
+    /// (`SIGHUP` + `SIGCONT`) once the parent dies and the group is orphaned. A stopped
+    /// child in the parent's group would stay stopped, holding its memory, forever.
+    fn isolate_child(&self, _cmd: &mut std::process::Command) {}
 }

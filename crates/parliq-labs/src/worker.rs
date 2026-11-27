@@ -321,7 +321,18 @@ fn kill_and_reap(child: &mut Child) -> Option<ExitStatus> {
 impl WorkerControl {
     /// Spawns `exe` as a bench worker and completes the handshake.
     pub fn spawn(exe: &Path, env: &[(&str, &str)]) -> Result<Self, LabsError> {
+        Self::spawn_with(exe, env, &|_| {})
+    }
+
+    /// [`spawn`](Self::spawn), letting the caller configure the command first (a freezing
+    /// guard isolates the child, [`ProcessSuspend::isolate_child`]).
+    pub fn spawn_with(
+        exe: &Path,
+        env: &[(&str, &str)],
+        prepare: &dyn Fn(&mut Command),
+    ) -> Result<Self, LabsError> {
         let mut cmd = Command::new(exe);
+        prepare(&mut cmd);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

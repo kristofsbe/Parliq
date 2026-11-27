@@ -316,6 +316,14 @@ impl BenchGuard {
     pub fn presses(&self) -> u64 {
         self.inner.presses.load(Ordering::Acquire)
     }
+
+    /// Configures a worker command before spawning, so a worker this guard may freeze
+    /// can't outlive the agent while stopped ([`ProcessSuspend::isolate_child`]).
+    pub fn prepare_spawn(&self, cmd: &mut std::process::Command) {
+        if let Some(s) = self.inner.suspend.as_deref() {
+            s.isolate_child(cmd);
+        }
+    }
 }
 
 impl Inner {

@@ -994,7 +994,12 @@ fn attempt_once(
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    let mut worker = WorkerControl::spawn(&opts.worker_exe, &env)
+    let prepare = |cmd: &mut std::process::Command| {
+        if let Some(g) = guard {
+            g.prepare_spawn(cmd);
+        }
+    };
+    let mut worker = WorkerControl::spawn_with(&opts.worker_exe, &env, &prepare)
         .map_err(|e| Step::Failed(e.to_string(), None))?;
     report.worker_pid.get_or_insert(worker.pid());
     report.worker_pids.push(worker.pid());
