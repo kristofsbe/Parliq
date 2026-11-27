@@ -5,10 +5,12 @@
 //! the `Send + Clone` [`EngineHandle`].
 
 pub mod bias;
+mod boost;
 mod handle;
 pub mod residency;
 mod traits;
 
+pub use boost::ClockBoost;
 pub use handle::{
     EngineHandle, FinalizeReply, Loader, PREVIEW_INTERVAL, PreviewObserver, ResidencyObserver,
     ResidentOptions,

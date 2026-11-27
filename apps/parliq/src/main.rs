@@ -83,6 +83,11 @@ fn init_logging() {
     };
 }
 
+/// The longest the release clock boost spins per key-up (ADR-0XX): covers a 200 ms
+/// mid-speech fence wait plus the engine's terminal chunk and delivery.
+#[cfg(target_os = "macos")]
+const RELEASE_BOOST_CAP: std::time::Duration = std::time::Duration::from_millis(400);
+
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter()
         .position(|a| a == flag)
@@ -817,6 +822,27 @@ fn start_dictation(
         parliq_macos::process::Signals,
     ))));
     coord.set_busy_hook(bench.busy_hook());
+    // ADR-0XX: a busy core from key-up until the outcome settles keeps the clocks up for
+    // the terminal chunk (an idle host otherwise runs it 2–3× slower). Dev bundles take
+    // `--no-clock-boost` for A/B runs.
+    let no_boost = cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--no-clock-boost");
+    if !no_boost {
+        match parliq_engine::ClockBoost::spawn(
+            RELEASE_BOOST_CAP,
+            Some(Box::new(parliq_macos::residency::engine_thread_qos)),
+        ) {
+            Ok(boost) => {
+                coord.set_release_hook(Box::new(
+                    move |on| {
+                        if on { boost.start() } else { boost.stop() }
+                    },
+                ))
+            }
+            Err(e) => tracing::warn!(error = %e, "release clock boost unavailable"),
+        }
+    } else {
+        tracing::info!("release clock boost off (--no-clock-boost)");
+    }
     // Extra cleanup user rules from the harness's `--user-rule` (never stored); they ride
     // along with the stored vocabulary below.
     #[allow(unused_mut)]

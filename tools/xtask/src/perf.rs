@@ -83,6 +83,8 @@ pub struct PerfOpts {
     pub rejudge: Option<PathBuf>,
     /// `compare-hex --parliq-only`: the Parliq blocks alone, a harness check (never recorded).
     pub parliq_only: bool,
+    /// Launch the agent with `--no-clock-boost` (A/B runs of ADR-0XX's release boost).
+    pub no_clock_boost: bool,
 }
 
 impl PerfOpts {
@@ -152,6 +154,7 @@ impl PerfOpts {
             takes_given: rest.iter().any(|a| a == "--takes"),
             rejudge: val("--rejudge").map(PathBuf::from),
             parliq_only: rest.iter().any(|a| a == "--parliq-only"),
+            no_clock_boost: rest.iter().any(|a| a == "--no-clock-boost"),
         })
     }
 }
@@ -1228,11 +1231,16 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
     quit_target();
     let since = output(&mut cmd("date", &["+%Y-%m-%d %H:%M:%S"]))?;
     let dwell = o.dwell_ms.to_string();
-    let extra: &[&str] = if o.scenario == "residency" {
-        &["--warm-dwell-ms", &dwell]
+    let mut extra: Vec<&str> = if o.scenario == "residency" {
+        vec!["--warm-dwell-ms", &dwell]
     } else {
-        &[]
+        Vec::new()
     };
+    // A/B runs of the release clock boost (ADR-0XX).
+    if o.no_clock_boost {
+        extra.push("--no-clock-boost");
+    }
+    let extra = &extra[..];
     crate::e2e::use_run_history(&dir.join("history"));
     launch_with(&app, extra)?;
     let mut s = Session::connect(&dir.join("events.jsonl"))?;
