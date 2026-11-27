@@ -533,7 +533,8 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
                 .font(UI)
                 .color(ink.fg)
                 .single_line()
-                .w(240.0),
+                .truncate()
+                .w(320.0),
         )
         .child(mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted).w(170.0))
         .child(mono(model_state(s, m), ink.fg).key(format!("model-state-{i}")));
