@@ -108,6 +108,7 @@ impl PermissionBoard {
 
     /// Dev-harness seam: report these as never asked until Studio requests them, so the
     /// e2e can walk onboarding on a machine where every grant is given.
+    #[cfg(any(test, feature = "dev-harness"))]
     pub fn fake_unasked(&self, caps: &[PermissionCapability]) {
         if let Ok(mut st) = self.state.lock() {
             st.fake_unasked.extend(caps.iter().copied());
