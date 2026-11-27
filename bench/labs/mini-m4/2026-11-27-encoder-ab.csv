@@ -1,0 +1,27 @@
+metric,nemotron-en-v2-1120ms [off],n,nemotron-en-v2-1120ms-lut46 [off],n
+takes × passes,84,,84,
+audio s,204.1,,204.1,
+WER-raw,7.94%,81/84,7.43%,81/84
+CER,3.72%,81/84,3.75%,81/84
+CWER,54.93%,81/84,50.70%,81/84
+NER score,89.23%,81/84,89.61%,81/84
+NER penalty raw / clean / Δ,63.75 / 63.75 / +0.00,81/84,61.50 / 61.50 / +0.00,81/84
+negation errors,0,,0,
+number errors,2,,2,
+term recall,13.89%,,16.67%,
+false term insertions,0,,0,
+first-word recall warm / cold (rapid-start),— / —,0/84 / 0/84,— / —,0/84 / 0/84
+"first-word recall, all takes (diagnostic)",87.65%,81/84,86.42%,81/84
+cleanup first-word deletions,0,,0,
+held takes,—,0/84,—,0/84
+held patch rate,—,0 patches,—,0 patches
+cleanup p95,— ms,0/84,— ms,0/84
+sim key-up → text p50 / p95 / max,46.3 / 98.8 / 118.0 ms,84/84,35.4 / 76.3 / 78.2 ms,84/84
+RTF median (RTFx),0.066 (15.1×),84/84,0.053 (19.0×),84/84
+fallback rate,0.00%,84/84,0.00%,84/84
+cold load + prewarm,30931 ms,,73565 ms,
+peak footprint,80 MiB,,80 MiB,
+"process-billed energy (rusage, not SoC)",2774 mJ/min,rusage window,1751 mJ/min,rusage window
+worker CPU per audio minute (rusage),1.86 s,rusage window,1.62 s,rusage window
+worker CPU utilisation (rusage),43 % of a core,,44 % of a core,
+SoC energy raw / net (powermetrics),— / — J/min,,— / — J/min,
