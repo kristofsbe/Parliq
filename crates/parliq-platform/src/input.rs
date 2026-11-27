@@ -14,6 +14,12 @@ pub enum Edge {
     Invalidated,
     /// ⌃⌥V, consumed only while Paste Last has an eligible payload (06).
     PasteLast,
+    /// ⌃⌥E: editor mode on/off (13 §4.1), always consumed when bound.
+    ToggleEditor,
+    /// ⌃⌥R: realtime text on/off (13 §4.1), always consumed when bound.
+    ToggleRealtime,
+    /// ⌃⌥Z: recover the cancelled take (13 §2.5), consumed only within 60 s of a cancel.
+    RecoverCancelled,
 }
 
 /// Where an edge came from. `Harness` edges are injected (`xtask e2e`) and never
@@ -61,5 +67,8 @@ pub trait HotkeySource {
     /// Tells the source whether Paste Last has an eligible payload, so ⌃⌥V is consumed
     /// only then (otherwise it reaches the focused app).
     fn set_paste_last_eligible(&self, eligible: bool);
+    /// Tells the source whether a cancelled take can be recovered, so ⌃⌥Z is consumed only
+    /// within 60 s of a cancel (13 §4.1).
+    fn set_recover_eligible(&self, _eligible: bool) {}
     fn stop(&mut self);
 }

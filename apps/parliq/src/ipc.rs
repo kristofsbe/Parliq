@@ -329,6 +329,22 @@ impl Observer for Tee {
         self.0.settings(rev);
         self.1.settings(rev);
     }
+    fn editor(&mut self, e: &parliq_platform::EditorEvent) {
+        self.0.editor(e);
+        self.1.editor(e);
+    }
+    fn output(&mut self, editor_mode: bool, realtime: bool) {
+        self.0.output(editor_mode, realtime);
+        self.1.output(editor_mode, realtime);
+    }
+    fn preview(&mut self, p: &parliq_platform::Preview) {
+        self.0.preview(p);
+        self.1.preview(p);
+    }
+    fn sent(&mut self, o: &crate::coordinator::Outcome, chars: usize) {
+        self.0.sent(o, chars);
+        self.1.sent(o, chars);
+    }
 }
 
 // ---------------------------------------------------------------- server

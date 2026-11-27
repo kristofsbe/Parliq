@@ -24,3 +24,7 @@ pub const MONO_11: TextStyle = TextStyle::new(11.0, 400.0)
 pub const SANS_13: TextStyle = TextStyle::new(13.0, 500.0)
     .family(Family::Named(fonts::SANS))
     .lh(18.0);
+/// Space Grotesk 15/22 (the editor's text, 13 §3.2).
+pub const SANS_15: TextStyle = TextStyle::new(15.0, 400.0)
+    .family(Family::Named(fonts::SANS))
+    .lh(22.0);

@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod during_bench;
+mod editor;
 pub(crate) mod hex;
 mod idle_ui;
 mod residency;
@@ -1028,10 +1029,11 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
             "long-take",
             "studio-open-close",
             "dictation-during-bench",
-            "idle-ui"
+            "idle-ui",
+            "editor-open-close"
         ]
         .contains(&o.scenario.as_str()),
-        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench, idle-ui)",
+        "unknown perf scenario {:?} (m1, ready-cue, end-to-end-target, residency, long-take, studio-open-close, dictation-during-bench, idle-ui, editor-open-close)",
         o.scenario
     );
     let profile = Profile::Dev;
@@ -1052,6 +1054,22 @@ pub(crate) fn run_scenario(o: &PerfOpts) -> Result<Done> {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let dir = root.join(format!("results/perf/{ts}-{}", o.scenario));
     std::fs::create_dir_all(&dir)?;
+    if o.scenario == "editor-open-close" {
+        let mut r = editor::run(o, &dir)?;
+        r["scenario"] = json!(o.scenario);
+        r["commit"] = json!(git_rev());
+        r["host"] = host_stamp();
+        let pass = r["checks"]
+            .as_array()
+            .is_some_and(|c| c.iter().all(|c| c["pass"] == true));
+        r["pass"] = json!(pass);
+        let md = editor::markdown(&r);
+        std::fs::write(dir.join("report.json"), serde_json::to_string_pretty(&r)?)?;
+        std::fs::write(dir.join("report.md"), &md)?;
+        println!("{}", serde_json::to_string_pretty(&r)?);
+        println!("wrote {}", dir.join("report.json").display());
+        return Ok(Done { dir, report: r, md });
+    }
     // Studio and idle-ui need no audio, so these run without BlackHole too.
     if o.scenario == "studio-open-close" || o.scenario == "idle-ui" {
         let idle_ui = o.scenario == "idle-ui";

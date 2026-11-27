@@ -10,10 +10,19 @@
 //! `{"mic":true|false}`, and each applied settings revision as `{"settings":N}`.
 //! `{"hud":"stats"}` answers `{"hud_stats":{"renderer":…,"presents":N}}`: the HUD's
 //! committed changes since launch (`perf idle-ui` gates idle windows on none).
+//!
+//! M6b: `{"output":{"editor_mode":true,"realtime":false}}` sets editor mode and realtime
+//! (either key may be left out), `{"edge":"toggle_editor"|"toggle_realtime"|"recover"}` are
+//! the ⌃⌥E/⌃⌥R/⌃⌥Z edges, and `{"editor":"send"|"copy"|"discard"|"undo_discard"|"hide"|
+//! "new"|"report"}` runs the editor's own actions. The editor's answers stream back as
+//! `{"editor":{…}}`, mode changes as `{"output":{…}}`, realtime previews as
+//! `{"preview":{…}}` and Send results as `{"sent":{…}}`.
 
 use crate::coordinator::{Event, Mailbox, Observer, Outcome, TakeReport};
 use parliq_core::{GestureId, PressureLevel, ResidencyState, SettingsRevision};
-use parliq_platform::{Edge, EdgeMailbox, EdgeSource, HudPhase, KeyEdge};
+use parliq_platform::{
+    Edge, EdgeMailbox, EdgeSource, EditorCommand, EditorEvent, HudPhase, KeyEdge, Preview,
+};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -69,6 +78,54 @@ fn outcome_name(o: &Outcome) -> String {
 }
 
 impl Observer for HarnessObserver {
+    fn editor(&mut self, e: &EditorEvent) {
+        let line = match e {
+            EditorEvent::Send {
+                text,
+                destination,
+                revision,
+            } => json!({ "send": { "text": text, "revision": revision,
+                "destination": destination.as_ref().map(|d| &d.bundle_id) } }),
+            EditorEvent::Saved { text, revision } => {
+                json!({ "saved": { "text": text, "revision": revision } })
+            }
+            EditorEvent::Discarded => json!({ "discarded": true }),
+            EditorEvent::Visible(v) => json!({ "visible": v }),
+            EditorEvent::Copied { chars } => json!({ "copied": chars }),
+            EditorEvent::Snapshot {
+                text,
+                visible,
+                preview,
+                destination,
+            } => json!({ "snapshot": {
+                "text": text, "visible": visible,
+                "preview": preview.as_ref().map(|p| json!({ "stable": p.stable, "tentative": p.tentative })),
+                "destination": destination.as_ref().map(|d| json!({ "bundle_id": d.bundle_id, "name": d.name })),
+            } }),
+        };
+        broadcast(
+            &self.clients,
+            &json!({ "editor": line, "t_ns": (self.clock)() }),
+        );
+    }
+    fn output(&mut self, editor_mode: bool, realtime: bool) {
+        broadcast(
+            &self.clients,
+            &json!({ "output": { "editor_mode": editor_mode, "realtime": realtime }, "t_ns": (self.clock)() }),
+        );
+    }
+    fn preview(&mut self, p: &Preview) {
+        broadcast(
+            &self.clients,
+            &json!({ "preview": { "gesture": p.generation, "stable": p.stable, "tentative": p.tentative }, "t_ns": (self.clock)() }),
+        );
+    }
+    fn sent(&mut self, outcome: &Outcome, chars: usize) {
+        broadcast(
+            &self.clients,
+            &json!({ "sent": { "outcome": outcome_name(outcome), "chars": chars } }),
+        );
+    }
     fn recovered(&mut self, texts: &[String]) {
         let line = json!({ "recovered": { "drafts": texts.len(), "texts": texts } });
         // Lock order sticky → clients (as in `serve`), so a connecting client gets the
@@ -168,6 +225,8 @@ impl Observer for HarnessObserver {
                     "key_up_ns": r.key_up_ns,
                     "transcript_at_ns": r.transcript_at_ns,
                     "settings_revision": r.settings_revision,
+                    "editor": r.editor,
+                    "previews": r.previews,
                     "error": r.error,
                 }
             }),
@@ -244,6 +303,27 @@ pub fn serve(
                             broadcast(&clients, &json!({ "hud_stats": stats }));
                             continue;
                         }
+                        if let Some(o) = v.get("output") {
+                            mailbox.post(Event::Output {
+                                editor_mode: o.get("editor_mode").and_then(|b| b.as_bool()),
+                                realtime: o.get("realtime").and_then(|b| b.as_bool()),
+                            });
+                            continue;
+                        }
+                        if let Some(c) = v.get("editor").and_then(|c| c.as_str()) {
+                            let command = match c {
+                                "send" => EditorCommand::Send,
+                                "copy" => EditorCommand::CopyAll,
+                                "discard" => EditorCommand::Discard,
+                                "undo_discard" => EditorCommand::UndoDiscard,
+                                "hide" => EditorCommand::Hide,
+                                "new" => EditorCommand::NewDraft,
+                                "report" => EditorCommand::Report,
+                                _ => continue,
+                            };
+                            mailbox.post(Event::EditorCommand(command));
+                            continue;
+                        }
                         if let Some(p) = v.get("pressure").and_then(|p| p.as_str()) {
                             let level = match p {
                                 "normal" => PressureLevel::Normal,
@@ -260,6 +340,9 @@ pub fn serve(
                             Some("esc") => Edge::Esc,
                             Some("chord") => Edge::Chord,
                             Some("paste_last") => Edge::PasteLast,
+                            Some("toggle_editor") => Edge::ToggleEditor,
+                            Some("toggle_realtime") => Edge::ToggleRealtime,
+                            Some("recover") => Edge::RecoverCancelled,
                             Some("quit") => {
                                 quit();
                                 continue;

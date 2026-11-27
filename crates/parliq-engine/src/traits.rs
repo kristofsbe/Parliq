@@ -174,6 +174,13 @@ pub trait EngineSession {
     /// Start of the first decoded word on the take timeline, once known.
     fn first_word_start(&self) -> Option<SampleIndex>;
 
+    /// The display-only preview of what is decoded so far (05 §6.2), or `None` if the
+    /// backend has none. A read: it must not change what `finalize` returns, so the
+    /// delivered text is byte-identical with realtime on or off (AC-9.2).
+    fn preview(&self) -> Option<StreamUpdate> {
+        None
+    }
+
     fn set_cadence(&mut self, cadence: StreamCadence);
 
     /// Flushes audio through `fence.fence_sample` and returns the final transcript.

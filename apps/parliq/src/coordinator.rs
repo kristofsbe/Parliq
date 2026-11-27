@@ -7,6 +7,8 @@
 //! M1 slice: hold-to-talk → capture → engine → cleanup (07) → output sink. The store,
 //! spool and the full delivery transaction plug in behind `OutputSink` and the capture output.
 
+pub(crate) mod editor;
+
 use crate::cleanup::{CleanSummary, Cleaner, TakeCleanup};
 use crate::vocabulary::{Vocabulary, VocabularyCell};
 use parliq_audio::capture::{CaptureCmd, CaptureHandle, CaptureOutput, StartReport};
@@ -17,11 +19,12 @@ use parliq_core::{
     TranscriptVersionId,
 };
 use parliq_deliver::{HoldAction, HoldConfig, HoldReducer, KeyInput};
-use parliq_engine::{EngineError, EngineHandle, InferencePriority};
+use parliq_engine::{EngineError, EngineHandle, InferencePriority, StreamUpdate};
 use parliq_platform::hud::outcome_hold;
 use parliq_platform::signpost::{self, Name};
 use parliq_platform::{
-    Edge, EdgeMailbox, EdgeSource, HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel,
+    Destination, Edge, EdgeMailbox, EdgeSource, EditorCommand, EditorEvent, EditorSurface,
+    HudOutcome, HudPhase, HudSurface, KeyEdge, MeterLevel, Preview,
 };
 use parliq_store::{
     AudioEnd, ModelRef, NewDraftRevision, NewTake, NewTranscript, StoreCmd, StoreHandle,
@@ -34,6 +37,8 @@ use parliq_store::{
 pub struct TapFlags {
     pub gesture_active: bool,
     pub paste_last_eligible: bool,
+    /// ⌃⌥Z only within 60 s of a recoverable cancel (13 §4.1).
+    pub recover_eligible: bool,
 }
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -86,9 +91,10 @@ pub enum Event {
     /// Paste Last from the menu (the recovered-take item).
     PasteLast,
     /// Startup recovery saved these recovered takes' text as drafts (offered, never
-    /// pasted; `recovery.rs`).
+    /// pasted; `recovery.rs`), with the takes they came from.
     Recovered {
         texts: Vec<String>,
+        takes: Vec<TakeId>,
     },
     /// Quit (06): finish in-flight takes (deliver one already finalizing, keep one still
     /// held as a draft), flush deferred History writes, then call `done`. The coordinator
@@ -111,6 +117,40 @@ pub enum Event {
     Settings {
         revision: SettingsRevision,
         settings: Arc<SettingsV1>,
+    },
+    /// The floating editor answered (Send, autosave, discard, visibility), 13 §2.8.
+    Editor(EditorEvent),
+    /// Runs one of the editor's own actions (the e2e harness; the keys need key focus).
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // constructed by the harness
+    EditorCommand(EditorCommand),
+    /// Editor mode and realtime set to a value (the harness); `None` keeps it. The keys and
+    /// the menu toggle through `Edge::ToggleEditor` / `Edge::ToggleRealtime`.
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // constructed by the harness
+    Output {
+        editor_mode: Option<bool>,
+        realtime: Option<bool>,
+    },
+    /// A live take's display-only preview (05 §6.2), from the engine thread.
+    Preview {
+        take: TakeId,
+        update: StreamUpdate,
+    },
+    /// Editor Send's activation settled within its bounded wait (06 · Editor Send).
+    SendActivated {
+        ok: bool,
+        text: String,
+        revision: u64,
+    },
+    /// Editor Send's delivery settled.
+    SendDone {
+        delivered: Delivered,
+        revision: u64,
+        text: String,
+    },
+    /// A cancelled take re-transcribed for the editor (13 §2.5, ⌃⌥Z).
+    CancelRecovered {
+        take: TakeId,
+        result: Result<String, String>,
     },
 }
 
@@ -142,6 +182,19 @@ pub trait OutputSink: Send {
     fn target_bundle(&self, _gesture: GestureId) -> Option<String> {
         None
     }
+    /// The frontmost app, as editor mode's Send destination (13 §2.8 step 1).
+    fn frontmost(&self) -> Option<Destination> {
+        None
+    }
+    /// An app by bundle id, as a Send destination (`→ <name>`).
+    fn destination(&self, _bundle_id: &str) -> Option<Destination> {
+        None
+    }
+    /// 06 Editor Send: the one explicit activation (bounded wait), then `done(ok)` on any
+    /// thread. Never blocks the caller.
+    fn activate(&mut self, _destination: &Destination, done: Box<dyn FnOnce(bool) + Send>) {
+        done(false);
+    }
     /// Never blocks. `draft_only`: interrupted or recovered takes are never auto-pasted (06).
     /// `done` runs once, on any thread.
     fn deliver(
@@ -165,6 +218,14 @@ pub trait Observer: Send {
     fn mic(&mut self, _live: bool) {}
     /// A settings revision became the one new takes are admitted under.
     fn settings(&mut self, _revision: SettingsRevision) {}
+    /// The editor answered (autosave, Send, copy, snapshot).
+    fn editor(&mut self, _event: &EditorEvent) {}
+    /// Editor mode or realtime changed.
+    fn output(&mut self, _editor_mode: bool, _realtime: bool) {}
+    /// A realtime preview reached the HUD and editor.
+    fn preview(&mut self, _preview: &Preview) {}
+    /// An editor Send settled.
+    fn sent(&mut self, _outcome: &Outcome, _chars: usize) {}
 }
 
 /// What one finished take looked like.
@@ -200,6 +261,12 @@ pub struct TakeReport {
     /// The settings revision the take was admitted under (02b), when History is open.
     #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // read by the harness
     pub settings_revision: Option<u64>,
+    /// The text went to the floating editor: `mode` (editor mode) or `draft` (not posted).
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // read by the harness
+    pub editor: Option<&'static str>,
+    /// Realtime previews shown during the take (13 §2.9).
+    #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))] // read by the harness
+    pub previews: u32,
 }
 
 /// The delivery facts the physical-take log keeps (no text, no app content).
@@ -331,6 +398,8 @@ struct Take {
     /// The vocabulary current at key-down: cleanup rules, engine biasing and the stored
     /// `rule_revision_id` all come from it.
     vocab: Arc<Vocabulary>,
+    /// The frozen target's bundle id, kept past delivery for the editor's `→ <name>`.
+    target_bundle: Option<String>,
 }
 
 pub struct Coordinator {
@@ -383,6 +452,10 @@ pub struct Coordinator {
     on_recovered: Option<Box<dyn Fn(usize) + Send>>,
     /// The settings record new takes are admitted under (02b).
     live: crate::live_settings::LiveSettings,
+    /// The floating editor (M6b), when the platform has one.
+    editor: Option<Arc<dyn EditorSurface>>,
+    /// Editor mode, realtime, the editor's draft and the recoverable cancel.
+    flow: editor::Flow,
 }
 
 impl Coordinator {
@@ -431,6 +504,8 @@ impl Coordinator {
             quitting: None,
             on_recovered: None,
             live: Default::default(),
+            editor: None,
+            flow: editor::Flow::default(),
         }
     }
 
@@ -500,6 +575,7 @@ impl Coordinator {
             c.set_settings(&settings.cleanup);
         }
         self.vocabulary_bias = settings.engine.vocabulary_bias;
+        self.apply_output_settings(&settings.output);
         self.send(CaptureCmd::SetWarmWindow(self.live.warm_window()));
         self.send(self.live.input());
         tracing::info!(revision = revision.get(), "settings applied");
@@ -781,6 +857,7 @@ impl Coordinator {
             self.reducer.deadline(),
             processing,
             self.hide_at.map(|(_, t)| t),
+            self.flow.recover_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -839,6 +916,18 @@ impl Coordinator {
                     Edge::Invalidated => KeyInput::Invalidated(edge.host_ns),
                     Edge::PasteLast => {
                         self.paste_last();
+                        return;
+                    }
+                    Edge::ToggleEditor => {
+                        self.set_output(Some(!self.flow.editor_mode), None);
+                        return;
+                    }
+                    Edge::ToggleRealtime => {
+                        self.set_output(None, Some(!self.flow.realtime));
+                        return;
+                    }
+                    Edge::RecoverCancelled => {
+                        self.recover_cancelled();
                         return;
                     }
                 };
@@ -946,8 +1035,28 @@ impl Coordinator {
                 }
             }
             Event::PasteLast => self.paste_last(),
-            Event::Recovered { texts } => {
+            Event::Editor(e) => self.editor_event(e),
+            Event::EditorCommand(c) => {
+                if let Some(ed) = &self.editor {
+                    ed.command(c);
+                }
+            }
+            Event::Output {
+                editor_mode,
+                realtime,
+            } => self.set_output(editor_mode, realtime),
+            Event::Preview { take, update } => self.preview(take, update),
+            Event::SendActivated { ok, text, revision } => self.send_activated(ok, text, revision),
+            Event::SendDone {
+                delivered,
+                revision,
+                text,
+            } => self.send_done(delivered, revision, text),
+            Event::CancelRecovered { take, result } => self.cancel_recovered(take, result),
+            Event::Recovered { texts, takes } => {
                 tracing::info!(drafts = texts.len(), "recovered takes offered as drafts");
+                // AC-21.2: offered in the editor, never auto-pasted.
+                self.offer_recovered(&texts, &takes);
                 if !texts.is_empty() && self.store.is_some() {
                     self.paste_last_eligible = true;
                     self.publish_tap_flags();
@@ -978,6 +1087,7 @@ impl Coordinator {
         (self.tap_flags)(TapFlags {
             gesture_active: self.reducer.active().is_some(),
             paste_last_eligible: self.paste_last_eligible && self.reader.is_some(),
+            recover_eligible: self.flow.recoverable((self.clock)()),
         });
     }
 
@@ -1059,6 +1169,7 @@ impl Coordinator {
                         processing_at: None,
                         cleanup: None,
                         vocab,
+                        target_bundle: None,
                     },
                 );
                 self.hide_at = None;
@@ -1097,6 +1208,10 @@ impl Coordinator {
                 self.window.remove(&gesture);
                 let shown = match self.takes.remove(&gesture) {
                     Some(t) => {
+                        // 13 §2.5: an accepted, spooled take stays recoverable (⌃⌥Z, 60 s).
+                        if t.stored && t.accepted && matches!(action, HoldAction::Cancel { .. }) {
+                            self.flow.cancelled(t.id, (self.clock)());
+                        }
                         // An unaccepted press never starts or extends the dwell (04 §7.1).
                         let _ = if t.accepted {
                             self.engine.cancel(t.id)
@@ -1124,7 +1239,13 @@ impl Coordinator {
                 if shown && matches!(action, HoldAction::Abandon { .. }) {
                     self.show_outcome(gesture, HudOutcome::TooShort, 0, false, false, 0);
                 } else if matches!(action, HoldAction::Cancel { .. }) {
-                    self.show_outcome(gesture, HudOutcome::Cancelled, 0, false, false, 0);
+                    let kind = if self.flow.recoverable((self.clock)()) && self.editor.is_some() {
+                        HudOutcome::CancelledRecoverable
+                    } else {
+                        HudOutcome::Cancelled
+                    };
+                    self.publish_tap_flags();
+                    self.show_outcome(gesture, kind, 0, false, false, 0);
                 } else {
                     self.hide_at = None;
                     self.set_phase(gesture, HudPhase::Hidden);
@@ -1202,9 +1323,21 @@ impl Coordinator {
         match result {
             Ok(tr) => {
                 t.report.raw_text = tr.text.trim().to_owned();
+                // Editor mode: cleanup joins against the editor's own text (13 §2.8 step 3).
+                let to_editor =
+                    !t.draft_only && self.editor_route() == parliq_deliver::TextRoute::Editor;
+                let context = to_editor
+                    .then(|| self.editor.as_ref().and_then(|e| e.context()))
+                    .flatten();
                 // 07: only a verified candidate comes back; held patches stay as said.
                 let cleaned = match (self.cleaner.as_mut(), t.cleanup.as_ref()) {
-                    (Some(c), Some(style)) => Some(c.run(&tr, style, &t.vocab.compiled, gesture.0)),
+                    (Some(c), Some(style)) => Some(c.run(
+                        &tr,
+                        style,
+                        &t.vocab.compiled,
+                        gesture.0,
+                        context.as_ref().map(|c| c.before.as_str()),
+                    )),
                     _ => None,
                 };
                 let (text, clean) = match cleaned {
@@ -1244,7 +1377,11 @@ impl Coordinator {
                     }
                     self.sink.forget(gesture);
                     self.complete(gesture, t, Outcome::Empty, None);
+                } else if to_editor {
+                    self.sink.forget(gesture);
+                    self.take_to_editor(gesture, t, context.map(|c| c.epoch));
                 } else {
+                    t.target_bundle = self.sink.target_bundle(gesture);
                     let mailbox = self.mailbox.clone();
                     let draft_only = t.draft_only;
                     self.delivering.insert(gesture, t);
@@ -1277,6 +1414,8 @@ impl Coordinator {
             .and_then(|x| serde_json::to_value(x).ok())
             .and_then(|v| v.as_str().map(str::to_owned));
         t.report.delivery = Some(delivery_timing(d.receipt.as_ref(), &d.facts));
+        // 06 / AC-7.1: unposted text goes to the editor; Unconfirmed never does.
+        let route = self.route_after(&d, &t);
         if t.stored {
             let draft = d.outcome == Outcome::Draft || d.receipt.as_ref().is_some_and(|r| r.draft);
             if let Some(r) = &d.receipt {
@@ -1308,7 +1447,7 @@ impl Coordinator {
                     },
                 )));
             }
-            if draft {
+            if draft && route != parliq_deliver::TextRoute::Editor {
                 let reason = d
                     .receipt
                     .as_ref()
@@ -1336,6 +1475,9 @@ impl Coordinator {
             }
         }
         let outcome = d.outcome;
+        if route == parliq_deliver::TextRoute::Editor {
+            self.draft_into_editor(&mut t, d.receipt.as_ref());
+        }
         self.complete(gesture, t, outcome, d.receipt);
     }
 
@@ -1359,6 +1501,9 @@ impl Coordinator {
         // this take deferred are released with it, unless another take is mid-release.
         self.window.remove(&gesture);
         self.seal(t.id);
+        if self.flow.realtime {
+            self.clear_preview();
+        }
         if !t.report.text.is_empty() && self.store.is_some() {
             self.paste_last_eligible = true;
             self.publish_tap_flags();
@@ -1385,6 +1530,8 @@ impl Coordinator {
                 _ => 0,
             };
             let kind = match t.report.outcome.as_ref() {
+                _ if t.report.editor == Some("mode") => HudOutcome::InEditor,
+                _ if t.report.editor == Some("draft") => HudOutcome::DraftInEditor,
                 Some(Outcome::Inserted) => HudOutcome::Pasted,
                 Some(Outcome::Unconfirmed) => HudOutcome::Sent,
                 Some(Outcome::Draft) => HudOutcome::Draft,

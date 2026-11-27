@@ -262,6 +262,7 @@ fn ids_of(cmd: &StoreCmd) -> CommitIds {
             ids.draft = Some(d.draft);
             ids.dump = d.dump;
         }
+        StoreCmd::DraftClosed { draft, .. } => ids.draft = Some(*draft),
     }
     ids
 }
@@ -367,6 +368,19 @@ fn apply_inner(
             outcome_effects(&tx, attempt, crate::now_ms())?;
         }
         StoreCmd::DraftSaved(d) => draft_saved(&tx, &d)?,
+        StoreCmd::DraftClosed { draft, end, at_ms } => {
+            let column = match end {
+                crate::DraftEnd::Sent => "sent_at_ms",
+                crate::DraftEnd::Discarded => "discarded_at_ms",
+            };
+            tx.execute(
+                &format!(
+                    "UPDATE drafts SET {column} = COALESCE({column}, ?2), updated_at_ms = ?2
+                     WHERE id = ?1"
+                ),
+                params![draft.to_string(), at_ms],
+            )?;
+        }
         StoreCmd::TakeRecovered { take, at_ms } => {
             if !crate::recover::mark_recovered(&tx, take, None, at_ms)? {
                 return Err(StoreError::Stale("take"));

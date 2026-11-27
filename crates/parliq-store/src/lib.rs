@@ -26,8 +26,8 @@ pub mod vocab;
 mod writer;
 
 pub use cmd::{
-    AttemptResult, AudioEnd, ModelRef, NewAttempt, NewDraftRevision, NewTake, NewTranscript,
-    StoreCmd, TakeEnd, TargetApp,
+    AttemptResult, AudioEnd, DraftEnd, ModelRef, NewAttempt, NewDraftRevision, NewTake,
+    NewTranscript, StoreCmd, TakeEnd, TargetApp,
 };
 pub use codes::{
     AttemptSource, AudioRowState, Code, OutputRowState, TakeRowState, TranscriptPurpose,

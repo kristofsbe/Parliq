@@ -100,15 +100,20 @@ pub enum HudOutcome {
     SentUnverified,
     /// `Draft` / `Failed` with the text kept.
     Draft,
+    /// `Draft` / `Failed` with the text kept and shown in the floating editor (13 §2.7).
+    DraftInEditor,
+    /// Editor mode: the take went to the editor's caret, nothing was posted (13 §2.8).
+    InEditor,
     /// Released before the intent threshold after `listening` was shown.
     TooShort,
     /// Silence, or nothing usable.
     HeardNothing,
     /// The take could not be transcribed.
     Error,
-    /// Esc during the take (13 §2.5). The recover shortcut isn't offered until M6b builds
-    /// it (ADR-053).
+    /// Esc during the take (13 §2.5), without a recoverable spool (no History).
     Cancelled,
+    /// Esc during the take, recoverable with ⌃⌥Z for 60 s (13 §2.5, M6b).
+    CancelledRecoverable,
 }
 
 /// The current input level, published by audio ingress as f32 dBFS bits and read
@@ -140,6 +145,10 @@ pub trait HudSurface: Send + Sync {
     /// Onset evidence during the take (03): an ember `◆` replaces the ready dot and the
     /// status reads `start may be cut` for 2 s (13 §2 edge states).
     fn onset_warning(&self, _generation: u64) {}
+    /// Realtime text while `listening` (13 §2.9, display only): the bubble grows to two lines
+    /// of stable (paper) and tentative (ash) preview. `None` clears it. Renderers apply at
+    /// most one update per `motion::RT_MIN_INTERVAL_MS`.
+    fn preview(&self, _preview: Option<crate::Preview>) {}
 }
 
 /// What the transport verified about an accepted peer (02b: the current UID).

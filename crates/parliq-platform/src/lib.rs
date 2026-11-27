@@ -9,6 +9,7 @@
 
 pub mod audio;
 pub mod deliver;
+pub mod editor;
 pub mod hud;
 pub mod input;
 pub mod signpost;
@@ -16,5 +17,6 @@ pub mod system;
 
 pub use audio::*;
 pub use deliver::*;
+pub use editor::*;
 pub use input::*;
 pub use system::*;

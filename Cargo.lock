@@ -2796,6 +2796,7 @@ dependencies = [
  "parliq-core",
  "parliq-platform",
  "rune",
+ "rune-kit",
  "tracing",
 ]
 
@@ -3377,6 +3378,17 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune.git?rev=9d4b4636f1f7e6d172053a0b6469a334c0bfc227#9d4b4636f1f7e6d172053a0b6469a334c0bfc227"
+dependencies = [
+ "icu_normalizer",
+ "rune",
+ "rune-motion",
+ "unicode-segmentation",
 ]
 
 [[package]]

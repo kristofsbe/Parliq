@@ -630,6 +630,40 @@ impl EngineSession for NemotronSession {
         self.first_word
     }
 
+    /// 05 §6.2: every decoded word but the last is the stable preview, the last one is
+    /// tentative. A read of `pieces` through the detokenizer `finalize` uses: decoding
+    /// state is untouched, so RT on/off can't change the transcript.
+    fn preview(&self) -> Option<StreamUpdate> {
+        let words = self
+            .tokenizer
+            .words(&self.pieces, &self.frame_map(SampleIndex(u64::MAX)));
+        let last = words.words.last()?;
+        let cut = last
+            .byte_range
+            .as_ref()
+            .map(|r| r.start as usize)
+            .filter(|&at| words.text.is_char_boundary(at));
+        let (stable, tentative) = match cut {
+            Some(at) => (
+                words.text[..at].trim().to_owned(),
+                words.text[at..].trim().to_owned(),
+            ),
+            None => (words.text.trim().to_owned(), String::new()),
+        };
+        let stable_through = words
+            .words
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|w| w.samples.as_ref().map(|r| r.end))
+            .unwrap_or(SampleIndex(0));
+        Some(StreamUpdate {
+            stable_preview: stable,
+            tentative_preview: tentative,
+            stable_through,
+        })
+    }
+
     fn set_cadence(&mut self, _cadence: StreamCadence) {}
 
     fn finalize(mut self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {

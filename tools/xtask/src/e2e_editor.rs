@@ -1,0 +1,336 @@
+//! M6b e2e scenarios (14 M6b, 13 §2.5 and §2.7–2.9): the floating editor as the draft
+//! surface, recovery into the editor, and realtime parity. A child of `e2e`, so it shares
+//! its harness helpers.
+
+use super::{
+    Check, Session, check, clipboard, held_take, kill_agent, launch, play, run_db, say_fixture,
+    words,
+};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::Duration;
+
+/// Waits for the editor's next event of `kind` (`visible`, `saved`, `snapshot`, …).
+fn editor(s: &mut Session, kind: &str) -> Result<Value> {
+    let v = s.until(&format!("editor {kind}"), |v| {
+        v["editor"].get(kind).is_some()
+    })?;
+    Ok(v["editor"][kind].clone())
+}
+
+/// The editor's state as it reports it (`{"editor":"report"}`).
+fn snapshot(s: &mut Session) -> Result<Value> {
+    s.send(&json!({ "editor": "report" }))?;
+    editor(s, "snapshot")
+}
+
+/// The outcome lines the HUD showed for a gesture.
+fn status_lines(events: &[Value], gesture: &Value) -> Vec<String> {
+    events
+        .iter()
+        .filter(|e| e["hud"] == "done" && &e["gesture"] == gesture)
+        .filter_map(|e| e["status"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `editor-draft` (13 §2.7, §2.8; AC-7.1, AC-8.2, AC-8.3): a take into a secure field is kept
+/// as a draft and lands in the floating editor without focus, nothing posted; `⌘⇧C` copies
+/// it; editor mode then adds a take at the editor's caret (nothing posted), and `⌘↩` sends
+/// the whole draft to its destination, where the target app records it.
+pub(super) fn editor_draft(
+    s: &mut Session,
+    root: &Path,
+    dir: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<String> {
+    let hello = root.join("fixtures/e2e/hello.wav");
+    let target = crate::perf::build_target_app(root)?;
+    let secure_log = dir.join("target-secure.jsonl");
+    crate::perf::launch_target_with(&target, &secure_log, &["--secure"])?;
+    std::thread::sleep(Duration::from_millis(800));
+    let t = held_take(s, &hello, true, 0)?;
+    checks.push(check(
+        "kept_as_draft_secure_field",
+        t["outcome"] == "draft" && t["reason"] == "secure_field",
+        format!("{} {}", t["outcome"], t["reason"]),
+    ));
+    checks.push(check(
+        "draft_went_to_editor",
+        t["editor"] == "draft",
+        t["editor"].to_string(),
+    ));
+    let lines = status_lines(&s.events, &t["gesture"]);
+    checks.push(check(
+        "hud_kept_as_draft_insert",
+        lines.iter().any(|l| l == "⌁ kept as draft · ⌘↩ insert"),
+        format!("{lines:?}"),
+    ));
+    let text = t["text"].as_str().unwrap_or_default().to_owned();
+    let snap = snapshot(s)?;
+    checks.push(check(
+        "editor_shows_draft",
+        snap["visible"] == true && snap["text"] == text.as_str() && !text.is_empty(),
+        snap.to_string(),
+    ));
+    checks.push(check(
+        "editor_destination_is_target",
+        snap["destination"]["bundle_id"]
+            .as_str()
+            .is_some_and(|b| b.contains("parliq") && b.contains("target")),
+        snap["destination"].to_string(),
+    ));
+    let (changes, _) = crate::perf::read_target(&secure_log);
+    checks.push(check(
+        "nothing_posted_to_secure_field",
+        changes.is_empty(),
+        format!("{} changes", changes.len()),
+    ));
+    // The editor's autosave holds the draft (02b drafts, reason `editor`).
+    std::thread::sleep(Duration::from_millis(800));
+    let rows = sqlite_json(
+        "SELECT d.reason AS reason, r.text AS text FROM drafts d \
+         JOIN draft_revisions r ON r.draft_id = d.id AND r.revision = d.head_revision \
+         WHERE d.discarded_at_ms IS NULL ORDER BY d.updated_at_ms DESC",
+    );
+    checks.push(check(
+        "editor_draft_autosaved",
+        rows.iter()
+            .any(|r| r["reason"] == "editor" && r["text"] == text.as_str()),
+        serde_json::to_string(&rows).unwrap_or_default(),
+    ));
+    // ⌘⇧C: copy all (a user-directed clipboard write).
+    s.send(&json!({ "editor": "copy" }))?;
+    editor(s, "copied")?;
+    std::thread::sleep(Duration::from_millis(300));
+    let board = clipboard();
+    checks.push(check(
+        "copy_all_to_clipboard",
+        board == text,
+        format!("{board:?}"),
+    ));
+    takes.push(t);
+    crate::perf::quit_target();
+
+    // Editor mode, destination = the (non-secure) target in front.
+    let log = dir.join("target.jsonl");
+    crate::perf::launch_target(&target, &log)?;
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(&json!({ "output": { "editor_mode": true } }))?;
+    s.until("editor mode on", |v| v["output"]["editor_mode"] == true)?;
+    let t = held_take(s, &hello, true, 0)?;
+    checks.push(check(
+        "editor_mode_take_in_editor",
+        t["editor"] == "mode" && t["outcome"] == "draft",
+        format!("{} {}", t["editor"], t["outcome"]),
+    ));
+    let lines = status_lines(&s.events, &t["gesture"]);
+    checks.push(check(
+        "hud_in_editor",
+        lines.iter().any(|l| l.starts_with("✎ in editor")),
+        format!("{lines:?}"),
+    ));
+    let snap = snapshot(s)?;
+    let doc = snap["text"].as_str().unwrap_or_default().to_owned();
+    let second = t["text"].as_str().unwrap_or_default().trim().to_owned();
+    // 13 §2.8 step 3: joined at the caret with the editor's own text (one space, S9).
+    checks.push(check(
+        "editor_mode_joins_at_caret",
+        doc == format!("{text} {second}") && !second.is_empty(),
+        format!("{doc:?}"),
+    ));
+    let (changes, _) = crate::perf::read_target(&log);
+    checks.push(check(
+        "editor_mode_posts_nothing",
+        changes.is_empty(),
+        format!("{} changes", changes.len()),
+    ));
+    takes.push(t);
+    // ⌘↩ Send: activate the destination (already in front), deliver, verify.
+    crate::perf::focus_target(&target);
+    s.send(&json!({ "editor": "send" }))?;
+    let sent = s.until("editor send result", |v| v.get("sent").is_some())?;
+    checks.push(check(
+        "send_inserted",
+        sent["sent"]["outcome"] == "inserted",
+        sent["sent"].to_string(),
+    ));
+    std::thread::sleep(Duration::from_millis(800));
+    let (changes, _) = crate::perf::read_target(&log);
+    let pasted: Vec<&str> = changes.iter().map(|c| c.inserted.as_str()).collect();
+    checks.push(check(
+        "send_delivers_editor_text",
+        pasted.len() == 1 && pasted[0] == doc,
+        format!("{pasted:?}"),
+    ));
+    let snap = snapshot(s)?;
+    checks.push(check(
+        "editor_new_draft_after_send",
+        snap["text"] == "" && snap["visible"] == false,
+        snap.to_string(),
+    ));
+    s.send(&json!({ "output": { "editor_mode": false } }))?;
+    crate::perf::quit_target();
+    // The Send's clipboard lease restored what Copy put there.
+    Ok(text)
+}
+
+/// `editor-recover` (13 §2.5, AC-21.2, AC-5.3): killed mid-take, the relaunched agent offers
+/// the recovered take in the editor and pastes nothing; then a take cancelled with Esc is
+/// recovered with ⌃⌥Z into the same editor draft.
+pub(super) fn editor_recover(
+    s: &mut Session,
+    app: &Path,
+    root: &Path,
+    dir: &Path,
+    checks: &mut Vec<Check>,
+) -> Result<()> {
+    let hello = root.join("fixtures/e2e/hello.wav");
+    let target = crate::perf::build_target_app(root)?;
+    let log = dir.join("target.jsonl");
+    crate::perf::launch_target(&target, &log)?;
+    std::thread::sleep(Duration::from_millis(800));
+    s.edge("down")?;
+    s.hud("listening")?;
+    let player = play(&hello)?;
+    ensure!(
+        player.wait_with_output()?.status.success(),
+        "fixture playback failed"
+    );
+    // Still holding: let at least one 1 s spool checkpoint cover the speech.
+    std::thread::sleep(Duration::from_millis(1_500));
+    kill_agent();
+    let before = crate::perf::read_target(&log).0.len();
+    launch(app)?;
+    *s = Session::connect(&dir.join("events-after-restart.jsonl"))?;
+    let rec = s.until("recovered drafts", |v| v.get("recovered").is_some())?;
+    let recovered = rec["recovered"]["texts"][0]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    checks.push(check(
+        "recovered_text",
+        words(&recovered) == ["hello", "world"],
+        rec["recovered"].to_string(),
+    ));
+    // The editor's own `visible` line may predate this connection; ask it instead.
+    let snap = snapshot(s)?;
+    checks.push(check(
+        "recovered_offered_in_editor",
+        snap["visible"] == true
+            && snap["text"]
+                .as_str()
+                .is_some_and(|t| t.trim() == recovered.trim()),
+        snap.to_string(),
+    ));
+    // Give a wrong auto-paste every chance to show up before checking.
+    std::thread::sleep(Duration::from_secs(3));
+    let after = crate::perf::read_target(&log).0.len();
+    checks.push(check(
+        "nothing_pasted_on_restart",
+        after == before,
+        format!("target changes {before} before the restart, {after} after"),
+    ));
+
+    // Esc on an accepted take, then ⌃⌥Z: transcribed into the editor, never pasted.
+    crate::perf::focus_target(&target);
+    std::thread::sleep(Duration::from_secs(2));
+    s.edge("down")?;
+    s.hud("listening")?;
+    let player = play(&hello)?;
+    ensure!(
+        player.wait_with_output()?.status.success(),
+        "fixture playback failed"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    s.edge("esc")?;
+    let done = s.until("cancelled outcome", |v| v["hud"] == "done")?;
+    checks.push(check(
+        "hud_cancelled_offers_recover",
+        done["status"] == "cancelled · ⌃⌥Z recover",
+        done["status"].to_string(),
+    ));
+    s.edge("recover")?;
+    let saved = s.until("recovered cancel saved", |v| {
+        v["editor"]["saved"]["text"]
+            .as_str()
+            .is_some_and(|t| words(t).len() >= 4)
+    })?;
+    let doc = saved["editor"]["saved"]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    checks.push(check(
+        "cancelled_take_recovered_into_editor",
+        words(&doc) == ["hello", "world", "hello", "world"],
+        format!("{doc:?}"),
+    ));
+    std::thread::sleep(Duration::from_secs(1));
+    let end = crate::perf::read_target(&log).0.len();
+    checks.push(check(
+        "nothing_pasted_on_recover",
+        end == before,
+        format!("target changes {before} at the start, {end} at the end"),
+    ));
+    crate::perf::quit_target();
+    Ok(())
+}
+
+/// `realtime-parity` (13 §2.9, AC-9.2, 05 §1): the same fixture three times, realtime off,
+/// on, off. With RT on the HUD shows live text (previews reach the HUD); the delivered text
+/// and the engine's raw text are byte-identical across all three.
+pub(super) fn realtime_parity(
+    s: &mut Session,
+    root: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let (wav, _, sha) = say_fixture(root, "5s")?;
+    let run = |s: &mut Session, rt: bool| -> Result<(Value, usize)> {
+        s.send(&json!({ "output": { "realtime": rt } }))?;
+        std::thread::sleep(Duration::from_millis(1_500));
+        let from = s.events.len();
+        let t = held_take(s, &wav, true, 0)?;
+        let previews = s.events[from..]
+            .iter()
+            .filter(|e| e.get("preview").is_some())
+            .count();
+        Ok((t, previews))
+    };
+    let (a, pa) = run(s, false)?;
+    let (b, pb) = run(s, true)?;
+    let (c, pc) = run(s, false)?;
+    checks.push(check(
+        "previews_only_with_rt",
+        pa == 0 && pc == 0 && pb >= 2 && b["previews"].as_u64().unwrap_or(0) >= 2,
+        format!("off {pa}, on {pb} (take says {}), off {pc}", b["previews"]),
+    ));
+    let same = |x: &Value, y: &Value| x["text"] == y["text"] && x["raw_text"] == y["raw_text"];
+    checks.push(check(
+        "delivered_text_byte_identical",
+        same(&a, &b) && same(&b, &c) && a["text"].as_str().is_some_and(|t| !t.is_empty()),
+        format!(
+            "off {:?} | on {:?} | off {:?} (wav sha256 {sha})",
+            a["text"], b["text"], c["text"]
+        ),
+    ));
+    checks.push(check(
+        "all_inserted",
+        [&a, &b, &c].iter().all(|t| t["outcome"] == "inserted"),
+        format!("{} {} {}", a["outcome"], b["outcome"], c["outcome"]),
+    ));
+    takes.extend([a, b, c]);
+    Ok(())
+}
+
+/// Rows of a read-only query on the run's History, as JSON objects.
+fn sqlite_json(q: &str) -> Vec<Value> {
+    let db = run_db().to_string_lossy().into_owned();
+    std::process::Command::new("sqlite3")
+        .args(["-readonly", "-json", &db, q])
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_default()
+}

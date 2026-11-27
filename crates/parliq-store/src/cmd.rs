@@ -68,6 +68,13 @@ pub enum StoreCmd {
     },
     /// Create a draft, or append the next autosaved revision to an existing one.
     DraftSaved(Box<NewDraftRevision>),
+    /// The editor's draft left it (13 §3.2): sent with `⌘↩` (it stays a Paste Last
+    /// candidate) or discarded (`⌘⌫` past its undo window: a tombstone, 02b).
+    DraftClosed {
+        draft: DraftId,
+        end: DraftEnd,
+        at_ms: i64,
+    },
     /// Startup spool reconciliation found an accepted spool take with no store row (its
     /// `TakeAccepted` was lost in the crash) and re-posted `TakeAccepted` for it: mark it
     /// as `Store::open` recovery does, possible-post and never auto-delivered. Stale if the
@@ -172,6 +179,13 @@ pub struct NewAttempt {
     pub trace: serde_json::Value,
 }
 
+/// How a draft left the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftEnd {
+    Sent,
+    Discarded,
+}
+
 #[derive(Clone, Debug)]
 pub struct NewDraftRevision {
     pub draft: DraftId,
@@ -201,6 +215,7 @@ impl StoreCmd {
             StoreCmd::DeliveryRecorded(_) => "delivery_recorded",
             StoreCmd::DeliverySettled { .. } => "delivery_settled",
             StoreCmd::DraftSaved(_) => "draft_saved",
+            StoreCmd::DraftClosed { .. } => "draft_closed",
             StoreCmd::TakeRecovered { .. } => "take_recovered",
             StoreCmd::SetPin { .. } => "set_pin",
             StoreCmd::DeleteTake { .. } => "delete_take",

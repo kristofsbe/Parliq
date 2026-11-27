@@ -8,6 +8,7 @@ pub mod hold;
 pub mod outcome;
 pub mod plan;
 pub mod preflight;
+pub mod route;
 pub mod slot;
 
 pub use clipboard::{ReadMissed, Saturated, SnapshotRead, StallGate};
@@ -18,4 +19,5 @@ pub use outcome::{
 };
 pub use plan::*;
 pub use preflight::{BaselineCheck, FocusCheck, Grace, Preflight};
+pub use route::{TextRoute, after_delivery, before_delivery};
 pub use slot::DispatchSlot;

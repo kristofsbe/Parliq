@@ -33,6 +33,10 @@ pub use parliq_platform::SYNTHETIC_EVENT_TAG as PARLIQ_EVENT_TAG;
 const KEY_ESCAPE: i64 = 53;
 /// The physical V key (same position on ANSI QWERTY and Belgian AZERTY).
 const KEY_V: i64 = 9;
+/// `kVK_ANSI_E`, `kVK_ANSI_R`, `kVK_ANSI_Z`: physical positions, as for ⌃⌥V.
+const KEY_E: i64 = 14;
+const KEY_R: i64 = 15;
+const KEY_Z: i64 = 6;
 /// The talk key (02b `input.talk_key`): its virtual keycode, its sided `NX_DEVICE*KEYMASK`
 /// bit in the event flags, and the modifiers that make its press non-bare (every other
 /// modifier plus its own left-hand twin). Atomics, so a settings change never locks the
@@ -109,10 +113,13 @@ struct Shared {
     bare: AtomicBool,
     gesture_active: AtomicBool,
     paste_last_eligible: AtomicBool,
+    /// ⌃⌥Z is consumed only within 60 s of a recoverable cancel (13 §4.1).
+    recover_eligible: AtomicBool,
     /// An Esc down was consumed; consume its up too.
     esc_held: AtomicBool,
-    /// A ⌃⌥V down was consumed; consume its up too (06: owned down/up pairs).
-    v_held: AtomicBool,
+    /// The key code of a consumed ⌃⌥ chord's down (V, E, R or Z), or -1; its up is
+    /// consumed too (06: owned down/up pairs).
+    chord_held: AtomicI64,
     ordinal: AtomicU64,
     overflow: AtomicU64,
     tap: AtomicPtr<CFMachPort>,
@@ -245,17 +252,24 @@ unsafe extern "C-unwind" fn callback(
             }
             return std::ptr::null_mut();
         }
-        // ⌃⌥V exactly (either Option, no Command/Shift), only when eligible.
+        // The ⌃⌥ globals exactly (either Option, no Command/Shift), 13 §4.1: ⌃⌥V only
+        // with an eligible payload, ⌃⌥Z only within 60 s of a cancel, ⌃⌥E and ⌃⌥R always.
         let exact = CGEventFlags::MaskControl.0 | CGEventFlags::MaskAlternate.0;
         let extra = CGEventFlags::MaskCommand.0 | CGEventFlags::MaskShift.0;
-        if key == KEY_V
+        let global = match key {
+            KEY_V if s.paste_last_eligible.load(Ordering::Relaxed) => Some(Edge::PasteLast),
+            KEY_E => Some(Edge::ToggleEditor),
+            KEY_R => Some(Edge::ToggleRealtime),
+            KEY_Z if s.recover_eligible.load(Ordering::Relaxed) => Some(Edge::RecoverCancelled),
+            _ => None,
+        };
+        if let Some(edge) = global
             && flags & exact == exact
             && flags & extra == 0
-            && s.paste_last_eligible.load(Ordering::Relaxed)
         {
             if !repeat {
-                s.v_held.store(true, Ordering::Relaxed);
-                s.offer(Edge::PasteLast, t);
+                s.chord_held.store(key, Ordering::Relaxed);
+                s.offer(edge, t);
             }
             return std::ptr::null_mut();
         }
@@ -264,7 +278,11 @@ unsafe extern "C-unwind" fn callback(
         }
         return pass;
     }
-    if ty == CGEventType::KeyUp && key == KEY_V && s.v_held.swap(false, Ordering::Relaxed) {
+    if ty == CGEventType::KeyUp
+        && s.chord_held
+            .compare_exchange(key, -1, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
         return std::ptr::null_mut();
     }
     if ty == CGEventType::KeyUp && key == KEY_ESCAPE && s.esc_held.swap(false, Ordering::Relaxed) {
@@ -292,8 +310,9 @@ impl HotkeySource for TapHotkey {
             bare: AtomicBool::new(false),
             gesture_active: AtomicBool::new(false),
             paste_last_eligible: AtomicBool::new(false),
+            recover_eligible: AtomicBool::new(false),
             esc_held: AtomicBool::new(false),
-            v_held: AtomicBool::new(false),
+            chord_held: AtomicI64::new(-1),
             ordinal: AtomicU64::new(0),
             overflow: AtomicU64::new(0),
             tap: AtomicPtr::new(std::ptr::null_mut()),
@@ -329,6 +348,12 @@ impl HotkeySource for TapHotkey {
     fn set_paste_last_eligible(&self, eligible: bool) {
         if let Some(s) = &self.shared {
             s.paste_last_eligible.store(eligible, Ordering::Relaxed);
+        }
+    }
+
+    fn set_recover_eligible(&self, eligible: bool) {
+        if let Some(s) = &self.shared {
+            s.recover_eligible.store(eligible, Ordering::Relaxed);
         }
     }
 

@@ -222,6 +222,7 @@ pub struct NemotronStreamSession {
    - Record `T_enc` exact `SampleIndex` entries into `frame_time_map` starting at `pending_mel_origin`, and advance `pending_mel_origin`.
    - Run `decode_transducer_chunk(...)` ([04-models-runtime.md](04-models-runtime.md) §4.2) → appends `DecodedPiece`s.
 5. If a preview subscriber is attached and `now_ns - last_preview_emit_ns >= 160_000_000`: build `StreamUpdate` (§6.2) and return `Ok(Some(update))`.
+   *As built (M6b, ADR "Realtime preview as built"):* `push` returns `Ok(None)`; the engine thread calls the read-only `EngineSession::preview(&self)` after a push, only for live dictation sessions while the RT toggle subscribes (`EngineHandle::set_preview`), at most every 160 ms per take.
 
 **On `finalize(self: Box<Self>, fence: ReleaseFence)`:**
 1. Flush `mel_fe` through `fence.fence_sample` + synthetic trailing silence (§5.2).

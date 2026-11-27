@@ -162,8 +162,28 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         let app_handle = app.handle();
         sui2::spawn(hud, move || app_handle.quit(), out, BUILD_ID);
     } else {
+        // M6b: the floating editor's overlay spec, registered before `try_run`; nothing
+        // native exists until it first shows (`prewarm: false`).
+        // `--harness-no-editor` (dev-harness): leave it out, the "before" side of
+        // `perf editor-open-close`.
+        let skip = cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--harness-no-editor");
+        // `--harness-editor-gpu keep|<ms>` (dev-harness): the GPU policy compared there.
+        use parliq_ui::editor::GpuPolicy;
+        let gpu = match arg_value(args, "--harness-editor-gpu")
+            .filter(|_| cfg!(feature = "dev-harness"))
+        {
+            Some(v) if v == "keep" => GpuPolicy::Keep,
+            Some(v) if v == "0" => GpuPolicy::ReleaseWhenHidden,
+            Some(v) => v.parse().map_or(GpuPolicy::DEFAULT, |ms| {
+                GpuPolicy::ReleaseAfter(std::time::Duration::from_millis(ms))
+            }),
+            None => GpuPolicy::DEFAULT,
+        };
+        let editor = (!skip).then(|| {
+            std::sync::Arc::new(parliq_ui::editor::RuneEditor::install_with(&mut app, gpu))
+        });
         // Keep the tap, store and instance lock alive for the life of the process.
-        let agent = start_dictation(args, hud)?;
+        let agent = start_dictation(args, hud, editor)?;
         install_menu_bar(&app, Some(&agent));
         app.try_run()
             .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))?;
@@ -195,16 +215,47 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
         }
         None => Box::new(|| {}),
     };
+    let post = |make: fn() -> coordinator::Event| -> Box<dyn Fn() + Send> {
+        match agent {
+            Some(a) => {
+                let mailbox = a.mailbox.clone();
+                Box::new(move || {
+                    mailbox.post(make());
+                })
+            }
+            None => Box::new(|| {}),
+        }
+    };
+    let (toggle_editor, toggle_realtime, recover_cancelled) = (
+        post(|| coordinator::Event::Edge(menu_edge(parliq_platform::Edge::ToggleEditor))),
+        post(|| coordinator::Event::Edge(menu_edge(parliq_platform::Edge::ToggleRealtime))),
+        post(|| coordinator::Event::Edge(menu_edge(parliq_platform::Edge::RecoverCancelled))),
+    );
     app.handle().update(move |_, _| {
         let actions = parliq_macos::agent::MenuActions {
             quit,
             paste_recovered,
             open_studio: Box::new(open_studio),
+            toggle_editor,
+            toggle_realtime,
+            recover_cancelled,
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
         }
     });
+}
+
+/// A menu item as a global-shortcut edge (its twin key, 13 §4.1). Not a key event, so it
+/// never counts as physical timing.
+#[cfg(target_os = "macos")]
+fn menu_edge(edge: parliq_platform::Edge) -> parliq_platform::KeyEdge {
+    parliq_platform::KeyEdge {
+        edge,
+        source: parliq_platform::EdgeSource::Harness,
+        host_ns: parliq_macos::audio::ffi::now_ns(),
+        ordinal: 0,
+    }
 }
 
 /// Menu › Open Studio… (and the harness's `{"studio":"open"}`): Studio on History, reading
@@ -322,6 +373,33 @@ impl coordinator::OutputSink for MacSink {
             .get(&gesture)
             .and_then(|p| p.target_bundle())
             .map(str::to_owned)
+    }
+
+    fn frontmost(&self) -> Option<parliq_platform::Destination> {
+        parliq_macos::activate::frontmost()
+    }
+
+    fn destination(&self, bundle_id: &str) -> Option<parliq_platform::Destination> {
+        parliq_macos::activate::destination(bundle_id)
+    }
+
+    fn activate(
+        &mut self,
+        destination: &parliq_platform::Destination,
+        done: Box<dyn FnOnce(bool) + Send>,
+    ) {
+        let bundle = destination.bundle_id.clone();
+        let spawned = std::thread::Builder::new()
+            .name("parliq-send-activate".into())
+            .spawn(move || {
+                done(parliq_macos::activate::activate(
+                    &bundle,
+                    coordinator::editor::SEND_ACTIVATION_WAIT,
+                ));
+            });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "editor send: activation thread failed to start");
+        }
     }
 
     fn deliver(
@@ -602,6 +680,7 @@ fn load_vocabulary(
 fn start_dictation(
     args: &[String],
     hud: std::sync::Arc<dyn sui2::MeasuredHud>,
+    editor: Option<std::sync::Arc<parliq_ui::editor::RuneEditor>>,
 ) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
     use parliq_core::ResidencyState;
@@ -705,6 +784,16 @@ fn start_dictation(
     ) {
         Ok(log) => coord.set_timings(log),
         Err(e) => tracing::warn!(error = %e, "timing log unavailable"),
+    }
+    // The floating editor (M6b) and realtime previews (display only, 05 §6.2).
+    if let Some(editor) = editor {
+        coord.set_editor(editor);
+    }
+    let preview_mailbox = coord.mailbox();
+    if !engine.observe_preview(Box::new(move |take, update| {
+        preview_mailbox.post(coordinator::Event::Preview { take, update });
+    })) {
+        tracing::warn!("engine preview observer already installed");
     }
     // "warming model" (13 edge states): the engine is loading at processing time.
     let probe = engine.clone();
@@ -835,6 +924,17 @@ fn start_dictation(
                 Some(Err(e)) => tracing::error!(error = %e, "settings unreadable; using defaults"),
                 None => {}
             }
+            // 13 §2.8 step 5: the editor's unsent draft reopens (hidden) after a restart.
+            if let Some(d) = reader.as_ref().and_then(|r| {
+                r.recent_drafts(20)
+                    .map_err(|e| tracing::warn!(error = %e, "drafts unreadable"))
+                    .ok()?
+                    .into_iter()
+                    .find(|d| d.reason == "editor" && !d.sent)
+            }) {
+                tracing::info!(revision = d.head_revision, "editor draft restored");
+                coord.restore_editor_draft(d.draft, d.text, d.head_revision);
+            }
             coord.set_store(store.handle(), reader, model.clone(), manifest);
             (Some(store), Some(lock), Some(report))
         }
@@ -855,6 +955,7 @@ fn start_dictation(
     let mut retention_job = None;
     if let Some(store) = &store {
         let root = history_dir().join("takes");
+        coord.set_spool_root(root.clone());
         // Startup recovery runs on its own thread after dictation is up (03 step 4).
         // It only reads directories of earlier sessions: this session's takes get new ids.
         match (store.reader(), report) {
@@ -956,6 +1057,7 @@ fn start_dictation(
             if let Ok(t) = t.lock() {
                 t.set_gesture_active(f.gesture_active);
                 t.set_paste_last_eligible(f.paste_last_eligible);
+                t.set_recover_eligible(f.recover_eligible);
             }
         }
     });

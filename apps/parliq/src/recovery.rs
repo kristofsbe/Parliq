@@ -54,14 +54,14 @@ pub fn spawn(job: RecoveryJob, mailbox: Mailbox) -> std::io::Result<std::thread:
     std::thread::Builder::new()
         .name("parliq-recovery".into())
         .spawn(move || {
-            let texts = job.run();
-            mailbox.post(Event::Recovered { texts });
+            let (takes, texts) = job.run().into_iter().unzip();
+            mailbox.post(Event::Recovered { texts, takes });
         })
 }
 
 impl RecoveryJob {
-    /// Returns the text of every draft it saved.
-    pub fn run(&self) -> Vec<String> {
+    /// Returns every draft it saved: the take and its text.
+    pub fn run(&self) -> Vec<(TakeId, String)> {
         let entries = match spool::scan(&self.spool_root) {
             Ok(e) => e,
             Err(e) => {
@@ -83,7 +83,7 @@ impl RecoveryJob {
                         continue;
                     }
                     match self.reconcile(&r, &unresolved) {
-                        Ok(Some(text)) => texts.push(text),
+                        Ok(Some(text)) => texts.push((r.take, text)),
                         Ok(None) => {}
                         Err(e) => {
                             tracing::error!(take = %r.take, error = %e, "recovery: take failed");

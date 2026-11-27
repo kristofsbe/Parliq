@@ -37,7 +37,11 @@ use objc2_core_foundation::{
 use objc2_core_graphics::{CGColor, CGPath};
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontManagerRegisterFontsForURL, CTFontManagerScope,
-    kCTFontCascadeListAttribute, kCTFontNameAttribute,
+    kCTFontAttributeName, kCTFontCascadeListAttribute, kCTFontNameAttribute,
+    kCTForegroundColorAttributeName,
+};
+use objc2_foundation::{
+    NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNumber, NSString,
 };
 use objc2_foundation::{NSArray, NSData, NSNumber, NSString, NSValue};
 use objc2_quartz_core::{
@@ -45,6 +49,7 @@ use objc2_quartz_core::{
     kCAAlignmentCenter, kCAAlignmentRight, kCAAnimationDiscrete, kCAFillModeForwards,
     kCAFilterNearest,
 };
+use parliq_core::design::motion;
 use parliq_core::design::piq::hud as atlas;
 use parliq_core::design::sprite::{Mode, State};
 use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
@@ -53,7 +58,7 @@ use parliq_platform::hud::{
     phase_timer, piq_bucket, piq_shows, piq_state, status_text, timer_text,
 };
 use parliq_platform::signpost::{self, Name};
-use parliq_platform::{HudPhase, HudSurface, MeterLevel};
+use parliq_platform::{HudPhase, HudSurface, MeterLevel, Preview};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -76,6 +81,8 @@ struct Shared {
     cue_at: Mutex<Option<Instant>>,
     /// Transactions that changed what the HUD shows (S-UI2's "presents").
     commits: AtomicU64,
+    /// When the last realtime preview was sent to main (13 §2.9: ≤ 1 per 160 ms).
+    preview_at: Mutex<Option<Instant>>,
 }
 
 /// The macOS `HudSurface`. Cheap to clone; every method may be called from any
@@ -164,6 +171,24 @@ impl HudSurface for CaHud {
         self.shared.cue_at.lock().ok().and_then(|at| *at)
     }
 
+    fn preview(&self, preview: Option<Preview>) {
+        if preview.is_some() {
+            let min = std::time::Duration::from_millis(u64::from(motion::RT_MIN_INTERVAL_MS));
+            let Ok(mut at) = self.shared.preview_at.lock() else {
+                return;
+            };
+            let now = Instant::now();
+            if at.is_some_and(|a| now < a + min) {
+                return;
+            }
+            *at = Some(now);
+        }
+        let s = self.shared.clone();
+        DispatchQueue::main().exec_async(move || {
+            with_view(|v| v.set_preview(preview, &s));
+        });
+    }
+
     fn onset_warning(&self, generation: u64) {
         let s = self.shared.clone();
         DispatchQueue::main().exec_async(move || {
@@ -242,7 +267,13 @@ struct Colors {
 }
 
 struct HudView {
-    _panel: Retained<NSPanel>,
+    panel: Retained<NSPanel>,
+    /// The panel's bottom centre on screen: it grows around it for realtime text.
+    anchor: CGPoint,
+    /// Realtime text (13 §2.9): two lines under the bars while a preview shows.
+    rt_text: Retained<CATextLayer>,
+    rt: bool,
+    rt_font: CFRetained<CTFont>,
     root: Retained<CALayer>,
     shadow: Retained<CALayer>,
     bubble: Retained<CALayer>,
@@ -292,13 +323,14 @@ impl HudView {
         let screen = NSScreen::mainScreen(mtm);
         let scale = screen.as_ref().map_or(2.0, |s| s.backingScaleFactor());
         // 13 §3.1.1: bottom centre, `DOCK_GAP` above the Dock (the visible frame's bottom).
-        let origin = screen.as_ref().map_or(CGPoint::new(0.0, 0.0), |s| {
+        let anchor = screen.as_ref().map_or(CGPoint::new(pw / 2.0, 0.0), |s| {
             let f = s.visibleFrame();
             CGPoint::new(
-                f.origin.x + (f.size.width - pw) / 2.0,
+                f.origin.x + f.size.width / 2.0,
                 f.origin.y + f64::from(dims::DOCK_GAP),
             )
         });
+        let origin = CGPoint::new(anchor.x - pw / 2.0, anchor.y);
 
         let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -428,13 +460,25 @@ impl HudView {
         warn.setForegroundColor(Some(&colors.paper));
         warn.setHidden(true);
         bubble.addSublayer(&warn);
+        // Realtime text: Space Grotesk 13/18, two lines, wrapped (13 §2.9).
+        let rt_text = text_layer(scale, rect(PAD, h, f64::from(dims::W_RT) - 2.0 * PAD, 36.0));
+        rt_text.setWrapped(true);
+        rt_text.setHidden(true);
+        bubble.addSublayer(&rt_text);
+        // SAFETY: a valid name and size; Core Text falls back if the family is missing.
+        let rt_font =
+            unsafe { CTFont::with_name(&CFString::from_str(fonts::SANS), 13.0, std::ptr::null()) };
 
         // Ordered in once and never out: a hidden root draws nothing, and the
         // reveal is a layer change instead of a window ordering (S-UI2).
         panel.orderFrontRegardless();
 
         let v = Self {
-            _panel: panel,
+            panel,
+            anchor,
+            rt_text,
+            rt: false,
+            rt_font,
             root,
             shadow,
             bubble,
@@ -476,13 +520,99 @@ impl HudView {
         self.secs = 0;
         self.cue_pending = phase == HudPhase::Listening;
         self.onset = false;
+        // Realtime text lives only while listening or finishing; any other state shrinks
+        // the bubble back (the outcome line is the normal one).
+        let keep_rt = self.rt && matches!(phase, HudPhase::Listening | HudPhase::Processing);
         self.commit(shared, |v| {
+            if !keep_rt {
+                v.set_rt(false);
+            }
             v.apply_phase();
             v.apply_bars();
         });
         if first_frame {
             signpost::end(Name::HudFirstFrame, generation);
         }
+    }
+
+    /// 13 §2.9: stable preview in paper, tentative in ash, under the bars; the bubble grows
+    /// to `W_RT × H_RT` around its bottom centre. `None` shrinks it back.
+    fn set_preview(&mut self, preview: Option<Preview>, shared: &Shared) {
+        match preview {
+            Some(p)
+                if p.generation == self.generation
+                    && matches!(self.phase, HudPhase::Listening | HudPhase::Processing) =>
+            {
+                let text = self.rt_string(&p);
+                self.commit(shared, |v| {
+                    v.set_rt(true);
+                    let obj: &AnyObject = &text;
+                    // SAFETY: CATextLayer accepts an NSAttributedString.
+                    unsafe { v.rt_text.setString(Some(obj)) };
+                });
+            }
+            Some(_) => {}
+            None if self.rt => self.commit(shared, |v| v.set_rt(false)),
+            None => {}
+        }
+    }
+
+    /// The last two lines' worth of preview: whole words, stable then tentative.
+    fn rt_string(&self, p: &Preview) -> Retained<NSMutableAttributedString> {
+        const KEEP: usize = 110;
+        let skip = p.stable.chars().count().saturating_sub(KEEP);
+        let mut stable: String = p.stable.chars().skip(skip).collect();
+        if skip > 0
+            && let Some(i) = stable.find(' ')
+        {
+            stable = format!("…{}", &stable[i..]);
+        }
+        let out = NSMutableAttributedString::new();
+        let tentative = if stable.is_empty() || p.tentative.is_empty() {
+            p.tentative.clone()
+        } else {
+            format!(" {}", p.tentative)
+        };
+        for (text, color) in [
+            (stable.as_str(), &self.colors.paper),
+            (tentative.as_str(), &self.colors.ash),
+            ("▌", &self.colors.ember),
+        ] {
+            out.appendAttributedString(&attributed(text, &self.rt_font, color));
+        }
+        out
+    }
+
+    /// Grows (or shrinks) the panel and bubble for realtime text, around the bottom centre.
+    fn set_rt(&mut self, on: bool) {
+        if on == self.rt {
+            return;
+        }
+        self.rt = on;
+        let (w, h) = if on {
+            (f64::from(dims::W_RT), f64::from(dims::H_RT))
+        } else {
+            (f64::from(dims::W), f64::from(dims::H))
+        };
+        let s = f64::from(dims::SHADOW);
+        let (pw, ph) = (w + s, h + s);
+        self.panel.setFrame_display(
+            CGRect::new(
+                CGPoint::new(self.anchor.x - pw / 2.0, self.anchor.y),
+                CGSize::new(pw, ph),
+            ),
+            false,
+        );
+        if let Some(host) = self.root.superlayer() {
+            host.setFrame(rect(0.0, 0.0, pw, ph));
+        }
+        self.root.setFrame(rect(0.0, 0.0, pw, ph));
+        self.shadow.setFrame(rect(s, s, w, h));
+        self.bubble.setFrame(rect(0.0, 0.0, w, h));
+        let line = (f64::from(dims::H) - LINE_H) / 2.0;
+        self.timer
+            .setFrame(rect(w - PAD - TIMER_W, line, TIMER_W, LINE_H));
+        self.rt_text.setHidden(!on);
     }
 
     fn set_onset(&mut self, generation: u64, on: bool, shared: &Shared) {
@@ -734,6 +864,23 @@ fn frame_rect(state: State, i: u32) -> CGRect {
 /// 13 §5.8: under Reduce Motion Piq holds a still frame.
 fn reduce_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// One run of text in `font` and `color`, as Core Text attributes CATextLayer draws.
+fn attributed(text: &str, font: &CTFont, color: &CGColor) -> Retained<NSAttributedString> {
+    // SAFETY: the keys are Core Text attribute names (CFString, toll-free bridged to
+    // NSString) and the values a CTFont and a CGColor, which CATextLayer reads as such.
+    unsafe {
+        let keys: [&CFString; 2] = [kCTFontAttributeName, kCTForegroundColorAttributeName];
+        let values: [&CFType; 2] = [font, color];
+        let attrs = CFDictionary::from_slices(&keys, &values);
+        let dict = &*(attrs.as_opaque() as *const _ as *const NSDictionary<NSString, AnyObject>);
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(),
+            &NSString::from_str(text),
+            Some(dict),
+        )
+    }
 }
 
 fn text_layer(scale: CGFloat, frame: CGRect) -> Retained<CATextLayer> {

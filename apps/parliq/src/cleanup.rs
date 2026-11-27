@@ -6,7 +6,8 @@
 //! Portable: no platform code.
 
 use parliq_clean::{
-    CleanConfig, CleanInput, CleanProfile, Lists, Rules, Scratch, StageSet, Style, Target, clean,
+    CaretView, CleanConfig, CleanInput, CleanProfile, Lists, Rules, Scratch, StageSet, Style,
+    Target, clean,
 };
 use parliq_core::Transcript;
 use parliq_core::settings::{CleanupSettings, CleanupStages};
@@ -206,14 +207,30 @@ impl Cleaner {
     }
 
     /// Cleans the finalized transcript with the take's frozen `rules`. `id` keys the
-    /// `clean.pipeline` signpost (gesture).
-    pub fn run(&mut self, tr: &Transcript, take: &TakeCleanup, rules: &Rules, id: u64) -> Cleaned {
+    /// `clean.pipeline` signpost (gesture). `before`: the editor's own text before its caret
+    /// when the take goes to the editor (13 §2.8 step 3, S9 join); otherwise none.
+    pub fn run(
+        &mut self,
+        tr: &Transcript,
+        take: &TakeCleanup,
+        rules: &Rules,
+        id: u64,
+        before: Option<&str>,
+    ) -> Cleaned {
+        let target = match before {
+            Some(before) => Target::Caret(CaretView {
+                before,
+                after: "",
+                single_line: false,
+            }),
+            // No caret context for a paste yet (06 prepared delivery reads it later):
+            // standalone text, no guessed leading space, multi-line.
+            None => Target::Standalone { single_line: false },
+        };
         let input = CleanInput {
             transcript: tr,
             style: take.style,
-            // No caret context yet (06 prepared delivery reads it later): standalone text,
-            // no guessed leading space, multi-line.
-            target: Target::Standalone { single_line: false },
+            target,
             screen_terms: &[],
             lists: Some(take.lists),
         };

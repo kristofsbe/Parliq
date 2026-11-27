@@ -57,6 +57,8 @@ read-fonts = { version = "0.41", default-features = false, features = ["std"] }
 
 # UI: Rune at Hex's tested pin. Bump together with every [patch.crates-io] entry below.
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false, features = ["accessibility"] }
+# The floating editor's `TextArea` (13 §3.2). No syntax highlighter: the agent stays light.
+rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false }
 
 # native (platform and engine-backend crates only; enforced by `xtask lint`)
 objc2 = "0.6"
