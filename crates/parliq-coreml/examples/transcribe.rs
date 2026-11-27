@@ -1,5 +1,6 @@
 //! Transcribes 16 kHz mono WAVs with the M1 engine:
-//! `transcribe [--models DIR] [--decoder coreml|accelerate|cpu] a.wav ...`.
+//! `transcribe [--models DIR] [--decoder coreml|accelerate|cpu] [--term T]... a.wav ...`.
+//! With `--term`, each file is also decoded with those terms in the shadow trie (04 §8.1).
 //! `--models` defaults to `$PARLIQ_MODELS/nemotron-en` or `~/parliq-models/nemotron-en`.
 //! Prints the process footprint after load + prewarm and after the last file (S2b compares
 //! decoders in fresh processes this way).
@@ -13,7 +14,7 @@ fn main() {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use parliq_coreml::footprint;
     use parliq_coreml::nemotron::{DecoderKind, NemotronEngine};
-    use parliq_engine::{BiasContext, CancelToken, InferencePriority, SpeechEngine};
+    use parliq_engine::{BiasContext, BiasTerm, CancelToken, InferencePriority, SpeechEngine};
     use std::path::PathBuf;
     use std::time::Instant;
 
@@ -24,11 +25,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("set HOME or PARLIQ_MODELS")?
         .join("nemotron-en");
     let mut kind = DecoderKind::CoreMlStep;
+    let mut terms = Vec::new();
     loop {
         match args.peek().map(String::as_str) {
             Some("--models") => {
                 args.next();
                 models = PathBuf::from(args.next().ok_or("--models needs a path")?);
+            }
+            Some("--term") => {
+                args.next();
+                let canonical = args.next().ok_or("--term needs a term")?;
+                terms.push(BiasTerm {
+                    term_id: terms.len() as u32 + 1,
+                    canonical,
+                    typed: None,
+                    sounds_like: Vec::new(),
+                    weight_scale: 1.0,
+                });
             }
             Some("--decoder") => {
                 args.next();
@@ -67,6 +80,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             t.text,
             t.stats
         );
+        if !terms.is_empty() {
+            let bias = BiasContext {
+                language: None,
+                terms: terms.clone(),
+                boost_nats: BiasContext::NORMAL_BOOST,
+            };
+            let b = engine.transcribe_batch(
+                &audio,
+                &bias,
+                InferencePriority::Dictation,
+                &CancelToken::default(),
+            )?;
+            println!("  biased: {}\n  stats {:?}", b.text, b.stats);
+        }
     }
     let f = footprint::current()?;
     println!(
