@@ -167,3 +167,16 @@ pub trait IpcTransport: Send {
     /// closed and logged by the transport and never returned.
     fn accept(&mut self) -> std::io::Result<(Self::Conn, PeerCredentials)>;
 }
+
+/// Freezes and thaws an owned child process: the Labs worker when a pause misses its
+/// grace (02b §Worker protocol, ADR "bench freeze"). macOS and Linux (M8) send `SIGSTOP`
+/// and `SIGCONT`; Windows (M7) can use `NtSuspendProcess` / `NtResumeProcess`.
+///
+/// The caller passes only the PID of its own child that it has not yet reaped, and calls
+/// under the same lock that guards the reap, so the PID can't have been reused. Both calls
+/// are one non-blocking system call: no allocation, lock or I/O.
+/// **Thread:** any.
+pub trait ProcessSuspend: Send + Sync {
+    fn suspend(&self, pid: u32) -> std::io::Result<()>;
+    fn resume(&self, pid: u32) -> std::io::Result<()>;
+}
