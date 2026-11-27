@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "nb-whisper-medium-q5",
+  "display_name": "NB-Whisper Medium (Q5_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "whisper",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by NbAiLab (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "openai/whisper-medium",
+    "upstream_sha": "0ed074d5",
+    "export_repo": "NbAiLab/nb-whisper-medium",
+    "export_sha": "0ed074d5985bd56ca4140159a9dbffbc3fb5117e"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/NbAiLab/nb-whisper-medium/resolve/0ed074d5985bd56ca4140159a9dbffbc3fb5117e/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "no"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "whisper",
+      "variant": "q5_0",
+      "stt_variant": "whisper-medium"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "ggml-model-q5_0.bin",
+      "bytes": 539212484,
+      "sha256": "18733de634af639a43b0f8c5f5a2ea0920de4c5b32a5570ec130981581c0e5e7"
+    }
+  ],
+  "root_sha256": "c91ff16d5f7de92224c9ca50615726483b5e5b6e07482d90d0024bf5b9852c12",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 6.68,
+        "language": "no",
+        "dataset": "FLEURS test",
+        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~17x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+    },
+    "source_url": "https://huggingface.co/NbAiLab/nb-whisper-medium/tree/0ed074d5985bd56ca4140159a9dbffbc3fb5117e"
+  }
+}

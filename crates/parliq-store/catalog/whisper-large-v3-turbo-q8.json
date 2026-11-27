@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "whisper-large-v3-turbo-q8",
+  "display_name": "Whisper large-v3-turbo (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "whisper",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "openai/whisper-large-v3-turbo",
+    "upstream_sha": "unrecorded",
+    "export_repo": "handy-computer/whisper-large-v3-turbo-gguf",
+    "export_sha": "d222c9f621c1128299248f2ded4d8a1820519780"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/resolve/d222c9f621c1128299248f2ded4d8a1820519780/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "*"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "whisper",
+      "variant": "q8_0",
+      "stt_variant": "whisper-large-v3-turbo"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "whisper-large-v3-turbo-Q8_0.gguf",
+      "bytes": 886381824,
+      "sha256": "d5e65f2b0828802ae2c231673d31982cebe3a778c95d9494a9f3efee6bd17448"
+    }
+  ],
+  "root_sha256": "bfdc41f85446750bce966328f0cb7582d8f823c1fd2e3eabc693760537592ed6",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 2.01,
+        "language": "en",
+        "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); dataset and conditions not recorded"
+      }
+    ],
+    "speed": {
+      "realtime": "~19x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+    },
+    "source_url": "https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/tree/d222c9f621c1128299248f2ded4d8a1820519780"
+  }
+}

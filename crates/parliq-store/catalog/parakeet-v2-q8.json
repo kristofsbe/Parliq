@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "parakeet-v2-q8",
+  "display_name": "Parakeet v2 (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-4.0",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "nvidia/parakeet-tdt-0.6b-v2",
+    "upstream_sha": "unrecorded",
+    "export_repo": "handy-computer/parakeet-tdt-0.6b-v2-gguf",
+    "export_sha": "07cee0616125a08ef619729bb47f40ef747e4bc4"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/07cee0616125a08ef619729bb47f40ef747e4bc4/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "en"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "tdt-0.6b-v2"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "parakeet-tdt-0.6b-v2-Q8_0.gguf",
+      "bytes": 729574912,
+      "sha256": "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa"
+    }
+  ],
+  "root_sha256": "24685ab0798ef765cd57995eaa9f233a6f2feb15616deec9089fcdc20889d206",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 1.69,
+        "language": "en",
+        "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); dataset and conditions not recorded"
+      }
+    ],
+    "speed": {
+      "realtime": "~55x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+    },
+    "source_url": "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/tree/07cee0616125a08ef619729bb47f40ef747e4bc4"
+  }
+}

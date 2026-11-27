@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "parakeet-unified-en-q8",
+  "display_name": "Parakeet Unified English (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-4.0",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "nvidia/parakeet-unified-en-0.6b",
+    "upstream_sha": "unrecorded",
+    "export_repo": "handy-computer/parakeet-unified-en-0.6b-gguf",
+    "export_sha": "7e948f21b7bdbac698d3318db9d350f1096f3b6c"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c/"
+  },
+  "capabilities": {
+    "streaming": "native",
+    "languages": [
+      "en"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "unified-en-0.6b"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "parakeet-unified-en-0.6b-Q8_0.gguf",
+      "bytes": 731357568,
+      "sha256": "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795"
+    }
+  ],
+  "root_sha256": "4ba6e867e83d167cbac5e747ee07d81787e9d05464a4a6291ad7aaf2d4711bde",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 1.6,
+        "language": "en",
+        "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); dataset and conditions not recorded"
+      }
+    ],
+    "speed": {
+      "realtime": "~163x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+    },
+    "source_url": "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/tree/7e948f21b7bdbac698d3318db9d350f1096f3b6c"
+  }
+}

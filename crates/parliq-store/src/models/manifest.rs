@@ -40,6 +40,100 @@ pub struct Manifest {
     pub artifacts: Vec<Artifact>,
     /// See [`root_sha256`].
     pub root_sha256: Sha256,
+    /// What Settings › Model shows beyond the contract: published error rates and speed,
+    /// each with its source (display only, never read by an adapter). Additive to v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
+}
+
+/// Published figures about a model, as its publisher (or Hex's catalog) states them.
+/// Nothing here is a Parliq measurement: `xtask perf` and Labs make those.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub error_rates: Vec<PublishedRate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<PublishedSpeed>,
+    /// The pinned page the license and figures were read from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+}
+
+/// One published error rate (lower is better).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublishedRate {
+    /// `wer` or `cer`.
+    pub metric: String,
+    pub percent: f64,
+    pub language: String,
+    /// The dataset and split, when the source names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<String>,
+    /// Plain text naming where the figure comes from.
+    pub source: String,
+}
+
+impl PublishedRate {
+    /// `1.60 % WER (en, LibriSpeech test-clean)`.
+    pub fn label(&self) -> String {
+        let data = match &self.dataset {
+            Some(d) => format!("{}, {d}", self.language),
+            None => self.language.clone(),
+        };
+        format!(
+            "{:.2} % {} ({data})",
+            self.percent,
+            self.metric.to_uppercase()
+        )
+    }
+}
+
+/// An upstream speed figure (times real time) whose hardware and method are its source's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublishedSpeed {
+    pub realtime: String,
+    pub source: String,
+}
+
+/// The capability fields the registry and Settings read (04 §6.2 `capabilities`); the
+/// adapter checks the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Caps {
+    /// ISO codes, or `*` for any language.
+    pub languages: Vec<String>,
+    /// Transcribes while the key is held (`cache_aware`, `native`, `buffered`); `none` is
+    /// a batch model that transcribes after release.
+    pub streams: bool,
+    pub auto_language_detect: bool,
+    /// Takes a language hint (a prompt or a decoder token).
+    pub accepts_language_hint: bool,
+}
+
+impl Caps {
+    /// The language choices Settings offers: `auto` when the model detects the language
+    /// or declares none, then its languages when it takes a hint. Empty when there is
+    /// nothing to choose (one language, or no hint input).
+    pub fn language_choices(&self) -> Vec<String> {
+        if !self.accepts_language_hint {
+            return Vec::new();
+        }
+        let listed: Vec<&String> = self.languages.iter().filter(|l| *l != "*").collect();
+        let mut out = Vec::new();
+        if self.auto_language_detect || listed.is_empty() {
+            out.push("auto".to_owned());
+        }
+        out.extend(listed.into_iter().cloned());
+        if out.len() <= 1 { Vec::new() } else { out }
+    }
+
+    /// `choice` if this model offers it, else `None` (auto): a model switch never keeps a
+    /// language the new model can't take.
+    pub fn language_for(&self, choice: Option<&str>) -> Option<String> {
+        let c = choice?;
+        self.language_choices()
+            .into_iter()
+            .find(|l| l == c && l != "auto")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -169,6 +263,24 @@ impl Manifest {
         self.artifacts.iter().map(|a| a.bytes).sum()
     }
 
+    /// The capability fields Settings and the registry read (absent fields read false).
+    pub fn caps(&self) -> Caps {
+        let c = &self.capabilities;
+        Caps {
+            languages: c["languages"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|l| l.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            streams: !matches!(c["streaming"].as_str(), None | Some("none")),
+            auto_language_detect: c["auto_language_detect"].as_bool().unwrap_or(false),
+            accepts_language_hint: c["accepts_language_hint"].as_bool().unwrap_or(false),
+        }
+    }
+
     /// The digest History records with every take (`ModelRef.sha256`).
     pub fn model_ref(&self) -> crate::ModelRef {
         crate::ModelRef {
@@ -258,6 +370,7 @@ mod tests {
             decoder_config: serde_json::Value::Null,
             root_sha256: root_sha256(&artifacts),
             artifacts,
+            card: None,
         }
     }
 

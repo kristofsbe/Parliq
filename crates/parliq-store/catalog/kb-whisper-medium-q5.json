@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "kb-whisper-medium-q5",
+  "display_name": "KB-Whisper Medium (Q5_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "whisper",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by KBLab (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "openai/whisper-medium",
+    "upstream_sha": "0abe10b9",
+    "export_repo": "KBLab/kb-whisper-medium",
+    "export_sha": "0abe10b9d7f75d0902656e5c06c5c4d549604dc5"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/KBLab/kb-whisper-medium/resolve/0abe10b9d7f75d0902656e5c06c5c4d549604dc5/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "sv"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "whisper",
+      "variant": "q5_0",
+      "stt_variant": "whisper-medium"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "ggml-model-q5_0.bin",
+      "bytes": 539212484,
+      "sha256": "7f8762e0ade9e0073674c0d5acae942a0b1ea98add9baa008ee89c94eaba43d0"
+    }
+  ],
+  "root_sha256": "dbee553bb0fa48b1631abd8e47671670e8af70242440b24f1b18ecadf6b6df01",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 6.6,
+        "language": "sv",
+        "dataset": "FLEURS test",
+        "source": "KBLab's model card (default checkpoint), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~17x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); NB-Whisper Medium's figure (same graph and quantization)"
+    },
+    "source_url": "https://huggingface.co/KBLab/kb-whisper-medium/tree/0abe10b9d7f75d0902656e5c06c5c4d549604dc5"
+  }
+}

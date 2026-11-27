@@ -8,12 +8,20 @@
 //! ever visible under its final name. Startup trusts a receipt whose `(size, mtime_ns,
 //! inode)` stamps still match and re-hashes otherwise.
 //!
-//! The only network code is [`HttpSource`] behind the `download` feature (AGENTS.md
-//! privacy rule: pinned URLs, SHA-256 checked).
+//! The only network code is behind the `download` feature (AGENTS.md privacy rule):
+//! [`HttpSource`] (pinned URLs, SHA-256 checked) and [`hf::HfClient`] (the Hugging Face
+//! metadata calls made when the user adds a model, ADR-0XX).
+//!
+//! Besides the compiled-in catalog, `models/user-catalog/<id>.json` holds the pins of models
+//! the user added from Hugging Face (same schema, `custom-<16hex>` ids, installed under
+//! `custom/`); a GGUF added from disk is installed under `custom/` with no download URL.
 
 pub mod catalog;
+mod catalog_gguf;
 #[cfg(feature = "download")]
 mod download;
+pub mod gguf;
+pub mod hf;
 pub mod manifest;
 
 pub use catalog::{DEFAULT_MODEL, KNOWN_ADAPTERS, default_model};
@@ -32,6 +40,8 @@ use std::path::{Path, PathBuf};
 /// Cross-process mutex for every registry write (04 §6.1).
 pub const LOCK_FILE: &str = ".download.lock";
 const PARTIAL_SUFFIX: &str = ".partial";
+/// User-added pins (Hugging Face), one `<id>.json` manifest each.
+pub const USER_CATALOG: &str = "user-catalog";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -91,6 +101,9 @@ pub enum ModelError {
     InUse(ModelId),
     #[error(transparent)]
     BadId(#[from] parliq_core::IdError),
+    /// A GGUF file or manifest the transcribe.cpp contract refuses.
+    #[error("{0}")]
+    Gguf(#[from] gguf::GgufError),
 }
 
 pub(crate) fn io_err(path: &Path) -> impl FnOnce(io::Error) -> ModelError + '_ {
@@ -245,6 +258,49 @@ impl ArtifactSource for LocalDir {
     }
 }
 
+/// One file on disk supplying a manifest's single artifact (a GGUF added from disk), copied
+/// with `std::fs::copy` (an APFS clone on the same volume).
+struct SingleFile {
+    file: PathBuf,
+    label: String,
+}
+
+impl ArtifactSource for SingleFile {
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn supply(&mut self, art: &Artifact, dst: &Path) -> Result<bool, ModelError> {
+        match fs::metadata(&self.file) {
+            Ok(md) if md.is_file() && md.len() == art.bytes => {}
+            _ => return Ok(false),
+        }
+        let _ = fs::remove_file(dst);
+        let copied = fs::copy(&self.file, dst)
+            .and_then(|_| File::options().write(true).open(dst)?.sync_all());
+        if let Err(e) = copied {
+            let _ = fs::remove_file(dst);
+            return Err(io_err(&self.file)(e));
+        }
+        Ok(true)
+    }
+}
+
+/// A streamed SHA-256 of a whole file.
+pub fn hash_file(path: &Path) -> Result<Sha256, ModelError> {
+    let mut f = File::open(path).map_err(io_err(path))?;
+    let mut h = sha2::Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).map_err(io_err(path))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(Sha256(h.finalize().into()))
+}
+
 /// The S1 fetch locations the default model migrates from: `$PARLIQ_MODELS/nemotron-en`,
 /// then `~/parliq-models/nemotron-en` (often a symlink; it is followed).
 pub fn legacy_s1_dirs(parliq_models: Option<std::ffi::OsString>, home: &Path) -> Vec<PathBuf> {
@@ -279,23 +335,137 @@ impl Registry {
         }
     }
 
+    /// The compiled-in pins for `id`, else the user's (a Hugging Face add).
     fn pinned(&self, id: &ModelId) -> Option<Manifest> {
-        self.catalog.iter().find(|m| &m.id == id).cloned()
+        self.catalog
+            .iter()
+            .find(|m| &m.id == id)
+            .cloned()
+            .or_else(|| self.user_entry(id))
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    /// Every compiled-in manifest, in catalog order.
+    pub fn catalog(&self) -> &[Manifest] {
+        &self.catalog
+    }
+
+    /// Catalog ids live under `catalog/`, everything else (imports, user adds) under
+    /// `custom/`.
     fn locate(&self, id: &ModelId) -> (Location, Option<Manifest>, PathBuf) {
         let pinned = self.pinned(id);
-        let loc = if pinned.is_some() {
+        let loc = if self.catalog.iter().any(|m| &m.id == id) {
             Location::Catalog
         } else {
             Location::Custom
         };
         let dir = self.root.join(loc.as_str()).join(id.as_str());
         (loc, pinned, dir)
+    }
+
+    fn user_path(&self, id: &ModelId) -> PathBuf {
+        self.root.join(USER_CATALOG).join(format!("{id}.json"))
+    }
+
+    /// A user-added pin set, if `id` has one that parses and validates.
+    pub fn user_entry(&self, id: &ModelId) -> Option<Manifest> {
+        let m = read_manifest(&self.user_path(id)).ok()?;
+        (&m.id == id).then_some(m)
+    }
+
+    /// The user's added pins, by id. A malformed file is skipped with a warning.
+    pub fn user_entries(&self) -> Vec<Manifest> {
+        let dir = self.root.join(USER_CATALOG);
+        let mut out: Vec<Manifest> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| {
+                read_manifest(&e.path())
+                    .map_err(|err| tracing::warn!(error = %err, "user model pins skipped"))
+                    .ok()
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        out
+    }
+
+    /// Ids installed under `custom/` (imports and user adds), sorted.
+    pub fn custom_installed(&self) -> Vec<ModelId> {
+        let mut ids: Vec<ModelId> = fs::read_dir(self.root.join(Location::Custom.as_str()))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().join(MANIFEST_FILE).is_file())
+            .filter_map(|e| ModelId::new(e.file_name().to_string_lossy().into_owned()).ok())
+            .collect();
+        ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        ids
+    }
+
+    /// The manifest an installed or pinned model has: the installed copy's, else its pins.
+    pub fn manifest(&self, id: &ModelId) -> Option<Manifest> {
+        let (_, pinned, dir) = self.locate(id);
+        read_manifest(&dir.join(MANIFEST_FILE)).ok().or(pinned)
+    }
+
+    /// Saves a user-added pin set (a Hugging Face add, ADR-0XX): GGUF only, never a
+    /// catalog id. Saving the same id again replaces its pins (re-adding updates them).
+    pub fn add_user(&self, m: &Manifest) -> Result<(), ModelError> {
+        gguf::validate(m)?;
+        if self.catalog.iter().any(|c| c.id == m.id) {
+            return Err(ModelError::PinMismatch(m.id.clone()));
+        }
+        let _lock = self.lock()?;
+        let dir = self.root.join(USER_CATALOG);
+        fs::create_dir_all(&dir).map_err(io_err(&dir))?;
+        write_json_atomic(&self.user_path(&m.id), m)
+    }
+
+    /// Hashes a GGUF file on disk, checks its header against the transcribe.cpp contract
+    /// and copies it into `custom/` (ADR-0XX "add a GGUF file from disk").
+    pub fn import_gguf_file(&self, path: &Path) -> Result<InstalledModel, ModelError> {
+        let md = fs::metadata(path).map_err(io_err(path))?;
+        if !md.is_file() {
+            return Err(ModelError::Missing(path.display().to_string()));
+        }
+        let header = gguf::read_file_header(path).map_err(|e| match e.into_inner() {
+            Some(inner) => match inner.downcast::<gguf::GgufError>() {
+                Ok(g) => ModelError::Gguf(*g),
+                Err(other) => ModelError::Io {
+                    path: path.to_path_buf(),
+                    source: io::Error::other(other),
+                },
+            },
+            None => ModelError::Missing(path.display().to_string()),
+        })?;
+        gguf::supported(&header)?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sha256 = hash_file(path)?;
+        let m = gguf::user_manifest(
+            &header,
+            &gguf::FileOrigin {
+                repo: None,
+                commit: None,
+                path: name.clone(),
+                bytes: md.len(),
+                sha256,
+                card_license: None,
+            },
+        )?;
+        let mut src = SingleFile {
+            file: path.to_path_buf(),
+            label: path.display().to_string(),
+        };
+        let id = m.id.clone();
+        self.install(&m, Location::Custom, &id, &mut [&mut src], &mut |_, _| {})
     }
 
     pub fn status(&self, id: &ModelId) -> ModelStatus {
@@ -480,7 +650,8 @@ impl Registry {
             .map(|l| l as &mut dyn ArtifactSource)
             .collect();
         sources.push(&mut http);
-        self.install(&pinned, Location::Catalog, id, &mut sources, progress)
+        let (location, _, _) = self.locate(id);
+        self.install(&pinned, location, id, &mut sources, progress)
     }
 
     /// Stage, verify, write the receipt, rename into place (04 §6.3). Holds the registry
@@ -549,9 +720,25 @@ impl Registry {
     /// Deletes an installed model or a paused download (13 §2.11) and returns the bytes
     /// freed. Only the manifest's pinned artifacts and the registry's own files
     /// (`manifest.json`, the receipt) are removed, then the directories they leave empty:
-    /// anything else someone put there stays. The caller refuses the model in use.
+    /// anything else someone put there stays. A user-added model's pins go too, so it
+    /// leaves the list (re-adding it is how it comes back). The caller refuses the model in
+    /// use.
     pub fn remove(&self, id: &ModelId) -> Result<u64, ModelError> {
         let _lock = self.lock()?;
+        // Files first, while the pins still name a paused download's artifacts.
+        let freed = self.remove_files(id);
+        let user = self.user_path(id);
+        let forgot = user.is_file() && fs::remove_file(&user).is_ok();
+        match freed {
+            Ok(0) | Err(ModelError::NotInstalled(_)) if forgot => {
+                tracing::info!(model = %id, "user model pins removed");
+                Ok(0)
+            }
+            other => other,
+        }
+    }
+
+    fn remove_files(&self, id: &ModelId) -> Result<u64, ModelError> {
         let (_, pinned, dir) = self.locate(id);
         let installed = read_manifest(&dir.join(MANIFEST_FILE)).ok();
         let Some(m) = installed.clone().or(pinned) else {

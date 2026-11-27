@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "qwencleo-asr-1.7b-q8",
+  "display_name": "QwenCleo-ASR 1.7B (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "qwen3_asr",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by reomar15 (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "mohammedaly22/QwenCleo-ASR",
+    "upstream_sha": "50f6b901",
+    "export_repo": "reomar15/QwenCleo-ASR-transcribe-cpp-GGUF",
+    "export_sha": "08c66976a0496e1e3f1a88965eea123631e634fa"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/reomar15/QwenCleo-ASR-transcribe-cpp-GGUF/resolve/08c66976a0496e1e3f1a88965eea123631e634fa/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "ar"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "qwen3_asr",
+      "variant": "q8_0",
+      "stt_variant": "qwen3-asr-1.7b"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "QwenCleo-ASR-1.7B-Q8_0.gguf",
+      "bytes": 2185030816,
+      "sha256": "43bae9d5d7a26684b4a0faf1abc6e872b5825cc9147dbb7200da9ff4c5d12f87"
+    }
+  ],
+  "root_sha256": "dec2394c31cfcec49066e20886d749818521756cb3b1db7fd629e62497c039fc",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 19.85,
+        "language": "ar",
+        "dataset": "Author's Egyptian Arabic test (3,699 utterances)",
+        "source": "The model author's own evaluation, via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~9x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); half Qwen3-ASR 0.6B on Hex's Vulkan GPU"
+    },
+    "source_url": "https://huggingface.co/reomar15/QwenCleo-ASR-transcribe-cpp-GGUF/tree/08c66976a0496e1e3f1a88965eea123631e634fa"
+  }
+}

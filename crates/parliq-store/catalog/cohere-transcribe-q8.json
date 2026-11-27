@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "id": "cohere-transcribe-q8",
+  "display_name": "Cohere Transcribe (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "cohere_asr",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "CohereLabs/cohere-transcribe-03-2026",
+    "upstream_sha": "unrecorded",
+    "export_repo": "handy-computer/cohere-transcribe-03-2026-gguf",
+    "export_sha": "dfa4adebb64f3076b7b6b90b721275cc069cb421"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/resolve/dfa4adebb64f3076b7b6b90b721275cc069cb421/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "en",
+      "fr",
+      "de",
+      "es",
+      "it",
+      "pt",
+      "nl",
+      "pl",
+      "el",
+      "ar",
+      "ja",
+      "zh",
+      "vi",
+      "ko"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 0
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "cohere_asr",
+      "variant": "q8_0",
+      "stt_variant": "cohere-transcribe-03-2026"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "cohere-transcribe-03-2026-Q8_0.gguf",
+      "bytes": 2410655232,
+      "sha256": "931916663432fd895423a4291a8400221802b288967ca2d435fc5e3141c9e71e"
+    }
+  ],
+  "root_sha256": "3a620183a1e9b91800241f1720163fd3a8e1358ebb043d81c064b885f30b5673",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 1.27,
+        "language": "en",
+        "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); dataset and conditions not recorded"
+      }
+    ],
+    "speed": {
+      "realtime": "73x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+    },
+    "source_url": "https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf/tree/dfa4adebb64f3076b7b6b90b721275cc069cb421"
+  }
+}
