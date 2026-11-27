@@ -6,7 +6,8 @@
 //! at once (and are acknowledged there when the job thread is idle); everything else
 //! queues for the job thread, which runs one backend call per command and stops at a
 //! safe point before each. The worker exits on EOF, `Shutdown`, a failed handshake or
-//! after a bounded idle period.
+//! after a bounded idle period (bench role only: the daily role lives until the agent's
+//! residency parks it, 04 §5.2).
 
 mod control;
 mod job;
@@ -53,17 +54,19 @@ fn run() -> anyhow::Result<()> {
     let mut stdin = std::io::stdin();
     let out = Out::new();
     let init: WorkerInit = frame::read(&mut stdin)?;
-    if init.protocol_major != PROTOCOL_MAJOR || init.role != WorkerRole::Bench {
+    if init.protocol_major != PROTOCOL_MAJOR {
         anyhow::bail!(
-            "handshake refused: protocol {}.{} role {:?} (this worker: {PROTOCOL_MAJOR}.x, bench)",
+            "handshake refused: protocol {}.{} role {:?} (this worker: {PROTOCOL_MAJOR}.x)",
             init.protocol_major,
             init.protocol_minor,
             init.role
         );
     }
-    // Highest common minor of the shared major (02b). Minor 0 today, so clippy sees a no-op.
-    #[allow(clippy::unnecessary_min_or_max)]
+    // Highest common minor of the shared major (02b); the daily role needs minor 1.
     let minor = PROTOCOL_MINOR.min(init.protocol_minor);
+    if init.role == WorkerRole::Daily && minor < 1 {
+        anyhow::bail!("handshake refused: the daily role needs protocol 1.1");
+    }
     out.send_ready(&WorkerReady {
         protocol_major: PROTOCOL_MAJOR,
         protocol_minor: minor,
@@ -74,10 +77,14 @@ fn run() -> anyhow::Result<()> {
             .collect(),
         pid: std::process::id(),
     })?;
-    let idle = std::env::var("PARLIQ_WORKER_IDLE_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .map_or(IDLE_EXIT, Duration::from_secs);
+    let idle = match init.role {
+        // The agent's residency decides when a daily worker ends (EOF or Shutdown).
+        WorkerRole::Daily => Duration::MAX,
+        WorkerRole::Bench => std::env::var("PARLIQ_WORKER_IDLE_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map_or(IDLE_EXIT, Duration::from_secs),
+    };
 
     let control = Arc::new(Control::default());
     let (tx, rx) = mpsc::channel();
@@ -88,7 +95,7 @@ fn run() -> anyhow::Result<()> {
             .name("worker-reader".into())
             .spawn(move || reader(stdin, &control, &out, &tx))?;
     }
-    job::Worker::new(control, out).run(&rx, idle);
+    job::Worker::new(control, out, init.role).run(&rx, idle);
     Ok(())
 }
 

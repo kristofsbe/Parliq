@@ -3,7 +3,9 @@
 //! Each backend call (`push_lead_in`, every `push`, `finalize`) blocks for `stall_ms`
 //! without checking for cancellation, like a non-preemptible Core ML or ORT prediction,
 //! and `finalize` returns the configured text. The root holds a `manifest.json` with
-//! `adapter_id`, `root_sha256`, `stall_ms` and `text`.
+//! `adapter_id`, `root_sha256`, `stall_ms` and `text`, and optionally `exit_once`: a marker
+//! path; the first process to push a second of audio creates it and exits at once (a worker
+//! crash mid-take, for the daily engine's recovery test).
 
 use parliq_core::{AudioFrame, InferenceStats, ReleaseFence, SampleIndex, Transcript};
 use parliq_engine::{
@@ -24,11 +26,14 @@ struct Config {
     root_sha256: String,
     stall_ms: u64,
     text: String,
+    #[serde(default)]
+    exit_once: Option<std::path::PathBuf>,
 }
 
 pub struct SyntheticEngine {
     stall: Duration,
     text: String,
+    exit_once: Option<std::path::PathBuf>,
     caps: EngineCapabilities,
 }
 
@@ -41,6 +46,7 @@ impl SyntheticEngine {
         Ok(Self {
             stall: Duration::from_millis(c.stall_ms),
             text: c.text,
+            exit_once: c.exit_once,
             caps: EngineCapabilities {
                 model_id: c.id,
                 model_sha256: c.root_sha256,
@@ -125,6 +131,12 @@ impl EngineSession for SyntheticSession {
         }
         std::thread::sleep(self.engine.stall);
         self.pushed += frames.samples.len() as u64;
+        if let Some(marker) = &self.engine.exit_once
+            && self.pushed >= u64::from(parliq_core::CANONICAL_RATE_HZ)
+            && std::fs::File::create_new(marker).is_ok()
+        {
+            std::process::exit(3);
+        }
         Ok(None)
     }
 

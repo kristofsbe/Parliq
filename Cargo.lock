@@ -2688,6 +2688,7 @@ dependencies = [
  "parliq-audio",
  "parliq-clean",
  "parliq-core",
+ "parliq-engine",
  "parliq-ipc",
  "parliq-platform",
  "parliq-store",

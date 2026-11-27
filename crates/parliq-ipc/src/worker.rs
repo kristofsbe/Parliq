@@ -16,7 +16,8 @@ use sha2::Digest;
 use std::path::PathBuf;
 
 pub const PROTOCOL_MAJOR: u16 = 1;
-pub const PROTOCOL_MINOR: u16 = 0;
+/// Minor 1: the daily role's take commands and replies (`Take*`), additive.
+pub const PROTOCOL_MINOR: u16 = 1;
 
 /// Most PCM frames in one `Samples` (64 KiB of s16 before encoding, 02b chunk limit).
 pub const MAX_SAMPLES_FRAMES: u32 = 32_768;
@@ -31,8 +32,21 @@ pub const RESULT_SCHEMA: u16 = 1;
 #[serde(rename_all = "snake_case")]
 pub enum WorkerRole {
     Bench,
-    /// The S5-gated out-of-process daily engine; not built.
+    /// The resident daily engine for models the agent doesn't run in-process (04 §5.2):
+    /// one `Prepare`, then live takes (`TakeBegin` … `TakeEnd`). No idle exit: the agent's
+    /// residency ends it (EOF or `Shutdown`) when the model parks.
     Daily,
+}
+
+/// What a daily take is for (04 §2.3 priorities the worker can see).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakeKind {
+    /// A live dictation take.
+    #[default]
+    Dictation,
+    /// Recovery, History re-run or the one fenced replay (`transcribe_batch`).
+    Batch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +184,31 @@ pub enum WorkerCmd {
     ResultCommitted {
         unit: WorkUnit,
     },
+    /// Daily role (minor 1): starts one take's session on the prepared engine. The worker
+    /// generates the manifest's lead-in itself (04 §2.2), so samples start at `SampleIndex(0)`.
+    TakeBegin {
+        take: TakeId,
+        kind: TakeKind,
+        /// The take's language setting (BCP 47), or `None` for the model's default.
+        language: Option<String>,
+    },
+    /// The take's next contiguous canonical samples. No credit: a live take can't wait.
+    TakeSamples {
+        take: TakeId,
+        start: SampleIndex,
+        frames: u32,
+        pcm_s16le_base64: String,
+    },
+    /// Finalizes the take through `fence`; the worker answers with the take's result frames
+    /// or `TakeFailed`.
+    TakeEnd {
+        take: TakeId,
+        fence: ReleaseFence,
+    },
+    /// Drops the take's session (abandoned or cancelled press).
+    TakeCancel {
+        take: TakeId,
+    },
     Shutdown,
 }
 
@@ -228,6 +267,33 @@ pub enum WorkerResp {
     Failed {
         job: JobId,
         unit: Option<WorkUnit>,
+        code: WorkerError,
+        detail: String,
+    },
+    /// Daily role: the take's display-only preview (05 §6.2) changed. Never part of the
+    /// result.
+    TakePreview {
+        take: TakeId,
+        stable: String,
+        tentative: String,
+        stable_through: SampleIndex,
+    },
+    /// Daily role: a take's [`WorkerResult`], staged like a unit's (length, digest, chunks).
+    TakeResultBegin {
+        take: TakeId,
+        length: u32,
+        digest: Sha256,
+    },
+    TakeResultChunk {
+        take: TakeId,
+        offset: u32,
+        utf8: String,
+    },
+    TakeResultEnd {
+        take: TakeId,
+    },
+    TakeFailed {
+        take: TakeId,
         code: WorkerError,
         detail: String,
     },
@@ -349,31 +415,60 @@ fn sha256(bytes: &[u8]) -> Sha256 {
     Sha256(sha2::Sha256::digest(bytes).into())
 }
 
-/// Splits a result into `ResultBegin`, chunks on UTF-8 boundaries, and `ResultEnd`.
-pub fn result_frames(unit: WorkUnit, result: &WorkerResult) -> Result<Vec<WorkerResp>, CodecError> {
+/// A result's staged form: its JSON length and digest, and the JSON in chunks of at most
+/// [`MAX_TEXT_CHUNK`] bytes on UTF-8 boundaries, each with its offset.
+fn staged(result: &WorkerResult) -> Result<(u32, Sha256, Vec<(u32, String)>), CodecError> {
     let json = serde_json::to_string(result).map_err(|e| CodecError::ResultJson(e.to_string()))?;
     if json.len() > MAX_RESULT_BYTES as usize {
         return Err(CodecError::ResultTooLarge(json.len()));
     }
-    let mut out = vec![WorkerResp::ResultBegin {
-        unit,
-        length: json.len() as u32,
-        digest: sha256(json.as_bytes()),
-    }];
+    let mut chunks = Vec::new();
     let mut at = 0;
     while at < json.len() {
         let mut end = (at + MAX_TEXT_CHUNK).min(json.len());
         while !json.is_char_boundary(end) {
             end -= 1;
         }
-        out.push(WorkerResp::ResultChunk {
-            unit,
-            offset: at as u32,
-            utf8: json[at..end].to_owned(),
-        });
+        chunks.push((at as u32, json[at..end].to_owned()));
         at = end;
     }
+    Ok((json.len() as u32, sha256(json.as_bytes()), chunks))
+}
+
+/// Splits a result into `ResultBegin`, chunks on UTF-8 boundaries, and `ResultEnd`.
+pub fn result_frames(unit: WorkUnit, result: &WorkerResult) -> Result<Vec<WorkerResp>, CodecError> {
+    let (length, digest, chunks) = staged(result)?;
+    let mut out = vec![WorkerResp::ResultBegin {
+        unit,
+        length,
+        digest,
+    }];
+    out.extend(
+        chunks
+            .into_iter()
+            .map(|(offset, utf8)| WorkerResp::ResultChunk { unit, offset, utf8 }),
+    );
     out.push(WorkerResp::ResultEnd { unit });
+    Ok(out)
+}
+
+/// A daily take's result as `TakeResultBegin`, chunks and `TakeResultEnd` (same staging).
+pub fn take_result_frames(
+    take: TakeId,
+    result: &WorkerResult,
+) -> Result<Vec<WorkerResp>, CodecError> {
+    let (length, digest, chunks) = staged(result)?;
+    let mut out = vec![WorkerResp::TakeResultBegin {
+        take,
+        length,
+        digest,
+    }];
+    out.extend(
+        chunks
+            .into_iter()
+            .map(|(offset, utf8)| WorkerResp::TakeResultChunk { take, offset, utf8 }),
+    );
+    out.push(WorkerResp::TakeResultEnd { take });
     Ok(out)
 }
 
