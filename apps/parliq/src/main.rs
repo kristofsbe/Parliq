@@ -473,12 +473,12 @@ fn history_dir() -> PathBuf {
 #[cfg(target_os = "macos")]
 static HISTORY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Opens History under the profile's instance lock (02b). Another running agent holds
-/// the lock; then this one runs without History rather than sharing the database.
-#[cfg(target_os = "macos")]
 /// Called on the writer thread after each commit (commit revision, command kind, IDs).
+#[cfg(target_os = "macos")]
 type OnCommit = Box<dyn Fn(u64, &'static str, &parliq_store::CommitIds) + Send>;
 
+/// Opens History under the profile's instance lock (02b). Another running agent holds
+/// the lock; then this one runs without History rather than sharing the database.
 #[cfg(target_os = "macos")]
 fn open_store(
     on_commit: OnCommit,
