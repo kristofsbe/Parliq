@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 pub fn frontmost() -> Option<Destination> {
     let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
     let bundle_id = app.bundleIdentifier()?.to_string();
-    if bundle_id.starts_with("app.parliq.") {
+    if is_parliq_own(&bundle_id) {
         return None;
     }
     let name = app
@@ -36,7 +36,7 @@ pub fn running_apps() -> Vec<Destination> {
         .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
         .filter_map(|app| {
             let bundle_id = app.bundleIdentifier()?.to_string();
-            if bundle_id.starts_with("app.parliq.") {
+            if is_parliq_own(&bundle_id) {
                 return None;
             }
             let name = app
@@ -95,7 +95,7 @@ pub fn app_behind_parliq() -> Option<Destination> {
         let Some(bundle_id) = app.bundleIdentifier().map(|b| b.to_string()) else {
             continue;
         };
-        if bundle_id.starts_with("app.parliq.") {
+        if is_parliq_own(&bundle_id) {
             continue;
         }
         let name = app
@@ -153,4 +153,12 @@ pub fn activate(bundle_id: &str, wait: Duration) -> bool {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Parliq's own processes (the agent and Studio, either profile), which are never a
+/// destination. Other `app.parliq.*` bundles, such as the instrumented target app, are.
+fn is_parliq_own(bundle_id: &str) -> bool {
+    ["app.parliq.agent", "app.parliq.studio", "app.parliq.worker"]
+        .iter()
+        .any(|p| bundle_id.starts_with(p))
 }
