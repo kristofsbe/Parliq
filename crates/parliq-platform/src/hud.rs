@@ -157,9 +157,14 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
             kind: HudOutcome::Cancelled | HudOutcome::CancelledRecoverable,
             ..
         } => ms(2_000),
-        // 13 §2.7 step 2: `kept as draft · ⌘↩ insert` for 3 s.
+        // 13 §3.1.2: "couldn't verify" holds 1.5 s; draft holds 3 s.
         HudPhase::Outcome {
-            kind: HudOutcome::DraftInEditor,
+            kind: HudOutcome::SentUnverified,
+            ..
+        } => ms(1_500),
+        // 13 §2.7 step 2 & §3.1.2: `draft` (in editor or Paste Last) holds 3 s.
+        HudPhase::Outcome {
+            kind: HudOutcome::Draft | HudOutcome::DraftInEditor,
             ..
         } => ms(3_000),
         HudPhase::Outcome {
@@ -241,10 +246,13 @@ pub fn glyph_inventory() -> Vec<String> {
         Sent,
         SentUnverified,
         Draft,
+        DraftInEditor,
+        InEditor,
         TooShort,
         HeardNothing,
         Error,
         Cancelled,
+        CancelledRecoverable,
     ] {
         for (partial, onset) in [(false, false), (true, false), (false, true), (true, true)] {
             for held in [0, 3] {
@@ -490,10 +498,16 @@ mod tests {
                 "✓ 12 w   ◆ start may be cut",
                 4_000,
             ),
+            // review 2026-11-28 B8: Draft holds 3 s and SentUnverified holds 1.5 s (13 §3.1.2).
             (
                 out(HudOutcome::Draft, false, 2),
                 "⌁ kept as draft · ⌃⌥V",
-                900,
+                3_000,
+            ),
+            (
+                out(HudOutcome::SentUnverified, false, 0),
+                "→ sent · couldn't verify · ⌃⌥V",
+                1_500,
             ),
             // 13 §2.7 step 2 (M6b): the editor holds the draft, 3 s.
             (
@@ -510,6 +524,15 @@ mod tests {
         ] {
             assert_eq!(status_text(phase, false), text);
             assert_eq!(outcome_hold(phase), ms(hold), "{text}");
+        }
+    }
+
+    // review 2026-11-28 B19: glyph_inventory must cover editor and recoverable-cancel outcomes.
+    #[test]
+    fn glyph_inventory_covers_editor_and_cancel_outcomes() {
+        let joined: String = glyph_inventory().join("\n");
+        for want in ["⌘", "↩", "✎", "⌥", "cancelled · ⌃⌥Z recover"] {
+            assert!(joined.contains(want), "glyph_inventory missing {want:?}");
         }
     }
 }

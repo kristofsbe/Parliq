@@ -28,7 +28,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSImage, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
+    NSBackingStoreType, NSColor, NSEvent, NSImage, NSPanel, NSScreen, NSStatusWindowLevel, NSView,
     NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{
@@ -322,6 +322,73 @@ struct HudView {
 }
 
 impl HudView {
+    /// Anchor (bottom-centre, `DOCK_GAP` above visible frame bottom) and backing scale for
+    /// the display containing the mouse pointer (13 §3.1.1, review 2026-11-28 B19).
+    fn active_screen_anchor(mtm: MainThreadMarker, pw: f64) -> (CGPoint, CGFloat) {
+        let mouse = NSEvent::mouseLocation();
+        let screens = NSScreen::screens(mtm);
+        let screen = screens
+            .iter()
+            .find(|s| {
+                let f = s.frame();
+                mouse.x >= f.origin.x
+                    && mouse.x < f.origin.x + f.size.width
+                    && mouse.y >= f.origin.y
+                    && mouse.y < f.origin.y + f.size.height
+            })
+            .or_else(|| NSScreen::mainScreen(mtm));
+        let scale = screen.as_ref().map_or(2.0, |s| s.backingScaleFactor());
+        let anchor = screen.as_ref().map_or(CGPoint::new(pw / 2.0, 0.0), |s| {
+            let f = s.visibleFrame();
+            CGPoint::new(
+                f.origin.x + f.size.width / 2.0,
+                f.origin.y + f64::from(dims::DOCK_GAP),
+            )
+        });
+        (anchor, scale)
+    }
+
+    fn reposition_for_active_screen(&mut self) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let (w, h) = if self.rt {
+            (f64::from(dims::W_RT), f64::from(dims::H_RT))
+        } else {
+            (f64::from(dims::W), f64::from(dims::H))
+        };
+        let s = f64::from(dims::SHADOW);
+        let (pw, ph) = (w + s, h + s);
+        let (anchor, scale) = Self::active_screen_anchor(mtm, pw);
+        if (anchor.x - self.anchor.x).abs() > 0.5 || (anchor.y - self.anchor.y).abs() > 0.5 {
+            self.anchor = anchor;
+            self.panel.setFrame_display(
+                CGRect::new(
+                    CGPoint::new(self.anchor.x - pw / 2.0, self.anchor.y),
+                    CGSize::new(pw, ph),
+                ),
+                false,
+            );
+        }
+        for layer in [
+            &self.status,
+            &self.timer,
+            &self.mark,
+            &self.diamond,
+            &self.warn,
+            &self.rt_text,
+        ] {
+            if (layer.contentsScale() - scale).abs() > 0.01 {
+                layer.setContentsScale(scale);
+            }
+        }
+        if let Some(p) = &self.piq
+            && (p.contentsScale() - scale).abs() > 0.01
+        {
+            p.setContentsScale(scale);
+        }
+    }
+
     fn new(mtm: MainThreadMarker) -> Self {
         let r = roles(Appearance::Hud);
         let colors = Colors {
@@ -336,16 +403,8 @@ impl HudView {
         let (w, h) = (f64::from(dims::W), f64::from(dims::H));
         let (pw, ph) = (w + f64::from(dims::SHADOW), h + f64::from(dims::SHADOW));
 
-        let screen = NSScreen::mainScreen(mtm);
-        let scale = screen.as_ref().map_or(2.0, |s| s.backingScaleFactor());
         // 13 §3.1.1: bottom centre, `DOCK_GAP` above the Dock (the visible frame's bottom).
-        let anchor = screen.as_ref().map_or(CGPoint::new(pw / 2.0, 0.0), |s| {
-            let f = s.visibleFrame();
-            CGPoint::new(
-                f.origin.x + f.size.width / 2.0,
-                f.origin.y + f64::from(dims::DOCK_GAP),
-            )
-        });
+        let (anchor, scale) = Self::active_screen_anchor(mtm, pw);
         let origin = CGPoint::new(anchor.x - pw / 2.0, anchor.y);
 
         let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
@@ -527,6 +586,7 @@ impl HudView {
         if phase == self.phase && generation == self.generation {
             return;
         }
+        let was_hidden = self.phase == HudPhase::Hidden;
         let first_frame = generation != self.generation && phase != HudPhase::Hidden;
         self.phase = phase;
         self.generation = generation;
@@ -542,6 +602,9 @@ impl HudView {
         self.commit(shared, |v| {
             if !keep_rt {
                 v.set_rt(false);
+            }
+            if was_hidden && phase != HudPhase::Hidden {
+                v.reposition_for_active_screen();
             }
             v.apply_phase();
             v.apply_bars();
