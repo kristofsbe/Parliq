@@ -82,6 +82,17 @@ pub fn run() -> Result<()> {
         r.bad("macOS SDK", &sdk);
     }
 
+    // `bundle` builds parliq-worker, whose transcribe.cpp build script runs cmake.
+    let (ok, cm) = output_any(&mut cmd("cmake", &["--version"]));
+    if ok {
+        r.ok("cmake", cm.lines().next().unwrap_or_default());
+    } else {
+        r.bad(
+            "cmake",
+            "missing: brew install cmake (bundle builds transcribe.cpp)",
+        );
+    }
+
     match signing_identity() {
         Ok(sha1) => {
             match KNOWN_IDENTITIES.iter().find(|(h, _)| *h == sha1) {
