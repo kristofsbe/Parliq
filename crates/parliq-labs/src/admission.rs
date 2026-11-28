@@ -125,8 +125,11 @@ struct Inner {
     quiet: Duration,
     freeze_limit: Duration,
     suspend: Option<Arc<dyn ProcessSuspend>>,
-    /// Memory pressure asked to kill a frozen worker.
+    /// Memory pressure asked to kill a frozen worker (Warn or Critical).
     shed: AtomicBool,
+    /// Critical memory pressure (04 §7.2): kill any running bench worker and pause admission
+    /// until pressure drops below Critical.
+    critical: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -189,6 +192,7 @@ impl BenchGuard {
             freeze_limit,
             suspend,
             shed: AtomicBool::new(false),
+            critical: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&inner);
         let t = std::thread::Builder::new()
@@ -233,14 +237,24 @@ impl BenchGuard {
         }
     }
 
-    /// Memory pressure (04 §7.2): at Warn or Critical a frozen worker is killed, since it
-    /// holds its model while doing nothing. Lock-free; the guard thread does the kill.
+    /// Memory pressure (04 §7.2): at Warn a frozen worker is killed; at Critical any
+    /// bench worker (frozen or running) is killed immediately and admission pauses until
+    /// pressure drops below Critical. Lock-free; the guard thread does the kill.
     pub fn memory_pressure(&self, level: PressureLevel) {
+        let was_critical = self
+            .inner
+            .critical
+            .swap(level == PressureLevel::Critical, Ordering::AcqRel);
         if level != PressureLevel::Normal {
             self.inner.shed.store(true, Ordering::Release);
             if let Some(t) = self.inner.guard.get() {
                 t.unpark();
             }
+        } else if was_critical
+            && let Ok(b) = self.inner.bench.try_lock()
+            && let Some(t) = b.as_ref()
+        {
+            t.unpark();
         }
     }
 
@@ -334,7 +348,7 @@ impl BenchGuard {
 
 impl Inner {
     fn wait_left(&self) -> Option<Duration> {
-        if self.leases.load(Ordering::Acquire) > 0 {
+        if self.leases.load(Ordering::Acquire) > 0 || self.critical.load(Ordering::Acquire) {
             return None;
         }
         let last = self.last_release_ns.load(Ordering::Acquire);
@@ -386,18 +400,30 @@ impl Inner {
     }
 
     /// Guard thread: thaws a frozen worker once admission reopens (so a bench thread
-    /// blocked writing to it is released), kills it past the freeze limit or on memory
-    /// pressure. Returns when to look again, or `None` with nothing frozen.
+    /// blocked writing to it is released), kills a frozen worker past the freeze limit or on
+    /// Warn/Critical memory pressure, and kills any running worker on Critical memory
+    /// pressure (04 §7.2). Returns when to look again, or `None` with nothing frozen.
     fn frozen_upkeep(&self) -> Option<Duration> {
         let shed = self.shed.swap(false, Ordering::AcqRel);
+        let critical = self.critical.load(Ordering::Acquire);
         let mut a = lock(&self.attached);
         let a = a.as_mut()?;
         if !matches!(a.paused, Some(PauseOutcome::Frozen { .. })) {
+            if critical && !a.handle.is_gone() {
+                a.handle.hard_stop();
+                a.paused = Some(PauseOutcome::HardStopped {
+                    after: Duration::ZERO,
+                });
+                tracing::info!(
+                    pid = a.handle.pid(),
+                    "bench worker killed on critical memory pressure"
+                );
+            }
             return None;
         }
         let since = a.handle.frozen_since()?;
         let left = self.freeze_limit.saturating_sub(since.elapsed());
-        if shed {
+        if shed || critical {
             self.end_freeze(a, FreezeEnd::MemoryPressure);
             return None;
         }

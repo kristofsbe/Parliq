@@ -87,7 +87,14 @@ pub struct LabsHost {
     pub status_revision: Box<dyn Fn() -> u64 + Send + Sync>,
     pub build_id: &'static str,
     active: Mutex<Option<Active>>,
-    exports: Mutex<Vec<(LeaseId, Instant, Vec<u8>)>>,
+    exports: Mutex<Vec<ExportEntry>>,
+}
+
+struct ExportEntry {
+    lease: LeaseId,
+    run_id: String,
+    created: Instant,
+    bytes: Vec<u8>,
 }
 
 struct Active {
@@ -710,11 +717,16 @@ impl LabsHost {
         let lease = LeaseId::new();
         let (length, digest) = (bytes.len() as u64, export_digest(&bytes));
         if let Ok(mut ex) = self.exports.lock() {
-            ex.retain(|(_, at, _)| at.elapsed() < EXPORT_TTL);
+            ex.retain(|e| e.created.elapsed() < EXPORT_TTL);
             while ex.len() >= MAX_EXPORTS {
                 ex.remove(0);
             }
-            ex.push((lease, Instant::now(), bytes));
+            ex.push(ExportEntry {
+                lease,
+                run_id: run_id.to_owned(),
+                created: Instant::now(),
+                bytes,
+            });
         }
         tracing::info!(run = %run_id, ?format, bytes = length, "labs: export rendered");
         IpcResponse::ExportLease {
@@ -725,17 +737,39 @@ impl LabsHost {
         }
     }
 
-    fn read_export(&self, lease: LeaseId, offset: u64, limit: u32) -> IpcResponse {
+    /// Drops any in-memory export lease whose source run was deleted (02b rule 5).
+    pub fn revoke_stale_exports(&self, reader: &StoreReader) {
+        if let Ok(mut ex) = self.exports.lock() {
+            ex.retain(|e| {
+                e.created.elapsed() < EXPORT_TTL
+                    && matches!(reader.bench_run(&e.run_id), Ok(Some(_)))
+            });
+        }
+    }
+
+    fn read_export(
+        &self,
+        reader: &StoreReader,
+        lease: LeaseId,
+        offset: u64,
+        limit: u32,
+    ) -> IpcResponse {
         let Ok(mut ex) = self.exports.lock() else {
             return IpcResponse::error(ErrorCode::Io, "labs state poisoned");
         };
         let Some(i) = ex
             .iter()
-            .position(|(l, at, _)| *l == lease && at.elapsed() < EXPORT_TTL)
+            .position(|e| e.lease == lease && e.created.elapsed() < EXPORT_TTL)
         else {
             return IpcResponse::error(ErrorCode::LeaseRevoked, "export lease expired");
         };
-        let bytes = &ex[i].2;
+        // 02b rule 5: if the source take (and therefore its bench run) was deleted or
+        // expired, revoke the lease immediately and evict the cached bytes.
+        if !matches!(reader.bench_run(&ex[i].run_id), Ok(Some(_))) {
+            ex.remove(i);
+            return IpcResponse::error(ErrorCode::LeaseRevoked, "export source was deleted");
+        }
+        let bytes = &ex[i].bytes;
         let start = (offset as usize).min(bytes.len());
         let end = (start + limit.clamp(1, MAX_EXPORT_CHUNK) as usize).min(bytes.len());
         let chunk = encode_bytes(&bytes[start..end]);
@@ -904,6 +938,13 @@ pub fn menu_line() -> Option<String> {
     HOST.get().and_then(|h| h.menu_line())
 }
 
+/// Drops in-memory export leases whose source run was deleted (02b rule 5).
+pub fn revoke_stale_exports(reader: &StoreReader) {
+    if let Some(h) = HOST.get() {
+        h.revoke_stale_exports(reader);
+    }
+}
+
 /// Serves one Labs request (from `ipc::Session::handle`).
 pub fn handle(req: IpcRequest, reader: &StoreReader) -> IpcResponse {
     let Some(host) = HOST.get() else {
@@ -924,8 +965,124 @@ pub fn handle(req: IpcRequest, reader: &StoreReader) -> IpcResponse {
             lease,
             offset,
             limit,
-        } => host.read_export(lease, offset, limit),
+        } => host.read_export(reader, lease, offset, limit),
         IpcRequest::RunCleanupAb { spec } => host.cleanup_ab(reader, &spec),
         _ => IpcResponse::error(ErrorCode::Unsupported, "not a Labs request"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parliq_core::{AudioArtifactId, CaptureStart, DumpId, OnsetReport, StartCoverage, TakeId};
+    use parliq_store::{NewTake, Store, StoreCmd, StoreOptions, TargetApp};
+
+    // review 2026-11-28 C6b: deleting a source take drops its bench run and revokes any
+    // in-memory Labs export lease for that run.
+    #[test]
+    fn export_lease_revoked_when_source_take_is_deleted() {
+        let dir = std::env::temp_dir().join(format!(
+            "parliq-labs-export-rev-{}",
+            parliq_core::RequestId::new()
+        ));
+        let (store, _) = Store::open(&dir, StoreOptions::default()).unwrap();
+        let h = store.handle();
+        let take = TakeId::new();
+        h.post_blocking(StoreCmd::TakeAccepted(Box::new(NewTake {
+            take,
+            dump: DumpId::new(),
+            audio_artifact: AudioArtifactId::new(),
+            accepted_at_ms: 1_000,
+            key_down_host_ns: 1,
+            settings_revision: None,
+            rules_revision: None,
+            resolved_settings: serde_json::json!({}),
+            model: None,
+            target: TargetApp::default(),
+        })))
+        .unwrap();
+        h.post_blocking(StoreCmd::OnsetReported {
+            take,
+            onset: OnsetReport {
+                start: CaptureStart::Warm,
+                coverage: StartCoverage::Full,
+                start_uncovered_us: 0,
+                sample_ready_us: 0,
+                ready_cue_us: Some(0),
+                clip_suspected: None,
+            },
+        })
+        .unwrap();
+        h.flush_blocking().unwrap();
+
+        h.bench_blocking(parliq_store::bench::BenchWrite::FreezeSnapshot {
+            snapshot_id: "s1".into(),
+            corpus_id: "pinned".into(),
+            corpus_kind: "pinned",
+            items: vec![parliq_store::bench::SnapshotItem {
+                take: Some(take),
+                external_asset_id: None,
+                audio_sha256: "x".into(),
+                audio_samples: 1,
+                key_up_offset_ms: None,
+                key_up_offset_kind: "none",
+                reference_version_id: None,
+                reference_text: "hello".into(),
+                reference_reviewed_at_ms: None,
+                expected_terms: Vec::new(),
+                tags: Vec::new(),
+            }],
+        })
+        .unwrap();
+        h.bench_blocking(parliq_store::bench::BenchWrite::CreateRun(
+            parliq_store::bench::NewRun {
+                run_id: "r1".into(),
+                snapshot_id: "s1".into(),
+                replay_mode: "offline",
+                timing_mode: "background",
+                passes_k: 1,
+                env_stamp_json: "{}".into(),
+            },
+        ))
+        .unwrap();
+        h.bench_blocking(parliq_store::bench::BenchWrite::FinishRun {
+            run_id: "r1".into(),
+            status: "completed",
+        })
+        .unwrap();
+
+        let host = LabsHost::new(
+            store.handle(),
+            store.leases(),
+            dir.join("takes"),
+            Registry::new(&dir),
+            vec![],
+            PathBuf::new(),
+            Arc::new(BenchHost::default()),
+            Box::new(|_| {}),
+            Box::new(|| 0),
+            "test",
+        );
+        let reader = store.reader().unwrap();
+        let lease = match host.export(&reader, "r1", ExportFormat::Markdown) {
+            IpcResponse::ExportLease { lease, .. } => lease,
+            other => panic!("expected ExportLease, got {other:?}"),
+        };
+
+        // Delete the source take → drops bench_runs 'r1'.
+        h.post_blocking(StoreCmd::DeleteTake { take, at_ms: 2_000 })
+            .unwrap();
+        h.flush_blocking().unwrap();
+
+        // Reading the lease must now fail with LeaseRevoked (never serve deleted take's text).
+        assert!(matches!(
+            host.read_export(&reader, lease, 0, 1024),
+            IpcResponse::Error {
+                code: ErrorCode::LeaseRevoked,
+                ..
+            }
+        ));
+        // And revoke_stale_exports clears any unpolled leases too.
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

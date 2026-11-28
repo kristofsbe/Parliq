@@ -688,18 +688,33 @@ impl WorkerControl {
 
     /// Asks the worker to exit and reaps it, killing it after `grace`.
     /// A frozen worker can't read `Shutdown`, and has nothing to flush: it is killed.
+    /// Lock order (`status` → `child` / `freeze`) matches `reap_now` and `freeze`/`thaw`
+    /// so `try_wait` never reaps the PID while another thread can still signal it.
     pub fn shutdown(self, grace: Duration) -> Option<ExitStatus> {
-        if lock(&self.shared.freeze).since.is_some() {
-            return self.shared.reap_now();
+        {
+            let status = lock(&self.shared.status);
+            if let Some(s) = *status {
+                return Some(s);
+            }
+            if lock(&self.shared.freeze).since.is_some() {
+                drop(status);
+                return self.shared.reap_now();
+            }
         }
         let _ = self.shared.send(&WorkerCmd::Shutdown);
         *lock(&self.shared.stdin) = None;
         let t0 = Instant::now();
         while t0.elapsed() < grace {
-            let exited = lock(&self.shared.child).try_wait();
-            if let Ok(Some(s)) = exited {
-                *lock(&self.shared.status) = Some(s);
-                return Some(s);
+            {
+                let mut status = lock(&self.shared.status);
+                if let Some(s) = *status {
+                    return Some(s);
+                }
+                if let Ok(Some(s)) = lock(&self.shared.child).try_wait() {
+                    *status = Some(s);
+                    lock(&self.shared.freeze).close();
+                    return Some(s);
+                }
             }
             std::thread::sleep(Duration::from_millis(5));
         }

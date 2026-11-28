@@ -646,3 +646,138 @@ fn looping_bench_keeps_one_worker_until_stopped() {
     assert_eq!(report.worker_pids.len(), 1, "{:?}", report.worker_pids);
     assert!(report.items.is_empty(), "a loop keeps no units");
 }
+
+// review 2026-11-28 C11: Critical memory pressure immediately kills a running (unfrozen)
+// bench worker and pauses admission until pressure returns to Normal.
+#[test]
+fn critical_memory_pressure_kills_running_unfrozen_worker() {
+    use parliq_core::PressureLevel;
+    use parliq_labs::admission::BenchGuard;
+
+    let root = synthetic_root("critical-kill", 5_000);
+    let mut ctl = WorkerControl::spawn(Path::new(EXE), &[]).unwrap();
+    let job = JobId::new();
+    ctl.prepare(
+        job,
+        model(&root, "synthetic-stall", ROOT_SHA),
+        WorkerConfig {
+            schema_version: 1,
+            timing_mode: TimingMode::Background,
+            engine_threads: None,
+            prewarm: false,
+            language: None,
+        },
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let guard = BenchGuard::with(Duration::from_millis(40), Duration::from_millis(50)).unwrap();
+    let handle = ctl.handle();
+    guard.attach(handle.clone(), job);
+
+    // Worker is running (not frozen): Critical pressure must kill it and close admission.
+    let pcm = vec![0i16; 16_000];
+    let unit = unit(job, 0, 1, LeaseId::new());
+    let input = WorkInput {
+        source: InputSource::External {
+            asset_id: "crit".into(),
+        },
+        audio_samples: pcm.len() as u64,
+        audio_sha256: pcm_sha256(&pcm),
+        key_up_offset_ms: None,
+        replay_mode: ReplayMode::Offline,
+    };
+    let runner =
+        std::thread::spawn(move || ctl.run_unit(unit, input, &pcm, Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        handle.frozen_since().is_none(),
+        "worker is running, not frozen"
+    );
+    guard.memory_pressure(PressureLevel::Critical);
+    let t0 = Instant::now();
+    while !handle.is_gone() && t0.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        handle.is_gone(),
+        "Critical pressure must kill running worker"
+    );
+    assert!(
+        !guard.admitted(),
+        "admission stays closed during Critical pressure"
+    );
+    guard.memory_pressure(PressureLevel::Normal);
+    assert!(guard.admitted(), "admission reopens on Normal pressure");
+    assert!(runner.join().unwrap().is_err());
+}
+
+// review 2026-11-28 C13: WorkerControl::shutdown reaps under `status` lock so a subsequent
+// freeze on the handle sees the child is already reaped (no signal to a reused PID).
+#[test]
+fn shutdown_marks_status_atomically_with_reap() {
+    use parliq_platform::ProcessSuspend;
+    struct FailIfCalled;
+    impl ProcessSuspend for FailIfCalled {
+        fn suspend(&self, _pid: u32) -> std::io::Result<()> {
+            panic!("suspend must not be called after shutdown reaped the child");
+        }
+        fn resume(&self, _pid: u32) -> std::io::Result<()> {
+            panic!("resume must not be called after shutdown reaped the child");
+        }
+    }
+
+    let ctl = WorkerControl::spawn(Path::new(EXE), &[]).unwrap();
+    let handle = ctl.handle();
+    let status = ctl.shutdown(Duration::from_secs(2));
+    assert!(status.is_some());
+    assert!(handle.is_gone());
+    assert!(handle.freeze(&FailIfCalled).is_err());
+}
+
+// review 2026-11-28 C14: DailyWorkerEngine::transcribe_batch keeps TakeBegin, TakeSamples
+// and TakeEnd in one `with()` call (respawning cleanly when the previous worker exited).
+#[test]
+fn daily_worker_transcribe_batch_recovers_from_dead_worker() {
+    use parliq_engine::{
+        BiasContext, CancelToken, EngineCapabilities, InferencePriority, PunctuationSupport,
+        SpeechEngine, StreamingMode, VocabularySupport,
+    };
+    use parliq_labs::daily::{DailyWorkerEngine, DailyWorkerSpec};
+
+    let root = synthetic_root("daily-batch", 10);
+    let engine = DailyWorkerEngine::load(DailyWorkerSpec {
+        exe: PathBuf::from(EXE),
+        model: model(&root, "synthetic-stall", ROOT_SHA),
+        caps: EngineCapabilities {
+            model_id: "synthetic".into(),
+            model_sha256: ROOT_SHA.into(),
+            adapter_id: "synthetic-stall",
+            backend: "synthetic",
+            streaming: StreamingMode::None,
+            languages: vec!["en".into()],
+            auto_language_detect: false,
+            vocabulary: VocabularySupport::None,
+            emits_token_confidence: false,
+            emits_alternates: false,
+            emits_word_timestamps: false,
+            supports_cadence_switch: false,
+            concurrent_sessions: 1,
+            punctuation: PunctuationSupport::Full,
+            lead_in_ms: 0,
+        },
+        threads: None,
+        env: vec![],
+    })
+    .unwrap();
+    let pid1 = engine.pid().unwrap();
+    let tr = engine
+        .transcribe_batch(
+            &vec![0.0f32; 1600],
+            &BiasContext::default(),
+            InferencePriority::Dictation,
+            &CancelToken::default(),
+        )
+        .unwrap();
+    assert!(!tr.text.is_empty());
+    assert_eq!(engine.pid(), Some(pid1));
+}

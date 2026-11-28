@@ -1153,6 +1153,9 @@ impl Session<'_> {
                     receipt,
                 )?;
                 tracing::info!(%take, replayed = e.replayed, "history: deleted");
+                if let Ok(reader) = self.reader() {
+                    crate::labs::revoke_stale_exports(reader);
+                }
                 if let Some(w) = &ctx.retention {
                     w.wake();
                 }

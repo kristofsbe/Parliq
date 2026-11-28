@@ -328,10 +328,16 @@ impl SpeechEngine for DailyWorkerEngine {
             return Err(EngineError::Cancelled);
         }
         let take = TakeId::new();
-        self.begin(take, TakeKind::Batch, bias)?;
         let pcm: Vec<i16> = samples_16k.iter().map(|&s| to_i16(s)).collect();
         let end = SampleIndex(pcm.len() as u64);
+        // Keep TakeBegin, TakeSamples and TakeEnd inside one `with` call so a dead worker
+        // can never respawn between TakeBegin and TakeSamples without re-sending TakeBegin.
         self.with(|c| {
+            c.send(&WorkerCmd::TakeBegin {
+                take,
+                kind: TakeKind::Batch,
+                language: bias.language.clone(),
+            })?;
             c.samples(take, 0, &pcm)?;
             c.end(
                 take,
