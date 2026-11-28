@@ -244,6 +244,12 @@ impl BenchGuard {
         }
     }
 
+    /// Whether this guard was constructed with a [`ProcessSuspend`] handler so a missed
+    /// pause grace freezes the worker instead of hard-stopping it.
+    pub fn can_freeze(&self) -> bool {
+        self.inner.suspend.is_some()
+    }
+
     /// Time left before the bench may run again; zero when admitted.
     pub fn wait_left(&self) -> Option<Duration> {
         self.inner.wait_left()

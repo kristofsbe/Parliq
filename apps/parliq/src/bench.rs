@@ -78,6 +78,8 @@ impl ResultSink for LoopSink<'_> {
 #[derive(Default)]
 pub struct BenchHost {
     guard: Arc<OnceLock<BenchGuard>>,
+    /// Serializes lazy `BenchGuard` creation so concurrent callers never spawn a duplicate thread.
+    guard_init: Mutex<()>,
     run: Mutex<Option<Running>>,
     /// Freezes the worker on a missed pause grace; `None` hard-stops instead.
     suspend: Option<Arc<dyn ProcessSuspend>>,
@@ -91,6 +93,31 @@ impl BenchHost {
             suspend,
             ..Self::default()
         }
+    }
+
+    /// Initializes or returns the shared `BenchGuard`, always wired with `self.suspend`
+    /// regardless of whether a Studio Labs run or the harness loop initializes it first
+    /// (review 2026-11-28 B12).
+    fn ensure_guard(&self) -> Result<BenchGuard, String> {
+        if let Some(g) = self.guard.get() {
+            return Ok(g.clone());
+        }
+        let _init = self
+            .guard_init
+            .lock()
+            .map_err(|_| "bench guard init poisoned")?;
+        if let Some(g) = self.guard.get() {
+            return Ok(g.clone());
+        }
+        let g = BenchGuard::freezing(
+            PAUSE_GRACE,
+            RESUME_QUIET,
+            FREEZE_LIMIT,
+            self.suspend.clone(),
+        )
+        .map_err(|e| e.to_string())?;
+        let _ = self.guard.set(g.clone());
+        Ok(g)
     }
 
     /// For the memory-pressure monitor: lock-free, a no-op until a bench has started.
@@ -123,20 +150,7 @@ impl BenchHost {
         if run.is_some() || self.labs.load(Ordering::SeqCst) {
             return Err("a bench is already running".into());
         }
-        let guard = match self.guard.get() {
-            Some(g) => g.clone(),
-            None => {
-                let g = BenchGuard::freezing(
-                    PAUSE_GRACE,
-                    RESUME_QUIET,
-                    FREEZE_LIMIT,
-                    self.suspend.clone(),
-                )
-                .map_err(|e| e.to_string())?;
-                let _ = self.guard.set(g.clone());
-                g
-            }
-        };
+        let guard = self.ensure_guard()?;
         let items = spec
             .wavs
             .iter()
@@ -214,14 +228,9 @@ impl BenchHost {
     }
 
     /// The guard for a Studio Labs run (`labs::LabsHost`): the one the busy hook feeds, so
-    /// dictation pre-empts that run the same way.
+    /// dictation pre-empts that run the same way (including `self.suspend` freeze signals).
     pub fn labs_guard(&self) -> Result<BenchGuard, String> {
-        if let Some(g) = self.guard.get() {
-            return Ok(g.clone());
-        }
-        let g = BenchGuard::new().map_err(|e| e.to_string())?;
-        let _ = self.guard.set(g.clone());
-        Ok(self.guard.get().cloned().unwrap_or(g))
+        self.ensure_guard()
     }
 
     /// A Labs run takes (`true`) or gives back the bench. Taking it fails while the
@@ -306,5 +315,31 @@ impl BenchHost {
             "presses": self.guard.get().map_or(0, |g| g.presses()),
             "pauses": pauses,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FakeSuspend;
+    impl ProcessSuspend for FakeSuspend {
+        fn suspend(&self, _pid: u32) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn resume(&self, _pid: u32) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // review 2026-11-28 B12: creating the guard via `labs_guard()` first must still wire
+    // the platform `ProcessSuspend` handler so dictation freezes the worker instead of killing it.
+    #[test]
+    fn labs_guard_preserves_suspend_handler() {
+        let host = BenchHost::new(Some(Arc::new(FakeSuspend)));
+        let g = host.labs_guard().expect("labs_guard");
+        assert!(g.can_freeze(), "labs_guard must carry suspend signals");
+        let g2 = host.ensure_guard().expect("ensure_guard");
+        assert!(g2.can_freeze());
     }
 }
