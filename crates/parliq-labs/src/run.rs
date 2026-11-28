@@ -55,6 +55,18 @@ impl Frozen {
     }
 }
 
+/// Decodes `transcript_versions.raw_transcript_json`, which History stores as a versioned
+/// envelope `{"v": 1, "transcript": { ... }}` (02b `writer::transcript_stored`), with a
+/// fallback to a bare `Transcript` for unit fixtures.
+pub fn decode_raw_transcript(json: &str) -> Option<Transcript> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    if let Some(inner) = v.get("transcript") {
+        serde_json::from_value(inner.clone()).ok()
+    } else {
+        serde_json::from_value(v).ok()
+    }
+}
+
 /// 09 `bench_corpora.kind` for a corpus key.
 pub fn corpus_kind(id: &str) -> &'static str {
     match id {
@@ -120,7 +132,7 @@ pub fn history_corpus(
         let raw: Option<Transcript> = m
             .raw_transcript_json
             .as_deref()
-            .and_then(|j| serde_json::from_str(j).ok());
+            .and_then(decode_raw_transcript);
         out.snapshot.push(SnapshotItem {
             take: Some(m.take),
             external_asset_id: None,

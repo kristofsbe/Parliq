@@ -138,3 +138,123 @@ fn fixture_run_is_stored_and_exported_from_the_store() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// review 2026-11-28 #12: History stores raw_transcript_json wrapped in a versioned
+// envelope `{"v":1,"transcript":{...}}`; Labs `history_corpus` must decode it so Cleanup
+// A/B receives real History transcripts instead of None.
+#[test]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+fn history_corpus_decodes_versioned_raw_transcript() {
+    use parliq_core::{
+        AudioArtifactId, CaptureStart, DumpId, InferenceStats, OnsetReport, SampleIndex, Sha256,
+        StartCoverage, TakeId, Transcript, TranscriptVersionId,
+    };
+    use parliq_ipc::bench::CorpusFilter;
+    use parliq_store::{
+        AudioEnd, AudioLeases, ModelRef, NewTake, NewTranscript, StoreCmd, TakeEnd, TargetApp,
+        TranscriptPurpose,
+    };
+
+    let dir = std::env::temp_dir().join(format!("parliq-labs-raw-{}", ulid::Ulid::generate()));
+    let (store, _) = Store::open(&dir, StoreOptions::default()).unwrap();
+    let h = store.handle();
+    let model = ModelRef {
+        id: ModelId::new("nemotron-en-test").unwrap(),
+        sha256: Sha256([5; 32]),
+    };
+    h.try_post(StoreCmd::RegisterModel {
+        model: model.clone(),
+        manifest: serde_json::json!({}),
+        at_ms: 1,
+    })
+    .unwrap();
+    let take = TakeId::new();
+    h.try_post(StoreCmd::TakeAccepted(Box::new(NewTake {
+        take,
+        dump: DumpId::new(),
+        audio_artifact: AudioArtifactId::new(),
+        accepted_at_ms: 1_000,
+        key_down_host_ns: 1,
+        settings_revision: None,
+        rules_revision: None,
+        resolved_settings: serde_json::json!({}),
+        model: Some(model.clone()),
+        target: TargetApp::default(),
+    })))
+    .unwrap();
+    h.try_post(StoreCmd::OnsetReported {
+        take,
+        onset: OnsetReport {
+            start: CaptureStart::Warm,
+            coverage: StartCoverage::Full,
+            start_uncovered_us: 0,
+            sample_ready_us: -1,
+            ready_cue_us: None,
+            clip_suspected: None,
+        },
+    })
+    .unwrap();
+    h.try_post(StoreCmd::TakeClosed {
+        take,
+        end: TakeEnd::Fenced,
+        fence: None,
+        at_ms: 1_001,
+    })
+    .unwrap();
+    h.try_post(StoreCmd::TranscriptStored(Box::new(NewTranscript {
+        id: TranscriptVersionId::new(),
+        take,
+        purpose: TranscriptPurpose::Original,
+        parent: None,
+        created_at_ms: 1_002,
+        model,
+        transcript: Transcript {
+            text: "um hello world".into(),
+            words: vec![],
+            language: Some("en".into()),
+            audio_end: SampleIndex(16_000),
+            fallback_reason: None,
+            stats: InferenceStats::default(),
+        },
+        clean: None,
+        timing: serde_json::json!({}),
+    })))
+    .unwrap();
+    h.try_post(StoreCmd::AudioClosed {
+        take,
+        audio: AudioEnd::Sealed {
+            samples: 16_000,
+            sha256: Sha256([9; 32]),
+        },
+        at_ms: 1_003,
+    })
+    .unwrap();
+    h.try_post(StoreCmd::SetPin {
+        take,
+        pinned: true,
+        at_ms: 1_004,
+    })
+    .unwrap();
+    h.flush_blocking().unwrap();
+
+    let reader = store.reader().unwrap();
+    let leases = AudioLeases::default();
+    let frozen = run::history_corpus(
+        &reader,
+        &leases,
+        &dir.join("takes"),
+        "pinned",
+        &CorpusFilter::default(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(frozen.raws.len(), 1);
+    let raw = frozen.raws[0]
+        .as_ref()
+        .expect("versioned raw_transcript_json must decode for Cleanup A/B");
+    assert_eq!(raw.text, "um hello world");
+
+    drop(reader);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
