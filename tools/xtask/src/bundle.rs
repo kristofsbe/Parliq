@@ -119,12 +119,15 @@ pub fn bundle(o: &BundleOpts) -> Result<()> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let build_id = format!("{stamp}-{}", crate::sh::git_rev());
 
+    // Build agent + Studio together (xtask lint verifies Studio adds no features to any
+    // crate the agent links), and build `parliq-worker` separately so worker features
+    // (such as ort-sys's `ureq/socks-proxy`) can never unify into the agent (review #14).
     let mut build = cmd("cargo", &["build", "--locked", "--target", TARGET]);
     build.current_dir(&root);
     if o.release {
         build.arg("--release");
     }
-    build.args(["-p", "parliq", "-p", "parliq-studio", "-p", "parliq-worker"]);
+    build.args(["-p", "parliq", "-p", "parliq-studio"]);
     let mut features = Vec::new();
     if o.harness {
         ensure!(
@@ -148,6 +151,17 @@ pub fn bundle(o: &BundleOpts) -> Result<()> {
         .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)
         .env("PARLIQ_BUILD_ID", &build_id);
     run(&mut build)?;
+
+    let mut worker_build = cmd("cargo", &["build", "--locked", "--target", TARGET]);
+    worker_build.current_dir(&root);
+    if o.release {
+        worker_build.arg("--release");
+    }
+    worker_build
+        .args(["-p", "parliq-worker"])
+        .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)
+        .env("PARLIQ_BUILD_ID", &build_id);
+    run(&mut worker_build)?;
 
     let bin = root.join("target").join(TARGET).join(profile_dir);
     let stage_root = root.join("target/bundle").join(o.profile.slug_for_dirs());

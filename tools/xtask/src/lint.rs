@@ -52,7 +52,7 @@ const NATIVE_DEP_PREFIXES: &[&str] = &[
     "nix",
 ];
 
-/// Source patterns banned in non-native crates.
+/// Source patterns banned in non-native library crates and portable apps (`parliq-studio`).
 const NATIVE_SOURCE_PATTERNS: &[&str] = &[
     "cfg(target_os",
     "target_os =",
@@ -62,6 +62,19 @@ const NATIVE_SOURCE_PATTERNS: &[&str] = &[
     "core_foundation",
     "extern \"C\"",
 ];
+
+/// Direct native bindings banned even in composition-root binaries (`parliq`, `parliq-worker`):
+/// they may gate platform crates with `cfg(target_os)` but must not bind OS APIs directly.
+const COMPOSITION_ROOT_BANNED_PATTERNS: &[&str] = &[
+    "objc2",
+    "windows_sys",
+    "libc::",
+    "core_foundation",
+    "extern \"C\"",
+];
+
+/// Composition-root binaries allowed to use `cfg(target_os)` to select platform crates.
+const COMPOSITION_ROOTS: &[&str] = &["parliq", "parliq-worker"];
 
 /// Third-party native crates audited and allowed in a portable crate's resolved
 /// graph, with the reason. Anything new fails `lint` until reviewed and added.
@@ -105,6 +118,26 @@ const AGENT_BANNED_MACOS: &[&str] = &[
 /// On Windows/Linux the agent's daily engine is ORT; the others stay out.
 const AGENT_BANNED_PORTS: &[&str] = &["transcribe-cpp", "transcribe-rs", "whisper-rs", "gpui"];
 
+/// Crates Studio must never link on any target (AGENTS.md · Agent stays light / 04 §5).
+const STUDIO_BANNED: &[&str] = &[
+    "ort",
+    "ort-sys",
+    "parliq-ort",
+    "parliq-backends",
+    "parliq-coreml",
+    "transcribe-cpp",
+    "transcribe-rs",
+    "whisper-rs",
+    "gpui",
+];
+
+/// Allowed Rune features per target for `parliq` and `parliq-studio` (08 §Rune features).
+const RUNE_ALLOWED_FEATURES: &[(&str, &[&str])] = &[
+    ("aarch64-apple-darwin", &["accessibility", "metal-backend"]),
+    ("x86_64-unknown-linux-gnu", &["accessibility", "dbus"]),
+    ("x86_64-pc-windows-msvc", &["accessibility"]),
+];
+
 pub fn lint() -> Result<()> {
     let root = crate::root();
     println!("== boundaries");
@@ -113,7 +146,9 @@ pub fn lint() -> Result<()> {
     check_http_deps(&root, &mut problems)?;
     check_portable_graphs(&root, &mut problems)?;
     check_agent_graphs(&root, &mut problems)?;
+    check_studio_graphs(&root, &mut problems)?;
     check_studio_features(&root, &mut problems)?;
+    check_rune_features(&root, &mut problems)?;
     if !problems.is_empty() {
         for p in &problems {
             eprintln!("  FAIL {p}");
@@ -123,6 +158,18 @@ pub fn lint() -> Result<()> {
     println!("== generated assets");
     crate::tokens::check(&root)?;
     crate::piq::check(&root)?;
+    let glyphs = crate::assets::check_glyphs(&root.join("assets/fonts"))?;
+    if !glyphs.missing.is_empty() {
+        bail!(
+            "glyphs covered by no bundled font or declared fallback: {}",
+            glyphs
+                .missing
+                .iter()
+                .map(|c| format!("{c} U+{:04X}", u32::from(*c)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     println!("== README numbers");
     crate::readme::readme(&["--check".to_owned()])?;
     println!("== fmt");
@@ -188,9 +235,10 @@ fn check_sources_and_direct_deps(root: &Path, problems: &mut Vec<String>) -> Res
         let Some(dir) = manifest.parent() else {
             continue;
         };
-        // Executables are composition roots; xtask is tooling.
+        // Library crates under `crates/` and app binaries under `apps/`; `tools/` is tooling.
         let is_lib_crate = dir.parent().is_some_and(|p| p.ends_with("crates"));
-        if !is_lib_crate || NATIVE_CRATES.contains(&name) {
+        let is_app = dir.parent().is_some_and(|p| p.ends_with("apps"));
+        if (!is_lib_crate && !is_app) || NATIVE_CRATES.contains(&name) {
             continue;
         }
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
@@ -202,7 +250,12 @@ fn check_sources_and_direct_deps(root: &Path, problems: &mut Vec<String>) -> Res
                 problems.push(format!("{name}: direct native dependency `{dep_name}`"));
             }
         }
-        scan_dir(&dir.join("src"), name, problems)?;
+        let patterns = if is_app && COMPOSITION_ROOTS.contains(&name) {
+            COMPOSITION_ROOT_BANNED_PATTERNS
+        } else {
+            NATIVE_SOURCE_PATTERNS
+        };
+        scan_dir(&dir.join("src"), name, patterns, problems)?;
     }
     Ok(())
 }
@@ -228,19 +281,19 @@ fn check_http_deps(root: &Path, problems: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn scan_dir(dir: &Path, krate: &str, problems: &mut Vec<String>) -> Result<()> {
+fn scan_dir(dir: &Path, krate: &str, patterns: &[&str], problems: &mut Vec<String>) -> Result<()> {
     if !dir.exists() {
         return Ok(());
     }
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
-            scan_dir(&path, krate, problems)?;
+            scan_dir(&path, krate, patterns, problems)?;
         } else if path.extension().is_some_and(|e| e == "rs") {
             let text = fs::read_to_string(&path)?;
             for (i, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or_default();
-                for pat in NATIVE_SOURCE_PATTERNS {
+                for pat in patterns {
                     if code.contains(pat) {
                         problems.push(format!("{krate}: `{pat}` at {}:{}", path.display(), i + 1));
                     }
@@ -391,6 +444,48 @@ fn features(
     Ok(map)
 }
 
+/// Studio must never link inference runtimes, GPUI, or HTTP clients (AGENTS.md / 04 §5).
+fn check_studio_graphs(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    for target in [
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+    ] {
+        for dep in tree(root, "parliq-studio", target)? {
+            if STUDIO_BANNED.contains(&dep.as_str()) || HTTP_CLIENTS.contains(&dep.as_str()) {
+                problems.push(format!("studio ({target}) links `{dep}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Enforces the 08 §Rune features allow-list for both the agent and Studio on every target.
+fn check_rune_features(root: &Path, problems: &mut Vec<String>) -> Result<()> {
+    for &(target, allowed) in RUNE_ALLOWED_FEATURES {
+        let allowed_set: BTreeSet<&str> = allowed.iter().copied().collect();
+        for pkg in ["parliq", "parliq-studio"] {
+            let map = features(root, pkg, target)?;
+            for (krate, feats) in &map {
+                if krate.split_whitespace().next() != Some("rune") {
+                    continue;
+                }
+                let extra: Vec<&str> = feats
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|f| !allowed_set.contains(f))
+                    .collect();
+                if !extra.is_empty() {
+                    problems.push(format!(
+                        "{pkg} ({target}): unexpected Rune features {extra:?} (allowed: {allowed:?})"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Studio must not change the agent (AGENTS.md · Agent stays light). Cargo unifies features
 /// across packages built in one invocation, so every crate both graphs share must get no
 /// feature from Studio that the agent doesn't enable itself.
@@ -421,12 +516,35 @@ pub fn check_portable() -> Result<()> {
         for k in PORTABLE.iter().chain(PORT_CHECKED) {
             c.args(["-p", k]);
         }
+        // `parliq-store` links bundled SQLite (`cc-rs`), so it checks natively on Linux
+        // here; Windows MSVC needs the MSVC C toolchain and is checked natively on M7.
+        if target == "x86_64-unknown-linux-gnu" {
+            c.args(["-p", "parliq-store"]);
+        }
         run(c.current_dir(&root))?;
     }
     println!(
-        "check-portable passed ({} portable + {} port-checked crates × 2 targets)",
+        "check-portable passed ({} portable + {} port-checked crates × 2 targets + parliq-store on linux)",
         PORTABLE.len(),
         PORT_CHECKED.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 #14: lint boundary rules (apps/*, studio graph, Rune features,
+    // glyphs) stay enforceable and pass on the workspace.
+    #[test]
+    fn boundary_checks_cover_apps_studio_and_rune() {
+        let root = crate::root();
+        let mut problems = Vec::new();
+        check_sources_and_direct_deps(&root, &mut problems).expect("sources");
+        check_studio_graphs(&root, &mut problems).expect("studio graph");
+        check_rune_features(&root, &mut problems).expect("rune features");
+        assert!(problems.is_empty(), "boundary problems: {problems:#?}");
+    }
 }
