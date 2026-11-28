@@ -216,7 +216,10 @@ impl HoldReducer {
                     gesture: g,
                     at_ns: t,
                 });
-                State::WaitUp
+                // In latch mode the talk key is not held down (or a stop tap's up may never
+                // arrive after tap disable/sleep); returning to Idle avoids swallowing the next
+                // press (review 2026-11-28 B7/X1).
+                State::Idle
             }
             (State::Latched { g, since } | State::LatchStop { g, since, .. }, K::Tick(now))
                 if now >= since + self.cfg.latch_max_ns =>
@@ -488,6 +491,99 @@ mod tests {
                     A::Interrupt {
                         gesture: g(1),
                         at_ns: 700 * MS,
+                    },
+                ],
+            ),
+            // review 2026-11-28 B7: a reconciled key-up after invalidation clears WaitUp so
+            // the next press is not dropped.
+            (
+                "reconciled key-up after invalidation clears wait-up",
+                &[
+                    K::TalkDown(0),
+                    K::Tick(300 * MS),
+                    K::Invalidated(700 * MS),
+                    K::TalkUp(700 * MS),
+                    K::TalkDown(800 * MS),
+                ],
+                &[
+                    A::Arm {
+                        gesture: g(1),
+                        press_ns: 0,
+                    },
+                    A::Accept { gesture: g(1) },
+                    A::Interrupt {
+                        gesture: g(1),
+                        at_ns: 700 * MS,
+                    },
+                    A::Arm {
+                        gesture: g(2),
+                        press_ns: 800 * MS,
+                    },
+                ],
+            ),
+            // review 2026-11-28 X1: in latch mode the key is not held, so Invalidated returns
+            // Idle instead of WaitUp and the next press arms immediately.
+            (
+                "invalidation in latched returns idle so the next press arms",
+                &[
+                    K::TalkDown(0),
+                    K::TalkUp(50 * MS),
+                    K::TalkDown(120 * MS),
+                    K::TalkUp(170 * MS),
+                    K::Invalidated(900 * MS),
+                    K::TalkDown(1_200 * MS),
+                ],
+                &[
+                    A::Arm {
+                        gesture: g(1),
+                        press_ns: 0,
+                    },
+                    A::Abandon { gesture: g(1) },
+                    A::Arm {
+                        gesture: g(2),
+                        press_ns: 120 * MS,
+                    },
+                    A::Accept { gesture: g(2) },
+                    A::Interrupt {
+                        gesture: g(2),
+                        at_ns: 900 * MS,
+                    },
+                    A::Arm {
+                        gesture: g(3),
+                        press_ns: 1_200 * MS,
+                    },
+                ],
+            ),
+            // review 2026-11-28 X1: invalidation during latch stop also returns Idle.
+            (
+                "invalidation during latch stop returns idle so the next press arms",
+                &[
+                    K::TalkDown(0),
+                    K::TalkUp(50 * MS),
+                    K::TalkDown(120 * MS),
+                    K::TalkUp(170 * MS),
+                    K::TalkDown(2_000 * MS),
+                    K::Invalidated(2_050 * MS),
+                    K::TalkDown(2_500 * MS),
+                ],
+                &[
+                    A::Arm {
+                        gesture: g(1),
+                        press_ns: 0,
+                    },
+                    A::Abandon { gesture: g(1) },
+                    A::Arm {
+                        gesture: g(2),
+                        press_ns: 120 * MS,
+                    },
+                    A::Accept { gesture: g(2) },
+                    A::Interrupt {
+                        gesture: g(2),
+                        at_ns: 2_050 * MS,
+                    },
+                    A::Arm {
+                        gesture: g(3),
+                        press_ns: 2_500 * MS,
                     },
                 ],
             ),
