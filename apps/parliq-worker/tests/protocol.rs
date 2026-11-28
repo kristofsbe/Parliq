@@ -235,6 +235,44 @@ fn digest_mismatch_fails_closed() {
     assert_eq!(ok.transcript.text, "synthetic words");
 }
 
+// review 2026-11-28 #4: failed Prepare (bad/missing manifest or backend load failure) must
+// reply immediately with WorkerResp::Failed instead of leaving the caller waiting for
+// LOAD_TIMEOUT.
+#[test]
+fn prepare_failure_sends_failed_immediately() {
+    let dir = std::env::temp_dir().join(format!("pq-worker-bad-prep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Missing manifest.json → Prepare fails in Worker::prepare before self.job is set.
+    let mut w = WorkerControl::spawn(Path::new(EXE), &[]).unwrap();
+    let job = JobId::new();
+    let t0 = Instant::now();
+    let err = w
+        .prepare(
+            job,
+            model(&dir, "synthetic-stall", ROOT_SHA),
+            config(),
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "Prepare failure should reply immediately, took {:?}",
+        t0.elapsed()
+    );
+    assert!(
+        matches!(
+            err,
+            LabsError::Worker {
+                code: WorkerError::ModelLoad,
+                ..
+            }
+        ),
+        "expected ModelLoad error, got {err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // M5 backend-ort through the worker: the `hello` fixture reads "Hello world" end to end
 // (skipped when the catalog model isn't installed).
 #[cfg(feature = "backend-ort")]

@@ -155,11 +155,24 @@ impl Worker {
                     continue;
                 }
             }
+            let cmd_job = match &cmd {
+                WorkerCmd::Prepare { job, .. } => Some(*job),
+                WorkerCmd::Start { unit, .. }
+                | WorkerCmd::Samples { unit, .. }
+                | WorkerCmd::EndInput { unit, .. } => Some(unit.job),
+                _ => None,
+            };
             if let Err(Fail(code, detail)) = self.handle(cmd) {
                 tracing::warn!(?code, "{detail}");
                 let unit = self.active.take().map(|a| a.unit);
                 self.control.set_through(None);
-                if let Some(job) = self.job.as_ref().map(|j| j.job).or(unit.map(|u| u.job)) {
+                if let Some(job) = self
+                    .job
+                    .as_ref()
+                    .map(|j| j.job)
+                    .or(unit.map(|u| u.job))
+                    .or(cmd_job)
+                {
                     self.out.send(&WorkerResp::Failed {
                         job,
                         unit,
