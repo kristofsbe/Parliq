@@ -98,30 +98,114 @@ fn decode_piece<D: SegmentDecoder>(
     Ok(place(t, lead as u64, range))
 }
 
-/// Moves a buffer-timeline transcript onto the take: trims the text and shifts every word.
+/// Moves a buffer-timeline transcript onto the take: drops words wholly inside the lead-in
+/// (from both `words` and `text`), trims the text and shifts every remaining word.
 fn place(t: Transcript, lead: u64, range: Range<u64>) -> Piece {
-    let lead_trim = (t.text.len() - t.text.trim_start().len()) as u32;
-    let text = t.text.trim().to_owned();
-    let words = t
-        .words
-        .into_iter()
-        .filter_map(|mut w| {
-            if let Some(r) = &w.samples {
-                if r.end.0 <= lead {
-                    return None; // it saw only lead-in zeros
+    let mut dropped_ranges: Vec<Range<usize>> = Vec::new();
+    let mut kept_words = Vec::with_capacity(t.words.len());
+    for w in t.words {
+        if let Some(r) = &w.samples
+            && r.end.0 <= lead
+        {
+            if let Some(b) = w.byte_range {
+                let (s, e) = (b.start as usize, b.end as usize);
+                if s < e
+                    && e <= t.text.len()
+                    && t.text.is_char_boundary(s)
+                    && t.text.is_char_boundary(e)
+                {
+                    dropped_ranges.push(s..e);
                 }
+            }
+            continue;
+        }
+        kept_words.push(w);
+    }
+
+    // If every word in a word-timed transcript fell wholly inside the lead-in, drop all text.
+    if kept_words.is_empty() && !dropped_ranges.is_empty() {
+        return Piece {
+            range,
+            text: String::new(),
+            words: Vec::new(),
+            language: t.language,
+            stats: t.stats,
+        };
+    }
+
+    // Excise dropped words' byte ranges from `t.text` (plus redundant separating whitespace)
+    // and track the cut spans so surviving word byte ranges map onto the shortened string.
+    let mut cuts: Vec<Range<usize>> = Vec::new();
+    if !dropped_ranges.is_empty() {
+        dropped_ranges.sort_by_key(|r| (r.start, r.end));
+        for r in dropped_ranges {
+            let mut s = r.start;
+            let mut e = r.end;
+            let after_ws = t.text[e..]
+                .find(|c: char| !c.is_whitespace())
+                .unwrap_or(t.text.len() - e);
+            if after_ws > 0 {
+                e += after_ws;
+            } else {
+                let before_ws = t.text[..s]
+                    .rfind(|c: char| !c.is_whitespace())
+                    .map_or(s, |idx| {
+                        let ch = t.text[idx..].chars().next().map_or(1, char::len_utf8);
+                        s - (idx + ch)
+                    });
+                s -= before_ws;
+            }
+            match cuts.last_mut() {
+                Some(prev) if s <= prev.end => prev.end = prev.end.max(e),
+                _ => cuts.push(s..e),
+            }
+        }
+    }
+
+    let cleaned = if cuts.is_empty() {
+        t.text
+    } else {
+        let mut buf = String::with_capacity(t.text.len());
+        let mut cur = 0usize;
+        for c in &cuts {
+            buf.push_str(&t.text[cur..c.start]);
+            cur = c.end;
+        }
+        buf.push_str(&t.text[cur..]);
+        buf
+    };
+
+    let map_pos = |pos: usize| -> Option<usize> {
+        let mut removed = 0usize;
+        for c in &cuts {
+            if pos < c.start {
+                break;
+            }
+            if pos <= c.end {
+                return Some(c.start - removed);
+            }
+            removed += c.end - c.start;
+        }
+        Some(pos - removed)
+    };
+
+    let lead_trim = (cleaned.len() - cleaned.trim_start().len()) as u32;
+    let text = cleaned.trim().to_owned();
+    let words = kept_words
+        .into_iter()
+        .map(|mut w| {
+            if let Some(r) = &w.samples {
                 let s = r.start.0.saturating_sub(lead) + range.start;
                 let e = (r.end.0 - lead + range.start).min(range.end);
                 w.samples = Some(SampleIndex(s.min(e))..SampleIndex(e));
             }
             w.byte_range = w.byte_range.and_then(|b| {
-                let (s, e) = (
-                    b.start.checked_sub(lead_trim)?,
-                    b.end.checked_sub(lead_trim)?,
-                );
-                (e as usize <= text.len()).then_some(s..e)
+                let s = map_pos(b.start as usize)? as u32;
+                let e = map_pos(b.end as usize)? as u32;
+                let (s, e) = (s.checked_sub(lead_trim)?, e.checked_sub(lead_trim)?);
+                (s <= e && e as usize <= text.len()).then_some(s..e)
             });
-            Some(w)
+            w
         })
         .collect();
     Piece {
@@ -579,5 +663,67 @@ mod tests {
                 ("General".into(), SampleIndex(60_440)..SampleIndex(65_440)),
             ]
         );
+    }
+
+    // review 2026-11-28 #11: words wholly inside the lead-in are dropped from text too,
+    // and surviving words' byte ranges stay aligned with the shortened text.
+    #[test]
+    fn lead_in_word_dropped_from_text_and_tokens() {
+        let lead = 2_560u64;
+        let word = |text: &str, b: Range<u32>, s: Range<u64>| WordToken {
+            text: text.into(),
+            byte_range: Some(b),
+            samples: Some(SampleIndex(s.start)..SampleIndex(s.end)),
+            confidence: None,
+            alternates: Default::default(),
+            flags: Default::default(),
+            speaker: None,
+        };
+        let t = |text: &str, words: Vec<WordToken>| Transcript {
+            text: text.into(),
+            words,
+            language: None,
+            audio_end: SampleIndex(0),
+            fallback_reason: None,
+            stats: InferenceStats::default(),
+        };
+        // Leading hallucinated word wholly in lead-in is excised from text too.
+        let p = place(
+            t(
+                "Thank hello world.",
+                vec![
+                    word("Thank", 0..5, 0..2_000),
+                    word("hello", 6..11, 2_400..8_000),
+                    word("world.", 12..18, 8_000..12_000),
+                ],
+            ),
+            lead,
+            0..48_000,
+        );
+        assert_eq!(p.text, "hello world.");
+        let slices: Vec<&str> = p
+            .words
+            .iter()
+            .map(|w| {
+                let b = w.byte_range.as_ref().unwrap();
+                &p.text[b.start as usize..b.end as usize]
+            })
+            .collect();
+        assert_eq!(slices, vec!["hello", "world."]);
+
+        // If every word fell inside the lead-in, text becomes empty.
+        let all_dropped = place(
+            t(
+                "Thank you.",
+                vec![
+                    word("Thank", 0..5, 0..1_000),
+                    word("you.", 6..10, 1_000..2_560),
+                ],
+            ),
+            lead,
+            0..48_000,
+        );
+        assert_eq!(all_dropped.text, "");
+        assert!(all_dropped.words.is_empty());
     }
 }
