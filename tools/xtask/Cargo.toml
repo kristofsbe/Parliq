@@ -8,7 +8,8 @@ publish.workspace = true
 
 [dependencies]
 parliq-core.workspace = true
-# The registry and its HTTPS downloader (`model fetch`); the agent never enables `download`.
+# The registry and its HTTPS downloader (`model fetch`); the agent enables `download` too
+# for in-app model fetch and Hugging Face adds (ADR-111).
 parliq-store = { workspace = true, features = ["download"] }
 parliq-platform.workspace = true
 # `bench`: the worker client and scorecards (the worker itself is a separate binary).

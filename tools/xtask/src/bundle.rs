@@ -64,6 +64,13 @@ pub fn signing_identity() -> Result<String> {
         .with_context(|| format!("no {IDENTITY_NAME:?} identity; see 08 §Local signing"))
 }
 
+fn format_unlock_error(keychain: &Path, status: std::process::ExitStatus) -> String {
+    format!(
+        "security unlock-keychain for {} exited with {status}",
+        keychain.display()
+    )
+}
+
 /// Unlocks the dedicated signing keychain so SSH sessions can sign.
 pub fn unlock_keychain() -> Result<Option<PathBuf>> {
     let home = home()?;
@@ -75,10 +82,18 @@ pub fn unlock_keychain() -> Result<Option<PathBuf>> {
     if pass_file.exists() {
         let pass = fs::read_to_string(&pass_file)?;
         let kc = keychain.to_string_lossy();
-        run(&mut cmd(
-            "security",
-            &["unlock-keychain", "-p", pass.trim(), &kc],
-        ))?;
+        // Run directly instead of `sh::run` so the keychain password is never formatted into an error.
+        let status = cmd("security", &["unlock-keychain", "-p", pass.trim(), &kc])
+            .status()
+            .with_context(|| {
+                format!(
+                    "spawning security unlock-keychain for {}",
+                    keychain.display()
+                )
+            })?;
+        if !status.success() {
+            bail!("{}", format_unlock_error(&keychain, status));
+        }
     }
     Ok(Some(keychain))
 }
@@ -486,9 +501,29 @@ fn agent_running(dest: &Path) -> bool {
 /// staged and the running Parliq keeps going).
 const IDLE_WAIT: Duration = Duration::from_secs(600);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuitPlan {
+    WaitIdle { busy: bool },
+    LegacyAppleEvent,
+    Abort,
+}
+
+fn classify_quit_reply(reply: &Result<parliq_ipc::IpcResponse>) -> QuitPlan {
+    match reply {
+        Ok(parliq_ipc::IpcResponse::Quitting { busy }) => QuitPlan::WaitIdle { busy: *busy },
+        Ok(parliq_ipc::IpcResponse::Error {
+            code: parliq_ipc::ErrorCode::Unsupported | parliq_ipc::ErrorCode::Malformed,
+            ..
+        }) => QuitPlan::LegacyAppleEvent,
+        _ => QuitPlan::Abort,
+    }
+}
+
 /// Quits the running agent without cutting a take short (08 §Install): IPC `QuitWhenIdle`
 /// makes the agent run its menu Quit drain at the first moment no take is held, in flight
-/// or being delivered. An agent that predates the request gets the old Apple Event quit.
+/// or being delivered. Only an agent that explicitly rejects `QuitWhenIdle` as
+/// `Unsupported`/`Malformed` gets the legacy Apple Event quit; any IPC timeout or I/O
+/// error aborts cleanly without killing the running agent.
 /// A running Studio (which only reads through the agent) is closed too.
 fn quit_running(dest: &Path, profile: Profile) -> Result<()> {
     let studio = layout(dest, profile).studio_exe;
@@ -505,8 +540,8 @@ fn quit_running(dest: &Path, profile: Profile) -> Result<()> {
         let mut c = crate::ipc::IpcClient::connect(&p, Duration::from_secs(3))?;
         c.call(parliq_ipc::IpcRequest::QuitWhenIdle)
     });
-    match asked {
-        Ok(parliq_ipc::IpcResponse::Quitting { busy }) => {
+    match classify_quit_reply(&asked) {
+        QuitPlan::WaitIdle { busy } => {
             if busy {
                 println!(
                     "{} is in the middle of a take; it quits as soon as the take is done \
@@ -535,22 +570,35 @@ fn quit_running(dest: &Path, profile: Profile) -> Result<()> {
             }
             println!("{} quit cleanly", profile.app_name());
         }
-        other => {
-            println!("the running agent has no quit-when-idle ({other:?}); quitting it");
+        QuitPlan::LegacyAppleEvent => {
+            println!("the running agent predates quit-when-idle; asking it to quit");
             let script = format!(
                 "tell application id \"{}\" to quit",
                 profile.agent_bundle_id()
             );
             let _ = output_any(&mut cmd("osascript", &["-e", &script]));
             let t = Instant::now();
-            while agent_running(dest) && t.elapsed() < Duration::from_secs(5) {
+            while agent_running(dest) && t.elapsed() < Duration::from_secs(10) {
                 std::thread::sleep(Duration::from_millis(100));
             }
             if agent_running(dest) {
-                let exe = dest.join("Contents/MacOS/parliq");
-                let _ = output_any(&mut cmd("pkill", &["-f", &exe.to_string_lossy()]));
-                std::thread::sleep(Duration::from_millis(300));
+                bail!(
+                    "{} didn't quit after Apple Event: the new build stays staged and the \
+                     running one keeps going; quit it from its menu and run this again",
+                    profile.app_name()
+                );
             }
+        }
+        QuitPlan::Abort => {
+            let reason = match asked {
+                Ok(resp) => format!("unexpected reply {resp:?}"),
+                Err(e) => format!("{e:#}"),
+            };
+            bail!(
+                "could not ask {} to quit cleanly ({reason}): refusing to kill it; the new \
+                 build stays staged — retry or quit it from its menu and run this again",
+                profile.app_name()
+            );
         }
     }
     Ok(())
@@ -647,4 +695,56 @@ pub fn update(profile: Profile) -> Result<()> {
     }
     install.current_dir(&root).env_remove("PARLIQ_GIT_REV");
     run(&mut install)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 C3: IPC timeout or I/O error must abort instead of falling back to
+    // osascript/pkill; only explicit Unsupported/Malformed selects the legacy Apple Event.
+    #[test]
+    fn quit_reply_classification_never_treats_timeout_as_legacy_agent() {
+        assert_eq!(
+            classify_quit_reply(&Ok(parliq_ipc::IpcResponse::Quitting { busy: true })),
+            QuitPlan::WaitIdle { busy: true }
+        );
+        assert_eq!(
+            classify_quit_reply(&Ok(parliq_ipc::IpcResponse::Error {
+                code: parliq_ipc::ErrorCode::Unsupported,
+                current_revision: None,
+                message: "unknown".into(),
+            })),
+            QuitPlan::LegacyAppleEvent
+        );
+        assert_eq!(
+            classify_quit_reply(&Ok(parliq_ipc::IpcResponse::Error {
+                code: parliq_ipc::ErrorCode::Malformed,
+                current_revision: None,
+                message: "unknown variant".into(),
+            })),
+            QuitPlan::LegacyAppleEvent
+        );
+        assert_eq!(
+            classify_quit_reply(&Err(anyhow::anyhow!("timed out reading reply"))),
+            QuitPlan::Abort
+        );
+        assert_eq!(
+            classify_quit_reply(&Ok(parliq_ipc::IpcResponse::Error {
+                code: parliq_ipc::ErrorCode::Timeout,
+                current_revision: None,
+                message: "busy".into(),
+            })),
+            QuitPlan::Abort
+        );
+    }
+
+    // review 2026-11-28 C19: unlock-keychain failure messages must never include the password.
+    #[test]
+    fn unlock_error_redacts_password() {
+        let status = std::process::Command::new("false").status().unwrap();
+        let msg = format_unlock_error(Path::new("/tmp/test.keychain-db"), status);
+        assert!(msg.contains("test.keychain-db"));
+        assert!(!msg.contains("-p"));
+    }
 }

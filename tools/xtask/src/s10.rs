@@ -73,8 +73,10 @@ pub fn s10(bundle_first: bool, only: Option<&str>) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    if let Some(rec) = rec {
-        stop_recording(rec);
+    if let Some(rec) = rec
+        && let Err(e) = stop_recording(rec, &mp4)
+    {
+        eprintln!("warning: recording check failed: {e:#}");
     }
     if timed_out {
         bail!("S10 did not finish in {} s", RUN_TIMEOUT.as_secs());

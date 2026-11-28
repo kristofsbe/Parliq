@@ -301,13 +301,67 @@ pub(crate) fn record(mp4: &Path) -> Result<Child> {
         .context("ffmpeg screen recording")
 }
 
-pub(crate) fn stop_recording(mut rec: Child) {
+/// Finalizes the ffmpeg screen recording, checks its exit status, and verifies the MP4
+/// is non-empty and readable by `ffprobe` (review 2026-11-28 C9).
+pub(crate) fn stop_recording(mut rec: Child, mp4: &Path) -> Result<String> {
     // Let the tail of the run (outcome line, pasted text) reach the file.
     std::thread::sleep(Duration::from_secs(3));
-    if let Some(stdin) = rec.stdin.as_mut() {
+    if let Some(mut stdin) = rec.stdin.take() {
         let _ = stdin.write_all(b"q");
+        let _ = stdin.flush();
     }
-    let _ = rec.wait();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        match rec.try_wait()? {
+            Some(s) => break s,
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            None => {
+                let _ = rec.kill();
+                let _ = rec.wait();
+                bail!("ffmpeg did not finalize {} within 15 s", mp4.display());
+            }
+        }
+    };
+    ensure!(
+        status.success(),
+        "ffmpeg recording exited with {status} for {}",
+        mp4.display()
+    );
+    let bytes = std::fs::metadata(mp4)
+        .with_context(|| format!("recording missing at {}", mp4.display()))?
+        .len();
+    ensure!(bytes > 0, "recording {} is empty", mp4.display());
+    verify_mp4(mp4, bytes)
+}
+
+fn verify_mp4(mp4: &Path, bytes: u64) -> Result<String> {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,width,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(mp4)
+        .output()
+        .context("running ffprobe to verify MP4")?;
+    ensure!(
+        out.status.success(),
+        "ffprobe rejected {}: {}",
+        mp4.display(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    let stream = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    ensure!(
+        !stream.is_empty(),
+        "ffprobe found no video stream in {}",
+        mp4.display()
+    );
+    Ok(format!("{stream} ({bytes} bytes)"))
 }
 
 /// SIGKILL: no drain, no seal, no flush; the crash recovery path.
@@ -2719,7 +2773,10 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             ),
         ));
     }
-    stop_recording(rec);
+    match stop_recording(rec, &mp4) {
+        Ok(detail) => checks.push(check("recording_valid", true, detail)),
+        Err(e) => checks.push(check("recording_valid", false, format!("{e:#}"))),
+    }
     close_textedit();
     quit_agent();
 
@@ -2751,4 +2808,35 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
     println!("wrote {}", out.display());
     ensure!(pass, "e2e {scenario} failed");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 C9: stop_recording fails when the recorder exits non-zero or leaves
+    // no valid MP4 (instead of ignoring exit status).
+    #[test]
+    fn stop_recording_fails_on_nonzero_exit_or_missing_mp4() {
+        let dir = std::env::temp_dir().join(format!(
+            "parliq-e2e-rec-test-{}",
+            parliq_core::RequestId::new()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("run.mp4");
+        let child = Command::new("false").stdin(Stdio::piped()).spawn().unwrap();
+        let err = stop_recording(child, &mp4).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("exited with"),
+            "unexpected error: {err:#}"
+        );
+
+        let ok_child = Command::new("true").stdin(Stdio::piped()).spawn().unwrap();
+        let err = stop_recording(ok_child, &mp4).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("recording missing"),
+            "unexpected error: {err:#}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -43,7 +43,8 @@ sha2 = "0.11"
 base64 = "0.22"
 # C (bundled SQLite with JSON1 and FTS5); parliq-store only, never a portable crate (02 crate table).
 rusqlite = { version = "0.43", features = ["bundled"] }
-# Model downloads only (04 §6.3): parliq-store's `download` feature, enabled by xtask.
+# Model downloads and Hugging Face metadata (04 §6.3, ADR-111): parliq-store's `download`
+# feature, enabled by the agent (in-app download/HF add) and xtask (`model fetch`).
 # rustls with compiled-in webpki roots; no gzip, so Range offsets are raw bytes.
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 unicode-normalization = "0.1.24"
