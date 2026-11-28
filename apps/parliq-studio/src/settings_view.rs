@@ -935,6 +935,8 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
         || stage == Some(ModelStage::Verifying)
         || matches!(m.availability, ModelAvailability::Busy);
     let ready = matches!(m.availability, ModelAvailability::Ready { .. });
+    let outdated = matches!(m.availability, ModelAvailability::Outdated);
+    let removable_user = m.added.is_some() && matches!(m.availability, ModelAvailability::Missing);
     let partial = match m.availability {
         ModelAvailability::Partial { present_bytes, .. } => Some(present_bytes),
         _ => None,
@@ -986,14 +988,16 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
     };
     if s.settings.confirm_delete.as_ref() == Some(&m.model.id) {
         // 13 §2.11: delete asks, naming the space it frees, after the state (`·`, 13 §5.9).
-        let freed = partial.unwrap_or(m.bytes);
+        let prompt = if removable_user {
+            format!("{} · remove from list?", model_state(s, m))
+        } else {
+            let freed = partial.unwrap_or(m.bytes);
+            format!("{} · delete? frees {}", model_state(s, m), mb(freed))
+        };
+        let word = if removable_user { "remove" } else { "delete" };
         ctl = ctl
-            .child(state_el(format!(
-                "{} · delete? frees {}",
-                model_state(s, m),
-                mb(freed)
-            )))
-            .child(act("delete-yes", "⏎", "delete", ModelAction::Delete))
+            .child(state_el(prompt))
+            .child(act("delete-yes", "⏎", word, ModelAction::Delete))
             .child(
                 button(&format!("model-delete-no-{i}"), "esc", "cancel", ink)
                     .on_press(|s: &mut Studio| settings::ask_delete(s, None)),
@@ -1023,12 +1027,13 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
                 Some(why) => ctl = ctl.child(state_note(why, ink)),
             }
         }
-        if m.daily && ready {
+        if m.daily && (ready || outdated) {
             ctl = ctl.child(state_note("in use · can't delete", ink));
-        } else if ready || partial.is_some() {
+        } else if can_delete_model(m) {
             let id = m.model.id.clone();
+            let word = if removable_user { "remove" } else { "delete" };
             ctl = ctl.child(
-                button(&format!("model-delete-{i}"), "⌫", "delete", ink)
+                button(&format!("model-delete-{i}"), "⌫", word, ink)
                     .on_press(move |s: &mut Studio| settings::ask_delete(s, Some(id.clone()))),
             );
         }
@@ -1036,7 +1041,86 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
     head(ctl)
 }
 
+/// Whether Settings offers a delete/remove action for `m`: never the daily model, and
+/// offered for installed (`Ready`), paused (`Partial`), `Outdated`, and `Missing`
+/// user-added models (whose pins can be removed from the list).
+pub(crate) fn can_delete_model(m: &ModelView) -> bool {
+    if m.daily {
+        return false;
+    }
+    matches!(
+        m.availability,
+        ModelAvailability::Ready { .. }
+            | ModelAvailability::Partial { .. }
+            | ModelAvailability::Outdated
+    ) || (m.added.is_some() && matches!(m.availability, ModelAvailability::Missing))
+}
+
 /// A muted note in a control row, on the buttons' 24 pt line.
 fn state_note(t: &str, ink: Ink) -> El {
     row().h(24.0).center_y().child(mono(t, ink.muted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parliq_core::{ModelId, Sha256};
+    use parliq_ipc::ModelKey;
+
+    fn sample_model(
+        availability: ModelAvailability,
+        daily: bool,
+        added: Option<&str>,
+    ) -> ModelView {
+        ModelView {
+            model: ModelKey {
+                id: ModelId::new("m-test").unwrap(),
+                sha256: Sha256([1; 32]),
+            },
+            display_name: "Test".into(),
+            revision: 1,
+            runtime: "gguf".into(),
+            languages: vec!["en".into()],
+            bytes: 100,
+            availability,
+            daily,
+            runnable: true,
+            needs: None,
+            adapter_id: "transcribe-cpp-gguf".into(),
+            family: "whisper".into(),
+            streams: false,
+            language_choices: vec![],
+            license: "MIT".into(),
+            published: vec![],
+            speed: None,
+            source_url: None,
+            added: added.map(str::to_owned),
+        }
+    }
+
+    // review 2026-11-28 C16: Settings offers delete/remove for Outdated models and Missing
+    // user-added models, never for the daily model or uninstalled catalog models.
+    #[test]
+    fn delete_button_offered_for_outdated_and_missing_user_models() {
+        assert!(can_delete_model(&sample_model(
+            ModelAvailability::Outdated,
+            false,
+            None
+        )));
+        assert!(can_delete_model(&sample_model(
+            ModelAvailability::Missing,
+            false,
+            Some("hugging face org/repo")
+        )));
+        assert!(!can_delete_model(&sample_model(
+            ModelAvailability::Missing,
+            false,
+            None
+        )));
+        assert!(!can_delete_model(&sample_model(
+            ModelAvailability::Outdated,
+            true,
+            None
+        )));
+    }
 }

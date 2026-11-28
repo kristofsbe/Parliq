@@ -81,6 +81,43 @@ pub enum Audio {
     Failed(TakeId, String),
 }
 
+/// Two-step History delete confirmation (02b rule 4): first `⌫` asks the agent for
+/// `PreviewDelete`, then shows linked draft and bench-run impact before the second `⌫`
+/// confirms with that exact impact digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfirmDelete {
+    Loading(TakeId),
+    Ready {
+        take: TakeId,
+        expected: u64,
+        drafts: u32,
+        benches: u32,
+        digest: parliq_core::Sha256,
+    },
+}
+
+pub fn delete_confirm_message(drafts: u32, benches: u32) -> String {
+    let mut extras = Vec::new();
+    if drafts > 0 {
+        extras.push(format!(
+            "{drafts} linked {}",
+            if drafts == 1 { "draft" } else { "drafts" }
+        ));
+    }
+    if benches > 0 {
+        extras.push(format!(
+            "{benches} bench {}",
+            if benches == 1 { "run" } else { "runs" }
+        ));
+    }
+    match extras.as_slice() {
+        [] => "press ⌫ again to delete this take and its audio".into(),
+        [one] => format!("press ⌫ again to delete this take, its audio, and {one}"),
+        [a, b] => format!("press ⌫ again to delete this take, its audio, {a}, and {b}"),
+        _ => "press ⌫ again to delete this take and its audio".into(),
+    }
+}
+
 pub struct Studio {
     pub tab: Tab,
     pub backend: Backend,
@@ -100,8 +137,8 @@ pub struct Studio {
     pub audio: Audio,
     /// One status line for actions (copied, needs the agent, …).
     pub notice: Option<String>,
-    /// Confirm before ⌫ deletes (13 §3.3.2).
-    pub confirm_delete: Option<TakeId>,
+    /// Confirm before ⌫ deletes (13 §3.3.2, 02b rule 4).
+    pub confirm_delete: Option<ConfirmDelete>,
     pub export: Option<crate::audio::ExportDir>,
     waker: Option<rune::Waker>,
     /// The agent stored a held override: copy that version's text once its detail lands
@@ -364,6 +401,29 @@ impl Studio {
                         (_, Err(m)) => format!("{what} · {m}"),
                     });
                 }
+                LinkEvent::DeletePreview { take, result } => {
+                    if self.confirm_delete == Some(ConfirmDelete::Loading(take))
+                        && self.selected == Some(take)
+                    {
+                        match result {
+                            Ok(impact) => {
+                                self.notice =
+                                    Some(delete_confirm_message(impact.drafts, impact.benches));
+                                self.confirm_delete = Some(ConfirmDelete::Ready {
+                                    take,
+                                    expected: impact.revision,
+                                    drafts: impact.drafts,
+                                    benches: impact.benches,
+                                    digest: impact.digest,
+                                });
+                            }
+                            Err(e) => {
+                                self.confirm_delete = None;
+                                self.notice = Some(format!("delete · {e}"));
+                            }
+                        }
+                    }
+                }
                 LinkEvent::HistoryChanged { take } => {
                     if let Some(t) = take {
                         crate::settings::take_committed(self, t);
@@ -378,6 +438,15 @@ impl Studio {
                 LinkEvent::Gone(take) => {
                     self.forget(take);
                     self.stale = Some(None);
+                }
+                LinkEvent::AudioGone(take) => {
+                    if self.selected == Some(take) {
+                        self.stop_audio();
+                    }
+                    if let Some(dir) = &self.export {
+                        crate::audio::remove(dir.path(), &take.to_string());
+                    }
+                    self.stale = Some(Some(take));
                 }
                 LinkEvent::Navigate(tab) => {
                     tracing::info!(?tab, "navigate");
@@ -399,7 +468,7 @@ impl Studio {
         changed
     }
 
-    /// Drops a deleted take from the view, its audio included (02b rule 2).
+    /// Drops a deleted take from the view and unlinks any cached playback WAV (02b rule 2).
     fn forget(&mut self, take: TakeId) {
         self.rows.retain(|r| r.take != take);
         self.rows_version += 1;
@@ -408,6 +477,9 @@ impl Studio {
             self.selected = None;
             self.confirm_delete = None;
             self.detail = Detail::Failed("this take is gone".into());
+        }
+        if let Some(dir) = &self.export {
+            crate::audio::remove(dir.path(), &take.to_string());
         }
     }
 
@@ -505,20 +577,39 @@ impl Studio {
         self.ask(req, "apply held edit");
     }
 
-    /// `⌫`: asks once, deletes on the second press.
+    /// `⌫`: first press previews linked drafts and bench runs with the agent; second press
+    /// confirms and deletes with that exact impact digest (02b rule 4).
     pub fn delete(&mut self) {
-        let Some((take, expected)) = self.detail().map(|d| (d.summary.take, d.summary.revision))
-        else {
+        let Some(take) = self.detail().map(|d| d.summary.take) else {
             return;
         };
-        if self.confirm_delete != Some(take) {
-            self.confirm_delete = Some(take);
-            self.notice = Some("press ⌫ again to delete this take and its audio".into());
-            return;
+        match self.confirm_delete.clone() {
+            Some(ConfirmDelete::Ready {
+                take: t,
+                expected,
+                digest,
+                ..
+            }) if t == take => {
+                self.confirm_delete = None;
+                let req = AgentRequest::Delete {
+                    take,
+                    expected,
+                    impact: digest,
+                };
+                self.ask(req, "delete");
+            }
+            Some(ConfirmDelete::Loading(t)) if t == take => {}
+            _ => match self.link.request(AgentRequest::PreviewDelete { take }) {
+                Ok(()) => {
+                    self.confirm_delete = Some(ConfirmDelete::Loading(take));
+                    self.notice = Some("checking what deleting this take removes…".into());
+                }
+                Err(e) => {
+                    self.confirm_delete = None;
+                    self.notice = Some(format!("delete · {e}"));
+                }
+            },
         }
-        self.confirm_delete = None;
-        let req = AgentRequest::Delete { take, expected };
-        self.ask(req, "delete");
     }
 
     /// Applies replies from the backend; true when anything changed.
@@ -593,6 +684,12 @@ impl Studio {
             }
             Reply::Audio { take, audio } => {
                 if self.selected != Some(take) {
+                    if !self.rows.iter().any(|r| r.take == take)
+                        && let Ok(a) = audio
+                        && let Some(p) = a.wav
+                    {
+                        let _ = std::fs::remove_file(p);
+                    }
                     return;
                 }
                 self.audio = match audio {
@@ -726,4 +823,135 @@ impl Studio {
 
 pub fn row_key(take: TakeId) -> String {
     format!("row-{take}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent_link::{AgentLink, AgentRequest, AgentStatus, LinkError, LinkEvent};
+    use crate::backend::{Backend, Unavailable};
+    use parliq_core::{AudioArtifactId, DumpId, Sha256};
+    use parliq_ipc::{DeleteImpact, HistoryEntity};
+    use parliq_store::{AudioInfo, AudioRowState, OutputRowState, TakeRowState, TakeSummary};
+
+    #[derive(Clone, Default)]
+    struct FakeLink {
+        sent: std::sync::Arc<std::sync::Mutex<Vec<AgentRequest>>>,
+        events: std::sync::Arc<std::sync::Mutex<Vec<LinkEvent>>>,
+    }
+
+    impl AgentLink for FakeLink {
+        fn request(&mut self, req: AgentRequest) -> Result<(), LinkError> {
+            self.sent.lock().unwrap().push(req);
+            Ok(())
+        }
+        fn status(&self) -> Option<AgentStatus> {
+            None
+        }
+        fn poll(&mut self) -> Vec<LinkEvent> {
+            std::mem::take(&mut *self.events.lock().unwrap())
+        }
+    }
+
+    // review 2026-11-28 C1 & C6a: first delete press previews linked drafts/bench runs and
+    // shows their impact in the confirmation; second press deletes with that previewed digest;
+    // forgetting a take unlinks its cached playback WAV.
+    #[test]
+    fn delete_shows_impact_and_forget_unlinks_playback_wav() {
+        let export = crate::audio::ExportDir::create().unwrap();
+        let take = TakeId::new();
+        let wav = crate::audio::export(export.path(), &take.to_string(), &[0i16; 32]).unwrap();
+        assert!(wav.exists());
+
+        let link = FakeLink::default();
+        let mut studio = Studio::new(
+            Tab::History,
+            Backend::inline(Box::new(Unavailable("offline".into())), None),
+            Box::new(link.clone()),
+            Some(export),
+        );
+        studio.selected = Some(take);
+        studio.detail = Detail::Loaded(Box::new(TakeDetail {
+            summary: TakeSummary {
+                take,
+                dump: DumpId::new(),
+                ordinal: 0,
+                revision: 3,
+                state: TakeRowState::Complete,
+                output: OutputRowState::Inserted,
+                audio: AudioRowState::Sealed,
+                capture_start: None,
+                coverage: None,
+                start_uncovered_us: None,
+                sample_ready_us: None,
+                ready_cue_us: None,
+                clip_suspected: None,
+            },
+            accepted_at_ms: 1_000,
+            app_name: None,
+            app_bundle_id: None,
+            audio: AudioInfo {
+                artifact: AudioArtifactId::new(),
+                state: AudioRowState::Sealed,
+                samples: Some(32),
+                sha256: None,
+            },
+            key_up_sample: None,
+            fence_sample: None,
+            model: None,
+            settings_revision: 1,
+            rule_revision: 1,
+            timing: serde_json::json!({}),
+            pinned: false,
+            text_purged: false,
+            versions: vec![],
+            attempts: vec![],
+        }));
+
+        // First press requests PreviewDelete.
+        studio.delete();
+        assert_eq!(studio.confirm_delete, Some(ConfirmDelete::Loading(take)));
+        assert!(matches!(
+            link.sent.lock().unwrap().as_slice(),
+            [AgentRequest::PreviewDelete { take: t }] if *t == take
+        ));
+        assert_eq!(
+            delete_confirm_message(1, 2),
+            "press ⌫ again to delete this take, its audio, 1 linked draft, and 2 bench runs"
+        );
+
+        // Deliver DeletePreview event.
+        let digest = Sha256([9; 32]);
+        link.events.lock().unwrap().push(LinkEvent::DeletePreview {
+            take,
+            result: Ok(DeleteImpact {
+                entity: HistoryEntity::Take(take),
+                revision: 3,
+                drafts: 1,
+                takes: 1,
+                benches: 2,
+                digest,
+            }),
+        });
+        studio.link_events();
+        assert_eq!(
+            studio.notice.as_deref(),
+            Some("press ⌫ again to delete this take, its audio, 1 linked draft, and 2 bench runs")
+        );
+
+        // Second press sends Delete with the exact previewed digest.
+        studio.delete();
+        assert!(studio.confirm_delete.is_none());
+        assert!(matches!(
+            link.sent.lock().unwrap().as_slice(),
+            [
+                AgentRequest::PreviewDelete { take: t1 },
+                AgentRequest::Delete { take: t2, expected: 3, impact }
+            ] if *t1 == take && *t2 == take && *impact == digest
+        ));
+
+        // Forgetting the take removes the cached playback WAV immediately (C6a).
+        studio.forget(take);
+        assert!(!wav.exists(), "playback WAV must be removed on take delete");
+    }
 }

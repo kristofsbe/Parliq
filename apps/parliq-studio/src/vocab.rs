@@ -152,6 +152,9 @@ pub struct TestOut {
 pub struct ImportSheet {
     pub text: TextEdit,
     seen: String,
+    /// Rule revision `plan` was built against; any library update invalidates the plan
+    /// so a stale preview can never overwrite a newer vocabulary edit.
+    seen_revision: Option<u64>,
     pub plan: crate::vocab_import::Plan,
 }
 
@@ -541,6 +544,7 @@ impl VocabState {
         self.import = Some(ImportSheet {
             text: TextEdit::new(""),
             seen: String::from("\u{0}"),
+            seen_revision: None,
             plan: crate::vocab_import::Plan::default(),
         });
         tx.focus("vocab-import-text", true);
@@ -553,6 +557,7 @@ impl VocabState {
         self.import = Some(ImportSheet {
             text: TextEdit::new(text),
             seen: String::from("\u{0}"),
+            seen_revision: None,
             plan: crate::vocab_import::Plan::default(),
         });
     }
@@ -561,10 +566,11 @@ impl VocabState {
         self.import = None;
     }
 
-    /// Re-plans the import when the pasted text changed (the form's checks per row).
+    /// Re-plans the import when the pasted text or the loaded library revision changed.
     fn check_import(&mut self) {
+        let current_rev = self.library.as_ref().map(|l| l.rules_revision);
         let Some(sheet) = &self.import else { return };
-        if sheet.text.text == sheet.seen {
+        if sheet.text.text == sheet.seen && sheet.seen_revision == current_rev {
             return;
         }
         let text = sheet.text.text.clone();
@@ -581,6 +587,7 @@ impl VocabState {
         if let Some(sheet) = &mut self.import {
             tracing::info!(summary = %plan.summary(), edits = plan.edits.len(), "import preview");
             sheet.seen = text;
+            sheet.seen_revision = current_rev;
             sheet.plan = plan;
         }
     }
@@ -837,10 +844,13 @@ impl VocabState {
                 }
                 self.library = Some(lib);
                 self.list_error = None;
-                // Checks and the test field follow the new library.
+                // Checks, any open CSV import preview, and the test field follow the new library.
                 self.form_seen.clear();
                 self.teach_seen.clear();
                 self.test_seen = String::from("\u{0}");
+                if let Some(sheet) = &mut self.import {
+                    sheet.seen_revision = None;
+                }
                 None
             }
             Done::Listed(Err(e)) => {
@@ -1267,5 +1277,65 @@ mod tests {
         let reader = parliq_store::StoreReader::open_read_only(&dir).unwrap();
         assert_eq!(reader.current_rules().unwrap().id, 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // review 2026-11-28 C7: when the vocabulary library advances while a CSV import preview
+    // is open, `check_import` / `save_import` must re-plan against the newer revision so a
+    // stale UpdateTerm never overwrites a concurrent edit.
+    #[test]
+    fn stale_csv_preview_replans_when_library_advances() {
+        let mut v = VocabState::default();
+        let t_v1 = TermSpec {
+            id: TermId(1),
+            canonical: "Ghostty".into(),
+            typed: None,
+            sounds_like: vec!["ghosty".into()],
+            keep_case: false,
+            force_risky: false,
+        };
+        v.apply(Done::Listed(Ok(Library {
+            terms: vec![t_v1],
+            rules: vec![],
+            rules_revision: 1,
+            used: Default::default(),
+        })));
+        v.import = Some(ImportSheet {
+            text: TextEdit::new("Ghostty,,goasty"),
+            seen: String::from("\u{0}"),
+            seen_revision: None,
+            plan: crate::vocab_import::Plan::default(),
+        });
+        v.check_import();
+        assert_eq!(v.import.as_ref().unwrap().seen_revision, Some(1));
+
+        // Another edit lands at rules_revision 2, adding "ghost tea" to Ghostty.
+        let t_v2 = TermSpec {
+            id: TermId(1),
+            canonical: "Ghostty".into(),
+            typed: None,
+            sounds_like: vec!["ghosty".into(), "ghost tea".into()],
+            keep_case: false,
+            force_risky: false,
+        };
+        v.apply(Done::Listed(Ok(Library {
+            terms: vec![t_v2],
+            rules: vec![],
+            rules_revision: 2,
+            used: Default::default(),
+        })));
+        v.check_import();
+        let sheet = v.import.as_ref().unwrap();
+        assert_eq!(sheet.seen_revision, Some(2));
+        match sheet.plan.edits.as_slice() {
+            [VocabularyEdit::UpdateTerm(u)] => {
+                assert!(
+                    u.sounds_like.contains(&"ghost tea".to_owned()),
+                    "newer edit must be preserved: {:?}",
+                    u.sounds_like
+                );
+                assert!(u.sounds_like.contains(&"goasty".to_owned()));
+            }
+            other => panic!("expected one UpdateTerm, got {other:?}"),
+        }
     }
 }

@@ -68,6 +68,11 @@ pub fn export(dir: &Path, name: &str, pcm: &[i16]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Removes a cached playback WAV when its source take or audio is deleted (02b rule 2).
+pub fn remove(dir: &Path, name: &str) {
+    let _ = fs::remove_file(dir.join(format!("{name}.wav")));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -275,16 +275,31 @@ fn read_all(c: &Client, lease: LeaseId, length: u64) -> Result<Vec<u8>, String> 
     }
 }
 
-/// Writes atomically (temp file, then rename) into a directory the user chose.
+/// Writes atomically (unpredictable temp file created with `O_CREAT|O_EXCL` so symlinks
+/// are never followed, then rename) into a directory the user chose.
 pub fn write_export(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::Write as _;
     if name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("refusing export name {name:?}"));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let path = dir.join(name);
-    let tmp = dir.join(format!(".{name}.part"));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let nonce = parliq_core::RequestId::new();
+    let tmp = dir.join(format!(".{name}.{nonce}.part"));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let write = (|| -> std::io::Result<()> {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if let Err(e) = write {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", path.display()));
+    }
     Ok(path)
 }
 
@@ -432,5 +447,34 @@ impl LabsLink {
         if let Ok(mut slot) = self.waker.lock() {
             *slot = Some(w);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 C8: write_export uses an unpredictable temp file with create_new
+    // and never follows a pre-planted `.{name}.part` symlink.
+    #[test]
+    fn write_export_ignores_planted_part_symlink() {
+        let dir = std::env::temp_dir().join(format!(
+            "parliq-export-test-{}",
+            parliq_core::RequestId::new()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&victim, dir.join(".report.md.part")).unwrap();
+
+        let out = write_export(&dir, "report.md", b"# bench\n").unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"# bench\n");
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"untouched",
+            "planted .part symlink must never be followed"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

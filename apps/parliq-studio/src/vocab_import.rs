@@ -94,6 +94,13 @@ pub fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
                     field.push('"');
                 }
                 '"' => quoted = false,
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    line += 1;
+                    field.push(' ');
+                }
                 '\n' => {
                     line += 1;
                     field.push(' ');
@@ -192,8 +199,11 @@ pub fn plan(text: &str, terms: &[TermSpec], rules: &[UserRuleSpec], common: &Com
             .collect::<Vec<_>>()
             .join(" ");
         let typed = Some(cell(f, cols[1])).filter(|t| !t.is_empty());
-        let mut sounds = split_spellings(&cell(f, cols[2]));
-        sounds.dedup_by(|a, b| fold(a) == fold(b));
+        let mut seen_sounds = std::collections::HashSet::new();
+        let sounds: Vec<String> = split_spellings(&cell(f, cols[2]))
+            .into_iter()
+            .filter(|s| seen_sounds.insert(fold(s)))
+            .collect();
         let keep_case = matches!(
             cell(f, cols[3]).to_lowercase().as_str(),
             "yes" | "y" | "true" | "1" | "x" | "keep"
@@ -215,18 +225,14 @@ pub fn plan(text: &str, terms: &[TermSpec], rules: &[UserRuleSpec], common: &Com
         }
         let gate = teach::check_term(&canonical, typed.as_deref(), &sounds, false, common);
         row.notes = gate.spellings.iter().map(|(s, g)| g.line(s)).collect();
-        // A later row naming an earlier one merges into it.
+        // A later row naming an earlier one merges into it (deduplicated against both the
+        // earlier row and any existing library term).
         if let Some(first) = p.rows.iter_mut().find(|r| {
             fold(&r.canonical) == fold(&canonical) && !matches!(r.kind, RowKind::Error(_))
         }) {
             for s in sounds {
                 if !first.sounds.iter().any(|x| fold(x) == fold(&s)) {
-                    first.sounds.push(s.clone());
-                    if let RowKind::Adds(a) = &mut first.kind {
-                        a.push(s);
-                    } else if first.kind == RowKind::Same {
-                        first.kind = RowKind::Adds(vec![s]);
-                    }
+                    first.sounds.push(s);
                 }
             }
             if first.typed.is_none() {
@@ -236,22 +242,32 @@ pub fn plan(text: &str, terms: &[TermSpec], rules: &[UserRuleSpec], common: &Com
             p.rows.push(row);
             continue;
         }
+        p.rows.push(row);
+    }
+    // Classify each primary row against the existing library after all merges have landed,
+    // so repeated spellings already in the library never produce false "adds", and a merged
+    // row that supplies `typed` for an existing term isn't dropped as `Same`.
+    for row in p.rows.iter_mut() {
+        if matches!(row.kind, RowKind::Error(_) | RowKind::Merged(_)) {
+            continue;
+        }
         if let Some(t) = terms
             .iter()
-            .find(|t| fold(&t.canonical) == fold(&canonical))
+            .find(|t| fold(&t.canonical) == fold(&row.canonical))
         {
-            let new: Vec<String> = sounds
+            let new: Vec<String> = row
+                .sounds
                 .iter()
                 .filter(|s| !t.sounds_like.iter().any(|x| fold(x) == fold(s)))
                 .cloned()
                 .collect();
-            row.kind = if new.is_empty() && (t.typed.is_some() || typed.is_none()) {
+            let adds_typed = t.typed.is_none() && row.typed.is_some();
+            row.kind = if new.is_empty() && !adds_typed {
                 RowKind::Same
             } else {
                 RowKind::Adds(new)
             };
         }
-        p.rows.push(row);
     }
     // One edit per new or changed term, checked alone against the library (the form's
     // check): a row whose edit doesn't compile is dropped with the compiler's message.
@@ -385,5 +401,42 @@ mod tests {
             p.summary(),
             "5 rows · 1 new · 1 adds spellings · 2 already there · 1 error"
         );
+    }
+
+    // review 2026-11-28 C18: non-adjacent duplicate spellings deduplicate, quoted CRLF
+    // drops `\r`, and merging a duplicate row for an existing term produces no false "adds".
+    #[test]
+    fn import_dedup_non_adjacent_crlf_and_no_false_adds() {
+        let recs =
+            records("\"Omarchy\",\"omarchy\",\"oh marky;\r\no marchy; oh marky\"\r\n").unwrap();
+        assert_eq!(recs.len(), 1);
+        assert!(
+            !recs[0].1[2].contains('\r'),
+            "quoted CRLF must not leave raw \\r: {:?}",
+            recs[0].1[2]
+        );
+
+        let lib = [term(1, "Ghostty", &["ghosty"])];
+        let csv = "Omarchy,,oh marky; o marchy; OH MARKY\r\n\
+                   Ghostty,,\r\n\
+                   ghostty,,Ghosty\r\n\
+                   Ghostty,ghostty,\r\n";
+        let p = plan(csv, &lib, &[], &CommonWords::shipped());
+        assert_eq!(
+            p.rows[0].sounds,
+            vec!["oh marky".to_owned(), "o marchy".to_owned()],
+            "non-adjacent duplicate spelling must be removed"
+        );
+        // Ghostty already has "ghosty" (no new spelling), but row 4 supplies `typed`.
+        assert_eq!(p.rows[1].kind, RowKind::Adds(vec![]));
+        assert_eq!(p.rows[2].kind, RowKind::Merged(2));
+        assert_eq!(p.rows[3].kind, RowKind::Merged(2));
+
+        // Without `typed`, repeating an already-known spelling in a merged row stays `Same`.
+        let csv_same = "Ghostty,,\nghostty,,Ghosty\n";
+        let p_same = plan(csv_same, &lib, &[], &CommonWords::shipped());
+        assert_eq!(p_same.rows[0].kind, RowKind::Same);
+        assert_eq!(p_same.rows[1].kind, RowKind::Merged(1));
+        assert!(p_same.edits.is_empty(), "no false UpdateTerm edit");
     }
 }

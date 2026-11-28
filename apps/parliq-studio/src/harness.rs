@@ -118,8 +118,7 @@ impl Script {
             }
             (Some("delete"), _) => {
                 self.deleted = s.selected;
-                // ⌫ asks, the second ⌫ deletes (13 §3.3.2).
-                s.delete();
+                // First ⌫ previews impact with the agent; `done` confirms once Ready.
                 s.delete();
             }
             (Some("close"), _) => tx.close_window(),
@@ -164,6 +163,16 @@ impl Script {
                 }
                 landed
             }
+            ["delete"] => match &s.confirm_delete {
+                Some(crate::app::ConfirmDelete::Ready { take, .. })
+                    if Some(*take) == self.deleted =>
+                {
+                    s.delete();
+                    true
+                }
+                Some(crate::app::ConfirmDelete::Loading(_)) => false,
+                _ => true,
+            },
             ["wait", "pinned"] => detail.is_some_and(|d| d.pinned),
             ["wait", "copied"] => s.copied > 0,
             ["wait", "versions", ..] => detail.is_some_and(|d| d.versions.len() >= n(2)),

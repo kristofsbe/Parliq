@@ -206,9 +206,15 @@ fn flight(step: u64, dark: bool) -> El {
                 .pixels(px),
         );
     }
-    let frame = &sprites.fly[(step % sprites.fly.len() as u64) as usize];
-    r.child(el().key("polly-piq").size(size, size).mt(bob).pixels(frame))
-        .child(el().key("polly-after").grow((1.0 - t).max(0.0001)))
+    if let Some(i) = fly_frame_index(step, sprites.fly.len()) {
+        let frame = &sprites.fly[i];
+        r = r.child(el().key("polly-piq").size(size, size).mt(bob).pixels(frame));
+    }
+    r.child(el().key("polly-after").grow((1.0 - t).max(0.0001)))
+}
+
+fn fly_frame_index(step: u64, frames: usize) -> Option<usize> {
+    (frames > 0).then(|| (step % frames as u64) as usize)
 }
 
 const TRAIL_KEYS: [&str; 3] = ["polly-trail-0", "polly-trail-1", "polly-trail-2"];
@@ -427,5 +433,13 @@ mod tests {
         assert!(full[1].contains("48 213"), "{}", full[1]);
         assert!(full[5].contains('—'), "{}", full[5]);
         assert!(triggered(" Polly ") && !triggered("polly want"));
+    }
+
+    // review 2026-11-28 C21d: empty sprite frames must not panic with `% 0`.
+    #[test]
+    fn fly_frame_index_handles_zero_frames() {
+        assert_eq!(fly_frame_index(0, 0), None);
+        assert_eq!(fly_frame_index(5, 0), None);
+        assert_eq!(fly_frame_index(5, 3), Some(2));
     }
 }

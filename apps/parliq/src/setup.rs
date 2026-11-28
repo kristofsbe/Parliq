@@ -838,10 +838,14 @@ impl ModelHost {
         expected: u64,
         action: ModelAction,
     ) -> Result<ModelDone, Refusal> {
+        // Match against `self.manifests()` (what `list()` sent): an outdated model's
+        // installed `manifest.json` has the old digest, while `list()` advertises the
+        // current pinned digest, so Delete and Download must both match the advertised key.
         let manifest = self
-            .registry
-            .manifest(&model.id)
-            .filter(|m| m.root_sha256 == model.sha256)
+            .manifests()
+            .into_iter()
+            .map(|(m, _)| m)
+            .find(|m| m.id == model.id && m.root_sha256 == model.sha256)
             .ok_or_else(|| {
                 (
                     ErrorCode::Missing,
@@ -1509,6 +1513,75 @@ mod tests {
             code(host.act(&int8, rev, ModelAction::Delete)),
             Err(ErrorCode::Busy)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // review 2026-11-28 C16: ModelHost::act(Delete) matches list()'s pinned ModelKey for
+    // an Outdated model and deletes its old files on disk.
+    #[test]
+    fn delete_outdated_model_through_model_host() {
+        let dir = std::env::temp_dir().join(format!(
+            "parliq-setup-outdated-{}",
+            parliq_core::RequestId::new()
+        ));
+        let make_manifest = |id: &str, name: &str, len: u64, sha_hex: &str| {
+            let sha: parliq_core::Sha256 = sha_hex.parse().unwrap();
+            let art = models::Artifact {
+                role: "encoder".into(),
+                path: name.into(),
+                bytes: len,
+                sha256: sha,
+            };
+            let root = models::manifest::root_sha256(std::slice::from_ref(&art));
+            let text = serde_json::json!({
+                "schema_version": 1,
+                "id": id,
+                "display_name": id,
+                "adapter_id": "coreml-nemotron-en-v2",
+                "family": "fastconformer-rnnt",
+                "backend": "coreml-ane",
+                "license": { "upstream": "MIT" },
+                "source": { "upstream_repo": "fixture/fixture", "upstream_sha": "0" },
+                "audio": { "sample_rate": 16000, "lead_in_ms": 240, "n_mels": 128 },
+                "root_sha256": root,
+                "artifacts": [art],
+            });
+            models::Manifest::parse(&text.to_string()).unwrap()
+        };
+        // Standard SHA-256 of b"a" and b"ab".
+        let v1 = make_manifest(
+            "m-outdated",
+            "old.bin",
+            1,
+            "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+        );
+        let v2 = make_manifest(
+            "m-outdated",
+            "new.bin",
+            2,
+            "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603",
+        );
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("old.bin"), b"a").unwrap();
+        let reg1 = Registry::with_catalog(&dir, vec![v1]);
+        reg1.import(&src, None).unwrap();
+
+        let reg2 = Registry::with_catalog(&dir, vec![v2.clone()]);
+        let host = ModelHost::new(
+            reg2.clone(),
+            crate::daily_engine::DailyCell::default(),
+            vec!["coreml-nemotron-en-v2"],
+            Vec::new(),
+        );
+        let listed = host.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].availability, ModelAvailability::Outdated);
+        let done = host
+            .act(&listed[0].model, listed[0].revision, ModelAction::Delete)
+            .unwrap();
+        assert!(matches!(done, ModelDone::Deleted { freed_bytes } if freed_bytes > 0));
+        assert_eq!(reg2.status(&v2.id), ModelStatus::Missing);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
