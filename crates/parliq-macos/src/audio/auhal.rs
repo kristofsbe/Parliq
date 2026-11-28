@@ -14,7 +14,7 @@
 //! time an initialized-but-stopped unit separately (03 suggests testing it).
 
 use super::alloc_audit;
-use super::devices::{DeviceListener, resolve_input};
+use super::devices::{DeviceEvent, DeviceListener, ListenerConfig, describe, resolve_input};
 use super::ffi::{Timebase, now_ticks, timebase};
 use objc2_audio_toolbox::{
     AURenderCallbackStruct, AudioComponentDescription, AudioComponentFindNext,
@@ -88,6 +88,9 @@ pub struct CallbackStats {
 struct CallbackCtx {
     unit: AudioUnit,
     admit: AtomicBool,
+    /// Cleared on the first HAL callback after start so [`DeviceListener`] knows startup
+    /// profile transitions (e.g. Bluetooth A2DP→HFP) have settled (review 2026-11-28 X2).
+    starting: Arc<AtomicBool>,
     timebase: Timebase,
     channels: u32,
     max_frames: u32,
@@ -134,6 +137,9 @@ unsafe extern "C-unwind" fn input_proc(
     // was disposed.
     let ctx = unsafe { refcon.cast::<CallbackCtx>().as_ref() };
     if ctx.admit.load(Ordering::Acquire) {
+        if ctx.starting.load(Ordering::Relaxed) {
+            ctx.starting.store(false, Ordering::Release);
+        }
         // SAFETY: only this callback touches the UnsafeCells after start.
         unsafe { render(ctx, flags, ts, bus, frames, entry) };
         let cost = now_ticks().saturating_sub(entry);
@@ -333,6 +339,7 @@ struct Prepared {
     unit: AudioUnit,
     ctx: *mut CallbackCtx,
     started: bool,
+    starting: Arc<AtomicBool>,
     device: AudioObjectID,
     epoch: SourceEpoch,
     format: DriverFormat,
@@ -340,7 +347,13 @@ struct Prepared {
 }
 
 /// Callback invoked when the active device dies or its stream format changes.
-pub type DeviceEventHandler = Arc<dyn Fn(&'static str) + Send + Sync>;
+pub type DeviceEventHandler = Arc<dyn Fn(DeviceEvent) + Send + Sync>;
+
+/// Only free the HAL callback context when `AudioComponentInstanceDispose` succeeded
+/// (review 2026-11-28 B16: avoids a UAF if a defective driver fails to dispose).
+fn should_free_after_dispose(dispose_rc: i32) -> bool {
+    dispose_rc == 0
+}
 
 /// AUHAL [`MicDriver`]. **Thread:** the capture owner (ingress) thread.
 #[derive(Default)]
@@ -407,9 +420,11 @@ impl AuhalDriver {
             "AudioComponentInstanceNew",
         )?;
         let tb = timebase();
+        let starting = Arc::new(AtomicBool::new(false));
         let ctx = Box::into_raw(Box::new(CallbackCtx {
             unit,
             admit: AtomicBool::new(false),
+            starting: starting.clone(),
             timebase: tb,
             channels: 0,
             max_frames: 0,
@@ -424,14 +439,21 @@ impl AuhalDriver {
         match configure(unit, ctx, device) {
             Ok(format) => {
                 let epoch = next_epoch();
+                let bluetooth = describe(device).bluetooth;
                 let listener = self.on_device_event.as_ref().map(|cb| {
                     let cb = cb.clone();
-                    DeviceListener::start(device, move |why| cb(why))
+                    let cfg = ListenerConfig {
+                        expected_rate_hz: format.native_rate_hz,
+                        expected_channels: format.native_channels,
+                        bluetooth,
+                    };
+                    DeviceListener::start(device, cfg, starting.clone(), move |ev| cb(ev))
                 });
                 self.prepared = Some(Prepared {
                     unit,
                     ctx,
                     started: false,
+                    starting,
                     device,
                     epoch,
                     format,
@@ -440,11 +462,19 @@ impl AuhalDriver {
                 Ok((epoch, format))
             }
             Err(e) => {
-                // SAFETY: the unit never started; dispose it, then free ctx.
+                // SAFETY: the unit never started; dispose it, then free ctx only if dispose
+                // succeeded (review 2026-11-28 B16: same UAF guard as `close`).
                 unsafe {
                     AudioUnitUninitialize(unit);
-                    AudioComponentInstanceDispose(unit);
-                    drop(Box::from_raw(ctx));
+                    let rc = AudioComponentInstanceDispose(unit);
+                    if should_free_after_dispose(rc) {
+                        drop(Box::from_raw(ctx));
+                    } else {
+                        tracing::warn!(
+                            rc,
+                            "AUHAL dispose failed during prepare cleanup; leaking callback context"
+                        );
+                    }
                 }
                 Err(e)
             }
@@ -465,6 +495,7 @@ impl AuhalDriver {
         }
         // SAFETY: ctx is live until close, and callbacks are quiescent while stopped,
         // so the owner may reset the callback's sample bookkeeping.
+        p.starting.store(true, Ordering::Release);
         unsafe {
             *(*p.ctx).expected_sample.get() = None;
             *(*p.ctx).pending_discontinuity.get() = false;
@@ -473,6 +504,7 @@ impl AuhalDriver {
         // SAFETY: initialized unit.
         let rc = unsafe { AudioOutputUnitStart(p.unit) };
         if rc != 0 {
+            p.starting.store(false, Ordering::Release);
             // SAFETY: as above.
             unsafe { (*p.ctx).admit.store(false, Ordering::Release) };
             check(rc, "AudioOutputUnitStart")?;
@@ -732,5 +764,18 @@ impl MicDriver for AuhalDriver {
 impl Drop for AuhalDriver {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 B16: prepare error cleanup only frees CallbackCtx when dispose succeeds.
+    #[test]
+    fn dispose_guard_only_frees_on_ok() {
+        assert!(should_free_after_dispose(0));
+        assert!(!should_free_after_dispose(-1));
+        assert!(!should_free_after_dispose(-10863));
     }
 }

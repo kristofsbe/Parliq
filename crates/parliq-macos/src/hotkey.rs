@@ -11,19 +11,26 @@
 //! already held is not bare and starts nothing; another key or modifier during a bare press
 //! is a chord, which still reaches the focused app (Right ⌥ types `{ } [ ] | \` on AZERTY).
 
+use block2::RcBlock;
+use dispatch2::DispatchQueue;
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode,
 };
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventTapOptions,
-    CGEventTapPlacement, CGEventTapProxy, CGEventType, CGPreflightListenEventAccess,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
+    CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType,
+    CGPreflightListenEventAccess,
 };
+use objc2_foundation::{NSDistributedNotificationCenter, NSNotification, NSString};
 use parliq_core::settings::KeyName;
 use parliq_platform::{Edge, EdgeMailbox, EdgeSource, HotkeyError, HotkeySource, KeyEdge};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU8, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -31,12 +38,39 @@ use std::time::Duration;
 pub use parliq_platform::SYNTHETIC_EVENT_TAG as PARLIQ_EVENT_TAG;
 
 const KEY_ESCAPE: i64 = 53;
-/// The physical V key (same position on ANSI QWERTY and Belgian AZERTY).
-const KEY_V: i64 = 9;
-/// `kVK_ANSI_E`, `kVK_ANSI_R`, `kVK_ANSI_Z`: physical positions, as for ⌃⌥V.
-const KEY_E: i64 = 14;
-const KEY_R: i64 = 15;
-const KEY_Z: i64 = 6;
+/// Default ANSI positions; updated live from the active keyboard layout (review 2026-11-28 B18).
+const DEFAULT_KEY_V: i64 = 9;
+const DEFAULT_KEY_E: i64 = 14;
+const DEFAULT_KEY_R: i64 = 15;
+const DEFAULT_KEY_Z: i64 = 6;
+
+/// Lock-free pending critical edge when the coordinator's bounded mailbox was temporarily
+/// full (review 2026-11-28 B4: never permanently drop `TalkUp`, `Esc`, `Invalidated`, `Chord`).
+const PENDING_NONE: u8 = 0;
+const PENDING_CHORD: u8 = 1;
+const PENDING_TALK_UP: u8 = 2;
+const PENDING_ESC: u8 = 3;
+const PENDING_INVALIDATED: u8 = 4;
+
+fn pending_code(edge: Edge) -> Option<u8> {
+    match edge {
+        Edge::Chord => Some(PENDING_CHORD),
+        Edge::TalkUp => Some(PENDING_TALK_UP),
+        Edge::Esc => Some(PENDING_ESC),
+        Edge::Invalidated => Some(PENDING_INVALIDATED),
+        _ => None,
+    }
+}
+
+fn decode_pending(code: u8) -> Option<Edge> {
+    match code {
+        PENDING_CHORD => Some(Edge::Chord),
+        PENDING_TALK_UP => Some(Edge::TalkUp),
+        PENDING_ESC => Some(Edge::Esc),
+        PENDING_INVALIDATED => Some(Edge::Invalidated),
+        _ => None,
+    }
+}
 /// The talk key (02b `input.talk_key`): its virtual keycode, its sided `NX_DEVICE*KEYMASK`
 /// bit in the event flags, and the modifiers that make its press non-bare (every other
 /// modifier plus its own left-hand twin). Atomics, so a settings change never locks the
@@ -123,13 +157,23 @@ struct Shared {
     /// ⌃⌥V pressed; defer firing `Edge::PasteLast` until `V` and all modifiers release so
     /// the post preflight doesn't immediately fail with `modifiers_held` (review #8).
     pending_paste_last: AtomicBool,
+    /// Active-layout keycodes for `⌃⌥V/E/R/Z`, updated on main when the input source changes
+    /// (review 2026-11-28 B18).
+    key_v: AtomicI64,
+    key_e: AtomicI64,
+    key_r: AtomicI64,
+    key_z: AtomicI64,
+    /// Pending critical edge retained when the bounded mailbox was full, retried from the
+    /// tap thread until delivered (review 2026-11-28 B4).
+    pending_kind: AtomicU8,
+    pending_ns: AtomicU64,
     ordinal: AtomicU64,
     overflow: AtomicU64,
     tap: AtomicPtr<CFMachPort>,
 }
 
 impl Shared {
-    fn offer(&self, edge: Edge, host_ns: u64) {
+    fn try_send(&self, edge: Edge, host_ns: u64) -> bool {
         let ordinal = self.ordinal.fetch_add(1, Ordering::Relaxed);
         let ok = self.mailbox.offer(KeyEdge {
             edge,
@@ -140,6 +184,83 @@ impl Shared {
         if !ok {
             self.overflow.fetch_add(1, Ordering::Relaxed);
         }
+        ok
+    }
+
+    /// Retries any previously overflowed critical edge before offering a newer one.
+    fn flush_pending(&self) -> bool {
+        let code = self.pending_kind.load(Ordering::Acquire);
+        let Some(edge) = decode_pending(code) else {
+            return true;
+        };
+        let host_ns = self.pending_ns.load(Ordering::Acquire);
+        if self.try_send(edge, host_ns) {
+            let _ = self.pending_kind.compare_exchange(
+                code,
+                PENDING_NONE,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    fn has_pending(&self) -> bool {
+        self.pending_kind.load(Ordering::Acquire) != PENDING_NONE
+    }
+
+    fn offer(&self, edge: Edge, host_ns: u64) -> bool {
+        // A still-pending older edge goes first: a newer edge never overtakes it (the
+        // reducer must see an overflowed TalkUp before the next TalkDown).
+        if self.flush_pending() && self.try_send(edge, host_ns) {
+            return true;
+        }
+        if let Some(code) = pending_code(edge) {
+            let cur = self.pending_kind.load(Ordering::Acquire);
+            // Higher priority wins (Invalidated > Esc > TalkUp > Chord); same priority keeps
+            // the original physical timestamp of the first release/cancel.
+            if code > cur {
+                self.pending_ns.store(host_ns, Ordering::Release);
+                self.pending_kind.store(code, Ordering::Release);
+            }
+        }
+        false
+    }
+
+    fn set_shortcut_keys(&self, keys: crate::deliver::keymap::ShortcutKeys) {
+        self.key_v.store(keys.v, Ordering::Relaxed);
+        self.key_e.store(keys.e, Ordering::Relaxed);
+        self.key_r.store(keys.r, Ordering::Relaxed);
+        self.key_z.store(keys.z, Ordering::Relaxed);
+    }
+
+    /// Reconciles physical talk-key state after tap disable or system resume (06,
+    /// review 2026-11-28 B7): if the key is physically up, emits a reconciled `TalkUp` so
+    /// the reducer never stays stuck in `WaitUp`; if still down, keeps `talk_down = true`
+    /// so the real release emits `TalkUp`.
+    fn reconcile_key_state(&self, now_ns: u64) {
+        let code = self.talk.code.load(Ordering::Relaxed);
+        let physically_down = u16::try_from(code).ok().is_some_and(|k| {
+            CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, k)
+        });
+        let (next_down, emit_up) = reconcile_after_invalidation(physically_down);
+        self.talk_down.store(next_down, Ordering::Relaxed);
+        self.bare.store(next_down, Ordering::Relaxed);
+        if emit_up {
+            self.offer(Edge::TalkUp, now_ns);
+        }
+    }
+}
+
+/// Pure reconciliation decision after tap disable / sleep resume (review 2026-11-28 B7).
+/// Returns `(keep_talk_down, emit_reconciled_talk_up)`.
+fn reconcile_after_invalidation(physically_down: bool) -> (bool, bool) {
+    if physically_down {
+        (true, false)
+    } else {
+        (false, true)
     }
 }
 
@@ -149,7 +270,12 @@ pub struct TapHotkey {
     shared: Option<Arc<Shared>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    input_source_observer: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 }
+
+// SAFETY: `input_source_observer` is only removed on Stop/Drop; its block only dispatches
+// to the main queue.
+unsafe impl Send for TapHotkey {}
 
 impl Default for TapHotkey {
     fn default() -> Self {
@@ -158,6 +284,7 @@ impl Default for TapHotkey {
             shared: None,
             stop: Arc::default(),
             thread: None,
+            input_source_observer: None,
         }
     }
 }
@@ -169,6 +296,13 @@ impl TapHotkey {
 
     pub fn talk_key(&self) -> TalkKeyHandle {
         TalkKeyHandle(self.talk.clone())
+    }
+
+    /// Reconciles physical talk-key state with the OS after wake/unlock (review 2026-11-28 B7).
+    pub fn reconcile(&self) {
+        if let Some(s) = &self.shared {
+            s.reconcile_key_state(crate::audio::ffi::now_ns());
+        }
     }
 
     /// The session tap exists and its thread runs (08 · active tap probe). False before
@@ -197,8 +331,35 @@ const PASTE_BLOCKING_MODS: u64 = CGEventFlags::MaskCommand.0
 
 /// True when a deferred `⌃⌥V` is ready to fire: `V` is up and no paste-blocking modifier
 /// remains physically held.
-fn paste_last_ready(pending: bool, chord_held: i64, flags: u64) -> bool {
-    pending && chord_held != KEY_V && (flags & PASTE_BLOCKING_MODS) == 0
+fn paste_last_ready(pending: bool, chord_held: i64, key_v: i64, flags: u64) -> bool {
+    pending && chord_held != key_v && (flags & PASTE_BLOCKING_MODS) == 0
+}
+
+fn match_global_shortcut(
+    key: i64,
+    keys: crate::deliver::keymap::ShortcutKeys,
+    paste_last_eligible: bool,
+    recover_eligible: bool,
+) -> Option<Edge> {
+    if key == keys.v && paste_last_eligible {
+        Some(Edge::PasteLast)
+    } else if key == keys.e {
+        Some(Edge::ToggleEditor)
+    } else if key == keys.r {
+        Some(Edge::ToggleRealtime)
+    } else if key == keys.z && recover_eligible {
+        Some(Edge::RecoverCancelled)
+    } else {
+        None
+    }
+}
+
+fn refresh_shortcuts_on_main(shared: Arc<Shared>) {
+    DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            shared.set_shortcut_keys(crate::deliver::keymap::resolve_shortcut_keys(mtm));
+        }
+    });
 }
 
 unsafe extern "C-unwind" fn callback(
@@ -210,6 +371,7 @@ unsafe extern "C-unwind" fn callback(
     // SAFETY: `user` is the `Shared` the tap thread keeps alive (an `Arc` it holds) for as
     // long as the tap exists.
     let s = unsafe { &*(user as *const Shared) };
+    s.flush_pending();
     let pass = event.as_ptr();
     if ty.0 == TAP_DISABLED_BY_TIMEOUT || ty.0 == TAP_DISABLED_BY_USER_INPUT {
         // Re-enable once and tell the coordinator: the gesture can't trust its edges now.
@@ -218,9 +380,12 @@ unsafe extern "C-unwind" fn callback(
             // SAFETY: the tap outlives its callbacks.
             CGEvent::tap_enable(unsafe { tap.as_ref() }, true);
         }
-        s.talk_down.store(false, Ordering::Relaxed);
         s.pending_paste_last.store(false, Ordering::Release);
-        s.offer(Edge::Invalidated, crate::audio::ffi::now_ns());
+        let now = crate::audio::ffi::now_ns();
+        s.offer(Edge::Invalidated, now);
+        // Reconcile physical key state so a key released while disabled doesn't leave
+        // HoldReducer stuck in WaitUp (review 2026-11-28 B7).
+        s.reconcile_key_state(now);
         return pass;
     }
     // SAFETY: the event is valid for the duration of the callback.
@@ -232,6 +397,7 @@ unsafe extern "C-unwind" fn callback(
     let key = CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode);
     let flags = CGEvent::flags(Some(ev)).0;
     let t = CGEvent::timestamp(Some(ev));
+    let key_v = s.key_v.load(Ordering::Relaxed);
     if s.talk.rebound.swap(false, Ordering::Acquire) {
         s.talk_down.store(false, Ordering::Relaxed);
     }
@@ -241,11 +407,15 @@ unsafe extern "C-unwind" fn callback(
         if key == s.talk.code.load(Ordering::Relaxed) {
             let down = flags & s.talk.device.load(Ordering::Relaxed) != 0;
             if down && !talk {
-                s.talk_down.store(true, Ordering::Relaxed);
                 let is_bare = flags & s.talk.others.load(Ordering::Relaxed) == 0;
-                s.bare.store(is_bare, Ordering::Relaxed);
                 if is_bare {
-                    s.offer(Edge::TalkDown, t);
+                    if s.offer(Edge::TalkDown, t) {
+                        s.talk_down.store(true, Ordering::Relaxed);
+                        s.bare.store(true, Ordering::Relaxed);
+                    }
+                } else {
+                    s.talk_down.store(true, Ordering::Relaxed);
+                    s.bare.store(false, Ordering::Relaxed);
                 }
             } else if !down && talk {
                 s.talk_down.store(false, Ordering::Relaxed);
@@ -259,6 +429,7 @@ unsafe extern "C-unwind" fn callback(
         if paste_last_ready(
             s.pending_paste_last.load(Ordering::Acquire),
             s.chord_held.load(Ordering::Relaxed),
+            key_v,
             flags,
         ) && s.pending_paste_last.swap(false, Ordering::AcqRel)
         {
@@ -283,13 +454,18 @@ unsafe extern "C-unwind" fn callback(
         // with an eligible payload, ⌃⌥Z only within 60 s of a cancel, ⌃⌥E and ⌃⌥R always.
         let exact = CGEventFlags::MaskControl.0 | CGEventFlags::MaskAlternate.0;
         let extra = CGEventFlags::MaskCommand.0 | CGEventFlags::MaskShift.0;
-        let global = match key {
-            KEY_V if s.paste_last_eligible.load(Ordering::Relaxed) => Some(Edge::PasteLast),
-            KEY_E => Some(Edge::ToggleEditor),
-            KEY_R => Some(Edge::ToggleRealtime),
-            KEY_Z if s.recover_eligible.load(Ordering::Relaxed) => Some(Edge::RecoverCancelled),
-            _ => None,
+        let keys = crate::deliver::keymap::ShortcutKeys {
+            v: key_v,
+            e: s.key_e.load(Ordering::Relaxed),
+            r: s.key_r.load(Ordering::Relaxed),
+            z: s.key_z.load(Ordering::Relaxed),
         };
+        let global = match_global_shortcut(
+            key,
+            keys,
+            s.paste_last_eligible.load(Ordering::Relaxed),
+            s.recover_eligible.load(Ordering::Relaxed),
+        );
         if let Some(edge) = global
             && flags & exact == exact
             && flags & extra == 0
@@ -315,8 +491,13 @@ unsafe extern "C-unwind" fn callback(
             .compare_exchange(key, -1, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
     {
-        if key == KEY_V
-            && paste_last_ready(s.pending_paste_last.load(Ordering::Acquire), -1, flags)
+        if key == key_v
+            && paste_last_ready(
+                s.pending_paste_last.load(Ordering::Acquire),
+                -1,
+                key_v,
+                flags,
+            )
             && s.pending_paste_last.swap(false, Ordering::AcqRel)
         {
             s.offer(Edge::PasteLast, t);
@@ -352,10 +533,28 @@ impl HotkeySource for TapHotkey {
             esc_held: AtomicBool::new(false),
             chord_held: AtomicI64::new(-1),
             pending_paste_last: AtomicBool::new(false),
+            key_v: AtomicI64::new(DEFAULT_KEY_V),
+            key_e: AtomicI64::new(DEFAULT_KEY_E),
+            key_r: AtomicI64::new(DEFAULT_KEY_R),
+            key_z: AtomicI64::new(DEFAULT_KEY_Z),
+            pending_kind: AtomicU8::new(PENDING_NONE),
+            pending_ns: AtomicU64::new(0),
             ordinal: AtomicU64::new(0),
             overflow: AtomicU64::new(0),
             tap: AtomicPtr::new(std::ptr::null_mut()),
         });
+        refresh_shortcuts_on_main(shared.clone());
+        let dist_center = NSDistributedNotificationCenter::defaultCenter();
+        let name = NSString::from_str("AppleSelectedInputSourcesChangedNotification");
+        let obs_shared = shared.clone();
+        let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
+            refresh_shortcuts_on_main(obs_shared.clone());
+        });
+        // SAFETY: valid distributed notification center, name, nil object/queue, copied block.
+        let token = unsafe {
+            dist_center.addObserverForName_object_queue_usingBlock(Some(&name), None, None, &block)
+        };
+        self.input_source_observer = Some(token);
         self.shared = Some(shared.clone());
         self.stop.store(false, Ordering::SeqCst);
         let stop = self.stop.clone();
@@ -397,6 +596,12 @@ impl HotkeySource for TapHotkey {
     }
 
     fn stop(&mut self) {
+        if let Some(token) = self.input_source_observer.take() {
+            let dist_center = NSDistributedNotificationCenter::defaultCenter();
+            let obj: &AnyObject = token.as_ref();
+            // SAFETY: token came from `addObserverForName_object_queue_usingBlock`.
+            unsafe { dist_center.removeObserver(obj) };
+        }
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -458,8 +663,10 @@ fn run_tap(
     CGEvent::tap_enable(&tap, true);
     let _ = ready.send(Ok(()));
     while !stop.load(Ordering::SeqCst) {
+        let timeout = if shared.has_pending() { 0.01 } else { 0.5 };
         // SAFETY: CoreFoundation mode constant.
-        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.5, false);
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, timeout, false);
+        shared.flush_pending();
     }
     // Teardown order matters (S9): a tap left enabled while its loop stops sits in the
     // event path and WindowServer drops what it routes there. Disable, remove, invalidate.
@@ -480,13 +687,111 @@ mod tests {
     #[test]
     fn paste_last_waits_for_v_and_modifiers_to_clear() {
         let ctrl_opt = CGEventFlags::MaskControl.0 | CGEventFlags::MaskAlternate.0;
-        assert!(!paste_last_ready(false, -1, 0));
-        assert!(!paste_last_ready(true, KEY_V, ctrl_opt));
-        assert!(!paste_last_ready(true, -1, ctrl_opt));
-        assert!(!paste_last_ready(true, -1, CGEventFlags::MaskControl.0));
-        assert!(!paste_last_ready(true, KEY_V, 0));
-        assert!(paste_last_ready(true, -1, 0));
+        assert!(!paste_last_ready(false, -1, DEFAULT_KEY_V, 0));
+        assert!(!paste_last_ready(
+            true,
+            DEFAULT_KEY_V,
+            DEFAULT_KEY_V,
+            ctrl_opt
+        ));
+        assert!(!paste_last_ready(true, -1, DEFAULT_KEY_V, ctrl_opt));
+        assert!(!paste_last_ready(
+            true,
+            -1,
+            DEFAULT_KEY_V,
+            CGEventFlags::MaskControl.0
+        ));
+        assert!(!paste_last_ready(true, DEFAULT_KEY_V, DEFAULT_KEY_V, 0));
+        assert!(paste_last_ready(true, -1, DEFAULT_KEY_V, 0));
         // Non-blocking flags (e.g., CapsLock/Fn) don't block Paste Last.
-        assert!(paste_last_ready(true, -1, CGEventFlags::MaskAlphaShift.0));
+        assert!(paste_last_ready(
+            true,
+            -1,
+            DEFAULT_KEY_V,
+            CGEventFlags::MaskAlphaShift.0
+        ));
+    }
+
+    // review 2026-11-28 B4: a TalkUp dropped when the bounded mailbox is full is retained
+    // in the lock-free pending slot and delivered with its original timestamp once space opens.
+    #[test]
+    fn overflowed_talk_up_is_retried_without_loss() {
+        use std::sync::Mutex;
+        struct BoundedBox {
+            cap: usize,
+            items: Arc<Mutex<Vec<KeyEdge>>>,
+        }
+        impl EdgeMailbox for BoundedBox {
+            fn offer(&self, edge: KeyEdge) -> bool {
+                let mut g = self.items.lock().unwrap();
+                if g.len() >= self.cap {
+                    return false;
+                }
+                g.push(edge);
+                true
+            }
+        }
+        let items = Arc::new(Mutex::new(Vec::new()));
+        let shared = Shared {
+            mailbox: Box::new(BoundedBox {
+                cap: 1,
+                items: items.clone(),
+            }),
+            talk: Arc::new(TalkSpec::new(KeyName::RightOption)),
+            talk_down: AtomicBool::new(true),
+            bare: AtomicBool::new(true),
+            gesture_active: AtomicBool::new(true),
+            paste_last_eligible: AtomicBool::new(false),
+            recover_eligible: AtomicBool::new(false),
+            esc_held: AtomicBool::new(false),
+            chord_held: AtomicI64::new(-1),
+            pending_paste_last: AtomicBool::new(false),
+            key_v: AtomicI64::new(DEFAULT_KEY_V),
+            key_e: AtomicI64::new(DEFAULT_KEY_E),
+            key_r: AtomicI64::new(DEFAULT_KEY_R),
+            key_z: AtomicI64::new(DEFAULT_KEY_Z),
+            pending_kind: AtomicU8::new(PENDING_NONE),
+            pending_ns: AtomicU64::new(0),
+            ordinal: AtomicU64::new(0),
+            overflow: AtomicU64::new(0),
+            tap: AtomicPtr::new(std::ptr::null_mut()),
+        };
+        assert!(shared.offer(Edge::TalkDown, 100));
+        // Queue is now full: TalkUp fails to enqueue and stays pending.
+        assert!(!shared.offer(Edge::TalkUp, 500));
+        assert!(shared.has_pending());
+        // Once the coordinator drains the queue, flush_pending delivers TalkUp with t=500.
+        items.lock().unwrap().clear();
+        assert!(shared.flush_pending());
+        assert!(!shared.has_pending());
+        let got = items.lock().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].edge, Edge::TalkUp);
+        assert_eq!(got[0].host_ns, 500);
+    }
+
+    // review 2026-11-28 B7: reconciliation after tap disable keeps talk_down when the key is
+    // physically still held, and emits a reconciled TalkUp when the key is already up.
+    #[test]
+    fn reconcile_after_invalidation_matches_physical_state() {
+        assert_eq!(reconcile_after_invalidation(true), (true, false));
+        assert_eq!(reconcile_after_invalidation(false), (false, true));
+    }
+
+    // review 2026-11-28 B18: global ⌃⌥ shortcuts follow active layout keycodes (e.g. AZERTY Z=13).
+    #[test]
+    fn global_shortcuts_follow_active_layout_keycodes() {
+        let azerty = crate::deliver::keymap::ShortcutKeys {
+            v: 9,
+            e: 14,
+            r: 15,
+            z: 13,
+        };
+        assert_eq!(
+            match_global_shortcut(13, azerty, false, true),
+            Some(Edge::RecoverCancelled)
+        );
+        // ANSI Z (6) is W on AZERTY and must not trigger RecoverCancelled.
+        assert_eq!(match_global_shortcut(6, azerty, false, true), None);
     }
 }

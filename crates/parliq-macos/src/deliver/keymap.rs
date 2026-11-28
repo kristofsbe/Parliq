@@ -62,6 +62,52 @@ pub fn resolve(mtm: MainThreadMarker) -> Result<PasteChord, String> {
 
 /// The lowest key code whose Command layer (then plain layer) types `v`.
 fn command_v(source: &Cf) -> Option<u16> {
+    find_key(source, "v", true)
+}
+
+/// Active-layout keycodes for the global `⌃⌥` shortcuts (review 2026-11-28 B18: AZERTY
+/// puts Z on keycode 13 instead of ANSI 6). Falls back to ANSI positions when unavailable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShortcutKeys {
+    pub v: i64,
+    pub e: i64,
+    pub r: i64,
+    pub z: i64,
+}
+
+impl Default for ShortcutKeys {
+    fn default() -> Self {
+        Self {
+            v: 9,
+            e: 14,
+            r: 15,
+            z: 6,
+        }
+    }
+}
+
+/// Resolves the active layout's keycodes for `v`, `e`, `r`, `z` (`⌃⌥` globals; plain layer
+/// first, then Command layer, then ASCII-capable fallback, then ANSI defaults).
+pub fn resolve_shortcut_keys(_mtm: MainThreadMarker) -> ShortcutKeys {
+    let mut keys = ShortcutKeys::default();
+    // SAFETY: TIS copy functions return owned sources or null.
+    let current = unsafe { Cf::own(ffi::TISCopyCurrentKeyboardLayoutInputSource()) };
+    let ascii = unsafe { Cf::own(ffi::TISCopyCurrentASCIICapableKeyboardLayoutInputSource()) };
+    let lookup = |ch: &str, fallback: i64| -> i64 {
+        current
+            .as_ref()
+            .and_then(|s| find_key(s, ch, false))
+            .or_else(|| ascii.as_ref().and_then(|s| find_key(s, ch, false)))
+            .map_or(fallback, i64::from)
+    };
+    keys.v = lookup("v", keys.v);
+    keys.e = lookup("e", keys.e);
+    keys.r = lookup("r", keys.r);
+    keys.z = lookup("z", keys.z);
+    keys
+}
+
+fn find_key(source: &Cf, target: &str, command_first: bool) -> Option<u16> {
     // SAFETY: the property is CFData holding a UCKeyboardLayout, alive with `source`.
     let layout = unsafe {
         let data =
@@ -74,8 +120,13 @@ fn command_v(source: &Cf) -> Option<u16> {
     if layout.is_null() {
         return None;
     }
-    let find = |state| (0u16..128).find(|&k| translate(layout, k, state).as_deref() == Some("v"));
-    find(ffi::COMMAND_MODIFIER_STATE).or_else(|| find(0))
+    let find =
+        |state| (0u16..128).find(|&k| translate(layout, k, state).as_deref() == Some(target));
+    if command_first {
+        find(ffi::COMMAND_MODIFIER_STATE).or_else(|| find(0))
+    } else {
+        find(0).or_else(|| find(ffi::COMMAND_MODIFIER_STATE))
+    }
 }
 
 fn translate(layout: *const u8, key: u16, modifier_state: u32) -> Option<String> {

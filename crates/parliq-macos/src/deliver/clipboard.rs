@@ -150,12 +150,66 @@ impl MacClipboard {
             .is_some_and(|d| d.to_vec() == marker)
     }
 
-    fn write(pb: &NSPasteboard, items: &[Retained<NSPasteboardItem>]) -> bool {
+    fn build_stage_item(text: &str, marker: &[u8]) -> (Retained<NSPasteboardItem>, bool) {
+        let item = NSPasteboardItem::new();
+        let empty = NSData::new();
+        let mut ok = item.setString_forType(&NSString::from_str(text), unsafe {
+            // SAFETY: framework constant.
+            NSPasteboardTypeString
+        });
+        for m in MANAGER_MARKERS {
+            ok &= item.setData_forType(&empty, &NSString::from_str(m));
+        }
+        ok &= item.setData_forType(
+            &NSData::with_bytes(marker),
+            &NSString::from_str(ATTEMPT_MARKER),
+        );
+        (item, ok)
+    }
+
+    fn build_array(
+        items: &[Retained<NSPasteboardItem>],
+    ) -> Retained<NSArray<ProtocolObject<dyn NSPasteboardWriting>>> {
         let objs: Vec<&ProtocolObject<dyn NSPasteboardWriting>> = items
             .iter()
             .map(|i| ProtocolObject::from_ref(&**i))
             .collect();
-        pb.writeObjects(&NSArray::from_slice(&objs))
+        NSArray::from_slice(&objs)
+    }
+
+    /// Stages `text` only if the pasteboard is still at `expected` immediately before
+    /// `clearContents` (review 2026-11-28 B3: shrinks the check-to-clear window by building
+    /// the pasteboard item and `NSArray` before checking ownership).
+    /// Returns `Err(None)` when ownership already changed before `clearContents` (board
+    /// untouched → Draft `ClipboardChanged`), or `Err(Some(fault))` on a stage fault.
+    pub fn stage_text_at(
+        &self,
+        expected: ClipboardGeneration,
+        text: &str,
+        marker: &[u8],
+    ) -> Result<OwnedBoard, Option<StageFault>> {
+        let (item, ok) = Self::build_stage_item(text, marker);
+        let items = [item];
+        let array = Self::build_array(&items);
+        let pb = board();
+        if generation(&pb) != expected {
+            return Err(None);
+        }
+        let cleared = ClipboardGeneration(pb.clearContents() as i64);
+        if generation(&pb) != cleared {
+            return Err(Some(StageFault::ClearLost));
+        }
+        if !ok || !pb.writeObjects(&array) {
+            return Err(Some(StageFault::WriteFailed(OwnedBoard::Empty(cleared))));
+        }
+        let staged = generation(&pb);
+        let owned = OwnedBoard::Staged(staged);
+        if !(staged.0 == cleared.0 || staged.0 == cleared.0 + 1)
+            || !Self::marker_matches(&pb, marker)
+        {
+            return Err(Some(StageFault::MarkerMismatch(owned)));
+        }
+        Ok(owned)
     }
 }
 
@@ -183,25 +237,15 @@ impl ClipboardTxn for MacClipboard {
     /// Main. One item (text + transient markers + attempt marker), clear, check the
     /// clear's revision, a single write, then confirm the marker.
     fn stage_text(&self, text: &str, marker: &[u8]) -> Result<OwnedBoard, StageFault> {
+        let (item, ok) = Self::build_stage_item(text, marker);
+        let items = [item];
+        let array = Self::build_array(&items);
         let pb = board();
-        let item = NSPasteboardItem::new();
-        let empty = NSData::new();
-        let mut ok = item.setString_forType(&NSString::from_str(text), unsafe {
-            // SAFETY: framework constant.
-            NSPasteboardTypeString
-        });
-        for m in MANAGER_MARKERS {
-            ok &= item.setData_forType(&empty, &NSString::from_str(m));
-        }
-        ok &= item.setData_forType(
-            &NSData::with_bytes(marker),
-            &NSString::from_str(ATTEMPT_MARKER),
-        );
         let cleared = ClipboardGeneration(pb.clearContents() as i64);
         if generation(&pb) != cleared {
             return Err(StageFault::ClearLost);
         }
-        if !ok || !Self::write(&pb, &[item]) {
+        if !ok || !pb.writeObjects(&array) {
             return Err(StageFault::WriteFailed(OwnedBoard::Empty(cleared)));
         }
         let staged = generation(&pb);
@@ -220,32 +264,47 @@ impl ClipboardTxn for MacClipboard {
     /// ours; an originally empty board is restored by the clear alone.
     fn restore_if_owned(&self, snap: &Snapshot, owned: OwnedBoard, marker: &[u8]) -> RestoreResult {
         let pb = board();
-        let ours = may_restore(owned, generation(&pb), |o| match o {
-            OwnedBoard::Staged(_) => Self::marker_matches(&pb, marker),
-            OwnedBoard::Empty(_) => pb.pasteboardItems().is_none_or(|i| i.count() == 0),
+        let check_ours = |pb: &NSPasteboard| {
+            may_restore(owned, generation(pb), |o| match o {
+                OwnedBoard::Staged(_) => Self::marker_matches(pb, marker),
+                OwnedBoard::Empty(_) => pb.pasteboardItems().is_none_or(|i| i.count() == 0),
+            })
+        };
+        if !check_ours(&pb) {
+            return RestoreResult::Superseded;
+        }
+        // Build the restored items and NSArray *before* clearing the board so up to 32 MiB
+        // of NSData copies never sit between `clearContents` and `writeObjects:` (review B3).
+        let prepared = (!snap.items.is_empty()).then(|| {
+            let items: Vec<Retained<NSPasteboardItem>> = snap
+                .items
+                .iter()
+                .map(|flavors| {
+                    let item = NSPasteboardItem::new();
+                    for f in flavors {
+                        item.setData_forType(
+                            &NSData::with_bytes(&f.data),
+                            &NSString::from_str(&f.ty),
+                        );
+                    }
+                    item
+                })
+                .collect();
+            let array = Self::build_array(&items);
+            (items, array)
         });
-        if !ours {
+        // Re-check ownership immediately before clearing (review 2026-11-28 B3).
+        if !check_ours(&pb) {
             return RestoreResult::Superseded;
         }
         let cleared = ClipboardGeneration(pb.clearContents() as i64);
-        if snap.items.is_empty() {
+        let Some((_items, array)) = prepared else {
             return RestoreResult::Restored;
-        }
+        };
         if generation(&pb) != cleared {
             return RestoreResult::Superseded;
         }
-        let items: Vec<Retained<NSPasteboardItem>> = snap
-            .items
-            .iter()
-            .map(|flavors| {
-                let item = NSPasteboardItem::new();
-                for f in flavors {
-                    item.setData_forType(&NSData::with_bytes(&f.data), &NSString::from_str(&f.ty));
-                }
-                item
-            })
-            .collect();
-        if Self::write(&pb, &items) {
+        if pb.writeObjects(&array) {
             RestoreResult::Restored
         } else {
             RestoreResult::Failed

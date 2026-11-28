@@ -880,3 +880,116 @@ fn settings_apply_to_the_next_take() {
     rig.stop();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// review 2026-11-28 B10: Quit while a take is held with an async EditorSurface installed
+// must persist the interrupted take's draft synchronously into History before Quit drain
+// completes (never exiting before an async UI autosave arrives).
+#[test]
+fn quit_saves_interrupted_draft_synchronously_even_with_editor() {
+    use parliq_core::{ModelId, Sha256};
+    use parliq_platform::{
+        Destination, EditorAvailability, EditorCommand, EditorContext, EditorSink, EditorSurface,
+        EditorTake, Preview,
+    };
+    use parliq_store::{ModelRef, Store, StoreOptions};
+
+    struct SilentEditor;
+    impl EditorSurface for SilentEditor {
+        fn set_sink(&self, _: EditorSink) {}
+        // Intentionally never emits EditorEvent::Saved (simulating Rune main thread not
+        // getting a turn before Quit terminates the process).
+        fn insert_take(&self, _: EditorTake) {}
+        fn set_visible(&self, _: bool, _: Option<Destination>) {}
+        fn restore(&self, _: String, _: u64) {}
+        fn preview(&self, _: Option<Preview>) {}
+        fn command(&self, _: EditorCommand) {}
+        fn send_result(&self, _: bool) {}
+        fn context(&self) -> Option<EditorContext> {
+            None
+        }
+        fn availability(&self) -> EditorAvailability {
+            EditorAvailability::Available
+        }
+    }
+
+    let engine = EngineHandle::spawn(
+        || Ok(Rc::new(HashEngine(caps(160))) as Rc<dyn SpeechEngine>),
+        8192,
+    )
+    .unwrap();
+    let root = tmp_root("quit-editor-draft");
+    let (store, _) = Store::open(&root, StoreOptions::default()).unwrap();
+    let model = ModelRef {
+        id: ModelId::new("hash-test").unwrap(),
+        sha256: Sha256([2; 32]),
+    };
+    let texts = Arc::new(Mutex::new(Vec::new()));
+    let mut coord = Coordinator::new(
+        engine,
+        Arc::new(NullHud::default()),
+        Box::new(|_| {}),
+        Box::new(TextSink(texts)),
+        clock,
+    );
+    coord.set_editor(Arc::new(SilentEditor));
+    coord.set_store(
+        store.handle(),
+        store.reader().ok(),
+        model,
+        serde_json::json!({}),
+    );
+    let (writer, handle, feed) = SpoolWriter::spawn(
+        SpoolConfig::new(root.join("takes")),
+        Box::new(SpoolBridge(coord.mailbox())),
+    )
+    .unwrap();
+    coord.set_spool(handle);
+    let capture = CaptureHandle::spawn_with_spool(
+        || FixtureDriver {
+            sink: Arc::default(),
+            run: Arc::default(),
+            worker: None,
+            epoch: 0,
+        },
+        CaptureConfig::new(clock),
+        Box::new(coord.capture_bridge()),
+        Some(feed),
+    )
+    .unwrap();
+    coord.set_capture(capture);
+    let mailbox = coord.mailbox();
+    let run = thread::spawn(move || coord.run());
+
+    mailbox.post(edge(Edge::TalkDown));
+    thread::sleep(Duration::from_millis(900));
+    let (tx, rx) = std::sync::mpsc::channel();
+    mailbox.post(Event::Quit {
+        done: Box::new(move || {
+            let _ = tx.send(());
+        }),
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_secs(3)).is_ok(),
+        "quit drain must settle promptly"
+    );
+    let (ex_tx, ex_rx) = std::sync::mpsc::channel();
+    mailbox.post(Event::Exit {
+        done: Box::new(move || {
+            let _ = ex_tx.send(());
+        }),
+    });
+    let _ = ex_rx.recv_timeout(Duration::from_secs(3));
+    let _ = run.join();
+    writer.shutdown();
+    store.handle().flush_blocking().unwrap();
+
+    let drafts = store.reader().unwrap().recent_drafts(10).unwrap();
+    assert_eq!(
+        drafts.len(),
+        1,
+        "interrupted take's draft must be durably stored during Quit even if editor didn't autosave"
+    );
+    assert!(!drafts[0].text.is_empty());
+    drop(store);
+    let _ = std::fs::remove_dir_all(&root);
+}

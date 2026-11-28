@@ -3,6 +3,8 @@
 //! physical-modifier grace.
 
 use crate::outcome::DeliveryReason;
+use std::ops::Range;
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Grace for the talk key or other held modifiers to clear before posting
@@ -99,6 +101,75 @@ pub fn modifier_grace(held: bool, waited: Duration) -> Grace {
         (false, _) => Grace::Clear,
         (true, false) => Grace::Wait,
         (true, true) => Grace::Expired,
+    }
+}
+
+/// Checks whether the target frozen for delivery still matches an explicit Send destination
+/// (review 2026-11-28 B1: switching apps after activation must not paste into the new app).
+pub fn target_bundle_matches(expected: Option<&str>, actual: Option<&str>) -> bool {
+    match expected {
+        Some(want) => actual == Some(want),
+        None => true,
+    }
+}
+
+/// Compares the prepared focus/selection with the near-dispatch AX recheck (06 step 4,
+/// review 2026-11-28 B2). Moving to another element or mutating the caret/selection forces
+/// `FocusCheck::Changed` → Draft.
+pub fn compare_focus(
+    same_element: bool,
+    prepared_selection: Option<&Range<u64>>,
+    current_selection: Option<&Range<u64>>,
+) -> FocusCheck {
+    if !same_element {
+        return FocusCheck::Changed;
+    }
+    if let Some(prep) = prepared_selection
+        && current_selection != Some(prep)
+    {
+        return FocusCheck::Changed;
+    }
+    FocusCheck::Same
+}
+
+/// Monotonic frontmost-application generation tracker (06 step 1, review 2026-11-28 B2).
+///
+/// Tracks the last observed frontmost PID so a delayed OS activation notification for the
+/// already-frontmost target app does not falsely invalidate a plan frozen right after
+/// activation, while any switch away (including A → B → A) bumps the generation.
+#[derive(Debug, Default)]
+pub struct FrontAppTracker {
+    state: Mutex<(u64, Option<i32>)>,
+}
+
+impl FrontAppTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Called by the OS activation observer when `pid` became frontmost.
+    pub fn note_activated(&self, pid: i32) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.1 != Some(pid) {
+            st.0 = st.0.saturating_add(1);
+            st.1 = Some(pid);
+        }
+    }
+
+    /// Freezes the current generation for a target with `pid` at preparation time.
+    /// Synchronizes `last_pid` if `pid` is already frontmost before its notification lands.
+    pub fn freeze_for(&self, pid: i32) -> u64 {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.1 != Some(pid) {
+            st.0 = st.0.saturating_add(1);
+            st.1 = Some(pid);
+        }
+        st.0
+    }
+
+    /// Current generation at the final pre-post boundary.
+    pub fn generation(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).0
     }
 }
 
@@ -234,5 +305,57 @@ mod tests {
         assert_eq!(modifier_grace(false, ms(500)), Grace::Clear);
         assert_eq!(modifier_grace(true, ms(59)), Grace::Wait);
         assert_eq!(modifier_grace(true, ms(60)), Grace::Expired);
+    }
+
+    // review 2026-11-28 B1: explicit Editor Send rejects a different frontmost bundle.
+    #[test]
+    fn bundle_match_guards_explicit_send() {
+        assert!(target_bundle_matches(None, Some("com.apple.TextEdit")));
+        assert!(target_bundle_matches(None, None));
+        assert!(target_bundle_matches(
+            Some("com.apple.TextEdit"),
+            Some("com.apple.TextEdit")
+        ));
+        assert!(!target_bundle_matches(
+            Some("com.apple.TextEdit"),
+            Some("com.apple.Notes")
+        ));
+        assert!(!target_bundle_matches(Some("com.apple.TextEdit"), None));
+    }
+
+    // review 2026-11-28 B2: AX recheck detects caret/selection movement in the same element,
+    // and FrontAppTracker catches A → B → A switches without tripping on delayed self-notices.
+    #[test]
+    fn focus_selection_and_generation_checks() {
+        assert_eq!(
+            compare_focus(true, Some(&(4..4)), Some(&(4..4))),
+            FocusCheck::Same
+        );
+        assert_eq!(
+            compare_focus(true, Some(&(4..4)), Some(&(9..9))),
+            FocusCheck::Changed
+        );
+        assert_eq!(
+            compare_focus(true, Some(&(4..8)), None),
+            FocusCheck::Changed
+        );
+        assert_eq!(
+            compare_focus(false, Some(&(4..4)), Some(&(4..4))),
+            FocusCheck::Changed
+        );
+        // No prepared selection (e.g. opaque container): same element stays Same.
+        assert_eq!(compare_focus(true, None, None), FocusCheck::Same);
+        assert_eq!(compare_focus(true, None, Some(&(0..0))), FocusCheck::Same);
+
+        let tracker = FrontAppTracker::new();
+        let g = tracker.freeze_for(100);
+        // Delayed activation notification for the already-frontmost target does not bump.
+        tracker.note_activated(100);
+        assert_eq!(tracker.generation(), g);
+        // Switching away and back (100 → 200 → 100) advances the generation.
+        tracker.note_activated(200);
+        assert_ne!(tracker.generation(), g);
+        tracker.note_activated(100);
+        assert_ne!(tracker.generation(), g);
     }
 }

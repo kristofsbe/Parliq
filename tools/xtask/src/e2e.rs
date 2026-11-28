@@ -2411,11 +2411,12 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
                 crate::perf::quit_target();
             }
             "cancel" => {
-                // 13 §2.5: Esc on an accepted take shows `cancelled` (2 s) and pastes nothing.
+                // 13 §2.5: Esc on an accepted take shows `cancelled` (2 s) and pastes nothing;
+                // with ⌃⌥Z recovery available (M6b) the line reads `cancelled · ⌃⌥Z recover`.
                 let done = cancelled_take(&mut s, &hello)?;
                 checks.push(check(
                     "status_cancelled",
-                    done["status"] == "cancelled",
+                    done["status"] == "cancelled" || done["status"] == "cancelled · ⌃⌥Z recover",
                     done["status"].to_string(),
                 ));
                 let shown_at = done["t_ns"].as_u64().unwrap_or(0);

@@ -14,8 +14,10 @@
 //!   toggle is on; decoding is the same either way.
 
 use super::{Coordinator, Delivered, Event, Outcome, Take};
+use crate::cleanup::TakeCleanup;
+use crate::vocabulary::Vocabulary;
 use parliq_core::settings::{Destination as OutputDestination, OutputSettings};
-use parliq_core::{DraftId, GestureId, TakeId};
+use parliq_core::{DraftId, GestureId, TakeId, Transcript};
 use parliq_deliver::{TextRoute, after_delivery, before_delivery};
 use parliq_engine::StreamUpdate;
 use parliq_platform::{
@@ -30,6 +32,19 @@ use std::time::Duration;
 const RECOVER_WINDOW_NS: u64 = 60_000_000_000;
 /// 06 Editor Send: at most 500 ms (initial) for verified foreground activation.
 pub const SEND_ACTIVATION_WAIT: Duration = Duration::from_millis(500);
+/// How long `⌃⌥Z` waits for a just-cancelled spool to finish sealing before giving up.
+const SPOOL_SEAL_WAIT_POLLS: usize = 20;
+const SPOOL_SEAL_WAIT_STEP: Duration = Duration::from_millis(100);
+
+/// Frozen metadata of the last accepted take cancelled with Esc, for `⌃⌥Z` recovery
+/// (review 2026-11-28 B11: keeps cleanup & vocabulary so recovered text is cleaned).
+#[derive(Clone)]
+pub(crate) struct CancelledTake {
+    pub(crate) id: TakeId,
+    pub(crate) at_ns: u64,
+    pub(crate) cleanup: Option<TakeCleanup>,
+    pub(crate) vocab: Arc<Vocabulary>,
+}
 
 /// Editor mode, realtime, the editor's draft and the recoverable cancel.
 #[derive(Default)]
@@ -43,39 +58,56 @@ pub struct Flow {
     /// Newest saved revision of the current draft.
     saved_revision: u64,
     /// Revision currently being sent (`Some` while Send is in flight).
-    sending_revision: Option<u64>,
+    pub(super) sending_revision: Option<u64>,
+    /// `insert_take` calls sent to the async editor UI whose `EditorEvent::Saved` has not
+    /// come back yet (review 2026-11-28 B10: Quit drain waits for these before closing).
+    pub(super) pending_editor_saves: usize,
     /// Takes whose text is in the editor's document (02b `draft_sources`).
     sources: Vec<TakeId>,
     /// Takes that arrived while Send was in flight; promoted after Send settles.
     deferred_sources: Vec<TakeId>,
-    /// The last accepted take cancelled with Esc, and when.
-    cancelled: Option<(TakeId, u64)>,
+    /// The last accepted take cancelled with Esc, and its frozen cleanup/vocab.
+    cancelled: Option<CancelledTake>,
     spool_root: Option<PathBuf>,
 }
 
 impl Flow {
-    pub fn cancelled(&mut self, take: TakeId, at_ns: u64) {
-        self.cancelled = Some((take, at_ns));
+    pub(crate) fn cancelled(
+        &mut self,
+        take: TakeId,
+        at_ns: u64,
+        cleanup: Option<TakeCleanup>,
+        vocab: Arc<Vocabulary>,
+    ) {
+        self.cancelled = Some(CancelledTake {
+            id: take,
+            at_ns,
+            cleanup,
+            vocab,
+        });
     }
 
     pub fn recoverable(&self, now_ns: u64) -> bool {
         self.spool_root.is_some()
             && self
                 .cancelled
-                .is_some_and(|(_, at)| now_ns < at.saturating_add(RECOVER_WINDOW_NS))
+                .as_ref()
+                .is_some_and(|c| now_ns < c.at_ns.saturating_add(RECOVER_WINDOW_NS))
     }
 
     /// When the ⌃⌥Z window closes (the tap stops consuming it then).
     pub fn recover_deadline(&self) -> Option<u64> {
         self.cancelled
-            .map(|(_, at)| at.saturating_add(RECOVER_WINDOW_NS))
+            .as_ref()
+            .map(|c| c.at_ns.saturating_add(RECOVER_WINDOW_NS))
     }
 
     /// Retires an expired ⌃⌥Z recovery window so `recover_deadline` stops firing.
     pub fn expire_cancelled(&mut self, now_ns: u64) -> bool {
         if self
             .cancelled
-            .is_some_and(|(_, at)| now_ns >= at.saturating_add(RECOVER_WINDOW_NS))
+            .as_ref()
+            .is_some_and(|c| now_ns >= c.at_ns.saturating_add(RECOVER_WINDOW_NS))
         {
             self.cancelled = None;
             return true;
@@ -149,6 +181,9 @@ impl Coordinator {
     /// posted. `epoch`: the editor context cleanup joined against.
     pub(super) fn take_to_editor(&mut self, gesture: GestureId, mut t: Take, epoch: Option<u64>) {
         if let Some(e) = &self.editor {
+            if self.flow.sending_revision.is_none() {
+                self.flow.pending_editor_saves += 1;
+            }
             e.insert_take(EditorTake {
                 text: t.report.text.clone(),
                 reason: EditorReason::EditorMode,
@@ -187,6 +222,9 @@ impl Coordinator {
             .as_deref()
             .and_then(|b| self.sink.destination(b));
         if let Some(e) = &self.editor {
+            if self.flow.sending_revision.is_none() {
+                self.flow.pending_editor_saves += 1;
+            }
             e.insert_take(EditorTake {
                 text: t.report.text.clone(),
                 reason: EditorReason::Draft(reason),
@@ -205,6 +243,9 @@ impl Coordinator {
     pub(super) fn offer_recovered(&mut self, texts: &[String], takes: &[TakeId]) {
         let Some(e) = &self.editor else { return };
         for text in texts {
+            if self.flow.sending_revision.is_none() {
+                self.flow.pending_editor_saves += 1;
+            }
             e.insert_take(EditorTake {
                 text: text.clone(),
                 reason: EditorReason::Recovered,
@@ -223,6 +264,7 @@ impl Coordinator {
         }
         match e {
             EditorEvent::Saved { text, revision } => {
+                self.flow.pending_editor_saves = self.flow.pending_editor_saves.saturating_sub(1);
                 self.flow.saved_revision = revision;
                 if self.store.is_none() {
                     return;
@@ -249,7 +291,10 @@ impl Coordinator {
                 self.paste_last_eligible = true;
                 self.publish_tap_flags();
             }
-            EditorEvent::Discarded => self.close_draft(DraftEnd::Discarded),
+            EditorEvent::Discarded => {
+                self.flow.pending_editor_saves = 0;
+                self.close_draft(DraftEnd::Discarded);
+            }
             EditorEvent::Send {
                 text,
                 destination,
@@ -257,8 +302,14 @@ impl Coordinator {
             } => {
                 self.flow.sending_revision = Some(revision);
                 let mailbox = self.mailbox.clone();
+                let dest_for_deliver = destination.clone();
                 let done: Box<dyn FnOnce(bool) + Send> = Box::new(move |ok| {
-                    mailbox.post(Event::SendActivated { ok, text, revision });
+                    mailbox.post(Event::SendActivated {
+                        ok,
+                        text,
+                        destination: dest_for_deliver,
+                        revision,
+                    });
                 });
                 match destination {
                     // 06: the one activation Parliq performs, on the user's explicit Send.
@@ -292,7 +343,13 @@ impl Coordinator {
         }
     }
 
-    pub(super) fn send_activated(&mut self, ok: bool, text: String, revision: u64) {
+    pub(super) fn send_activated(
+        &mut self,
+        ok: bool,
+        text: String,
+        destination: Option<Destination>,
+        revision: u64,
+    ) {
         if !ok {
             tracing::info!("editor send: destination not frontmost; draft kept");
             self.flow.sending_revision = None;
@@ -308,10 +365,15 @@ impl Coordinator {
         }
         let mailbox = self.mailbox.clone();
         let payload = text.clone();
-        self.sink.deliver(
+        // Review 2026-11-28 B1: require the frozen delivery target to match the activated
+        // destination bundle so an app switch after activation never pastes into the wrong app.
+        let expected_bundle = destination.map(|d| d.bundle_id);
+        self.sink.deliver_with_notice(
             GestureId(0),
             text,
             false,
+            expected_bundle,
+            Box::new(|_, _| {}),
             Box::new(move |delivered| {
                 mailbox.post(Event::SendDone {
                     delivered,
@@ -452,17 +514,22 @@ impl Coordinator {
     }
 
     /// ⌃⌥Z (13 §2.5): re-transcribes the cancelled take from its spool, off the
-    /// coordinator, into the editor. One shot.
+    /// coordinator, into the editor. Waits briefly only for the spool to finish sealing,
+    /// then runs inference once (never retrying engine errors 20×) and runs cleanup on the
+    /// recovered transcript (review 2026-11-28 B11).
     pub(super) fn recover_cancelled(&mut self) {
         let now = (self.clock)();
         if !self.flow.recoverable(now) || self.editor.is_none() {
             return;
         }
-        let (Some((take, _)), Some(root)) =
+        let (Some(cancelled), Some(root)) =
             (self.flow.cancelled.take(), self.flow.spool_root.clone())
         else {
             return;
         };
+        let take = cancelled.id;
+        let cleanup = cancelled.cleanup;
+        let vocab = cancelled.vocab;
         self.publish_tap_flags();
         let (engine, mailbox, busy) =
             (self.engine.clone(), self.mailbox.clone(), self.busy.clone());
@@ -472,49 +539,70 @@ impl Coordinator {
             .name("parliq-recover-cancel".into())
             .spawn(move || {
                 let dir = root.join(take.to_string());
-                // The spool seals a cancelled take right after Esc; give it a moment.
-                let mut result = Err("cancelled take's audio is unreadable".to_owned());
-                for _ in 0..20 {
-                    match crate::recovery::replay(
-                        &engine,
-                        take,
-                        &dir,
-                        parliq_core::SampleIndex(u64::MAX),
-                        language.clone(),
-                        Some(&busy),
-                    ) {
-                        Ok(t) => {
-                            result = Ok(t.text.trim().to_owned());
-                            break;
-                        }
-                        Err(e) => {
-                            result = Err(e.to_string());
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
-                    }
-                }
-                mailbox.post(Event::CancelRecovered { take, result });
+                let result = replay_cancelled_once(
+                    &dir,
+                    SPOOL_SEAL_WAIT_POLLS,
+                    SPOOL_SEAL_WAIT_STEP,
+                    || {
+                        crate::recovery::replay(
+                            &engine,
+                            take,
+                            &dir,
+                            parliq_core::SampleIndex(u64::MAX),
+                            language.clone(),
+                            Some(&busy),
+                        )
+                        .map_err(|e| e.to_string())
+                    },
+                );
+                mailbox.post(Event::CancelRecovered {
+                    take,
+                    cleanup,
+                    vocab,
+                    result,
+                });
             });
         if let Err(e) = spawned {
             tracing::error!(error = %e, "recover cancelled: thread failed to start");
         }
     }
 
-    pub(super) fn cancel_recovered(&mut self, take: TakeId, result: Result<String, String>) {
+    pub(super) fn cancel_recovered(
+        &mut self,
+        take: TakeId,
+        cleanup: Option<TakeCleanup>,
+        vocab: Arc<Vocabulary>,
+        result: Result<Transcript, String>,
+    ) {
         match result {
-            Ok(text) if !text.is_empty() => {
+            Ok(tr) => {
+                // Review 2026-11-28 B11: run cleanup with the cancelled take's frozen style
+                // and vocabulary before inserting into the editor (`RecoveredCancel` starts
+                // a new paragraph, so `before` is `None` rather than mid-sentence text).
+                let context = self.editor.as_ref().and_then(|e| e.context());
+                let style = cleanup.or_else(|| self.cleaner.as_ref().map(|c| c.resolve(None)));
+                let text = match (self.cleaner.as_mut(), style.as_ref()) {
+                    (Some(c), Some(s)) => c.run(&tr, s, &vocab.compiled, 0, None).text,
+                    _ => tr.text.trim().to_owned(),
+                };
+                if text.is_empty() {
+                    tracing::info!(%take, "cancelled take recovered: heard nothing");
+                    return;
+                }
                 tracing::info!(%take, chars = text.chars().count(), "cancelled take recovered");
                 if let Some(e) = &self.editor {
+                    if self.flow.sending_revision.is_none() {
+                        self.flow.pending_editor_saves += 1;
+                    }
                     e.insert_take(EditorTake {
                         text,
                         reason: EditorReason::RecoveredCancel,
                         destination: None,
-                        context_epoch: None,
+                        context_epoch: context.map(|c| c.epoch),
                     });
                 }
                 self.flow.push_source(take);
             }
-            Ok(_) => tracing::info!(%take, "cancelled take recovered: heard nothing"),
             Err(error) => tracing::warn!(%take, %error, "cancelled take not recovered"),
         }
     }
@@ -563,6 +651,29 @@ impl Coordinator {
     }
 }
 
+/// Waits briefly for a cancelled take's spool to become readable (sealed), then runs
+/// `run_replay` exactly once (review 2026-11-28 B11: never retries engine errors 20×).
+fn replay_cancelled_once<T>(
+    dir: &std::path::Path,
+    max_polls: usize,
+    step: Duration,
+    mut run_replay: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let mut last_err = "cancelled take's audio is unreadable".to_owned();
+    for i in 0..max_polls.max(1) {
+        match parliq_audio::spool::SpoolReader::open(dir, None) {
+            Ok(_) => return run_replay(),
+            Err(e) => {
+                last_err = e.to_string();
+                if i + 1 < max_polls {
+                    std::thread::sleep(step);
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 /// 13 §2.9 step 4: how long the bubble shows the final text before the outcome line.
 pub const FINAL_BEAT: Duration = Duration::from_millis(600);
 
@@ -579,7 +690,7 @@ mod tests {
             ..Flow::default()
         };
         let t0 = 1_000_000_000u64;
-        f.cancelled(TakeId::new(), t0);
+        f.cancelled(TakeId::new(), t0, None, Arc::new(Vocabulary::empty()));
         assert!(f.recoverable(t0 + RECOVER_WINDOW_NS - 1));
         assert_eq!(f.recover_deadline(), Some(t0 + RECOVER_WINDOW_NS));
         assert!(!f.expire_cancelled(t0 + RECOVER_WINDOW_NS - 1));
@@ -587,6 +698,48 @@ mod tests {
         assert!(!f.recoverable(t0 + RECOVER_WINDOW_NS));
         assert_eq!(f.recover_deadline(), None);
         assert!(!f.expire_cancelled(t0 + RECOVER_WINDOW_NS + 1));
+    }
+
+    // review 2026-11-28 B11: once the spool is open, replay runs at most once even if
+    // inference fails (never retries engine errors 20×).
+    #[test]
+    fn cancel_recovery_does_not_retry_engine_errors() {
+        use parliq_audio::spool::{SpoolConfig, SpoolNotice, SpoolOutput, SpoolWriter};
+        use std::sync::mpsc;
+        struct Sink(mpsc::Sender<SpoolNotice>);
+        impl SpoolOutput for Sink {
+            fn notice(&mut self, n: SpoolNotice) {
+                let _ = self.0.send(n);
+            }
+        }
+        let root = std::env::temp_dir().join(format!("parliq-b11-{}", TakeId::new()));
+        let (tx, rx) = mpsc::channel();
+        let (writer, _seal, mut feed) =
+            SpoolWriter::spawn(SpoolConfig::new(&root), Box::new(Sink(tx))).unwrap();
+        let take = TakeId::new();
+        feed.open(take, GestureId(1), 1, "test");
+        feed.pcm(take, 0, &[0i16; 1600]);
+        feed.accept(take);
+        feed.cancel(take);
+        loop {
+            if matches!(
+                rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                SpoolNotice::Sealed { .. }
+            ) {
+                break;
+            }
+        }
+        writer.shutdown();
+        let dir = root.join(take.to_string());
+        let mut calls = 0usize;
+        let res: Result<(), String> =
+            replay_cancelled_once(&dir, 20, Duration::from_millis(1), || {
+                calls += 1;
+                Err("engine inference error".into())
+            });
+        assert!(res.is_err());
+        assert_eq!(calls, 1, "engine errors must not be retried 20x");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // review 2026-11-28 #10: takes arriving while Editor Send is in flight queue into

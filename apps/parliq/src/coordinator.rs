@@ -41,7 +41,7 @@ pub struct TapFlags {
     pub recover_eligible: bool,
 }
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -79,6 +79,13 @@ pub enum Event {
     Transcript {
         gesture: GestureId,
         result: Result<Transcript, EngineError>,
+    },
+    /// Early post-observation notice from delivery before any deferred clipboard restore
+    /// finishes (review 2026-11-28 B9: updates HUD immediately instead of lingering 500 ms).
+    Observed {
+        gesture: GestureId,
+        outcome: Outcome,
+        evidence: parliq_deliver::DeliveryEvidence,
     },
     Delivered {
         gesture: GestureId,
@@ -125,11 +132,6 @@ pub enum Event {
     },
     /// System memory pressure (04 §7.2), from the platform monitor or the harness.
     Pressure(PressureLevel),
-    /// The daily model was switched (04 §5.2): later takes name it in History.
-    DailyModel {
-        model: ModelRef,
-        manifest: serde_json::Value,
-    },
     /// A committed settings revision (02b), applied once no gesture is in flight.
     Settings {
         revision: SettingsRevision,
@@ -156,6 +158,7 @@ pub enum Event {
     SendActivated {
         ok: bool,
         text: String,
+        destination: Option<Destination>,
         revision: u64,
     },
     /// Editor Send's delivery settled.
@@ -167,7 +170,9 @@ pub enum Event {
     /// A cancelled take re-transcribed for the editor (13 §2.5, ⌃⌥Z).
     CancelRecovered {
         take: TakeId,
-        result: Result<String, String>,
+        cleanup: Option<TakeCleanup>,
+        vocab: Arc<Vocabulary>,
+        result: Result<Transcript, String>,
     },
 }
 
@@ -221,6 +226,20 @@ pub trait OutputSink: Send {
         draft_only: bool,
         done: Box<dyn FnOnce(Delivered) + Send>,
     );
+
+    /// Delivery with an optional explicit destination bundle constraint (Editor Send, review
+    /// 2026-11-28 B1) and an early post-observation notice (review 2026-11-28 B9).
+    fn deliver_with_notice(
+        &mut self,
+        gesture: GestureId,
+        text: String,
+        draft_only: bool,
+        _expected_bundle: Option<String>,
+        _on_observed: Box<dyn FnOnce(Outcome, parliq_deliver::DeliveryEvidence) + Send>,
+        done: Box<dyn FnOnce(Delivered) + Send>,
+    ) {
+        self.deliver(gesture, text, draft_only, done);
+    }
 }
 
 /// Observes the coordinator (the e2e control socket's event log, traces).
@@ -432,11 +451,16 @@ struct Take {
     /// The vocabulary current at key-down: cleanup rules, engine biasing and the stored
     /// `rule_revision_id` all come from it.
     vocab: Arc<Vocabulary>,
+    /// The daily model frozen at key-down so History attribution is consistent across a
+    /// switch (review 2026-11-28 B15).
+    model: Option<ModelRef>,
     /// The frozen target's bundle id, kept past delivery for the editor's `→ <name>`.
     target_bundle: Option<String>,
     /// The last realtime preview sent to the bubble (stable and tentative), for the
     /// final-text beat (13 §2.9 step 4).
     shown_preview: Option<String>,
+    /// True once `Event::Observed` already presented the HUD outcome line (review B9).
+    hud_shown: bool,
 }
 
 /// The outcome line a take ends on, held back during the final-text beat.
@@ -470,6 +494,10 @@ pub struct Coordinator {
     takes: HashMap<GestureId, Take>,
     /// Takes whose text is out for delivery, keyed by gesture.
     delivering: HashMap<GestureId, Take>,
+    /// Strict FIFO output order for released takes (06, review 2026-11-28 B5).
+    output_order: VecDeque<GestureId>,
+    /// Transcripts that arrived before an earlier released take finished.
+    ready_transcripts: HashMap<GestureId, Result<Transcript, EngineError>>,
     /// The bubble's current gesture and when to hide it.
     hide_at: Option<(GestureId, u64)>,
     /// True while the engine is still loading its model: `processing` reads "warming model".
@@ -501,6 +529,9 @@ pub struct Coordinator {
     release_hook: Option<Box<dyn FnMut(bool) + Send>>,
     /// Quit is draining; called once every in-flight take has settled.
     quitting: Option<Box<dyn FnOnce() + Send>>,
+    /// Quit stops waiting for unanswered editor saves at this time (an insert that left the
+    /// document unchanged never reports `Saved`), so the drain can't wedge `xtask update`.
+    quit_saves_deadline: Option<u64>,
     /// The 600 ms final-text beat (13 §2.9 step 4): the gesture, when it ends, and the
     /// outcome line that follows it.
     beat: Option<(GestureId, u64, OutcomeLine)>,
@@ -544,6 +575,8 @@ impl Coordinator {
             samples: Arc::default(),
             takes: HashMap::new(),
             delivering: HashMap::new(),
+            output_order: VecDeque::new(),
+            ready_transcripts: HashMap::new(),
             hide_at: None,
             model_loading: Box::new(|| false),
             timings: None,
@@ -562,6 +595,7 @@ impl Coordinator {
             was_busy: false,
             release_hook: None,
             quitting: None,
+            quit_saves_deadline: None,
             beat: None,
             quit_when_idle: None,
             on_recovered: None,
@@ -642,9 +676,21 @@ impl Coordinator {
         {
             return;
         }
-        let Some((revision, settings)) = self.live.take_pending() else {
+        let Some((revision, settings, switched_model)) = self.live.take_pending() else {
             return;
         };
+        // Review 2026-11-28 B15: apply a daily-model switch synchronously before the next
+        // press can be admitted, so History attributes the take to the actual model.
+        if let Some((model, manifest)) = switched_model {
+            if self.store.is_some() {
+                self.post(StoreCmd::RegisterModel {
+                    model: model.clone(),
+                    manifest,
+                    at_ms: parliq_store::now_ms(),
+                });
+            }
+            self.model = Some(model);
+        }
         self.reducer.set_config(self.live.hold_config());
         if let Some(c) = self.cleaner.as_mut() {
             c.set_settings(&settings.cleanup);
@@ -773,7 +819,16 @@ impl Coordinator {
             tracing::info!("quit when idle: idle now");
             quit();
         }
-        if self.quitting.is_some() && self.takes.is_empty() && self.delivering.is_empty() {
+        let editor_saves_settled = self.flow.pending_editor_saves == 0
+            || self.flow.sending_revision.is_some()
+            || self
+                .quit_saves_deadline
+                .is_some_and(|at| (self.clock)() >= at);
+        if self.quitting.is_some()
+            && self.takes.is_empty()
+            && self.delivering.is_empty()
+            && editor_saves_settled
+        {
             self.window.clear();
             self.flush_deferred();
             if let Some(done) = self.quitting.take() {
@@ -815,7 +870,7 @@ impl Coordinator {
                 }
                 v
             },
-            model: self.model.clone(),
+            model: t.model.clone().or_else(|| self.model.clone()),
             target: TargetApp {
                 bundle_id: t.cleanup.as_ref().and_then(|c| c.bundle.clone()),
                 display_name: None,
@@ -945,6 +1000,7 @@ impl Coordinator {
             "quit: draining"
         );
         self.quitting = Some(done);
+        self.quit_saves_deadline = Some((self.clock)().saturating_add(QUIT_SAVES_WAIT_NS));
         self.reduce(KeyInput::Invalidated((self.clock)()));
     }
 
@@ -956,6 +1012,8 @@ impl Coordinator {
             self.hide_at.map(|(_, t)| t),
             self.beat.as_ref().map(|(_, t, _)| *t),
             self.flow.recover_deadline(),
+            self.quit_saves_deadline
+                .filter(|_| self.quitting.is_some() && self.flow.pending_editor_saves > 0),
         ]
         .into_iter()
         .flatten()
@@ -1004,16 +1062,6 @@ impl Coordinator {
                     o.engine(state, t_ns);
                 }
             }
-            Event::DailyModel { model, manifest } => {
-                if self.store.is_some() {
-                    self.post(StoreCmd::RegisterModel {
-                        model: model.clone(),
-                        manifest,
-                        at_ms: parliq_store::now_ms(),
-                    });
-                }
-                self.model = Some(model);
-            }
             Event::Pressure(level) => {
                 self.engine.memory_pressure(level);
                 if let Some(o) = self.observer.as_mut() {
@@ -1026,7 +1074,15 @@ impl Coordinator {
                     Edge::TalkDown => KeyInput::TalkDown(edge.host_ns),
                     Edge::TalkUp => KeyInput::TalkUp(edge.host_ns),
                     Edge::Chord => KeyInput::Chord(edge.host_ns),
-                    Edge::Esc => KeyInput::Esc(edge.host_ns),
+                    Edge::Esc => {
+                        if self.reducer.active().is_none() && !self.takes.is_empty() {
+                            // 06: Esc cancels a Closing (released) take until dispatch
+                            // eligibility is consumed (review 2026-11-28 B5).
+                            self.cancel_released();
+                            return;
+                        }
+                        KeyInput::Esc(edge.host_ns)
+                    }
                     Edge::Invalidated => KeyInput::Invalidated(edge.host_ns),
                     Edge::PasteLast => {
                         self.paste_last();
@@ -1112,7 +1168,7 @@ impl Coordinator {
                             mailbox.post(Event::Transcript { gesture, result });
                         });
                     }
-                    Err(e) => self.finish(gesture, Err(e)),
+                    Err(e) => self.on_transcript(gesture, Err(e)),
                 }
             }
             Event::CaptureFailed { gesture, error } => {
@@ -1123,10 +1179,13 @@ impl Coordinator {
                     t.report.error = Some(error.clone());
                     let id = t.id;
                     let _ = self.engine.cancel(id);
+                    self.remove_from_output_order(g);
                     self.finish(g, Err(EngineError::Inference(error)));
+                    self.flush_ready_transcripts();
                     if self.reducer.active() == Some(g) {
                         self.reduce(KeyInput::Invalidated((self.clock)()));
                     }
+                    self.publish_tap_flags();
                 }
             }
             Event::Mic(live) => {
@@ -1138,7 +1197,12 @@ impl Coordinator {
             Event::Settings { revision, settings } => self.live.offer(revision, settings),
             Event::Onset { gesture, evidence } => self.note_onset(gesture, evidence),
             Event::Spool(n) => self.spool_notice(n),
-            Event::Transcript { gesture, result } => self.finish(gesture, result),
+            Event::Transcript { gesture, result } => self.on_transcript(gesture, result),
+            Event::Observed {
+                gesture,
+                outcome,
+                evidence,
+            } => self.observed(gesture, outcome, evidence),
             Event::Delivered { gesture, delivered } => self.delivered(gesture, delivered),
             Event::PasteLastDone {
                 outcome,
@@ -1180,13 +1244,23 @@ impl Coordinator {
                 realtime,
             } => self.set_output(editor_mode, realtime),
             Event::Preview { take, update } => self.preview(take, update),
-            Event::SendActivated { ok, text, revision } => self.send_activated(ok, text, revision),
+            Event::SendActivated {
+                ok,
+                text,
+                destination,
+                revision,
+            } => self.send_activated(ok, text, destination, revision),
             Event::SendDone {
                 delivered,
                 revision,
                 text,
             } => self.send_done(delivered, revision, text),
-            Event::CancelRecovered { take, result } => self.cancel_recovered(take, result),
+            Event::CancelRecovered {
+                take,
+                cleanup,
+                vocab,
+                result,
+            } => self.cancel_recovered(take, cleanup, vocab, result),
             Event::Recovered { texts, takes } => {
                 tracing::info!(drafts = texts.len(), "recovered takes offered as drafts");
                 // AC-21.2: offered in the editor, never auto-pasted.
@@ -1220,10 +1294,96 @@ impl Coordinator {
 
     fn publish_tap_flags(&self) {
         (self.tap_flags)(TapFlags {
-            gesture_active: self.reducer.active().is_some(),
+            // 06: Esc stays active through Closing (released takes not yet dispatched; B5).
+            gesture_active: self.reducer.active().is_some() || !self.takes.is_empty(),
             paste_last_eligible: self.paste_last_eligible && self.reader.is_some(),
             recover_eligible: self.flow.recoverable((self.clock)()),
         });
+    }
+
+    fn remove_from_output_order(&mut self, gesture: GestureId) {
+        self.output_order.retain(|g| *g != gesture);
+        self.ready_transcripts.remove(&gesture);
+    }
+
+    /// Cancels the newest Closing (released, pre-dispatch) take on Esc (06, review B5).
+    fn cancel_released(&mut self) {
+        let Some(gesture) = self
+            .output_order
+            .back()
+            .copied()
+            .or_else(|| self.takes.keys().max_by_key(|g| g.0).copied())
+        else {
+            return;
+        };
+        let Some(t) = self.takes.remove(&gesture) else {
+            return;
+        };
+        self.remove_from_output_order(gesture);
+        self.window.remove(&gesture);
+        self.send(CaptureCmd::Cancel { gesture });
+        let _ = self.engine.cancel(t.id);
+        signpost::end(Name::TakeTotal, gesture.0);
+        if t.stored && t.accepted {
+            self.flow
+                .cancelled(t.id, (self.clock)(), t.cleanup.clone(), t.vocab.clone());
+            self.post(StoreCmd::TakeClosed {
+                take: t.id,
+                end: TakeEnd::Cancelled {
+                    reason: "esc".into(),
+                },
+                fence: t.report.fence,
+                at_ms: parliq_store::now_ms(),
+            });
+            // If capture already fenced this take, CaptureCmd::Cancel no longer owns it;
+            // seal the spool so ⌃⌥Z recovery can read it.
+            if t.report.fence.is_some() {
+                self.seal(t.id);
+            }
+        }
+        self.forget(gesture);
+        self.sink.forget(gesture);
+        self.flush_ready_transcripts();
+        let kind = if self.flow.recoverable((self.clock)()) && self.editor.is_some() {
+            HudOutcome::CancelledRecoverable
+        } else {
+            HudOutcome::Cancelled
+        };
+        self.publish_tap_flags();
+        self.show_outcome(gesture, kind, 0, false, false, 0);
+    }
+
+    /// Enforces strict FIFO gesture order when transcripts return (06, review B5).
+    fn on_transcript(&mut self, gesture: GestureId, result: Result<Transcript, EngineError>) {
+        if !self.takes.contains_key(&gesture) {
+            return;
+        }
+        if self.output_order.front() == Some(&gesture) {
+            self.output_order.pop_front();
+            self.finish(gesture, result);
+            self.flush_ready_transcripts();
+            return;
+        }
+        if self.output_order.contains(&gesture) {
+            self.ready_transcripts.insert(gesture, result);
+        } else {
+            self.finish(gesture, result);
+        }
+    }
+
+    fn flush_ready_transcripts(&mut self) {
+        while let Some(&front) = self.output_order.front() {
+            if !self.takes.contains_key(&front) {
+                self.output_order.pop_front();
+                self.ready_transcripts.remove(&front);
+                continue;
+            }
+            let Some(res) = self.ready_transcripts.remove(&front) else {
+                break;
+            };
+            self.output_order.pop_front();
+            self.finish(front, res);
+        }
     }
 
     /// ⌃⌥V: re-deliver the latest eligible payload (06 Paste Last). Never during a take.
@@ -1308,8 +1468,10 @@ impl Coordinator {
                         processing_at: None,
                         cleanup: None,
                         vocab,
+                        model: self.model.clone(),
                         target_bundle: None,
                         shown_preview: None,
+                        hud_shown: false,
                     },
                 );
                 self.hide_at = None;
@@ -1346,34 +1508,42 @@ impl Coordinator {
                 self.send(cmd);
                 signpost::end(Name::TakeTotal, gesture.0);
                 self.window.remove(&gesture);
-                let shown = match self.takes.remove(&gesture) {
-                    Some(t) => {
-                        // 13 §2.5: an accepted, spooled take stays recoverable (⌃⌥Z, 60 s).
-                        if t.stored && t.accepted && matches!(action, HoldAction::Cancel { .. }) {
-                            self.flow.cancelled(t.id, (self.clock)());
-                        }
-                        // An unaccepted press never starts or extends the dwell (04 §7.1).
-                        let _ = if t.accepted {
-                            self.engine.cancel(t.id)
-                        } else {
-                            self.engine.abandon(t.id)
-                        };
-                        if t.stored {
-                            self.post(StoreCmd::TakeClosed {
-                                take: t.id,
-                                end: TakeEnd::Cancelled {
-                                    reason: "esc".into(),
-                                },
-                                fence: None,
-                                at_ms: parliq_store::now_ms(),
-                            });
-                        }
-                        t.shown_listening
-                    }
-                    None => false,
+                self.remove_from_output_order(gesture);
+                let Some(t) = self.takes.remove(&gesture) else {
+                    // Review 2026-11-28 B21: already finished (e.g. CaptureFailed already
+                    // showed the Error notice on the HUD); do not hide the bubble.
+                    self.forget(gesture);
+                    self.sink.forget(gesture);
+                    self.flush_ready_transcripts();
+                    self.publish_tap_flags();
+                    return;
                 };
+                // 13 §2.5: an accepted, spooled take stays recoverable (⌃⌥Z, 60 s).
+                if t.stored && t.accepted && matches!(action, HoldAction::Cancel { .. }) {
+                    self.flow
+                        .cancelled(t.id, (self.clock)(), t.cleanup.clone(), t.vocab.clone());
+                }
+                // An unaccepted press never starts or extends the dwell (04 §7.1).
+                let _ = if t.accepted {
+                    self.engine.cancel(t.id)
+                } else {
+                    self.engine.abandon(t.id)
+                };
+                if t.stored {
+                    self.post(StoreCmd::TakeClosed {
+                        take: t.id,
+                        end: TakeEnd::Cancelled {
+                            reason: "esc".into(),
+                        },
+                        fence: None,
+                        at_ms: parliq_store::now_ms(),
+                    });
+                }
+                let shown = t.shown_listening;
                 self.forget(gesture);
                 self.sink.forget(gesture);
+                self.flush_ready_transcripts();
+                self.publish_tap_flags();
                 // 13: once `listening` was visible, a short press is discarded visibly; Esc
                 // on an accepted take says `cancelled` for 2 s (13 §2.5).
                 if shown && matches!(action, HoldAction::Abandon { .. }) {
@@ -1395,21 +1565,26 @@ impl Coordinator {
     }
 
     fn release(&mut self, gesture: GestureId, key_up_ns: u64, draft_only: bool) {
+        let Some(t) = self.takes.get_mut(&gesture) else {
+            return;
+        };
         if let Some(hook) = self.release_hook.as_mut() {
             hook(true);
         }
         let now = (self.clock)();
         signpost::event_at(Name::KeyUp, gesture.0, key_up_ns, 0);
         signpost::begin_at(Name::TakeFenceWait, gesture.0, key_up_ns);
-        if let Some(t) = self.takes.get_mut(&gesture) {
-            self.window.insert(gesture, now);
-            t.released = true;
-            t.draft_only |= draft_only;
-            t.report.key_up_ns = Some(key_up_ns);
-            t.report.release_source = self.edge_source;
-            t.processing_at = Some(now + PROCESSING_AFTER_NS);
+        self.window.insert(gesture, now);
+        t.released = true;
+        t.draft_only |= draft_only;
+        t.report.key_up_ns = Some(key_up_ns);
+        t.report.release_source = self.edge_source;
+        t.processing_at = Some(now + PROCESSING_AFTER_NS);
+        if !self.output_order.contains(&gesture) {
+            self.output_order.push_back(gesture);
         }
         self.send(CaptureCmd::Release { gesture, key_up_ns });
+        self.publish_tap_flags();
     }
 
     fn forget(&mut self, gesture: GestureId) {
@@ -1492,7 +1667,7 @@ impl Coordinator {
                 };
                 t.report.text = text.clone();
                 if t.stored
-                    && let Some(model) = self.model.clone()
+                    && let Some(model) = t.model.clone().or_else(|| self.model.clone())
                 {
                     let id = TranscriptVersionId::new();
                     t.transcript = Some(id);
@@ -1511,6 +1686,7 @@ impl Coordinator {
                         clean,
                     })));
                 }
+                self.publish_tap_flags();
                 if text.is_empty() {
                     if t.stored {
                         self.post(StoreCmd::OutputEmpty {
@@ -1522,16 +1698,43 @@ impl Coordinator {
                     self.complete(gesture, t, Outcome::Empty, None);
                 } else if to_editor {
                     self.sink.forget(gesture);
-                    self.take_to_editor(gesture, t, context.map(|c| c.epoch));
+                    if self.quitting.is_some() {
+                        // Review 2026-11-28 B10: persist synchronously during Quit instead of
+                        // waiting on an async UI autosave that may not run before exit.
+                        if t.stored {
+                            self.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+                                draft: DraftId::new(),
+                                at_ms: parliq_store::now_ms(),
+                                reason: "editor".into(),
+                                dump: Some(t.dump),
+                                target: TargetApp::default(),
+                                text: t.report.text.clone(),
+                                selection_utf16: None,
+                                sources: vec![t.id],
+                            })));
+                        }
+                        self.complete(gesture, t, Outcome::Draft, None);
+                    } else {
+                        self.take_to_editor(gesture, t, context.map(|c| c.epoch));
+                    }
                 } else {
                     t.target_bundle = self.sink.target_bundle(gesture);
                     let mailbox = self.mailbox.clone();
+                    let obs_mailbox = self.mailbox.clone();
                     let draft_only = t.draft_only;
                     self.delivering.insert(gesture, t);
-                    self.sink.deliver(
+                    self.sink.deliver_with_notice(
                         gesture,
                         text,
                         draft_only,
+                        None,
+                        Box::new(move |outcome, evidence| {
+                            obs_mailbox.post(Event::Observed {
+                                gesture,
+                                outcome,
+                                evidence,
+                            });
+                        }),
                         Box::new(move |delivered| {
                             mailbox.post(Event::Delivered { gesture, delivered });
                         }),
@@ -1541,7 +1744,81 @@ impl Coordinator {
             Err(e) => {
                 t.report.error = Some(e.to_string());
                 self.sink.forget(gesture);
+                self.publish_tap_flags();
                 self.complete(gesture, t, Outcome::Failed(e.to_string()), None);
+            }
+        }
+    }
+
+    /// Early post-observation HUD update before a deferred 500 ms clipboard restore finishes
+    /// (review 2026-11-28 B9).
+    fn observed(
+        &mut self,
+        gesture: GestureId,
+        outcome: Outcome,
+        evidence: parliq_deliver::DeliveryEvidence,
+    ) {
+        let Some(t) = self.delivering.get_mut(&gesture) else {
+            return;
+        };
+        if t.hud_shown {
+            return;
+        }
+        t.hud_shown = true;
+        let snapshot_text = t.report.text.clone();
+        let snapshot_partial = t
+            .report
+            .start
+            .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
+        let snapshot_onset = t.report.onset.is_some();
+        let snapshot_held = match (&t.report.clean, &t.cleanup) {
+            (Some(c), Some(s)) if s.show_held_badge => c.held.len().min(99) as u8,
+            _ => 0,
+        };
+        let words = snapshot_text.split_whitespace().count() as u32;
+        let kind = hud_outcome_for(Some(&outcome), Some(evidence), t.report.editor, words);
+        if self.reducer.active().is_none() || self.reducer.active() == Some(gesture) {
+            let line = OutcomeLine {
+                kind,
+                words,
+                partial: snapshot_partial,
+                onset: snapshot_onset,
+                held: snapshot_held,
+            };
+            let beat_started = self
+                .delivering
+                .get(&gesture)
+                .is_some_and(|t| t.shown_preview.is_some());
+            if beat_started {
+                if let Some(t_ref) = self.delivering.remove(&gesture) {
+                    let started = self.begin_beat(gesture, &t_ref, line);
+                    self.delivering.insert(gesture, t_ref);
+                    if !started {
+                        if self.flow.realtime {
+                            self.clear_preview();
+                        }
+                        self.show_outcome(
+                            gesture,
+                            kind,
+                            words,
+                            snapshot_partial,
+                            snapshot_onset,
+                            snapshot_held,
+                        );
+                    }
+                }
+            } else {
+                if self.flow.realtime {
+                    self.clear_preview();
+                }
+                self.show_outcome(
+                    gesture,
+                    kind,
+                    words,
+                    snapshot_partial,
+                    snapshot_onset,
+                    snapshot_held,
+                );
             }
         }
     }
@@ -1558,7 +1835,14 @@ impl Coordinator {
             .and_then(|v| v.as_str().map(str::to_owned));
         t.report.delivery = Some(delivery_timing(d.receipt.as_ref(), &d.facts));
         // 06 / AC-7.1: unposted text goes to the editor; Unconfirmed never does.
-        let route = self.route_after(&d, &t);
+        // Review 2026-11-28 B10: during Quit, persist directly to History rather than
+        // relying on an async UI autosave that could miss the exit deadline.
+        let route = match self.route_after(&d, &t) {
+            parliq_deliver::TextRoute::Editor if self.quitting.is_some() => {
+                parliq_deliver::TextRoute::DraftOnly
+            }
+            r => r,
+        };
         if t.stored {
             let draft = d.outcome == Outcome::Draft || d.receipt.as_ref().is_some_and(|r| r.draft);
             if let Some(r) = &d.receipt {
@@ -1630,13 +1914,16 @@ impl Coordinator {
         gesture: GestureId,
         mut t: Take,
         outcome: Outcome,
-        _receipt: Option<parliq_deliver::DeliveryReceipt>,
+        receipt: Option<parliq_deliver::DeliveryReceipt>,
     ) {
+        // Review 2026-11-28 B14: log only counts, never dictated text (which would survive
+        // History delete in agent.log).
         tracing::info!(
             gesture = gesture.0,
             ?outcome,
             engine_at_press = t.report.engine_at_press.map(ResidencyState::name),
-            text = %t.report.text,
+            chars = t.report.text.chars().count(),
+            words = t.report.text.split_whitespace().count(),
             "take finished"
         );
         // The post (or the settled no-post decision) is done: the audio may be sealed now,
@@ -1644,11 +1931,14 @@ impl Coordinator {
         // this take deferred are released with it, unless another take is mid-release.
         self.window.remove(&gesture);
         self.seal(t.id);
-        // A newer take's beat... or this one's: whichever was showing is over.
-        self.finish_beat();
-        let owns_bubble = self.reducer.active().is_none() || self.reducer.active() == Some(gesture);
-        if self.flow.realtime && !(owns_bubble && t.shown_preview.is_some()) {
-            self.clear_preview();
+        if !t.hud_shown {
+            // A newer take's beat... or this one's: whichever was showing is over.
+            self.finish_beat();
+            let owns_bubble =
+                self.reducer.active().is_none() || self.reducer.active() == Some(gesture);
+            if self.flow.realtime && !(owns_bubble && t.shown_preview.is_some()) {
+                self.clear_preview();
+            }
         }
         if !t.report.text.is_empty() && self.store.is_some() {
             self.paste_last_eligible = true;
@@ -1662,8 +1952,11 @@ impl Coordinator {
         if let Some(log) = &self.timings {
             log.record(&t.report);
         }
-        // Only the newest gesture owns the bubble.
-        if self.reducer.active().is_none() || self.reducer.active() == Some(gesture) {
+        // Only the newest gesture owns the bubble. Skip if `Event::Observed` already showed
+        // the outcome line before deferred clipboard restore completed (review B9).
+        if !t.hud_shown
+            && (self.reducer.active().is_none() || self.reducer.active() == Some(gesture))
+        {
             let words = t.report.text.split_whitespace().count() as u32;
             let partial = t
                 .report
@@ -1675,17 +1968,12 @@ impl Coordinator {
                 (Some(c), Some(s)) if s.show_held_badge => c.held.len().min(99) as u8,
                 _ => 0,
             };
-            let kind = match t.report.outcome.as_ref() {
-                _ if t.report.editor == Some("mode") => HudOutcome::InEditor,
-                _ if t.report.editor == Some("draft") => HudOutcome::DraftInEditor,
-                Some(Outcome::Inserted) => HudOutcome::Pasted,
-                Some(Outcome::Unconfirmed) => HudOutcome::Sent,
-                Some(Outcome::Draft) => HudOutcome::Draft,
-                Some(Outcome::Empty) => HudOutcome::HeardNothing,
-                // 06: a failure with text kept recovers to a draft.
-                Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
-                Some(Outcome::Failed(_)) | None => HudOutcome::Error,
-            };
+            let kind = hud_outcome_for(
+                t.report.outcome.as_ref(),
+                receipt.as_ref().map(|r| r.evidence),
+                t.report.editor,
+                words,
+            );
             let line = OutcomeLine {
                 kind,
                 words,
@@ -1777,6 +2065,38 @@ fn delivery_timing(
     }
 }
 
+/// Maps delivery outcome + receipt evidence to the HUD outcome line (13 §3.1.2,
+/// review 2026-11-28 B8: `ObservedMismatch` / `CrashUncertain` → `SentUnverified`).
+fn hud_outcome_for(
+    outcome: Option<&Outcome>,
+    evidence: Option<parliq_deliver::DeliveryEvidence>,
+    editor: Option<&'static str>,
+    words: u32,
+) -> HudOutcome {
+    use parliq_deliver::DeliveryEvidence as E;
+    if editor == Some("mode") {
+        return HudOutcome::InEditor;
+    }
+    if editor == Some("draft") {
+        return HudOutcome::DraftInEditor;
+    }
+    match outcome {
+        Some(Outcome::Inserted) => HudOutcome::Pasted,
+        Some(Outcome::Unconfirmed) => match evidence {
+            Some(E::ObservedMismatch | E::CrashUncertain) => HudOutcome::SentUnverified,
+            _ => HudOutcome::Sent,
+        },
+        Some(Outcome::Draft) => HudOutcome::Draft,
+        Some(Outcome::Empty) => HudOutcome::HeardNothing,
+        // 06: a failure with text kept recovers to a draft.
+        Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
+        Some(Outcome::Failed(_)) | None => HudOutcome::Error,
+    }
+}
+
+/// How long Quit waits for the editor to confirm saves of takes it was just given.
+const QUIT_SAVES_WAIT_NS: u64 = 2_000_000_000;
+
 /// HUD notice for a Paste Last attempt that did not post (review #8).
 fn paste_last_notice(outcome: &Outcome, words: u32) -> Option<HudOutcome> {
     match outcome {
@@ -1844,5 +2164,527 @@ mod unit_tests {
             paste_last_notice(&Outcome::Failed("err".into()), 0),
             Some(HudOutcome::Error)
         );
+    }
+
+    // review 2026-11-28 B8: Unconfirmed + ObservedMismatch/CrashUncertain maps to
+    // SentUnverified ("couldn't verify"), while DispatchOnly stays Sent.
+    #[test]
+    fn hud_outcome_maps_unverified_evidence() {
+        use parliq_deliver::DeliveryEvidence as E;
+        assert_eq!(
+            hud_outcome_for(
+                Some(&Outcome::Unconfirmed),
+                Some(E::ObservedMismatch),
+                None,
+                3
+            ),
+            HudOutcome::SentUnverified
+        );
+        assert_eq!(
+            hud_outcome_for(
+                Some(&Outcome::Unconfirmed),
+                Some(E::CrashUncertain),
+                None,
+                3
+            ),
+            HudOutcome::SentUnverified
+        );
+        assert_eq!(
+            hud_outcome_for(Some(&Outcome::Unconfirmed), Some(E::DispatchOnly), None, 3),
+            HudOutcome::Sent
+        );
+        assert_eq!(
+            hud_outcome_for(Some(&Outcome::Inserted), Some(E::ExactText), None, 3),
+            HudOutcome::Pasted
+        );
+    }
+
+    // Shared test helpers for coordinator unit tests (B1, B5, B9, B11, B14, B15, B21).
+    mod harness {
+        use super::*;
+        use parliq_core::{ModelId, Sha256};
+        use parliq_engine::SpeechEngine;
+        use parliq_platform::{EditorAvailability, EditorContext, EditorSink, EditorTake};
+        use std::rc::Rc;
+
+        pub type RecordedPhases = Arc<Mutex<Vec<(u64, HudPhase)>>>;
+        pub type RecordedFlags = Arc<Mutex<Vec<TapFlags>>>;
+        pub type RecordedDeliveries = Arc<Mutex<Vec<(GestureId, String, Option<String>)>>>;
+        pub type TestCoord = (
+            Coordinator,
+            RecordedPhases,
+            RecordedFlags,
+            RecordedDeliveries,
+        );
+
+        pub struct RecordingHud {
+            pub phases: RecordedPhases,
+            meter: Arc<MeterLevel>,
+        }
+        impl RecordingHud {
+            pub fn new() -> (Self, RecordedPhases) {
+                let phases = Arc::new(Mutex::new(Vec::new()));
+                (
+                    Self {
+                        phases: phases.clone(),
+                        meter: Arc::default(),
+                    },
+                    phases,
+                )
+            }
+        }
+        impl HudSurface for RecordingHud {
+            fn set_phase(&self, phase: HudPhase, generation: u64) {
+                self.phases.lock().unwrap().push((generation, phase));
+            }
+            fn meter(&self) -> Arc<MeterLevel> {
+                self.meter.clone()
+            }
+            fn listening_presented(&self, _: u64) -> Option<std::time::Instant> {
+                None
+            }
+        }
+
+        pub struct RecordingSink {
+            pub deliveries: RecordedDeliveries,
+            pub defer_done: bool,
+        }
+        impl OutputSink for RecordingSink {
+            fn deliver(
+                &mut self,
+                gesture: GestureId,
+                text: String,
+                _draft_only: bool,
+                done: Box<dyn FnOnce(Delivered) + Send>,
+            ) {
+                self.deliveries.lock().unwrap().push((gesture, text, None));
+                if !self.defer_done {
+                    done(Delivered {
+                        outcome: Outcome::Inserted,
+                        receipt: None,
+                        facts: serde_json::Value::Null,
+                    });
+                }
+            }
+            fn deliver_with_notice(
+                &mut self,
+                gesture: GestureId,
+                text: String,
+                _draft_only: bool,
+                expected_bundle: Option<String>,
+                on_observed: Box<dyn FnOnce(Outcome, parliq_deliver::DeliveryEvidence) + Send>,
+                done: Box<dyn FnOnce(Delivered) + Send>,
+            ) {
+                self.deliveries
+                    .lock()
+                    .unwrap()
+                    .push((gesture, text, expected_bundle));
+                on_observed(
+                    Outcome::Unconfirmed,
+                    parliq_deliver::DeliveryEvidence::DispatchOnly,
+                );
+                if !self.defer_done {
+                    done(Delivered {
+                        outcome: Outcome::Unconfirmed,
+                        receipt: None,
+                        facts: serde_json::Value::Null,
+                    });
+                }
+            }
+        }
+
+        #[derive(Default)]
+        pub struct FakeEditor {
+            pub inserted: Arc<Mutex<Vec<EditorTake>>>,
+        }
+        impl EditorSurface for FakeEditor {
+            fn set_sink(&self, _: EditorSink) {}
+            fn insert_take(&self, take: EditorTake) {
+                self.inserted.lock().unwrap().push(take);
+            }
+            fn set_visible(&self, _: bool, _: Option<Destination>) {}
+            fn restore(&self, _: String, _: u64) {}
+            fn preview(&self, _: Option<Preview>) {}
+            fn command(&self, _: EditorCommand) {}
+            fn send_result(&self, _: bool) {}
+            fn context(&self) -> Option<EditorContext> {
+                Some(EditorContext::default())
+            }
+            fn availability(&self) -> EditorAvailability {
+                EditorAvailability::Available
+            }
+        }
+
+        pub fn dummy_engine() -> EngineHandle {
+            EngineHandle::spawn(
+                || {
+                    Ok(Rc::new(crate::lifecycle_tests::HashEngine(
+                        crate::lifecycle_tests::caps(0),
+                    )) as Rc<dyn SpeechEngine>)
+                },
+                64,
+            )
+            .unwrap()
+        }
+
+        pub fn test_coord(defer_done: bool) -> TestCoord {
+            let (hud, phases) = RecordingHud::new();
+            let flags = Arc::new(Mutex::new(Vec::new()));
+            let f2 = flags.clone();
+            let deliveries = Arc::new(Mutex::new(Vec::new()));
+            let sink = RecordingSink {
+                deliveries: deliveries.clone(),
+                defer_done,
+            };
+            let coord = Coordinator::new(
+                dummy_engine(),
+                Arc::new(hud),
+                Box::new(move |tf| f2.lock().unwrap().push(tf)),
+                Box::new(sink),
+                || 1_000_000_000,
+            );
+            (coord, phases, flags, deliveries)
+        }
+
+        pub fn model(name: &str, byte: u8) -> ModelRef {
+            ModelRef {
+                id: ModelId::new(name).unwrap(),
+                sha256: Sha256([byte; 32]),
+            }
+        }
+
+        pub fn transcript(text: &str) -> Transcript {
+            Transcript {
+                text: text.into(),
+                words: Vec::new(),
+                language: None,
+                audio_end: SampleIndex(1600),
+                fallback_reason: None,
+                stats: Default::default(),
+            }
+        }
+    }
+
+    // review 2026-11-28 B1: Editor Send forwards the activated destination bundle through
+    // SendActivated to OutputSink::deliver_with_notice so delivery rejects another front app.
+    #[test]
+    fn editor_send_forwards_destination_bundle_to_delivery() {
+        let (mut coord, _, _, deliveries) = harness::test_coord(false);
+        let dest = Destination {
+            bundle_id: "com.apple.TextEdit".into(),
+            name: "TextEdit".into(),
+        };
+        coord.handle(Event::SendActivated {
+            ok: true,
+            text: "draft body".into(),
+            destination: Some(dest),
+            revision: 1,
+        });
+        let got = deliveries.lock().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].2.as_deref(), Some("com.apple.TextEdit"));
+    }
+
+    // review 2026-11-28 B5: Esc cancels a released (Closing) take before dispatch, and
+    // out-of-order transcripts still deliver in strict FIFO gesture order.
+    #[test]
+    fn released_take_is_cancellable_and_transcripts_deliver_in_order() {
+        let (mut coord, _, flags, deliveries) = harness::test_coord(false);
+        let key = |e, t| {
+            Event::Edge(KeyEdge {
+                edge: e,
+                source: EdgeSource::Harness,
+                host_ns: t,
+                ordinal: 0,
+            })
+        };
+        // Take 1: press, hold past 300 ms, release → Closing.
+        coord.handle(key(Edge::TalkDown, 0));
+        coord.tick(400_000_000);
+        coord.handle(key(Edge::TalkUp, 500_000_000));
+        // gesture_active stays true while the released take is awaiting transcript.
+        assert!(
+            flags
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|f| f.gesture_active),
+            "Esc must remain active during Closing"
+        );
+        // Esc cancels the released take; a late transcript must not deliver.
+        coord.handle(key(Edge::Esc, 550_000_000));
+        coord.handle(Event::Transcript {
+            gesture: GestureId(1),
+            result: Ok(harness::transcript("cancelled text")),
+        });
+        assert!(deliveries.lock().unwrap().is_empty());
+
+        // Now release two takes back-to-back and deliver Transcript(g3) before Transcript(g2).
+        coord.handle(key(Edge::TalkDown, 1_000_000_000));
+        coord.tick(1_400_000_000);
+        coord.handle(key(Edge::TalkUp, 1_500_000_000));
+        coord.handle(key(Edge::TalkDown, 1_600_000_000));
+        coord.tick(2_000_000_000);
+        coord.handle(key(Edge::TalkUp, 2_100_000_000));
+        coord.handle(Event::Transcript {
+            gesture: GestureId(3),
+            result: Ok(harness::transcript("second")),
+        });
+        assert!(
+            deliveries.lock().unwrap().is_empty(),
+            "gesture 3 must wait for gesture 2"
+        );
+        coord.handle(Event::Transcript {
+            gesture: GestureId(2),
+            result: Ok(harness::transcript("first")),
+        });
+        let got: Vec<GestureId> = deliveries.lock().unwrap().iter().map(|d| d.0).collect();
+        assert_eq!(got, vec![GestureId(2), GestureId(3)]);
+    }
+
+    // review 2026-11-28 B9: Event::Observed updates the HUD immediately before Event::Delivered,
+    // and Event::Delivered does not show a duplicate outcome line.
+    #[test]
+    fn observed_event_updates_hud_before_delivered() {
+        let (mut coord, phases, _, _) = harness::test_coord(true);
+        let key = |e, t| {
+            Event::Edge(KeyEdge {
+                edge: e,
+                source: EdgeSource::Harness,
+                host_ns: t,
+                ordinal: 0,
+            })
+        };
+        coord.handle(key(Edge::TalkDown, 0));
+        coord.tick(400_000_000);
+        coord.handle(key(Edge::TalkUp, 500_000_000));
+        coord.handle(Event::Transcript {
+            gesture: GestureId(1),
+            result: Ok(harness::transcript("hello")),
+        });
+        // Observed fires synchronously from RecordingSink::deliver_with_notice; drain it.
+        while let Ok(ev) = coord.rx.try_recv() {
+            coord.handle(ev);
+        }
+        let outcome_count = phases
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, p)| {
+                matches!(
+                    p,
+                    HudPhase::Outcome {
+                        kind: HudOutcome::Sent,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(
+            outcome_count, 1,
+            "HUD must show Sent immediately on Observed"
+        );
+        // Now Delivered arrives 500 ms later after clipboard restore: no second Outcome emit.
+        coord.handle(Event::Delivered {
+            gesture: GestureId(1),
+            delivered: Delivered {
+                outcome: Outcome::Unconfirmed,
+                receipt: None,
+                facts: serde_json::Value::Null,
+            },
+        });
+        let outcome_count_after = phases
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, p)| {
+                matches!(
+                    p,
+                    HudPhase::Outcome {
+                        kind: HudOutcome::Sent,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(outcome_count_after, 1);
+    }
+
+    // review 2026-11-28 B11: ⌃⌥Z recovered transcripts run through Cleaner before inserting
+    // into the floating editor.
+    #[test]
+    fn cancel_recovered_runs_cleanup_before_inserting() {
+        let (mut coord, _, _, _) = harness::test_coord(false);
+        let ed = Arc::new(harness::FakeEditor::default());
+        coord.set_editor(ed.clone());
+        coord.handle(Event::CancelRecovered {
+            take: TakeId::new(),
+            cleanup: None,
+            vocab: Arc::new(Vocabulary::empty()),
+            result: Ok(harness::transcript("um hello world")),
+        });
+        let inserted = ed.inserted.lock().unwrap();
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].text, "Hello world");
+    }
+
+    // review 2026-11-28 B14: `take finished` info logs must record counts, never the
+    // dictated text itself.
+    #[test]
+    fn take_finished_log_never_records_dictated_text() {
+        use std::io::Write;
+        #[derive(Clone)]
+        struct BufWriter(Arc<Mutex<Vec<u8>>>);
+        impl Write for BufWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // Keep `tracing`'s global callsite cache at `Sometimes` so parallel tests without a
+        // subscriber cannot race `with_default` into caching `Interest::never()`.
+        struct AlwaysCheck;
+        impl tracing::Subscriber for AlwaysCheck {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                false
+            }
+            fn register_callsite(
+                &self,
+                _: &'static tracing::Metadata<'static>,
+            ) -> tracing::subscriber::Interest {
+                tracing::subscriber::Interest::sometimes()
+            }
+            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+                tracing::span::Id::from_u64(1)
+            }
+            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+            fn event(&self, _: &tracing::Event<'_>) {}
+            fn enter(&self, _: &tracing::span::Id) {}
+            fn exit(&self, _: &tracing::span::Id) {}
+        }
+        let _ = tracing::subscriber::set_global_default(AlwaysCheck);
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let w = BufWriter(buf.clone());
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(move || w.clone())
+            .finish();
+        let secret = "super-secret-dictation-token-94821";
+        tracing::subscriber::with_default(sub, || {
+            tracing::callsite::rebuild_interest_cache();
+            let (mut coord, _, _, _) = harness::test_coord(false);
+            let key = |e, t| {
+                Event::Edge(KeyEdge {
+                    edge: e,
+                    source: EdgeSource::Harness,
+                    host_ns: t,
+                    ordinal: 0,
+                })
+            };
+            coord.handle(key(Edge::TalkDown, 0));
+            coord.tick(400_000_000);
+            coord.handle(key(Edge::TalkUp, 500_000_000));
+            coord.handle(Event::Transcript {
+                gesture: GestureId(1),
+                result: Ok(harness::transcript(secret)),
+            });
+            while let Ok(ev) = coord.rx.try_recv() {
+                coord.handle(ev);
+            }
+        });
+        let logged = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+        assert!(
+            logged.contains("take finished"),
+            "expected take finished log line, got: {logged:?}"
+        );
+        assert!(
+            !logged.contains(secret),
+            "dictated text leaked into info log: {logged}"
+        );
+    }
+
+    // review 2026-11-28 B15: a daily model switch via SettingsHook updates self.model
+    // synchronously before the next press, and each Take freezes its model at Arm.
+    #[test]
+    fn model_switch_attributes_takes_synchronously_and_freezes_per_take() {
+        let (mut coord, _, _, _) = harness::test_coord(false);
+        let m1 = harness::model("model-a", 1);
+        let m2 = harness::model("model-b", 2);
+        coord.model = Some(m1.clone());
+        let m2_hook = m2.clone();
+        coord.set_settings_hook(Box::new(move |_| {
+            Some((m2_hook.clone(), serde_json::json!({})))
+        }));
+        coord.set_settings(
+            SettingsRevision::new(2).unwrap(),
+            Arc::new(SettingsV1::default()),
+        );
+        // Immediately updated synchronously (no async Event::DailyModel race).
+        assert_eq!(coord.model.as_ref(), Some(&m2));
+        // Arm a take: its model is frozen to m2 even if self.model later changes.
+        coord.handle(Event::Edge(KeyEdge {
+            edge: Edge::TalkDown,
+            source: EdgeSource::Harness,
+            host_ns: 0,
+            ordinal: 0,
+        }));
+        coord.model = Some(m1);
+        assert_eq!(
+            coord
+                .takes
+                .get(&GestureId(1))
+                .and_then(|t| t.model.as_ref()),
+            Some(&m2)
+        );
+    }
+
+    // review 2026-11-28 B21: CaptureFailed during Arming shows HudOutcome::Error and must
+    // not be immediately hidden by the subsequent Invalidated → Abandon transition.
+    #[test]
+    fn capture_failed_notice_survives_abandon() {
+        let (mut coord, phases, _, _) = harness::test_coord(false);
+        coord.handle(Event::Edge(KeyEdge {
+            edge: Edge::TalkDown,
+            source: EdgeSource::Harness,
+            host_ns: 0,
+            ordinal: 0,
+        }));
+        coord.handle(Event::CaptureFailed {
+            gesture: Some(GestureId(1)),
+            error: "mic disconnected".into(),
+        });
+        let last = phases.lock().unwrap().last().copied();
+        assert!(
+            matches!(
+                last,
+                Some((
+                    1,
+                    HudPhase::Outcome {
+                        kind: HudOutcome::Error,
+                        ..
+                    }
+                ))
+            ),
+            "expected Error notice to stay visible, got {last:?}"
+        );
+        // Subsequent key-up clears WaitUp and next press arms cleanly.
+        coord.handle(Event::Edge(KeyEdge {
+            edge: Edge::TalkUp,
+            source: EdgeSource::Harness,
+            host_ns: 100_000_000,
+            ordinal: 1,
+        }));
+        coord.handle(Event::Edge(KeyEdge {
+            edge: Edge::TalkDown,
+            source: EdgeSource::Harness,
+            host_ns: 200_000_000,
+            ordinal: 2,
+        }));
+        assert_eq!(coord.reducer.active(), Some(GestureId(2)));
     }
 }

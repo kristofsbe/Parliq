@@ -13,9 +13,17 @@ use std::time::Duration;
 
 const NS_PER_MS: u64 = 1_000_000;
 
-/// Applies the settings the coordinator doesn't own (talk key, engine dwell) at the same
-/// moment it applies its own.
-pub type SettingsHook = Box<dyn Fn(&SettingsV1) + Send>;
+/// A daily model newly selected during a settings update, together with its manifest JSON.
+pub type SwitchedModel = (parliq_store::ModelRef, serde_json::Value);
+
+/// Result of applying a queued settings revision at idle.
+pub type PendingSettings = (SettingsRevision, Arc<SettingsV1>, Option<SwitchedModel>);
+
+/// Applies the settings the coordinator doesn't own (talk key, engine dwell, daily model)
+/// at the same moment it applies its own. Returns the newly switched daily model and its
+/// manifest when `engine.daily_model` moved, so the coordinator updates History attribution
+/// synchronously before the next press (review 2026-11-28 B15).
+pub type SettingsHook = Box<dyn Fn(&SettingsV1) -> Option<SwitchedModel> + Send>;
 
 #[derive(Default)]
 pub struct LiveSettings {
@@ -49,15 +57,14 @@ impl LiveSettings {
         }
     }
 
-    /// Makes the pending revision current and returns it, for the caller to apply.
-    pub fn take_pending(&mut self) -> Option<(SettingsRevision, Arc<SettingsV1>)> {
+    /// Makes the pending revision current and returns it, for the caller to apply, along
+    /// with any daily-model switch produced synchronously by the hook.
+    pub fn take_pending(&mut self) -> Option<PendingSettings> {
         let (rev, s) = self.pending.take()?;
         self.revision = Some(rev);
         self.current = s.clone();
-        if let Some(hook) = &self.hook {
-            hook(&s);
-        }
-        Some((rev, s))
+        let switched = self.hook.as_ref().and_then(|hook| hook(&s));
+        Some((rev, s, switched))
     }
 
     pub fn hold_config(&self) -> HoldConfig {

@@ -20,7 +20,7 @@
 mod ax;
 mod clipboard;
 mod ffi;
-mod keymap;
+pub(crate) mod keymap;
 mod post;
 pub mod probe;
 mod route;
@@ -31,25 +31,33 @@ pub use keymap::PasteChord;
 pub use post::{FrozenTarget, MacPaste};
 
 use ax::{AxWorker, FocusRead};
+use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchTime, GlobalQueueIdentifier};
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2_app_kit::{NSWorkspace, NSWorkspaceDidActivateApplicationNotification};
 use objc2_core_graphics::CGPreflightPostEventAccess;
+use objc2_foundation::NSNotification;
 use parliq_core::{DeliveryAttemptId, GestureId};
 use parliq_deliver::clipboard::{
-    BASELINE_POLL, BaselineWatch, BoardRead, MAX_STALLED_READS, Need, OBSERVE_DEADLINE,
-    RELEASE_READ_DEADLINE, SNAPSHOT_DEADLINE, restore_due,
+    BASELINE_POLL, BaselineWatch, BoardRead, LEASE_FLOOR, MAX_STALLED_READS, Need,
+    OBSERVE_DEADLINE, RELEASE_READ_DEADLINE, SNAPSHOT_DEADLINE, restore_due,
 };
 use parliq_deliver::outcome::{judge, unconfirmed_evidence};
 use parliq_deliver::preflight::{modifier_grace, validate};
 use parliq_deliver::{
-    Attempt, AxFocusId, BaselineCheck, ClipboardDisposition, DeliveryEvidence, DeliveryReason,
-    DeliveryReceipt, DispatchSlot, FocusCheck, Grace, PasteRoute, Preflight, Saturated,
-    SnapshotRead, StallGate, Step, Verdict,
+    Attempt, AxFocusId, BaselineCheck, ClipboardDisposition, ClipboardLease, DeliveryEvidence,
+    DeliveryOutcome, DeliveryReason, DeliveryReceipt, DispatchSlot, FocusCheck, FrontAppTracker,
+    Grace, PasteRoute, Preflight, Saturated, SnapshotRead, StallGate, Step, Verdict, compare_focus,
+    target_bundle_matches,
 };
 use parliq_platform::{
-    ClipboardTxn, DeliverError, OwnedBoard, PasteSender, RestoreResult, StageFault,
+    ClipboardGeneration, ClipboardTxn, DeliverError, OwnedBoard, PasteSender, RestoreResult,
+    StageFault,
 };
 use std::ops::Range;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
@@ -64,6 +72,8 @@ const KEYMAP_BUDGET: Duration = Duration::from_millis(250);
 const MAIN_BUDGET: Duration = Duration::from_millis(500);
 /// Main must run a restore within this, or the restore is reported failed.
 const RESTORE_BUDGET: Duration = Duration::from_secs(2);
+/// Output dispatch deadline once delivery starts (review 2026-11-28 B5: wires `deadline_elapsed`).
+const DISPATCH_DEADLINE: Duration = Duration::from_secs(3);
 const OBSERVE_POLL: Duration = Duration::from_millis(8);
 
 type SnapResult = BoardRead<Snapshot>;
@@ -79,7 +89,9 @@ fn start_read(
     let spawned = std::thread::Builder::new()
         .name("parliq-clip-snapshot".into())
         .spawn(move || {
-            reader.complete(MacClipboard.snapshot());
+            // Review 2026-11-28 B13: drop guard ensures unwinding releases the StallGate slot.
+            let guard = reader.reader_guard();
+            guard.complete(MacClipboard.snapshot());
         });
     if let Err(e) = spawned {
         read.complete(Err(DeliverError::Platform(e.to_string())));
@@ -146,16 +158,27 @@ impl Watch {
 pub struct Prepared {
     gesture: GestureId,
     target: Option<FrozenTarget>,
+    /// Explicit destination bundle ID (Editor Send, review 2026-11-28 B1): mismatched
+    /// frontmost app drafts with `TargetChanged`.
+    expected_bundle: Option<String>,
+    /// Front-app activation generation frozen at preparation (review 2026-11-28 B2).
+    prepared_front_gen: u64,
     watch: Arc<Watch>,
     focus: Option<mpsc::Receiver<FocusRead>>,
     keymap: mpsc::Receiver<Result<PasteChord, String>>,
     forced_route: Option<PasteRoute>,
+    deadline: Option<Instant>,
 }
 
 impl Prepared {
     /// The frozen target's bundle identifier, for logs and History.
     pub fn target_bundle(&self) -> Option<&str> {
         self.target.as_ref().and_then(|t| t.bundle_id.as_deref())
+    }
+
+    /// Overrides the dispatch deadline for this attempt (tests / callers).
+    pub fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
     }
 
     /// Overrides the route table for this attempt. S10 fixtures only.
@@ -193,17 +216,44 @@ pub struct AttemptFacts {
 }
 
 type ReceiptFn = Box<dyn FnOnce(DeliveryReceipt, AttemptFacts) + Send>;
+/// Early post-observation callback fired as soon as the outcome/evidence is known, before
+/// any deferred clipboard lease restore finishes (review 2026-11-28 B9).
+type ObservedFn = Box<dyn FnOnce(DeliveryOutcome, DeliveryEvidence) + Send>;
 
 struct Job {
     prepared: Prepared,
     text: String,
+    deadline: Instant,
+    on_observed: Option<ObservedFn>,
     done: ReceiptFn,
+}
+
+/// Observes `NSWorkspaceDidActivateApplicationNotification` to bump [`FrontAppTracker`]
+/// (review 2026-11-28 B2).
+struct FrontObserver {
+    token: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
+
+// SAFETY: `token` is only removed on Drop; its block updates an Arc<FrontAppTracker>.
+unsafe impl Send for FrontObserver {}
+// SAFETY: `token` is never accessed concurrently; only removed on Drop of `Inner`.
+unsafe impl Sync for FrontObserver {}
+
+impl Drop for FrontObserver {
+    fn drop(&mut self) {
+        let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let obj: &AnyObject = self.token.as_ref();
+        // SAFETY: token came from `ws_center.addObserverForName_object_queue_usingBlock`.
+        unsafe { ws_center.removeObserver(obj) };
+    }
 }
 
 struct Inner {
     jobs: Mutex<mpsc::Sender<Job>>,
     ax: AxWorker,
     gate: Arc<StallGate>,
+    front: Arc<FrontAppTracker>,
+    _front_observer: FrontObserver,
     posts: Arc<AtomicU64>,
 }
 
@@ -219,13 +269,33 @@ impl Deliverer {
         let ax = AxWorker::spawn()?;
         let (tx, rx) = mpsc::channel::<Job>();
         let posts = Arc::new(AtomicU64::new(0));
-        let (ax2, posts2) = (ax.clone(), posts.clone());
+        let front = Arc::new(FrontAppTracker::new());
+        if let Some(t) = FrozenTarget::frontmost() {
+            front.note_activated(t.pid);
+        }
+        let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let f_obs = front.clone();
+        let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
+            if let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() {
+                f_obs.note_activated(app.processIdentifier());
+            }
+        });
+        // SAFETY: static notification name, nil object/queue, copied block.
+        let token = unsafe {
+            ws_center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceDidActivateApplicationNotification),
+                None,
+                None,
+                &block,
+            )
+        };
+        let lease = ClipboardLease::new();
+        let (ax2, posts2, front2) = (ax.clone(), posts.clone(), front.clone());
         std::thread::Builder::new()
             .name("parliq-deliver".into())
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
-                    let (receipt, facts) = run_attempt(&ax2, &posts2, job.prepared, &job.text);
-                    (job.done)(receipt, facts);
+                    run_attempt(&ax2, &posts2, &front2, &lease, job);
                 }
             })?;
         Ok(Self {
@@ -233,6 +303,8 @@ impl Deliverer {
                 jobs: Mutex::new(tx),
                 ax,
                 gate: StallGate::new(MAX_STALLED_READS),
+                front,
+                _front_observer: FrontObserver { token },
                 posts,
             }),
         })
@@ -270,7 +342,17 @@ impl Deliverer {
     /// snapshot (kept current while the take is live), the AX focus probe and the
     /// main-thread layout lookup. Non-blocking.
     pub fn prepare(&self, gesture: GestureId) -> Prepared {
+        self.prepare_for(gesture, None)
+    }
+
+    /// Like [`prepare`](Self::prepare), additionally requiring the frozen frontmost target
+    /// to match `expected_bundle` when `Some` (Editor Send, review 2026-11-28 B1).
+    pub fn prepare_for(&self, gesture: GestureId, expected_bundle: Option<&str>) -> Prepared {
         let target = FrozenTarget::frontmost();
+        let prepared_front_gen = match &target {
+            Some(t) => self.inner.front.freeze_for(t.pid),
+            None => self.inner.front.generation(),
+        };
         let watch = Arc::new(Watch {
             gate: self.inner.gate.clone(),
             state: Mutex::new(Some(BaselineWatch::new())),
@@ -290,24 +372,45 @@ impl Deliverer {
         Prepared {
             gesture,
             target,
+            expected_bundle: expected_bundle.map(str::to_owned),
+            prepared_front_gen,
             watch,
             focus,
             keymap: krx,
             forced_route: None,
+            deadline: None,
         }
     }
 
-    /// Delivers `text` against `prepared`, exactly once. Non-blocking; `done` runs on
-    /// the delivery coordinator thread with the receipt.
+    /// Delivers `text` against `prepared`, exactly once. Non-blocking; `done` runs once
+    /// the receipt and clipboard restore have settled.
     pub fn deliver(
         &self,
         prepared: Prepared,
         text: String,
         done: impl FnOnce(DeliveryReceipt, AttemptFacts) + Send + 'static,
     ) {
+        self.deliver_with_notice(prepared, text, None, done);
+    }
+
+    /// Like [`deliver`](Self::deliver), with an optional `on_observed` callback invoked as
+    /// soon as post-dispatch observation settles — before any 500 ms unconsumed clipboard
+    /// lease restore runs — so the HUD leaves `processing` immediately (review 2026-11-28 B9).
+    pub fn deliver_with_notice(
+        &self,
+        prepared: Prepared,
+        text: String,
+        on_observed: Option<ObservedFn>,
+        done: impl FnOnce(DeliveryReceipt, AttemptFacts) + Send + 'static,
+    ) {
+        let deadline = prepared
+            .deadline
+            .unwrap_or_else(|| Instant::now() + DISPATCH_DEADLINE);
         let job = Job {
             prepared,
             text,
+            deadline,
+            on_observed,
             done: Box::new(done),
         };
         let sent = self
@@ -350,6 +453,9 @@ enum MainOutcome {
 
 struct MainCtx {
     target: FrozenTarget,
+    front: Arc<FrontAppTracker>,
+    prepared_front_gen: u64,
+    deadline: Instant,
     chord: Option<PasteChord>,
     snapshot: Option<Arc<Snapshot>>,
     baseline: BaselineCheck,
@@ -393,9 +499,9 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
     };
     let pre = Preflight {
         editor_requested: false,
-        deadline_elapsed: false,
+        deadline_elapsed: Instant::now() >= c.deadline,
         target_alive: c.target.alive(),
-        target_front: c.target.front(),
+        target_front: c.target.front() && c.front.generation() == c.prepared_front_gen,
         focus: c.focus,
         secure_field: c.secure_field,
         secure_input: post::secure_input(),
@@ -408,7 +514,14 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
     if let Err(r) = validate(&pre) {
         return MainOutcome::Draft(r);
     }
-    let (Some(chord), Some(snapshot)) = (chord, c.snapshot) else {
+    let (
+        Some(chord),
+        Some(snapshot),
+        BaselineCheck::Ready {
+            generation: expected_gen,
+        },
+    ) = (chord, c.snapshot, c.baseline)
+    else {
         return MainOutcome::Draft(DeliveryReason::NoBaseline);
     };
     // A pre-post decision: the other route is never tried after this one starts.
@@ -420,45 +533,55 @@ fn final_boundary(mtm: MainThreadMarker, c: MainCtx) -> MainOutcome {
         PasteRoute::Hid => PasteRoute::Hid,
         _ => PasteRoute::ToPid,
     };
-    if !c.slot.claim() {
-        return MainOutcome::Draft(DeliveryReason::MainUnavailable);
-    }
-    let restore = |owned| disposition(MacClipboard.restore_if_owned(&snapshot, owned, &c.marker));
     let Some(pair) = post::EventPair::new(chord.keycode) else {
+        if !c.slot.claim() {
+            return MainOutcome::Draft(DeliveryReason::MainUnavailable);
+        }
         return MainOutcome::Faulted {
             reason: DeliveryReason::EventUnavailable,
             staged: false,
             clipboard: ClipboardDisposition::Unchanged,
         };
     };
-    let owned = match MacClipboard.stage_text(&c.text, &c.marker) {
-        Ok(owned) => owned,
-        Err(StageFault::ClearLost) => {
-            return MainOutcome::Faulted {
-                reason: DeliveryReason::ClearLost,
-                staged: false,
-                clipboard: ClipboardDisposition::Superseded,
-            };
-        }
-        Err(StageFault::WriteFailed(owned)) => {
-            return MainOutcome::Faulted {
-                reason: DeliveryReason::WriteFailed,
-                staged: true,
-                clipboard: restore(owned),
-            };
-        }
-        Err(StageFault::MarkerMismatch(owned)) => {
-            return MainOutcome::Faulted {
-                reason: DeliveryReason::MarkerMismatch,
-                staged: true,
-                clipboard: restore(owned),
-            };
-        }
-    };
+    if !c.slot.claim() {
+        return MainOutcome::Draft(DeliveryReason::MainUnavailable);
+    }
+    let restore = |owned| disposition(MacClipboard.restore_if_owned(&snapshot, owned, &c.marker));
+    // Re-check clipboard generation immediately before `clearContents` (review 2026-11-28 B3).
+    let owned =
+        match MacClipboard.stage_text_at(ClipboardGeneration(expected_gen), &c.text, &c.marker) {
+            Ok(owned) => owned,
+            Err(None) => return MainOutcome::Draft(DeliveryReason::ClipboardChanged),
+            Err(Some(StageFault::ClearLost)) => {
+                return MainOutcome::Faulted {
+                    reason: DeliveryReason::ClearLost,
+                    staged: false,
+                    clipboard: ClipboardDisposition::Superseded,
+                };
+            }
+            Err(Some(StageFault::WriteFailed(owned))) => {
+                return MainOutcome::Faulted {
+                    reason: DeliveryReason::WriteFailed,
+                    staged: true,
+                    clipboard: restore(owned),
+                };
+            }
+            Err(Some(StageFault::MarkerMismatch(owned))) => {
+                return MainOutcome::Faulted {
+                    reason: DeliveryReason::MarkerMismatch,
+                    staged: true,
+                    clipboard: restore(owned),
+                };
+            }
+        };
     let staged_us = micros(c.t0);
-    // Final target and input checks immediately before the pair.
-    let late = if !c.target.front() {
+    // Final target, deadline, clipboard-ownership and input checks immediately before posting.
+    let late = if Instant::now() >= c.deadline {
+        Some(DeliveryReason::DeadlineElapsed)
+    } else if !c.target.front() || c.front.generation() != c.prepared_front_gen {
         Some(DeliveryReason::TargetChanged)
+    } else if MacClipboard.generation() != owned.generation() {
+        Some(DeliveryReason::ClipboardChanged)
     } else if post::modifiers_held() {
         Some(DeliveryReason::ModifiersHeld)
     } else if !c.slot.mark_post() {
@@ -518,9 +641,18 @@ fn apply(a: &mut Attempt, steps: &[Step]) {
 fn run_attempt(
     ax: &AxWorker,
     posts: &Arc<AtomicU64>,
-    p: Prepared,
-    text: &str,
-) -> (DeliveryReceipt, AttemptFacts) {
+    front: &Arc<FrontAppTracker>,
+    lease: &Arc<ClipboardLease>,
+    job: Job,
+) {
+    let Job {
+        prepared: p,
+        text,
+        deadline,
+        on_observed,
+        done,
+    } = job;
+    let text = text.as_str();
     let t0 = Instant::now();
     let started_ns = crate::audio::ffi::now_ns();
     let id = DeliveryAttemptId::new();
@@ -531,16 +663,24 @@ fn run_attempt(
         target_pid: p.target.as_ref().map(|t| t.pid),
         ..AttemptFacts::default()
     };
-    let draft = |mut a: Attempt, r, facts| {
+    let finish_draft = |mut a: Attempt, r, facts, done: ReceiptFn| {
         apply(&mut a, &[Step::ValidationFault(r)]);
-        finish(a, facts)
+        let (receipt, facts) = finish(a, facts);
+        done(receipt, facts);
     };
     let Some(target) = p.target else {
-        return draft(a, DeliveryReason::TargetGone, facts);
+        finish_draft(a, DeliveryReason::TargetGone, facts, done);
+        return;
     };
+    // Review 2026-11-28 B1: explicit Send must match the activated destination bundle.
+    if !target_bundle_matches(p.expected_bundle.as_deref(), target.bundle_id.as_deref()) {
+        finish_draft(a, DeliveryReason::TargetChanged, facts, done);
+        return;
+    }
     if text.is_empty() {
         // Silence/no usable text acquires no clipboard lease (06).
-        return draft(a, DeliveryReason::Interrupted, facts);
+        finish_draft(a, DeliveryReason::Interrupted, facts, done);
+        return;
     }
 
     // Preparation results, each bounded.
@@ -550,6 +690,10 @@ fn run_attempt(
         .recv_timeout(KEYMAP_BUDGET)
         .ok()
         .and_then(Result::ok);
+    // Review 2026-11-28 B9: wait for any prior deferred clipboard restore to settle before
+    // running this take's catch-up clipboard read and staging so we never snapshot or
+    // overwrite the previous attempt's staged bytes.
+    let permit = lease.acquire();
     // The newest snapshot is the baseline. If the board moved since it, one catch-up
     // read with a short deadline (ADR-092); main still compares the generation just
     // before staging.
@@ -574,7 +718,8 @@ fn run_attempt(
         facts.baseline_generation = Some(generation);
     }
 
-    // Field recheck near dispatch, on the AX worker.
+    // Field recheck near dispatch, on the AX worker (review 2026-11-28 B2: compare both
+    // element identity and prepared selection against current selection).
     let mut focus_id: Option<AxFocusId> = None;
     let mut pre_selection: Option<Range<u64>> = None;
     let (focus, secure_field) = match &focus0 {
@@ -586,12 +731,9 @@ fn run_attempt(
                 Some(fid) => match ax.call(AX_PREP_BUDGET, move |st| st.recheck(fid)).flatten() {
                     Some(rc) => {
                         focus_id = Some(fid);
-                        pre_selection = rc.selection.clone();
-                        let check = if rc.same {
-                            FocusCheck::Same
-                        } else {
-                            FocusCheck::Changed
-                        };
+                        let check =
+                            compare_focus(rc.same, f.selection.as_ref(), rc.selection.as_ref());
+                        pre_selection = f.selection.clone().or(rc.selection);
                         (check, f.secure || rc.secure)
                     }
                     // The field identity is now uncertain: draft (06 step 4).
@@ -617,6 +759,9 @@ fn run_attempt(
     let slot = Arc::new(DispatchSlot::new());
     let ctx = MainCtx {
         target: target.clone(),
+        front: front.clone(),
+        prepared_front_gen: p.prepared_front_gen,
+        deadline,
         chord,
         snapshot: snapshot.clone(),
         baseline,
@@ -642,12 +787,17 @@ fn run_attempt(
         },
     };
     let (owned, posted_us) = match outcome {
-        MainOutcome::Draft(r) => return draft(a, r, facts),
+        MainOutcome::Draft(r) => {
+            drop(permit);
+            finish_draft(a, r, facts, done);
+            return;
+        }
         MainOutcome::Faulted {
             reason,
             staged,
             clipboard,
         } => {
+            drop(permit);
             a.times.slot_us = Some(micros(t0));
             let mut steps = vec![Step::SlotConsumed];
             if staged {
@@ -655,9 +805,12 @@ fn run_attempt(
             }
             steps.extend([Step::Fault(reason), Step::ClipboardSettled(clipboard)]);
             apply(&mut a, &steps);
-            return finish(a, facts);
+            let (receipt, facts) = finish(a, facts);
+            done(receipt, facts);
+            return;
         }
         MainOutcome::DraftAfterStage { reason, clipboard } => {
+            drop(permit);
             apply(
                 &mut a,
                 &[
@@ -667,7 +820,9 @@ fn run_attempt(
                     Step::ClipboardSettled(clipboard),
                 ],
             );
-            return finish(a, facts);
+            let (receipt, facts) = finish(a, facts);
+            done(receipt, facts);
+            return;
         }
         MainOutcome::Posted {
             owned,
@@ -694,17 +849,16 @@ fn run_attempt(
         }
     };
 
-    // Observe (AX worker) and restore (main), both bounded.
+    // Observe on the AX worker (bounded). For AX-opaque targets `observable` is None, so
+    // observation settles immediately with zero sleep (review 2026-11-28 B9).
     let posted_at = t0 + Duration::from_micros(posted_us);
     let len16 = text.encode_utf16().count() as u64;
     let observable = focus_id.zip(pre_selection.clone());
     let mut evidence: Option<DeliveryEvidence> = None;
     let mut last = None;
     let mut restored: Option<ClipboardDisposition> = None;
-    loop {
-        if let (None, Some((fid, pre))) = (evidence, observable.as_ref())
-            && posted_at.elapsed() < OBSERVE_DEADLINE
-        {
+    while evidence.is_none() && observable.is_some() && posted_at.elapsed() < OBSERVE_DEADLINE {
+        if let Some((fid, pre)) = observable.as_ref() {
             let (fid, start) = (*fid, pre.start);
             let obs = ax
                 .call(AX_OBSERVE_BUDGET, move |st| st.observe(fid, start, len16))
@@ -737,9 +891,7 @@ fn run_attempt(
             restored = Some(got.unwrap_or(ClipboardDisposition::RestoreFailed));
             a.times.clipboard_us = Some(micros(t0));
         }
-        let observing_done =
-            evidence.is_some() || observable.is_none() || posted_at.elapsed() >= OBSERVE_DEADLINE;
-        if observing_done && restored.is_some() {
+        if evidence.is_some() {
             break;
         }
         std::thread::sleep(OBSERVE_POLL);
@@ -752,14 +904,60 @@ fn run_attempt(
     if let Some(fid) = focus_id {
         drop(ax.submit(move |st| st.forget(fid)));
     }
-    apply(
-        &mut a,
-        &[
-            Step::Observed(evidence),
-            Step::ClipboardSettled(restored.unwrap_or(ClipboardDisposition::RestoreFailed)),
-        ],
+    apply(&mut a, &[Step::Observed(evidence)]);
+    let consumed = matches!(
+        evidence,
+        DeliveryEvidence::ExactText | DeliveryEvidence::CaretAndSelection
     );
-    finish(a, facts)
+    if restored.is_none() && restore_due(posted_at.elapsed(), consumed) {
+        let (snap, marker) = (snapshot.clone(), id.to_string().into_bytes());
+        let (_rx, got) = on_main(RESTORE_BUDGET, move |_| match snap {
+            Some(s) => disposition(MacClipboard.restore_if_owned(&s, owned, &marker)),
+            None => ClipboardDisposition::RestoreFailed,
+        });
+        restored = Some(got.unwrap_or(ClipboardDisposition::RestoreFailed));
+        a.times.clipboard_us = Some(micros(t0));
+    }
+    if let Some(disp) = restored {
+        drop(permit);
+        apply(&mut a, &[Step::ClipboardSettled(disp)]);
+        let (receipt, facts) = finish(a, facts);
+        done(receipt, facts);
+        return;
+    }
+    // Unconsumed target: notify the HUD immediately so "processing" does not linger for
+    // the 500 ms clipboard lease floor, then schedule restoration on the main run loop
+    // timer while holding `permit` until it completes (06, review 2026-11-28 B9).
+    if let Some(cb) = on_observed {
+        let outcome = if consumed {
+            DeliveryOutcome::Inserted
+        } else {
+            DeliveryOutcome::Unconfirmed
+        };
+        cb(outcome, evidence);
+    }
+    let remaining = LEASE_FLOOR.saturating_sub(posted_at.elapsed());
+    let marker = id.to_string().into_bytes();
+    let finish_on_main = move || {
+        let disp = match snapshot {
+            Some(s) => disposition(MacClipboard.restore_if_owned(&s, owned, &marker)),
+            None => ClipboardDisposition::RestoreFailed,
+        };
+        drop(permit);
+        a.times.clipboard_us = Some(micros(t0));
+        apply(&mut a, &[Step::ClipboardSettled(disp)]);
+        let (receipt, facts) = finish(a, facts);
+        done(receipt, facts);
+    };
+    match DispatchTime::try_from(remaining) {
+        Ok(when) => {
+            if DispatchQueue::main().after(when, finish_on_main).is_err() {
+                // Unreachable in practice; fall back cleanly.
+                tracing::warn!("main queue timer rejected deferred clipboard restore");
+            }
+        }
+        Err(_) => DispatchQueue::main().exec_async(finish_on_main),
+    }
 }
 
 fn finish(a: Attempt, facts: AttemptFacts) -> (DeliveryReceipt, AttemptFacts) {

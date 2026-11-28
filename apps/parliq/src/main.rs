@@ -192,8 +192,17 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             e.set_app_lister(std::sync::Arc::new(parliq_macos::activate::running_apps));
             std::sync::Arc::new(e)
         });
+        // Review 2026-11-28 B6: acquire the profile's single-instance lock before starting
+        // capture, hotkey tap, engine, or UI so a second same-profile launch never double-pastes.
+        let Some(lock) = try_acquire_instance_lock(&history_dir())? else {
+            tracing::warn!(
+                dir = %history_dir().display(),
+                "another Parliq agent holds the instance lock; exiting"
+            );
+            return Ok(());
+        };
         // Keep the tap, store and instance lock alive for the life of the process.
-        let agent = start_dictation(args, hud, editor)?;
+        let agent = start_dictation(args, hud, editor, lock)?;
         install_menu_bar(&app, Some(&agent));
         app.try_run()
             .map_err(|e| anyhow::anyhow!("event loop failed to start: {e}"))?;
@@ -358,7 +367,13 @@ impl coordinator::OutputSink for LogSink {
         draft_only: bool,
         done: Box<dyn FnOnce(coordinator::Delivered) + Send>,
     ) {
-        tracing::info!(gesture = gesture.0, draft_only, %text, "final text (no delivery)");
+        // Review 2026-11-28 B14: log only counts, never dictated text.
+        tracing::info!(
+            gesture = gesture.0,
+            draft_only,
+            chars = text.chars().count(),
+            "final text (no delivery)"
+        );
         done(coordinator::Delivered {
             outcome: coordinator::Outcome::Draft,
             receipt: None,
@@ -427,6 +442,18 @@ impl coordinator::OutputSink for MacSink {
         draft_only: bool,
         done: Box<dyn FnOnce(coordinator::Delivered) + Send>,
     ) {
+        self.deliver_with_notice(gesture, text, draft_only, None, Box::new(|_, _| {}), done);
+    }
+
+    fn deliver_with_notice(
+        &mut self,
+        gesture: parliq_core::GestureId,
+        text: String,
+        draft_only: bool,
+        expected_bundle: Option<String>,
+        on_observed: Box<dyn FnOnce(coordinator::Outcome, parliq_deliver::DeliveryEvidence) + Send>,
+        done: Box<dyn FnOnce(coordinator::Delivered) + Send>,
+    ) {
         use coordinator::{Delivered, Outcome};
         use parliq_deliver::DeliveryOutcome;
         let prepared = self.prepared.remove(&gesture);
@@ -439,10 +466,26 @@ impl coordinator::OutputSink for MacSink {
             });
             return;
         }
-        // Paste Last and other explicit actions freeze the target now.
-        let prepared = prepared.unwrap_or_else(|| self.deliverer.prepare(gesture));
-        self.deliverer
-            .deliver(prepared, text, move |receipt, facts| {
+        // Paste Last and Editor Send freeze the target now; Editor Send enforces its
+        // expected destination bundle (review 2026-11-28 B1).
+        let prepared = prepared.unwrap_or_else(|| {
+            self.deliverer
+                .prepare_for(gesture, expected_bundle.as_deref())
+        });
+        let observed = Box::new(move |o: DeliveryOutcome, ev| {
+            let outcome = match o {
+                DeliveryOutcome::Inserted => Outcome::Inserted,
+                DeliveryOutcome::Unconfirmed => Outcome::Unconfirmed,
+                DeliveryOutcome::Draft => Outcome::Draft,
+                DeliveryOutcome::Failed => Outcome::Failed("delivery".into()),
+            };
+            on_observed(outcome, ev);
+        });
+        self.deliverer.deliver_with_notice(
+            prepared,
+            text,
+            Some(observed),
+            move |receipt, facts| {
                 let outcome = match receipt.outcome {
                     DeliveryOutcome::Inserted => Outcome::Inserted,
                     DeliveryOutcome::Unconfirmed => Outcome::Unconfirmed,
@@ -455,7 +498,8 @@ impl coordinator::OutputSink for MacSink {
                     receipt: Some(receipt),
                     facts: serde_json::to_value(&facts).unwrap_or_default(),
                 });
-            });
+            },
+        );
     }
 }
 
@@ -637,25 +681,30 @@ static HISTORY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 #[cfg(target_os = "macos")]
 type OnCommit = Box<dyn Fn(u64, &'static str, &parliq_store::CommitIds) + Send>;
 
-/// Opens History under the profile's instance lock (02b). Another running agent holds
-/// the lock; then this one runs without History rather than sharing the database.
+/// Acquires the profile's exclusive instance lock (`<dir>/agent.lock`, review 2026-11-28 B6).
+/// Returns `Ok(None)` when another agent (or `xtask bench`) already holds the lock.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn try_acquire_instance_lock(dir: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("agent.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Opens History under the caller-held instance lock (02b).
 #[cfg(target_os = "macos")]
 fn open_store(
     on_commit: OnCommit,
-) -> anyhow::Result<
-    Option<(
-        parliq_store::Store,
-        std::fs::File,
-        parliq_store::RecoveryReport,
-    )>,
-> {
+) -> anyhow::Result<(parliq_store::Store, parliq_store::RecoveryReport)> {
     let dir = history_dir();
-    std::fs::create_dir_all(&dir)?;
-    let lock = std::fs::File::create(dir.join("agent.lock"))?;
-    if lock.try_lock().is_err() {
-        tracing::error!(dir = %dir.display(), "another agent holds the instance lock; History is off");
-        return Ok(None);
-    }
     let (store, report) = parliq_store::Store::open(
         &dir,
         parliq_store::StoreOptions {
@@ -679,7 +728,7 @@ fn open_store(
         recovered = report.takes.len(),
         "history open"
     );
-    Ok(Some((store, lock, report)))
+    Ok((store, report))
 }
 
 /// Reads and compiles the current rule revision. Dev-harness builds first add every
@@ -741,6 +790,7 @@ fn start_dictation(
     args: &[String],
     hud: std::sync::Arc<dyn sui2::MeasuredHud>,
     editor: Option<std::sync::Arc<parliq_ui::editor::RuneEditor>>,
+    lock: std::fs::File,
 ) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
     use parliq_core::ResidencyState;
@@ -961,7 +1011,6 @@ fn start_dictation(
     // Settings the coordinator doesn't own, applied when it applies a revision.
     let talk_key = tap.talk_key();
     let dwell_engine = engine.clone();
-    let model_mailbox = coord.mailbox();
     coord.set_settings_hook(Box::new(move |s| {
         talk_key.set(s.input.talk_key.key);
         if dwell_override.is_none()
@@ -970,17 +1019,15 @@ fn start_dictation(
             tracing::warn!(error = %e, "engine dwell not applied");
         }
         // `engine.daily_model` (02b, ADR-110): a new choice drops the old engine; the take in
-        // flight keeps its model and the next press loads the new one. Settings apply only
-        // with no gesture in flight. The language reaches each take through the engine.
+        // flight keeps its model and the next press loads the new one. Returned synchronously
+        // so the coordinator updates History's model before the next press (review B15).
         let choice = s.engine.daily_model.as_ref().map(|c| &c.id);
         match daily.switch(&dwell_engine, choice) {
-            Ok(Some((model, manifest))) => {
-                if !model_mailbox.post(coordinator::Event::DailyModel { model, manifest }) {
-                    tracing::warn!("daily model switched; coordinator queue full");
-                }
+            Ok(switched) => switched,
+            Err(e) => {
+                tracing::error!(error = %e, "daily model not switched");
+                None
             }
-            Ok(None) => {}
-            Err(e) => tracing::error!(error = %e, "daily model not switched"),
         }
     }));
     // Residency changes: the App Nap bracket (04 §7.3 rule 2), the `engine.load` signpost
@@ -1017,24 +1064,14 @@ fn start_dictation(
     let (store, lock, report) = match open_store(Box::new(move |rev, kind, ids| {
         h.committed(&st, rev, kind, ids);
     })) {
-        Ok(Some((store, lock, report))) => {
+        Ok((store, report)) => {
             let reader = store
                 .reader()
                 .map_err(|e| tracing::error!(error = %e, "history reader unavailable"))
                 .ok();
-            // The current settings revision (02b); defaults stay in force if it can't be read.
-            match reader.as_ref().map(|r| r.current_settings()) {
-                Some(Ok(c)) => {
-                    tracing::info!(revision = c.revision.get(), "settings loaded");
-                    status.apply(parliq_ipc::StatusDelta {
-                        settings_revision: Some(c.revision),
-                        ..Default::default()
-                    });
-                    coord.set_settings(c.revision, Arc::new(c.settings));
-                }
-                Some(Err(e)) => tracing::error!(error = %e, "settings unreadable; using defaults"),
-                None => {}
-            }
+            // Review 2026-11-28 B15: attach store before applying persisted settings so a
+            // startup daily-model switch registers and updates `coord.model` synchronously.
+            let startup_settings = reader.as_ref().map(|r| r.current_settings());
             // 13 §2.8 step 5: the editor's unsent draft reopens (hidden) after a restart.
             if let Some(d) = reader.as_ref().and_then(|r| {
                 r.recent_drafts(20)
@@ -1047,12 +1084,24 @@ fn start_dictation(
                 coord.restore_editor_draft(d.draft, d.text, d.head_revision);
             }
             coord.set_store(store.handle(), reader, model.clone(), manifest);
+            // The current settings revision (02b); defaults stay in force if it can't be read.
+            match startup_settings {
+                Some(Ok(c)) => {
+                    tracing::info!(revision = c.revision.get(), "settings loaded");
+                    status.apply(parliq_ipc::StatusDelta {
+                        settings_revision: Some(c.revision),
+                        ..Default::default()
+                    });
+                    coord.set_settings(c.revision, Arc::new(c.settings));
+                }
+                Some(Err(e)) => tracing::error!(error = %e, "settings unreadable; using defaults"),
+                None => {}
+            }
             (Some(store), Some(lock), Some(report))
         }
-        Ok(None) => (None, None, None),
         Err(e) => {
             tracing::error!(error = %e, "history unavailable");
-            (None, None, None)
+            (None, Some(lock), None)
         }
     };
     // The vocabulary (07 §6.2.3, 04 §8.1): the store's current rule revision compiled once,
@@ -1118,11 +1167,22 @@ fn start_dictation(
     let dev_slot = capture_slot.clone();
     let capture = CaptureHandle::spawn_with_spool(
         move || {
-            parliq_macos::audio::AuhalDriver::with_device_listener(Arc::new(move |why| {
+            parliq_macos::audio::AuhalDriver::with_device_listener(Arc::new(move |ev| {
                 if let Some(c) = dev_slot.get() {
-                    c.send(parliq_audio::capture::CaptureCmd::DeviceLost(
-                        why.to_owned(),
-                    ));
+                    match ev {
+                        parliq_macos::audio::devices::DeviceEvent::Lost(why) => {
+                            c.send(parliq_audio::capture::CaptureCmd::DeviceLost(
+                                why.to_owned(),
+                            ));
+                        }
+                        parliq_macos::audio::devices::DeviceEvent::Reconfigure(why) => {
+                            tracing::info!(
+                                why,
+                                "input device format changed; scheduling re-prepare"
+                            );
+                            c.send(parliq_audio::capture::CaptureCmd::RouteChanged);
+                        }
+                    }
                 }
             }))
         },
@@ -1134,15 +1194,6 @@ fn start_dictation(
     let route_ctl = capture.clone();
     let route_listener = parliq_macos::audio::devices::AudioRouteListener::start(move || {
         route_ctl.send(parliq_audio::capture::CaptureCmd::RouteChanged);
-    });
-    let life_box = coord.mailbox();
-    let lifecycle = parliq_macos::residency::SystemLifecycleMonitor::start(move |ev| match ev {
-        parliq_macos::residency::SystemEvent::Suspend => {
-            life_box.post(coordinator::Event::SystemSuspend);
-        }
-        parliq_macos::residency::SystemEvent::Resume => {
-            life_box.post(coordinator::Event::RouteChanged);
-        }
     });
     let meter_ctl = capture.clone();
     mic_test.set_switch(Box::new(move |on| {
@@ -1157,6 +1208,21 @@ fn start_dictation(
     // Locked only to start a tap after a late Input Monitoring grant and to set the
     // gesture flags; the event-tap callback never takes it.
     let tap = Arc::new(std::sync::Mutex::new(tap));
+    let life_box = coord.mailbox();
+    let life_tap = tap.clone();
+    let lifecycle = parliq_macos::residency::SystemLifecycleMonitor::start(move |ev| match ev {
+        parliq_macos::residency::SystemEvent::Suspend => {
+            life_box.post(coordinator::Event::SystemSuspend);
+        }
+        parliq_macos::residency::SystemEvent::Resume => {
+            // Review 2026-11-28 B7: reconcile physical key state after wake/unlock so a key
+            // released while locked does not leave HoldReducer stuck in WaitUp.
+            if let Ok(t) = life_tap.lock() {
+                t.reconcile();
+            }
+            life_box.post(coordinator::Event::RouteChanged);
+        }
+    });
     let mut setup = setup_services(&tap, coord.mailbox(), args, daily_cell.clone());
     setup.mic = Some(mic_test);
     // `cargo xtask update`: the coordinator calls the menu's Quit drain at its first idle
@@ -1498,4 +1564,28 @@ fn engine_observer(
 fn run(_args: &[String]) -> anyhow::Result<()> {
     let _ = (BUILD_ID, bundled_fonts_dir, arg_value, demo::spawn, LogSink);
     anyhow::bail!("the Parliq agent runs on macOS in v1; Windows and Linux arrive in M7/M8")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 B6: acquiring the profile instance lock refuses a second holder
+    // until the first holder drops it, preventing a second same-profile agent from capturing
+    // and double-pasting.
+    #[test]
+    fn instance_lock_refuses_second_holder() {
+        let dir =
+            std::env::temp_dir().join(format!("parliq-lock-test-{}", parliq_core::TakeId::new()));
+        let first = try_acquire_instance_lock(&dir)
+            .expect("first acquire")
+            .expect("first lock held");
+        let second = try_acquire_instance_lock(&dir).expect("second acquire");
+        assert!(second.is_none(), "second instance must be refused");
+        drop(first);
+        let third = try_acquire_instance_lock(&dir).expect("third acquire");
+        assert!(third.is_some(), "lock available again after drop");
+        drop(third);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -95,6 +95,16 @@ fn get_string(object: AudioObjectID, selector: AudioObjectPropertySelector) -> O
     Some(s.to_string())
 }
 
+/// Number of `T` elements needed to hold `size` bytes without under-allocating when
+/// `size` is not a multiple of `size_of::<T>()` (review 2026-11-28 B17).
+fn array_len_for_bytes(size: usize, elem_size: usize) -> usize {
+    if size == 0 || elem_size == 0 {
+        0
+    } else {
+        size.div_ceil(elem_size)
+    }
+}
+
 /// Reads a variable-length array of POD values.
 fn get_array<T: Copy + Default>(
     object: AudioObjectID,
@@ -115,39 +125,86 @@ fn get_array<T: Copy + Default>(
     if rc != 0 {
         return Err(hal_err(rc, context));
     }
-    let mut v = vec![T::default(); size as usize / size_of::<T>()];
+    let elem = size_of::<T>();
+    let count = array_len_for_bytes(size as usize, elem);
+    let mut v = vec![T::default(); count];
     if v.is_empty() {
         return Ok(v);
     }
-    // SAFETY: `v` has room for `size` bytes.
+    let mut cap = u32::try_from(v.len().saturating_mul(elem)).unwrap_or(u32::MAX);
+    // SAFETY: `v` has room for `cap == v.len() * size_of::<T>()` bytes (`>= size`).
     let rc = unsafe {
         AudioObjectGetPropertyData(
             object,
             NonNull::from(&a),
             0,
             null(),
-            NonNull::from(&mut size),
+            NonNull::from(&mut cap),
             NonNull::new_unchecked(v.as_mut_ptr()).cast(),
         )
     };
     if rc != 0 {
         return Err(hal_err(rc, context));
     }
-    v.truncate(size as usize / size_of::<T>());
+    v.truncate(cap as usize / elem);
     Ok(v)
+}
+
+/// Reads a variable-length byte property into an 8-byte-aligned `u64` buffer, returning
+/// both the backing storage and the exact byte count written by CoreAudio.
+fn get_aligned_bytes(
+    object: AudioObjectID,
+    a: AudioObjectPropertyAddress,
+    context: &'static str,
+) -> Result<(Vec<u64>, usize), SourceError> {
+    let mut size = 0u32;
+    // SAFETY: valid address and out-pointer.
+    let rc = unsafe {
+        AudioObjectGetPropertyDataSize(
+            object,
+            NonNull::from(&a),
+            0,
+            null(),
+            NonNull::from(&mut size),
+        )
+    };
+    if rc != 0 {
+        return Err(hal_err(rc, context));
+    }
+    let count = array_len_for_bytes(size as usize, size_of::<u64>());
+    let mut v = vec![0u64; count];
+    if v.is_empty() {
+        return Ok((v, 0));
+    }
+    let mut cap = u32::try_from(v.len().saturating_mul(size_of::<u64>())).unwrap_or(u32::MAX);
+    // SAFETY: `v` has room for `cap` bytes (`>= size`), aligned to 8 bytes.
+    let rc = unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            NonNull::from(&a),
+            0,
+            null(),
+            NonNull::from(&mut cap),
+            NonNull::new_unchecked(v.as_mut_ptr()).cast(),
+        )
+    };
+    if rc != 0 {
+        return Err(hal_err(rc, context));
+    }
+    let bytes = (cap as usize).min(v.len() * size_of::<u64>());
+    Ok((v, bytes))
 }
 
 /// Total channels of the device's streams in `scope`.
 fn channels(device: AudioObjectID, scope: AudioObjectPropertyScope) -> u32 {
     let a = addr(kAudioDevicePropertyStreamConfiguration, scope);
     // u64 backing keeps the AudioBufferList's 8-byte alignment.
-    let Ok(raw) = get_array::<u64>(device, a, "stream configuration") else {
+    let Ok((raw, bytes)) = get_aligned_bytes(device, a, "stream configuration") else {
         return 0;
     };
-    if raw.is_empty() {
+    if bytes < size_of::<u32>() {
         return 0;
     }
-    let bytes = raw.len() * 8;
     let abl = raw.as_ptr().cast::<AudioBufferList>();
     // SAFETY: the HAL filled an AudioBufferList of `bytes`; we bound every
     // buffer read by that size.
@@ -462,7 +519,70 @@ impl Drop for AudioRouteListener {
     }
 }
 
-type DeviceEventCb = Box<dyn Fn(&'static str) + Send + Sync>;
+/// Classification of an active device property change (review 2026-11-28 X2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceEvent {
+    /// Device disconnected or lost all input streams: abort the active take and drop hardware.
+    Lost(&'static str),
+    /// Benign format/stream change (e.g. Bluetooth A2DP→HFP switch while starting): keep the
+    /// active take running and re-prepare the unit for the next take.
+    Reconfigure(&'static str),
+}
+
+/// Configured format expectations for [`DeviceListener`].
+#[derive(Clone, Copy, Debug)]
+pub struct ListenerConfig {
+    pub expected_rate_hz: f64,
+    pub expected_channels: u32,
+    pub bluetooth: bool,
+}
+
+/// Pure classification of a sample-rate change notification (review 2026-11-28 X2).
+pub(crate) fn classify_rate_change(
+    actual_rate_hz: Option<f64>,
+    cfg: ListenerConfig,
+    starting: bool,
+) -> Option<DeviceEvent> {
+    if let Some(rate) = actual_rate_hz
+        && (rate - cfg.expected_rate_hz).abs() <= 1.0
+    {
+        return None;
+    }
+    if cfg.bluetooth || starting {
+        Some(DeviceEvent::Reconfigure("input sample rate changed"))
+    } else {
+        Some(DeviceEvent::Lost("input sample rate changed"))
+    }
+}
+
+/// Pure classification of an input stream-configuration change notification (review 2026-11-28 X2).
+pub(crate) fn classify_stream_change(
+    actual_channels: u32,
+    cfg: ListenerConfig,
+    starting: bool,
+) -> Option<DeviceEvent> {
+    if actual_channels == 0 {
+        return Some(DeviceEvent::Lost("input stream removed"));
+    }
+    if actual_channels == cfg.expected_channels {
+        return None;
+    }
+    if cfg.bluetooth || starting {
+        Some(DeviceEvent::Reconfigure(
+            "input stream configuration changed",
+        ))
+    } else {
+        Some(DeviceEvent::Lost("input stream configuration changed"))
+    }
+}
+
+type DeviceEventCb = Box<dyn Fn(DeviceEvent) + Send + Sync>;
+
+struct DeviceListenerCtx {
+    cb: DeviceEventCb,
+    cfg: ListenerConfig,
+    starting: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
 
 unsafe extern "C-unwind" fn device_listener_proc(
     object: AudioObjectID,
@@ -476,7 +596,8 @@ unsafe extern "C-unwind" fn device_listener_proc(
     // SAFETY: `addrs` has `count` elements; `client` lives until `DeviceListener::drop`
     // unregisters all listeners.
     let slice = unsafe { std::slice::from_raw_parts(addrs.as_ptr(), count as usize) };
-    let cb = unsafe { &*(client as *const DeviceEventCb) };
+    let ctx = unsafe { &*(client as *const DeviceListenerCtx) };
+    let starting = ctx.starting.load(std::sync::atomic::Ordering::Acquire);
     for a in slice {
         match a.mSelector {
             s if s == kAudioDevicePropertyDeviceIsAlive => {
@@ -490,17 +611,31 @@ unsafe extern "C-unwind" fn device_listener_proc(
                 )
                 .is_ok_and(|v| v != 0);
                 if !alive {
-                    cb("input device disconnected");
+                    (ctx.cb)(DeviceEvent::Lost("input device disconnected"));
                     return 0;
                 }
             }
             s if s == kAudioDevicePropertyNominalSampleRate => {
-                cb("input sample rate changed");
-                return 0;
+                let rate = get::<f64>(
+                    object,
+                    addr(
+                        kAudioDevicePropertyNominalSampleRate,
+                        kAudioObjectPropertyScopeGlobal,
+                    ),
+                    "rate",
+                )
+                .ok();
+                if let Some(ev) = classify_rate_change(rate, ctx.cfg, starting) {
+                    (ctx.cb)(ev);
+                    return 0;
+                }
             }
             s if s == kAudioDevicePropertyStreamConfiguration => {
-                cb("input stream configuration changed");
-                return 0;
+                let ch = channels(object, kAudioObjectPropertyScopeInput);
+                if let Some(ev) = classify_stream_change(ch, ctx.cfg, starting) {
+                    (ctx.cb)(ev);
+                    return 0;
+                }
             }
             _ => {}
         }
@@ -512,7 +647,7 @@ unsafe extern "C-unwind" fn device_listener_proc(
 /// selection). Removed before the device's AUHAL unit is disposed.
 pub struct DeviceListener {
     device: AudioObjectID,
-    ctx: *mut DeviceEventCb,
+    ctx: *mut DeviceListenerCtx,
     addrs: Vec<AudioObjectPropertyAddress>,
 }
 
@@ -523,10 +658,15 @@ unsafe impl Send for DeviceListener {}
 impl DeviceListener {
     pub fn start(
         device: AudioObjectID,
-        on_event: impl Fn(&'static str) + Send + Sync + 'static,
+        cfg: ListenerConfig,
+        starting: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        on_event: impl Fn(DeviceEvent) + Send + Sync + 'static,
     ) -> Self {
-        let cb: DeviceEventCb = Box::new(on_event);
-        let ctx = Box::into_raw(Box::new(cb));
+        let ctx = Box::into_raw(Box::new(DeviceListenerCtx {
+            cb: Box::new(on_event),
+            cfg,
+            starting,
+        }));
         let wanted = [
             addr(
                 kAudioDevicePropertyDeviceIsAlive,
@@ -638,5 +778,69 @@ mod tests {
             10,
             "dead built-in input falls back to default"
         );
+    }
+
+    // review 2026-11-28 B17: array_len_for_bytes rounds up so backing storage is always at
+    // least `size` bytes even when CoreAudio reports a non-multiple of `size_of::<T>()`.
+    #[test]
+    fn array_len_rounds_up_for_odd_sizes() {
+        assert_eq!(array_len_for_bytes(0, 8), 0);
+        assert_eq!(array_len_for_bytes(8, 8), 1);
+        assert_eq!(array_len_for_bytes(20, 8), 3);
+        assert!(array_len_for_bytes(20, 8) * 8 >= 20);
+        assert_eq!(array_len_for_bytes(1, 4), 1);
+    }
+
+    // review 2026-11-28 X2: Bluetooth A2DP→HFP rate/stream notifications and unchanged
+    // properties must not report DeviceEvent::Lost and abort an active take.
+    #[test]
+    fn device_change_classification_handles_bluetooth_and_benign_events() {
+        let bt = ListenerConfig {
+            expected_rate_hz: 48_000.0,
+            expected_channels: 1,
+            bluetooth: true,
+        };
+        let usb = ListenerConfig {
+            expected_rate_hz: 48_000.0,
+            expected_channels: 2,
+            bluetooth: false,
+        };
+        // Same rate/channels → benign no-op.
+        assert_eq!(classify_rate_change(Some(48_000.0), bt, false), None);
+        assert_eq!(classify_rate_change(Some(48_000.0), usb, false), None);
+        assert_eq!(classify_stream_change(1, bt, false), None);
+        assert_eq!(classify_stream_change(2, usb, false), None);
+        // Bluetooth A2DP (48 kHz) → HFP (16 kHz / 24 kHz) reconfigures for next take, never fails.
+        assert!(matches!(
+            classify_rate_change(Some(16_000.0), bt, true),
+            Some(DeviceEvent::Reconfigure(_))
+        ));
+        assert!(matches!(
+            classify_rate_change(Some(24_000.0), bt, false),
+            Some(DeviceEvent::Reconfigure(_))
+        ));
+        // Startup transition on non-BT also defers to Reconfigure; steady-state rate change is Lost.
+        assert!(matches!(
+            classify_rate_change(Some(44_100.0), usb, true),
+            Some(DeviceEvent::Reconfigure(_))
+        ));
+        assert!(matches!(
+            classify_rate_change(Some(44_100.0), usb, false),
+            Some(DeviceEvent::Lost(_))
+        ));
+        // Zero input channels is always Lost (even on Bluetooth).
+        assert!(matches!(
+            classify_stream_change(0, bt, true),
+            Some(DeviceEvent::Lost(_))
+        ));
+        // Channel change on Bluetooth reconfigures; steady-state USB channel change is Lost.
+        assert!(matches!(
+            classify_stream_change(2, bt, false),
+            Some(DeviceEvent::Reconfigure(_))
+        ));
+        assert!(matches!(
+            classify_stream_change(1, usb, false),
+            Some(DeviceEvent::Lost(_))
+        ));
     }
 }

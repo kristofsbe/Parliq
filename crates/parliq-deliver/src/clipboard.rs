@@ -161,6 +161,33 @@ impl<T> SnapshotRead<T> {
         }
     }
 
+    /// Aborts a read that will never call [`complete`](Self::complete) (for example, a
+    /// reader thread that panicked or exited early), releasing its gate slot and waking
+    /// any waiter (review 2026-11-28 B13). Idempotent.
+    pub fn abort(&self) {
+        let mut s = self.lock();
+        match *s {
+            ReadState::Running => {
+                *s = ReadState::Late;
+                self.gate.outstanding.fetch_sub(1, Ordering::SeqCst);
+                self.cv.notify_all();
+            }
+            ReadState::Abandoned => {
+                *s = ReadState::Late;
+                self.gate.stalled.fetch_sub(1, Ordering::SeqCst);
+                self.gate.outstanding.fetch_sub(1, Ordering::SeqCst);
+            }
+            ReadState::Done(_) | ReadState::Late => {}
+        }
+    }
+
+    /// Returns a drop guard for the reader thread: if the thread unwinds before calling
+    /// [`ReadGuard::complete`], the guard calls [`Self::abort`] so the `StallGate` slot
+    /// never leaks (review 2026-11-28 B13).
+    pub fn reader_guard(self: &Arc<Self>) -> ReadGuard<T> {
+        ReadGuard(self.clone())
+    }
+
     /// Abandons the read if it is still running at or after its deadline. Returns
     /// whether this call abandoned it. Never joins or waits on the reader.
     pub fn expire(&self, now: Instant) -> bool {
@@ -213,6 +240,82 @@ impl<T> SnapshotRead<T> {
             ReadState::Done(v) => Some(v.take().ok_or(ReadMissed)),
             ReadState::Abandoned | ReadState::Late => Some(Err(ReadMissed)),
         }
+    }
+}
+
+impl<T> Drop for SnapshotRead<T> {
+    fn drop(&mut self) {
+        self.abort();
+    }
+}
+
+/// Drop guard held by a snapshot reader thread; ensures unwinding releases the gate slot.
+#[derive(Debug)]
+pub struct ReadGuard<T>(Arc<SnapshotRead<T>>);
+
+impl<T> ReadGuard<T> {
+    pub fn complete(self, value: T) -> bool {
+        self.0.complete(value)
+    }
+}
+
+impl<T> Drop for ReadGuard<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Serializes an active post-paste clipboard lease across consecutive deliveries (06: "The
+/// next delivery may prepare meanwhile, but cannot overwrite staged bytes before
+/// consumption/expiry"; review 2026-11-28 B9).
+///
+/// When an unobservable paste schedules its clipboard restore on the main run loop timer,
+/// it keeps a [`LeasePermit`] alive until restoration finishes. The next attempt waits on
+/// [`ClipboardLease::wait_idle`] before reading/staging the board so it always sees the
+/// restored clipboard rather than the previous attempt's staged text.
+#[derive(Debug, Default)]
+pub struct ClipboardLease {
+    active: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl ClipboardLease {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Waits until no previous clipboard lease is outstanding, then acquires the lease.
+    pub fn acquire(self: &Arc<Self>) -> LeasePermit {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        while *active {
+            active = self.cv.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active = true;
+        LeasePermit(self.clone())
+    }
+
+    /// Waits until any active lease settles, without acquiring one.
+    pub fn wait_idle(&self) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        while *active {
+            active = self.cv.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        *self.active.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Held while staged bytes own the clipboard; dropping it releases the lease.
+#[derive(Debug)]
+pub struct LeasePermit(Arc<ClipboardLease>);
+
+impl Drop for LeasePermit {
+    fn drop(&mut self) {
+        let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
+        *active = false;
+        self.0.cv.notify_all();
     }
 }
 
@@ -663,5 +766,78 @@ mod tests {
         for (name, hold, before_stage, before_restore, want) in cases {
             assert_eq!(take(hold, *before_stage, *before_restore), *want, "{name}");
         }
+    }
+
+    // review 2026-11-28 B13: if a snapshot reader thread panics (before or after deadline),
+    // its ReadGuard releases the StallGate slot so later takes are not permanently saturated.
+    #[test]
+    fn reader_panic_releases_stall_gate_slot() {
+        let gate = StallGate::new(MAX_STALLED_READS);
+        let t0 = Instant::now();
+        let read = gate
+            .begin::<u32>(t0, Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("begin 1"));
+        let guard = read.reader_guard();
+        let h = std::thread::spawn(move || {
+            let _g = guard;
+            panic!("simulated reader panic");
+        });
+        assert!(h.join().is_err());
+        assert_eq!(read.wait(), Err(ReadMissed));
+        assert_eq!(gate.stalled(), 0);
+
+        // Also cover panic after the read was already expired (stalled == 1).
+        let read2 = gate
+            .begin::<u32>(t0, Duration::from_millis(1))
+            .unwrap_or_else(|_| panic!("begin 2"));
+        assert!(read2.expire(t0 + Duration::from_millis(5)));
+        assert_eq!(gate.stalled(), 1);
+        let guard2 = read2.reader_guard();
+        let h2 = std::thread::spawn(move || {
+            let _g = guard2;
+            panic!("simulated late reader panic");
+        });
+        assert!(h2.join().is_err());
+        assert_eq!(gate.stalled(), 0);
+        // Next press is admitted cleanly.
+        let read3 = gate
+            .begin::<u32>(Instant::now(), SNAPSHOT_DEADLINE)
+            .unwrap_or_else(|_| panic!("begin 3"));
+        assert!(read3.complete(42));
+        assert_eq!(read3.wait(), Ok(42));
+    }
+
+    // review 2026-11-28 B9: ClipboardLease serializes deferred clipboard restores so the next
+    // attempt waits for the prior restore before reading/staging.
+    #[test]
+    fn clipboard_lease_blocks_until_restore_drops_permit() {
+        let lease = ClipboardLease::new();
+        let permit = lease.acquire();
+        assert!(lease.is_active());
+        let l2 = lease.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let _p2 = l2.acquire();
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(30)).is_err());
+        drop(permit);
+        assert!(rx.recv_timeout(Duration::from_secs(1)).is_ok());
+        assert!(waiter.join().is_ok());
+        assert!(!lease.is_active());
+    }
+
+    // review 2026-11-28 B3: if clipboard ownership changes immediately before clear or post,
+    // restore yields without touching the new board and may_restore never reads foreign data.
+    #[test]
+    fn ownership_recheck_yields_on_late_external_copy() {
+        let owned = OwnedBoard::Staged(ClipboardGeneration(50));
+        let mut proof_called = false;
+        // Board generation moved to 51 right before clear/restore/post → must yield immediately.
+        assert!(!may_restore(owned, ClipboardGeneration(51), |_| {
+            proof_called = true;
+            true
+        }));
+        assert!(!proof_called, "never probe a foreign clipboard generation");
     }
 }

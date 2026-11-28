@@ -11,13 +11,18 @@ pub mod preflight;
 pub mod route;
 pub mod slot;
 
-pub use clipboard::{ReadMissed, Saturated, SnapshotRead, StallGate};
+pub use clipboard::{
+    ClipboardLease, LeasePermit, ReadGuard, ReadMissed, Saturated, SnapshotRead, StallGate,
+};
 pub use hold::{HoldAction, HoldConfig, HoldReducer, KeyInput};
 pub use outcome::{
     Attempt, AttemptTimes, ClipboardDisposition, DeliveryEvidence, DeliveryOutcome, DeliveryReason,
     DeliveryReceipt, Observation, Step, Verdict,
 };
 pub use plan::*;
-pub use preflight::{BaselineCheck, FocusCheck, Grace, Preflight};
+pub use preflight::{
+    BaselineCheck, FocusCheck, FrontAppTracker, Grace, Preflight, compare_focus,
+    target_bundle_matches,
+};
 pub use route::{TextRoute, after_delivery, before_delivery};
 pub use slot::DispatchSlot;
