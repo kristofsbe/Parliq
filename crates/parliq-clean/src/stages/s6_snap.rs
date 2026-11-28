@@ -45,15 +45,31 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
                 || c.overlaps_any(&t.span)
         })
         .collect();
-    // Per-word folded letters and phonetic keys, plain and with a possessive `'s` stripped,
-    // as ranges into one arena (no per-word allocation).
+    // Per-word folded letters and phonetic keys, plain and with a possessive `'s` / `’s`
+    // stripped, as ranges into one arena (no per-word allocation).
     struct Wk {
         letters: Range<u32>,
         key: Range<u32>,
         letters_np: Range<u32>,
         key_np: Range<u32>,
-        possessive: bool,
+        /// Byte length of the trailing possessive suffix in `src` (2 for `'s`, 4 for `’s`),
+        /// or 0 when the word is not possessive.
+        possessive_src_bytes: u32,
     }
+    let possessive_src_len = |raw: &str| -> u32 {
+        let mut chars = raw.chars();
+        let Some(s) = chars.next_back() else { return 0 };
+        if !matches!(s, 's' | 'S') {
+            return 0;
+        }
+        let Some(apos) = chars.next_back() else {
+            return 0;
+        };
+        if !matches!(apos, '\'' | '’') {
+            return 0;
+        }
+        (apos.len_utf8() + s.len_utf8()) as u32
+    };
     let mut arena = String::with_capacity(src.len() * 2);
     let push_letters = |arena: &mut String, w: &str| {
         let a = arena.len() as u32;
@@ -69,10 +85,15 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         .iter()
         .map(|&i| {
             let low = doc.low(i);
-            let possessive = low.ends_with("'s");
+            let raw = doc.toks[i].text(src);
+            let possessive_src_bytes = if low.ends_with("'s") {
+                possessive_src_len(raw)
+            } else {
+                0
+            };
             let letters = push_letters(&mut arena, low);
             let key = push_key(&mut arena, low);
-            let (key_np, letters_np) = if possessive {
+            let (key_np, letters_np) = if possessive_src_bytes > 0 {
                 let np = &low[..low.len() - 2];
                 (push_key(&mut arena, np), push_letters(&mut arena, np))
             } else {
@@ -83,7 +104,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
                 key_np,
                 letters,
                 letters_np,
-                possessive,
+                possessive_src_bytes,
             }
         })
         .collect();
@@ -128,7 +149,8 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
                 break;
             }
             let last = run[len - 1];
-            let possessive = wk[wi + len - 1].possessive;
+            let possessive_src_bytes = wk[wi + len - 1].possessive_src_bytes;
+            let possessive = possessive_src_bytes > 0;
             // The run's key class decides its bucket; with no term in it nothing can score,
             // so skip building the run's key and letters.
             let Some(first_class) = wk[wi..wi + len].iter().enumerate().find_map(|(k, w)| {
@@ -217,10 +239,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
                 continue;
             }
             let on_screen = on_screen_any && cx.input.screen_terms.contains(&terms[ti].id);
-            let mut end = doc.toks[last].span.end;
-            if possessive {
-                end -= 2;
-            }
+            let end = doc.toks[last].span.end - possessive_src_bytes;
             cands.push(Cand {
                 span: doc.toks[run[0]].span.start..end,
                 term: ti,

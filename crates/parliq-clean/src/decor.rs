@@ -528,7 +528,7 @@ fn final_period(
     if text.is_empty() {
         return;
     }
-    let last_i = text.len() - text.chars().next_back().map_or(1, char::len_utf8);
+    let last_byte = text.len() - 1;
     match cx.style {
         Style::Light => {
             let core = text.trim_end_matches(['"', '”', '\'', '’', ')', ']']);
@@ -543,7 +543,7 @@ fn final_period(
             if content.ends_in_list_candidate {
                 return;
             }
-            let at = view.src_after(last_i, sorted);
+            let at = view.src_after(last_byte, sorted);
             let span = at..at;
             if span.start > chunk.end
                 || is_vetoed(&rules::STYLE_FINAL_PERIOD, &span)
@@ -569,7 +569,7 @@ fn final_period(
             if !text.ends_with('.') || text.ends_with("..") {
                 return;
             }
-            let Orig::Src(s) = view.orig[last_i] else {
+            let Orig::Src(s) = view.orig[last_byte] else {
                 return;
             };
             let span = s..s + 1;

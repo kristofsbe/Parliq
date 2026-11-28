@@ -1021,3 +1021,19 @@ rules = [{ from = "hex and inlay", to = "stuff" }]
 expect = "We should ship hex and inlay today."
 held = [["dict.user_rule", "G3"]]
 held_detail = "would lose the name Hex"
+
+# ── review 2026-11-28 findings ────────────────────────────────────────────────────────
+
+# review 2026-11-28 #1: curly-apostrophe possessive near a vocab term panicked in s6_snap
+[[case]]
+id = "C142"
+input = "Check Glado’s new release today"
+expect = "Check Glaido’s new release today."
+applied = ["snap.phonetic", "style.final_period"]
+
+# review 2026-11-28 #2: Light style take ending in a non-ASCII char split a UTF-8 char on final period
+[[case]]
+id = "C143"
+input = "meet me at the café"
+expect = "Meet me at the café."
+applied = ["style.sentence_case", "style.final_period"]
