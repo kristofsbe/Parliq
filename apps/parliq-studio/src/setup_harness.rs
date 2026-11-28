@@ -15,7 +15,7 @@
 //! Permissions repair (13 §2.10, `e2e stale-grant`): `ask-repair <mic|ax|listen>` (shows
 //! the confirmation), `repair <row>` (confirms); waits `wait stale <row>`, `wait repairs N`.
 //! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
-//! Open at login (13 §3.3.4 General, ADR-0XX): `login <on|off>`, `choose login <yes|no>`
+//! Open at login (13 §3.3.4 General, ADR-106): `login <on|off>`, `choose login <yes|no>`
 //! (onboarding's last row); `wait login <on|off|known>`.
 //! Mic meter (13 §3.3.4): `wait meter <peak>` (levels arrived, the loudest at least that
 //! PCM16 magnitude), `wait meter-off`.

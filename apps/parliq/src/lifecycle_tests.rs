@@ -514,7 +514,7 @@ fn quit_keeps_a_held_take_as_a_draft() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Protects ADR-0XX (`cargo xtask update`): QuitWhenIdle never cuts a take short. Asked
+// Protects ADR-107 (`cargo xtask update`): QuitWhenIdle never cuts a take short. Asked
 // while a take is held, the quit waits; once the take is released and delivered (pasted,
 // not kept as a draft) the quit runs, exactly once.
 #[test]

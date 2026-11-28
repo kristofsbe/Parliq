@@ -1064,7 +1064,7 @@ fn mic_meter_lease_lives_with_its_connection() {
 }
 
 /// Open at login (13 §3.3.4 General) and `cargo xtask update`'s quit reach the agent's
-/// services; both were once rejected as "not served by this agent" (bug, ADR-0XX).
+/// services; both were once rejected as "not served by this agent" (bug, ADR-106, ADR-107).
 #[test]
 fn login_item_and_quit_when_idle_are_served() {
     use parliq_ipc::*;

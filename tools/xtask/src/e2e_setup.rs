@@ -231,7 +231,7 @@ pub(super) fn studio_settings(
         "style com.apple.TextEdit verbatim",
         "wait app com.apple.TextEdit verbatim",
         "wait ms 1200",
-        // Settings › General "open at login" (ADR-0XX): the agent registers the dev bundle
+        // Settings › General "open at login" (ADR-106): the agent registers the dev bundle
         // with SMAppService and reads the state back; then it's switched off again.
         "wait login known",
         "login on",
@@ -352,7 +352,7 @@ pub(super) const ONBOARDING_STEPS: [&str; 29] = [
     "wait meter-off",
     "wait row try",
     "wait text",
-    // Row 08 (ADR-0XX): yes registers the login item; it's switched off again after.
+    // Row 08 (ADR-106): yes registers the login item; it's switched off again after.
     "choose login yes",
     "wait row login",
     "wait login on",

@@ -461,7 +461,7 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
     (state, actions, help)
 }
 
-/// The last row (ADR-0XX): open Parliq at login, asked once. Either answer settles it.
+/// The last row (ADR-106): open Parliq at login, asked once. Either answer settles it.
 fn login_detail(
     o: &Onboarding,
     p: &SettingsPane,

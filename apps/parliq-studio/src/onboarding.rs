@@ -1,6 +1,6 @@
 //! Studio › Onboarding (13 §2.10, §3.3.6): the eight-row checklist shown in place of the
 //! tabs until every row is done or skipped. The last row offers "open at login" once
-//! (ADR-0XX).
+//! (ADR-106).
 //!
 //! The grants come from the agent's live probes (it is the one that asks, so TCC
 //! attributes the prompts to it); Studio polls them at 1 Hz while the checklist is
@@ -28,7 +28,7 @@ pub enum Row {
     WarmMic,
     Model,
     TryIt,
-    /// Open at login: offered once, at the end (ADR-0XX).
+    /// Open at login: offered once, at the end (ADR-106).
     Login,
 }
 

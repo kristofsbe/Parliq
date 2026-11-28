@@ -42,7 +42,7 @@ pub struct SetupIpc {
     pub mic: Option<Arc<MicTest>>,
     /// The app the user was in before Studio: `(bundle id, display name)`.
     pub app_behind: Option<AppBehind>,
-    /// Settings › General "open at login" (ADR-0XX): the OS's login item for the agent.
+    /// Settings › General "open at login" (ADR-106): the OS's login item for the agent.
     pub autostart: Option<Arc<dyn parliq_platform::Autostart>>,
     /// `QuitWhenIdle` (08 §Install, `cargo xtask update`): asks the coordinator to quit
     /// once no take is running; returns whether one is running now.

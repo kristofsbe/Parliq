@@ -168,7 +168,7 @@ pub fn ensure_loaded(s: &mut Studio) {
 }
 
 /// Settings › General and onboarding's last row: open Parliq at login, or not. The agent
-/// registers its own bundle with the OS (ADR-0XX); the answer is the OS's state.
+/// registers its own bundle with the OS (ADR-106); the answer is the OS's state.
 pub fn set_login(s: &mut Studio, on: bool) {
     tracing::info!(on, "open at login");
     if send(s, SetupCall::LoginItem(Some(on))) {

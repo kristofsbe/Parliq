@@ -1,4 +1,4 @@
-//! Open at login (13 §3.3.4 Settings › General, ADR-0XX): `SMAppService.mainAppService`
+//! Open at login (13 §3.3.4 Settings › General, ADR-106): `SMAppService.mainAppService`
 //! registers the running agent's own bundle as a login item. Nothing is stored by Parliq:
 //! the OS keeps the registration, and the user can switch it off in System Settings ›
 //! General › Login Items too, so every read asks the OS.

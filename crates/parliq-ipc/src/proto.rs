@@ -288,7 +288,7 @@ pub enum IpcRequest {
     /// verified frontmost bundle ID with one action"): the app the user was in before
     /// Studio, as the agent sees it. Additive to 02b.
     FrontmostApp,
-    /// Settings › General "open at login" (13 §3.3.4, ADR-0XX): read the OS's login-item
+    /// Settings › General "open at login" (13 §3.3.4, ADR-106): read the OS's login-item
     /// state (`enable: None`), or register / unregister the agent's own bundle. The agent
     /// does it, so the entry names the agent. Answers [`IpcResponse::LoginItem`]. Additive
     /// to 02b.

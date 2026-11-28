@@ -85,7 +85,7 @@ Install from staging on the same filesystem. Ask the running agent to quit grace
 
 ### Daily install, update and coexistence
 
-Added 2026-11-28 for daily use on the MacBook Pro (ADR-0XX, ADR-0XX). The owner's sheet is `bench/mbp-daily-install.md`.
+Added 2026-11-28 for daily use on the MacBook Pro (ADR-106, ADR-107). The owner's sheet is `bench/mbp-daily-install.md`.
 
 - **Install.** `cargo xtask bundle --install` (no `--dev`) builds the release profile with no dev-harness or S8 features, signs worker → Studio → app with the Mac's `Parliq Local Signing` identity and per-object requirements (`app.parliq.worker`, `app.parliq.studio`, `app.parliq.agent`), verifies, swaps it into `~/Applications/Parliq.app` and opens it. The same identity signs both profiles; only the identifier clauses differ, so a Mac that already builds Parliq Dev needs nothing new.
 - **Quit before the swap, never mid-take.** The install asks the running agent over IPC for `QuitWhenIdle` (02b). The coordinator runs the menu's Quit drain (06 Quit) at the end of its first turn with no gesture held and no take in flight or being delivered; the install waits for the process to exit (up to 10 min, printing while a take runs; `^C` leaves the running version alone and the new one staged). A running Studio gets `SIGTERM` first (it only reads through the agent). An agent from before this change gets the old Apple Event quit.
