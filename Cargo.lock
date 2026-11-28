@@ -660,6 +660,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2589,12 +2598,16 @@ dependencies = [
 name = "parliq-backends"
 version = "0.0.1"
 dependencies = [
+ "parliq-audio",
  "parliq-core",
  "parliq-coreml",
  "parliq-engine",
  "parliq-ort",
  "serde",
  "serde_json",
+ "tracing",
+ "transcribe-cpp",
+ "transcribe-cpp-sys",
 ]
 
 [[package]]
@@ -2672,6 +2685,7 @@ dependencies = [
 name = "parliq-engine"
 version = "0.0.1"
 dependencies = [
+ "parliq-audio",
  "parliq-core",
  "parliq-decode",
  "parliq-platform",
@@ -2699,6 +2713,7 @@ dependencies = [
  "parliq-audio",
  "parliq-clean",
  "parliq-core",
+ "parliq-engine",
  "parliq-ipc",
  "parliq-platform",
  "parliq-store",
@@ -4248,6 +4263,27 @@ dependencies = [
  "thread_local",
  "tracing",
  "tracing-core",
+]
+
+[[package]]
+name = "transcribe-cpp"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bab65d30f5a4c3ea0ab6f38236823389f3914b0605bbc0073a4ec88018c0714"
+dependencies = [
+ "log",
+ "thiserror 2.0.21",
+ "transcribe-cpp-sys",
+]
+
+[[package]]
+name = "transcribe-cpp-sys"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23a837974fdb873998a59a21ad2bf5a4b7bbf721c20d03d2a3ab8c221726a444"
+dependencies = [
+ "cmake",
+ "serde_json",
 ]
 
 [[package]]

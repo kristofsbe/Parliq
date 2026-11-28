@@ -1,16 +1,22 @@
 //! The job thread: Prepare loads one engine, then units stream through it one at a time
-//! (`Start` → credit-controlled `Samples` → `EndInput` → hashed result).
+//! (`Start` → credit-controlled `Samples` → `EndInput` → hashed result). In the daily role
+//! (04 §5.2) live takes stream through it instead (`TakeBegin` → `TakeSamples` → `TakeEnd`
+//! → hashed result), with display-only previews on the way; several takes may be open at
+//! once (a recovery take paused for live dictation), each with its own session.
 
 use crate::Inbox;
 use crate::control::{Control, Out, Stop};
 use crate::os;
-use parliq_core::{AudioFrame, JobId, ReleaseFence, SampleIndex};
-use parliq_engine::{BiasContext, EngineError, EngineSession, InferencePriority, SpeechEngine};
-use parliq_ipc::worker::{
-    MAX_SAMPLES_FRAMES, PcmDigest, RESULT_SCHEMA, TimingMode, UnitTiming, VerifiedModelInput,
-    WorkInput, WorkUnit, WorkerCmd, WorkerConfig, WorkerError, WorkerResp, WorkerResult,
-    decode_pcm, result_frames,
+use parliq_core::{AudioFrame, JobId, ReleaseFence, SampleIndex, TakeId};
+use parliq_engine::{
+    BiasContext, EngineError, EngineSession, InferencePriority, PREVIEW_INTERVAL, SpeechEngine,
 };
+use parliq_ipc::worker::{
+    MAX_SAMPLES_FRAMES, PcmDigest, RESULT_SCHEMA, TakeKind, TimingMode, UnitTiming,
+    VerifiedModelInput, WorkInput, WorkUnit, WorkerCmd, WorkerConfig, WorkerError, WorkerResp,
+    WorkerResult, WorkerRole, decode_pcm, result_frames, take_result_frames,
+};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -38,11 +44,24 @@ struct Active {
     pcm: Vec<f32>,
 }
 
+/// One open daily take.
+struct Take {
+    session: Box<dyn EngineSession>,
+    cursor: u64,
+    compute: Duration,
+    pcm: Vec<f32>,
+    preview_at: Option<Instant>,
+    /// The last preview sent, so an unchanged one isn't sent again.
+    preview: (String, String),
+}
+
 pub struct Worker {
     control: Arc<Control>,
     out: Out,
+    role: WorkerRole,
     job: Option<Prepared>,
     active: Option<Active>,
+    takes: HashMap<TakeId, Take>,
 }
 
 struct Fail(WorkerError, String);
@@ -73,12 +92,14 @@ fn same_unit(a: &WorkUnit, b: &WorkUnit) -> bool {
 }
 
 impl Worker {
-    pub fn new(control: Arc<Control>, out: Out) -> Self {
+    pub fn new(control: Arc<Control>, out: Out, role: WorkerRole) -> Self {
         Self {
             control,
             out,
+            role,
             job: None,
             active: None,
+            takes: HashMap::new(),
         }
     }
 
@@ -164,8 +185,174 @@ impl Worker {
                 WorkerError::Unsupported,
                 "cleanup A/B input is not built yet".into(),
             )),
+            WorkerCmd::TakeBegin { .. }
+            | WorkerCmd::TakeSamples { .. }
+            | WorkerCmd::TakeEnd { .. }
+            | WorkerCmd::TakeCancel { .. } => {
+                if self.role != WorkerRole::Daily {
+                    return Err(protocol("take commands need the daily role"));
+                }
+                self.take_cmd(cmd);
+                Ok(())
+            }
             _ => Ok(()),
         }
+    }
+
+    /// Daily role: one take command. A failure ends only that take (`TakeFailed`).
+    fn take_cmd(&mut self, cmd: WorkerCmd) {
+        let (take, result) = match cmd {
+            WorkerCmd::TakeBegin {
+                take,
+                kind,
+                language,
+            } => (take, self.take_begin(take, kind, language)),
+            WorkerCmd::TakeSamples {
+                take,
+                start,
+                frames,
+                pcm_s16le_base64,
+            } => (
+                take,
+                self.take_samples(take, start, frames, &pcm_s16le_base64),
+            ),
+            WorkerCmd::TakeEnd { take, fence } => (take, self.take_end(take, fence)),
+            WorkerCmd::TakeCancel { take } => {
+                if let Some(t) = self.takes.remove(&take) {
+                    t.session.cancel();
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Err(Fail(code, detail)) = result {
+            tracing::warn!(?code, %take, "take failed: {detail}");
+            if let Some(t) = self.takes.remove(&take) {
+                t.session.cancel();
+            }
+            self.out
+                .send(&WorkerResp::TakeFailed { take, code, detail });
+        }
+    }
+
+    fn take_begin(
+        &mut self,
+        take: TakeId,
+        kind: TakeKind,
+        language: Option<String>,
+    ) -> Result<(), Fail> {
+        let job = self
+            .job
+            .as_ref()
+            .ok_or_else(|| protocol("TakeBegin before Prepare"))?;
+        if self.takes.contains_key(&take) {
+            return Err(protocol("TakeBegin for an open take"));
+        }
+        let priority = match kind {
+            TakeKind::Dictation => InferencePriority::Dictation,
+            TakeKind::Batch => InferencePriority::BatchFile,
+        };
+        let t0 = Instant::now();
+        let bias = BiasContext {
+            language,
+            ..BiasContext::default()
+        };
+        let mut session = job.engine.clone().begin_session(bias, priority)?;
+        session.push_lead_in()?;
+        self.takes.insert(
+            take,
+            Take {
+                session,
+                cursor: 0,
+                compute: t0.elapsed(),
+                pcm: Vec::with_capacity(MAX_SAMPLES_FRAMES as usize),
+                preview_at: None,
+                preview: Default::default(),
+            },
+        );
+        Ok(())
+    }
+
+    fn take_samples(
+        &mut self,
+        take: TakeId,
+        start: SampleIndex,
+        frames: u32,
+        b64: &str,
+    ) -> Result<(), Fail> {
+        // A take failed or cancelled with frames still in flight: drop them quietly.
+        let Some(t) = self.takes.get_mut(&take) else {
+            return Ok(());
+        };
+        if start.0 != t.cursor {
+            return Err(Fail(
+                WorkerError::InvalidInput,
+                format!("TakeSamples at {}, cursor is {}", start.0, t.cursor),
+            ));
+        }
+        let pcm =
+            decode_pcm(b64, frames).map_err(|e| Fail(WorkerError::InvalidInput, e.to_string()))?;
+        t.pcm.clear();
+        t.pcm.extend(pcm.iter().map(|&s| f32::from(s) / 32768.0));
+        let t0 = Instant::now();
+        t.session.push(AudioFrame {
+            start,
+            samples: &t.pcm,
+        })?;
+        t.compute += t0.elapsed();
+        t.cursor += u64::from(frames);
+        // Display-only preview (05 §6.2): a read of the session, at most every 160 ms.
+        let now = Instant::now();
+        if t.preview_at.is_none_or(|at| now >= at + PREVIEW_INTERVAL) {
+            t.preview_at = Some(now);
+            if let Some(u) = t.session.preview()
+                && (u.stable_preview != t.preview.0 || u.tentative_preview != t.preview.1)
+            {
+                t.preview = (u.stable_preview.clone(), u.tentative_preview.clone());
+                self.out.send(&WorkerResp::TakePreview {
+                    take,
+                    stable: u.stable_preview,
+                    tentative: u.tentative_preview,
+                    stable_through: u.stable_through,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn take_end(&mut self, take: TakeId, fence: ReleaseFence) -> Result<(), Fail> {
+        let t = self
+            .takes
+            .remove(&take)
+            .ok_or_else(|| Fail(WorkerError::InvalidInput, "TakeEnd for no open take".into()))?;
+        let qos = self.job.as_ref().map_or("", |j| j.qos);
+        let t0 = Instant::now();
+        let transcript = t.session.finalize(fence)?;
+        let finalize = t0.elapsed();
+        let compute = t.compute + finalize;
+        let audio_s = t.cursor as f64 / f64::from(parliq_core::CANONICAL_RATE_HZ);
+        let result = WorkerResult {
+            schema_version: RESULT_SCHEMA,
+            transcript,
+            timing: UnitTiming {
+                audio_samples: t.cursor,
+                compute_us: compute.as_micros() as u64,
+                keyup_to_text_us: finalize.as_micros() as u64,
+                rtf: if audio_s > 0.0 {
+                    compute.as_secs_f64() / audio_s
+                } else {
+                    0.0
+                },
+            },
+            footprint: os::footprint(),
+            effective_qos: qos.to_owned(),
+        };
+        for f in take_result_frames(take, &result)
+            .map_err(|e| Fail(WorkerError::Resource, e.to_string()))?
+        {
+            self.out.send(&f);
+        }
+        Ok(())
     }
 
     fn prepare(

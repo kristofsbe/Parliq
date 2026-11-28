@@ -56,6 +56,8 @@ enum EngineCmd {
         take: TakeId,
     },
     SetDwell(Dwell),
+    /// The selected model changed (04 §7.1 `Warm → Unloaded`, then verified again).
+    ModelChanged,
     /// Re-reads the published pressure level.
     Wake,
     /// Ends the engine thread after the commands queued before it.
@@ -217,6 +219,13 @@ impl EngineHandle {
 
     pub fn prewarm(&self) -> Result<(), EngineError> {
         self.post(EngineCmd::Prewarm)
+    }
+
+    /// The daily model changed (the loader now builds another one): a `Warm` model is
+    /// dropped now, an `Active` one when its last take ends, and the next take or prewarm
+    /// loads the new model. Live takes finish on the model they began with.
+    pub fn model_changed(&self) -> Result<(), EngineError> {
+        self.post(EngineCmd::ModelChanged)
     }
 
     /// Ends the engine thread once the commands queued before this one are served, and
@@ -401,6 +410,8 @@ struct Thread {
     leased: HashSet<TakeId>,
     /// Why the last load failed, for the takes that asked for it.
     load_error: Option<String>,
+    /// A model switch is waiting for `Unloaded` to verify the new model (`→ Parked`).
+    reverify: bool,
 }
 
 impl Thread {
@@ -415,6 +426,7 @@ impl Thread {
             begin_errors: HashMap::new(),
             leased: HashSet::new(),
             load_error: None,
+            reverify: false,
         }
     }
 
@@ -436,6 +448,15 @@ impl Thread {
                 tracing::info!(?event, "engine parked: model dropped");
             }
             Some(ResidencyAction::Deferred) | None => {}
+        }
+        // A switched model is verified once the old one is gone (at once when it was idle,
+        // at the end of its last lease when a take was using it).
+        if self.reverify && self.residency.state() == ResidencyState::Unloaded {
+            self.reverify = false;
+            let before = self.residency.state();
+            self.residency
+                .on_event(ResidencyEvent::ModelVerified, self.now_ns());
+            self.publish(before);
         }
         action
     }
@@ -527,6 +548,10 @@ impl Thread {
             }
             EngineCmd::SetDwell(dwell) => {
                 self.residency.set_dwell(dwell);
+            }
+            EngineCmd::ModelChanged => {
+                self.reverify = true;
+                self.apply(ResidencyEvent::ModelRemoved);
             }
             EngineCmd::Wake | EngineCmd::Shutdown => {}
             EngineCmd::Begin {

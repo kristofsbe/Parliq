@@ -10,6 +10,8 @@ publish.workspace = true
 parliq-core.workspace = true
 parliq-audio.workspace = true
 parliq-ipc.workspace = true
+# The daily worker engine implements the engine contract (04 §5.2).
+parliq-engine.workspace = true
 parliq-platform.workspace = true
 parliq-clean.workspace = true
 # Store-backed runs, views and exports (`run`, `views`, `export`): SQLite's C build stays out

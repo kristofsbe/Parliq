@@ -396,7 +396,7 @@ All v1 developer commands run via **`cargo xtask`** or **Parliq Studio UI** (the
 
 ### Fast Path: Evaluate a New HF ONNX Model (~2 Minutes)
 
-1. Build the worker binary only with the optional feature (default `parliq` stays pure Core ML). In M0–M6 that's `backend-ort`; `backend-transcribe-cpp` (GGUF) arrives after M6b (ADR-032):
+1. Build the worker binary only with the optional feature (default `parliq` stays pure Core ML). In M0–M6 that's `backend-ort`; `backend-transcribe-cpp` (GGUF) is built too (ADR-108 "daily worker"), and the same worker runs the daily engine for GGUF and ORT models (04 §5.2):
    ```bash
    cargo xtask bundle --worker-features backend-ort
    ```

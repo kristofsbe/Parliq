@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "id": "parakeet-v3-q8",
+  "display_name": "Parakeet TDT 0.6B v3, Q8_0 (transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-4.0",
+    "export": "transcribe.cpp GGUF conversion (handy-computer)"
+  },
+  "source": {
+    "upstream_repo": "nvidia/parakeet-tdt-0.6b-v3",
+    "upstream_sha": "unpinned",
+    "export_repo": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+    "export_sha": "85ac09ea12fc4b1112fa76810059364bc6adc9de"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/85ac09ea12fc4b1112fa76810059364bc6adc9de/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "bg",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "en",
+      "et",
+      "fi",
+      "fr",
+      "de",
+      "el",
+      "hu",
+      "it",
+      "lv",
+      "lt",
+      "mt",
+      "pl",
+      "pt",
+      "ro",
+      "ru",
+      "sk",
+      "sl",
+      "es",
+      "sv",
+      "uk"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": false,
+    "vocabulary": "none",
+    "emits_token_confidence": false,
+    "emits_alternates": false,
+    "emits_word_timestamps": true,
+    "supports_cadence_switch": false,
+    "concurrent_sessions": 1,
+    "punctuation": "full"
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+      "bytes": 739508576,
+      "sha256": "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7"
+    }
+  ],
+  "root_sha256": "ffb72e90188b18a69f9e3a12d11c2644489d1195c404f7302ed8eb49fd7ee52c"
+}

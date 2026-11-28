@@ -14,6 +14,8 @@ mod bench;
 mod cleanup;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod coordinator;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod daily_engine;
 mod demo;
 #[cfg(all(feature = "dev-harness", target_os = "macos"))]
 mod harness;
@@ -545,8 +547,8 @@ fn installed_model(
             anyhow::anyhow!("{e}; run `cargo xtask model fetch` (add --dev for Parliq Dev)")
         })?;
     anyhow::ensure!(
-        model.manifest.adapter_id == parliq_coreml::nemotron::ADAPTER_ID,
-        "model {} needs adapter {}",
+        daily_engine::DAILY_ADAPTERS.contains(&model.manifest.adapter_id.as_str()),
+        "model {} needs adapter {}, which no daily engine runs",
         model.id,
         model.manifest.adapter_id
     );
@@ -554,8 +556,8 @@ fn installed_model(
     Ok(model)
 }
 
-/// The daily engine's catalogue model: the default, or (dev harness) `--model <id>` for A/B
-/// runs of another pinned Core ML export (ADR-104).
+/// The daily engine's catalogue model: the default, or (dev harness) `--model <id>` for runs
+/// of another catalogue model (ADR-104; GGUF and ORT models run in the daily worker).
 #[cfg(target_os = "macos")]
 fn daily_model(#[allow(unused_variables)] args: &[String]) -> parliq_core::ModelId {
     #[cfg(feature = "dev-harness")]
@@ -722,7 +724,7 @@ fn start_dictation(
 ) -> anyhow::Result<Agent> {
     use parliq_audio::capture::{CaptureConfig, CaptureHandle};
     use parliq_core::ResidencyState;
-    use parliq_engine::{EngineHandle, Loader, ResidentOptions, SpeechEngine};
+    use parliq_engine::{EngineHandle, ResidentOptions};
     use parliq_macos::audio::ffi::now_ns;
     use parliq_platform::signpost::{self, Name};
     use parliq_platform::{HotkeySource, HudSurface, PressureMonitor};
@@ -747,47 +749,37 @@ fn start_dictation(
         .ok_or_else(|| anyhow::anyhow!("model {model_id} isn't in the catalogue"))?;
     // `--warm-dwell-ms` (dev harness) pins the dwell; otherwise `engine.warm_dwell` decides.
     let dwell_override = warm_dwell_override(args);
-    let (model, manifest, lead_in_ms) = match &installed {
-        Some(m) => (
-            m.model_ref(),
-            m.manifest_json(),
-            m.manifest.audio.lead_in_ms,
-        ),
+    let (model, manifest) = match &installed {
+        Some(m) => (m.model_ref(), m.manifest_json()),
         None => (
             pinned.model_ref(),
             serde_json::to_value(&pinned).unwrap_or_default(),
-            pinned.audio.lead_in_ms,
         ),
     };
-    let models = std::sync::Mutex::new(installed.map(|m| m.dir));
     // e2e `warming-model`: hold every load back so a press lands while it runs.
     #[cfg(feature = "dev-harness")]
     let load_delay = arg_value(args, "--harness-load-delay-ms")
         .and_then(|v| v.parse::<u64>().ok())
         .map(std::time::Duration::from_millis);
+    #[cfg(not(feature = "dev-harness"))]
+    let load_delay: Option<std::time::Duration> = None;
+    // 04 §5.2: Core ML in-process, every other daily adapter in the daily worker; the loader
+    // reads the selection at every load, so a switch takes effect at the next press.
+    let mut daily = daily_engine::DailyEngine::new(model_id, installed);
+    // Dev A/B (`perf --no-pause-segmentation`): batch models decode whole takes at key-up.
+    if cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--no-pause-segmentation") {
+        tracing::info!("pause segmentation off (--no-pause-segmentation)");
+        daily.set_worker_env("PARLIQ_PAUSE_SEGMENTATION", "off");
+    }
     // 04 §7.1: launch into Parked (0 weights); the first press loads while audio queues.
-    let loader: Loader = Box::new(move || {
-        #[cfg(feature = "dev-harness")]
-        if let Some(d) = load_delay {
-            std::thread::sleep(d);
-        }
-        let dir = match models.lock().map(|g| g.clone()) {
-            Ok(Some(d)) => d,
-            _ => {
-                let m = installed_model(&model_id).map_err(|e| {
-                    parliq_engine::EngineError::Load(format!("no verified model: {e}"))
-                })?;
-                if let Ok(mut g) = models.lock() {
-                    *g = Some(m.dir.clone());
-                }
-                m.dir
+    let loader = daily.loader(
+        labs::worker_path(),
+        Box::new(move || {
+            if let Some(d) = load_delay {
+                std::thread::sleep(d);
             }
-        };
-        let e = parliq_coreml::nemotron::NemotronEngine::load(&dir, lead_in_ms)?;
-        e.prewarm()?;
-        tracing::info!("engine ready");
-        Ok(std::rc::Rc::new(e) as std::rc::Rc<dyn SpeechEngine>)
-    });
+        }),
+    );
     let engine = EngineHandle::spawn_resident(
         loader,
         ResidentOptions {
@@ -932,12 +924,27 @@ fn start_dictation(
     // Settings the coordinator doesn't own, applied when it applies a revision.
     let talk_key = tap.talk_key();
     let dwell_engine = engine.clone();
+    let model_mailbox = coord.mailbox();
     coord.set_settings_hook(Box::new(move |s| {
         talk_key.set(s.input.talk_key.key);
         if dwell_override.is_none()
             && let Err(e) = dwell_engine.set_dwell(dwell_of(s.engine.warm_dwell))
         {
             tracing::warn!(error = %e, "engine dwell not applied");
+        }
+        // `engine.daily_model` (02b): a new choice drops the old engine; the next press loads
+        // the new model. Settings apply only with no gesture in flight.
+        if let Some(choice) = &s.engine.daily_model
+            && daily.current().as_ref() != Some(&choice.id)
+        {
+            match daily.switch(&dwell_engine, &choice.id) {
+                Ok((model, manifest)) => {
+                    model_mailbox.post(coordinator::Event::DailyModel { model, manifest });
+                }
+                Err(e) => {
+                    tracing::error!(model = %choice.id, error = %e, "daily model not switched")
+                }
+            }
         }
     }));
     // Residency changes: the App Nap bracket (04 §7.3 rule 2), the `engine.load` signpost
@@ -1286,7 +1293,7 @@ fn setup_services(
     let models = setup::ModelHost::new(
         parliq_store::models::Registry::new(&models_home),
         daily_model(args),
-        parliq_coreml::nemotron::ADAPTER_ID,
+        daily_engine::DAILY_ADAPTERS,
         seeds,
     )
     .with_in_use(Box::new(|_| {

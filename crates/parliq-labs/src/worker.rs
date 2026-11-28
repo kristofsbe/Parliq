@@ -336,6 +336,17 @@ impl WorkerControl {
         env: &[(&str, &str)],
         prepare: &dyn Fn(&mut Command),
     ) -> Result<Self, LabsError> {
+        Self::spawn_role(exe, env, WorkerRole::Bench, prepare)
+    }
+
+    /// Spawns `exe` in `role` (the daily engine uses [`WorkerRole::Daily`], 04 §5.2) and
+    /// completes the handshake.
+    pub fn spawn_role(
+        exe: &Path,
+        env: &[(&str, &str)],
+        role: WorkerRole,
+        prepare: &dyn Fn(&mut Command),
+    ) -> Result<Self, LabsError> {
         let mut cmd = Command::new(exe);
         prepare(&mut cmd);
         cmd.stdin(Stdio::piped())
@@ -374,7 +385,7 @@ impl WorkerControl {
                 protocol_major: PROTOCOL_MAJOR,
                 protocol_minor: PROTOCOL_MINOR,
                 nonce: nonce.clone(),
-                role: WorkerRole::Bench,
+                role,
             },
         ) {
             kill_and_reap(&mut child);
@@ -482,6 +493,22 @@ impl WorkerControl {
 
     pub fn send(&mut self, cmd: &WorkerCmd) -> Result<(), LabsError> {
         self.shared.send(cmd)
+    }
+
+    /// The next reply if one is already waiting (never blocks).
+    pub fn try_recv(&mut self) -> Result<Option<WorkerResp>, LabsError> {
+        if let Some(r) = self.pending.pop_front() {
+            return Ok(Some(r));
+        }
+        match self.rx.try_recv() {
+            Ok(Event::Resp(r)) => Ok(Some(r)),
+            Ok(Event::Closed(why)) => Err(LabsError::Closed(format!(
+                "{why}; stderr: {}",
+                self.stderr_tail()
+            ))),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(LabsError::Closed("reader gone".into())),
+        }
     }
 
     /// The next reply, waiting at most `timeout`.

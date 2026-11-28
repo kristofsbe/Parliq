@@ -115,7 +115,7 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 | Floating editor (Rune overlay with `rune-kit` `TextArea`, `prewarm: false`, `release_gpu_when_hidden()`, `KeyPolicy::OnDemand`) as the draft surface, append-to-dump, cancel and recover, draft fallback | [01](01-product.md), [13](13-ui-design.md), [06](06-delivery.md) | Every flow in 13 §2 is covered by a fixture or a manual checklist; tested with a real IME and VoiceOver |
 | Realtime display toggle (display only) | [05](05-streaming.md), [13](13-ui-design.md) | Delivered text is byte-identical with RT on or off |
 
-**Deferred until after M6b (ADR-032):** nl-BE model selection; the `backend-transcribe-cpp` and `backend-whisper-cpp` worker backends (ORT stays in M5); the suggestions inbox, correction watch and experiment cards; re-run versions; the docs egg, nightcap, lab scene, credits scroll and text-size scaling.
+**Deferred until after M6b (ADR-032):** nl-BE model selection; the `backend-whisper-cpp` worker backend (`backend-transcribe-cpp` is built: the daily worker engine, ADR-108 "daily worker"); the suggestions inbox, correction watch and experiment cards; re-run versions; the docs egg, nightcap, lab scene, credits scroll and text-size scaling.
 
 ## M7 · Windows port (after M6b; ≈2–3 weeks)
 **Paused by the owner (2026-11-27):** no Windows or Linux work until the macOS app is in daily use on the MacBook Pro. The M8 groundwork below stays as built; nothing more is started.

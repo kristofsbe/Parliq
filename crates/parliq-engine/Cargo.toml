@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 parliq-core.workspace = true
+parliq-audio.workspace = true
 parliq-decode.workspace = true
 parliq-platform.workspace = true
 thiserror.workspace = true
