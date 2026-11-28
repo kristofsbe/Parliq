@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "parakeet-v3-gguf-q8",
+  "id": "parakeet-v3-q8",
   "display_name": "Parakeet TDT 0.6B v3, Q8_0 (transcribe.cpp)",
   "adapter_id": "transcribe-cpp-gguf",
   "family": "parakeet",

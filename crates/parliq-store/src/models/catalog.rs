@@ -20,9 +20,9 @@ const MANIFESTS: &[&str] = &[
     include_str!("../../catalog/nemotron-en-ort-1120ms-fp32.json"),
     // transcribe.cpp GGUF models (04 §6.2 "GGUF models"): one file each, pinned like Hex's
     // `src/transcription/artifacts.rs` at 4c07a74. On macOS they run in the daily worker.
-    include_str!("../../catalog/parakeet-v3-gguf-q8.json"),
-    include_str!("../../catalog/whisper-large-v3-turbo-gguf-q8.json"),
-    include_str!("../../catalog/qwen3-asr-0.6b-gguf-q8.json"),
+    include_str!("../../catalog/parakeet-v3-q8.json"),
+    include_str!("../../catalog/whisper-large-v3-turbo-q8.json"),
+    include_str!("../../catalog/qwen3-asr-0.6b-q8.json"),
 ];
 
 /// `source.export_repo` of a model converted on the developer's machine (tools/convert):

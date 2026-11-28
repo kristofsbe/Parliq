@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "qwen3-asr-0.6b-gguf-q8",
+  "id": "qwen3-asr-0.6b-q8",
   "display_name": "Qwen3-ASR 0.6B, Q8_0 (transcribe.cpp)",
   "adapter_id": "transcribe-cpp-gguf",
   "family": "qwen3_asr",

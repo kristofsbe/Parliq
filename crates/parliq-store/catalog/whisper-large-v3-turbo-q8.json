@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "whisper-large-v3-turbo-gguf-q8",
+  "id": "whisper-large-v3-turbo-q8",
   "display_name": "Whisper large-v3-turbo, Q8_0 (transcribe.cpp)",
   "adapter_id": "transcribe-cpp-gguf",
   "family": "whisper",
