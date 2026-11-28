@@ -360,6 +360,12 @@ impl AuhalDriver {
         capture: &FrozenCapture,
         sink: RawBlockSinkHandle,
     ) -> Result<(SourceEpoch, DriverFormat), SourceError> {
+        // Creating the input IO proc asks for the microphone if it was never asked: a TCC
+        // prompt at launch, with no user action, that also stalls every other process's
+        // input start until it's answered. Wait for onboarding's request instead.
+        if crate::permissions::mic_not_asked() {
+            return Err(SourceError::PermissionDenied);
+        }
         if self.prepared.is_some() {
             self.close()?;
         }

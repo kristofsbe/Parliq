@@ -119,6 +119,13 @@ fn mic() -> Grant {
     }
 }
 
+/// Whether macOS has never been asked for the microphone for this app. Opening the input
+/// then would raise the TCC prompt by itself, so capture waits until onboarding or
+/// Settings asks (08: requests follow a user action). No side effects. **Thread:** any.
+pub fn mic_not_asked() -> bool {
+    mic() == Grant::NotDetermined
+}
+
 /// AX, listen and post preflights can't tell "denied" from "never asked".
 fn yes_or_undetermined(granted: bool) -> Grant {
     if granted {
