@@ -338,7 +338,20 @@ impl Segmented {
                 return Err(EngineError::Cancelled);
             }
             let start = self.done.last().map_or(0, |p| p.range.end);
-            let piece = decode_piece(d, &self.audio, start..at, &self.bias, self.priority)?;
+            // A segment the gate heard no speech in (a forced 24 s cut of a quiet latched
+            // take) isn't decoded: a batch model invents text in silence (review 2026-11-28
+            // A5). `finish` reuses this empty piece for the range.
+            let piece = if self.segmenter.speech_in(start, at) {
+                decode_piece(d, &self.audio, start..at, &self.bias, self.priority)?
+            } else {
+                Piece {
+                    range: start..at,
+                    text: String::new(),
+                    words: Vec::new(),
+                    language: None,
+                    stats: InferenceStats::default(),
+                }
+            };
             self.done.push(piece);
         }
         Ok(())
@@ -595,6 +608,19 @@ mod tests {
             }
             assert!(batch_calls.len() >= 2, "fence {f}: the take was segmented");
         }
+    }
+
+    // review 2026-11-28 A5: a latched take left quiet past the 24 s forced cut doesn't
+    // decode (and keep) the silent segment; only the speech after it reaches the decoder.
+    #[test]
+    fn forced_cut_of_silence_is_not_decoded() {
+        let audio = take(&[(0, 26_000), (3_000, 600)]);
+        let e = engine(160);
+        let l = live(&e, &audio, 1_600, audio.len());
+        let calls = e.decoder.calls.take();
+        assert_eq!(calls.len(), 1, "only the spoken segment is decoded");
+        assert!(!l.text.is_empty());
+        assert!(!l.text.contains(' '), "one piece of text: {:?}", l.text);
     }
 
     // Protects the join and lead-in offset rules: texts trimmed and joined by one space,

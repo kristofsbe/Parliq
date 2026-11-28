@@ -85,6 +85,11 @@ pub type ResidencyObserver = Box<dyn Fn(ResidencyState) + Send + Sync>;
 /// block.
 pub type PreviewObserver = Box<dyn Fn(TakeId, crate::StreamUpdate) + Send + Sync>;
 
+/// Called once per live take with its first word's start (take samples), as soon as the
+/// session knows it, so the coordinator can apply 03's engine-side onset rule during the
+/// hold instead of after release (review 2026-11-28 A6).
+pub type FirstWordObserver = Box<dyn Fn(TakeId, SampleIndex) + Send + Sync>;
+
 /// 05 §6.1 step 5: previews are built at most this often.
 pub const PREVIEW_INTERVAL: Duration = Duration::from_millis(160);
 
@@ -105,6 +110,7 @@ struct Shared {
     /// never reaches a session's decoding (05 §1: RT is display-only).
     preview: AtomicBool,
     preview_observer: OnceLock<PreviewObserver>,
+    first_word_observer: OnceLock<FirstWordObserver>,
     /// Disconnects when the engine thread has ended (its model, sessions and thread-locals
     /// dropped).
     exited: std::sync::Mutex<Option<Receiver<()>>>,
@@ -156,6 +162,7 @@ impl EngineHandle {
             observer: OnceLock::new(),
             preview: AtomicBool::new(false),
             preview_observer: OnceLock::new(),
+            first_word_observer: OnceLock::new(),
             exited: std::sync::Mutex::new(Some(done_rx)),
         });
         let thread_shared = shared.clone();
@@ -190,6 +197,11 @@ impl EngineHandle {
     /// Installs the one preview observer. Returns false if one is already installed.
     pub fn observe_preview(&self, observer: PreviewObserver) -> bool {
         self.shared.preview_observer.set(observer).is_ok()
+    }
+
+    /// Installs the one first-word observer. Returns false if one is already installed.
+    pub fn observe_first_word(&self, observer: FirstWordObserver) -> bool {
+        self.shared.first_word_observer.set(observer).is_ok()
     }
 
     /// Subscribes (or unsubscribes) the realtime display. Lock-free; takes effect at the
@@ -336,6 +348,8 @@ struct Live {
     audio: Option<Vec<i16>>,
     /// When this take last emitted a preview.
     preview_at: Option<Instant>,
+    /// The first word's start was reported to the first-word observer.
+    first_word_sent: bool,
     /// The gesture's signpost id (0 = untraced).
     trace: u64,
 }
@@ -598,6 +612,7 @@ impl Thread {
                                 priority,
                                 audio: Some(Vec::new()),
                                 preview_at: None,
+                                first_word_sent: false,
                                 trace,
                             },
                         );
@@ -628,6 +643,16 @@ impl Thread {
                         })
                     {
                         l.failed = Some(e);
+                    }
+                    // 03's engine-side onset evidence, once per live take, during the hold.
+                    if l.failed.is_none()
+                        && !l.first_word_sent
+                        && l.priority == InferencePriority::Dictation
+                        && let Some(observe) = self.shared.first_word_observer.get()
+                        && let Some(at) = l.session.first_word_start()
+                    {
+                        l.first_word_sent = true;
+                        observe(take, at);
                     }
                     // Display-only preview (05 §6.2): a read after the push, live takes only.
                     if l.failed.is_none()
@@ -753,7 +778,8 @@ mod tests {
             }
         }
         fn first_word_start(&self) -> Option<SampleIndex> {
-            None
+            // The session places its first word once it has seen some audio.
+            (self.pushed > 320).then_some(SampleIndex(100))
         }
         fn set_cadence(&mut self, _: StreamCadence) {}
         fn finalize(self: Box<Self>, fence: ReleaseFence) -> Result<Transcript, EngineError> {
@@ -804,6 +830,7 @@ mod tests {
             observer: OnceLock::new(),
             preview: AtomicBool::new(false),
             preview_observer: OnceLock::new(),
+            first_word_observer: OnceLock::new(),
             exited: std::sync::Mutex::new(None),
         });
         let (tx, rx) = mpsc::sync_channel(64);
@@ -837,6 +864,56 @@ mod tests {
         let r = result.recv().unwrap();
         let c = calls.lock().unwrap().clone();
         (r, c)
+    }
+
+    // review 2026-11-28 A6: a live take's first-word start reaches the observer once,
+    // during the pushes (the hold), not only at finalization.
+    #[test]
+    fn first_word_is_reported_once_during_the_hold() {
+        let seen: Arc<std::sync::Mutex<Vec<(TakeId, SampleIndex)>>> = Arc::default();
+        let loader: Loader = Box::new(move || {
+            Ok(Rc::new(Fake {
+                end: End::Ok,
+                batch_calls: Arc::default(),
+                caps: caps(),
+            }) as Rc<dyn SpeechEngine>)
+        });
+        let shared = Arc::new(Shared {
+            state: AtomicU8::new(ResidencyState::Parked as u8),
+            pressure: AtomicU8::new(PressureLevel::Normal as u8),
+            observer: OnceLock::new(),
+            preview: AtomicBool::new(false),
+            preview_observer: OnceLock::new(),
+            first_word_observer: OnceLock::new(),
+            exited: std::sync::Mutex::new(None),
+        });
+        let sink = seen.clone();
+        assert!(
+            shared
+                .first_word_observer
+                .set(Box::new(move |t, at| sink.lock().unwrap().push((t, at))))
+                .is_ok()
+        );
+        let (tx, rx) = mpsc::sync_channel(64);
+        let take = TakeId::new();
+        tx.send(EngineCmd::Begin {
+            take,
+            bias: BiasContext::default(),
+            priority: InferencePriority::Dictation,
+            trace: 0,
+        })
+        .unwrap();
+        for i in 0..6u64 {
+            tx.send(EngineCmd::Push {
+                take,
+                start: SampleIndex(i * 160),
+                samples: vec![0.0; 160],
+            })
+            .unwrap();
+        }
+        drop(tx);
+        Thread::new(loader, Dwell::KeepHot, shared).serve(&rx);
+        assert_eq!(*seen.lock().unwrap(), [(take, SampleIndex(100))]);
     }
 
     // Protects 05 §7's scheduler invariants: at most one replay per take, over exactly
