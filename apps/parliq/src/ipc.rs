@@ -533,6 +533,31 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
             }
         };
         let (request_id, response) = match parliq_ipc::decode_request(&body) {
+            // The device list asks CoreAudio, which can stall for minutes when the audio
+            // system is wedged: answered on its own thread, so the connection's other
+            // requests (settings, models, the meter) never queue behind it.
+            Ok(frame) if matches!(frame.request, IpcRequest::ListInputDevices) => {
+                let (c, w, id) = (ctx.clone(), writer.clone(), frame.request_id);
+                let spawned = std::thread::Builder::new()
+                    .name("parliq-ipc-devices".into())
+                    .spawn(move || {
+                        let response = list_devices(&c);
+                        let _ = send(
+                            &w,
+                            &ServerFrame::Reply {
+                                request_id: id,
+                                response,
+                            },
+                        );
+                    });
+                if spawned.is_ok() {
+                    continue;
+                }
+                (
+                    String::new(),
+                    IpcResponse::error(ErrorCode::Busy, "no thread for the device list"),
+                )
+            }
             Ok(frame) => {
                 let response = session.handle(&frame.request_id, frame.request, &writer);
                 (frame.request_id, response)
@@ -747,7 +772,7 @@ impl Session<'_> {
                     None => IpcResponse::error(ErrorCode::Unsupported, "no permission probes"),
                 }
             }
-            IpcRequest::ListInputDevices => self.list_devices(),
+            IpcRequest::ListInputDevices => list_devices(self.ctx),
             IpcRequest::ListModels { .. } => match &self.ctx.setup.models {
                 Some(m) => IpcResponse::Models(PageOf {
                     items: m.list(),
@@ -766,6 +791,43 @@ impl Session<'_> {
                         IpcResponse::ModelDeleted { model, freed_bytes }
                     }
                     Ok(_) => IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    },
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            ref req @ IpcRequest::SelectDailyModel {
+                ref model,
+                expected,
+            } => {
+                let receipt = match receipt(request_id, req) {
+                    Ok(r) => r,
+                    Err(e) => return e,
+                };
+                self.select_daily(model, expected, receipt)
+            }
+            IpcRequest::ResolveHfLink { ref link } => match &self.ctx.setup.models {
+                Some(m) => match m.resolve_hf(link) {
+                    Ok(l) => IpcResponse::HfListing(l),
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::AddHfModel { repo, commit, path } => match &self.ctx.setup.models {
+                Some(m) => match m.add_hf(repo, commit, path) {
+                    Ok(()) => IpcResponse::Ack {
+                        entity: None,
+                        revision: None,
+                    },
+                    Err((code, msg)) => IpcResponse::error(code, msg),
+                },
+                None => IpcResponse::error(ErrorCode::Unsupported, "no model registry"),
+            },
+            IpcRequest::ImportModelFile { path } => match &self.ctx.setup.models {
+                Some(m) => match m.import_file(path) {
+                    Ok(()) => IpcResponse::Ack {
                         entity: None,
                         revision: None,
                     },
@@ -852,32 +914,6 @@ impl Session<'_> {
                 }
             }
         }
-    }
-
-    /// 02b `ListInputDevices`, with `selected` from the current `audio.device`.
-    fn list_devices(&mut self) -> IpcResponse {
-        let Some(list) = &self.ctx.setup.devices else {
-            return IpcResponse::error(ErrorCode::Unsupported, "no device enumeration");
-        };
-        let mut devices = match list() {
-            Ok(d) => d,
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e),
-        };
-        let chosen = self
-            .reader()
-            .ok()
-            .and_then(|r| r.current_settings().ok())
-            .and_then(|c| match c.settings.audio.device {
-                parliq_core::settings::DeviceSelection::Explicit { uid } => Some(uid),
-                parliq_core::settings::DeviceSelection::SystemDefault { .. } => None,
-            });
-        for d in &mut devices {
-            d.selected = match &chosen {
-                Some(uid) => *uid == d.uid,
-                None => d.default,
-            };
-        }
-        IpcResponse::Devices(devices)
     }
 
     fn list_history(
@@ -1233,7 +1269,17 @@ impl Session<'_> {
                 .spawn(move || {
                     let _one = c.rerun_gate.lock();
                     let t0 = std::time::Instant::now();
-                    let result = c.ops.run_rerun(&job).and_then(|(version, resolved)| {
+                    let result = c.ops.run_rerun(&job).and_then(|(version, resolved, register)| {
+                        // A chosen model is registered before a version names it.
+                        if let Some((model, manifest)) = register
+                            && let Err(e) = c.store.try_post(parliq_store::StoreCmd::RegisterModel {
+                                model,
+                                manifest,
+                                at_ms: parliq_store::now_ms(),
+                            })
+                        {
+                            tracing::warn!(error = ?e, "history: model registration dropped");
+                        }
                         c.store
                             .edit_blocking(HistoryEdit::Rerun {
                                 version: Box::new(version),
@@ -1457,6 +1503,45 @@ impl Session<'_> {
         }
     }
 
+    /// 02b `SelectDailyModel` (13 §2.11 `[use]`, Labs `Make active`): an engine-group
+    /// revision naming the model, with `engine.language` reset when the model can't take
+    /// it. The coordinator switches the engine when it applies the revision (between takes).
+    fn select_daily(
+        &mut self,
+        model: &parliq_ipc::ModelKey,
+        expected: SettingsRevision,
+        receipt: RequestReceipt,
+    ) -> IpcResponse {
+        let Some(models) = self.ctx.setup.models.clone() else {
+            return IpcResponse::error(ErrorCode::Unsupported, "no model registry");
+        };
+        let manifest = match models.check_daily(model) {
+            Ok(m) => m,
+            Err((code, msg)) => return IpcResponse::error(code, msg),
+        };
+        let current = match self.reader().map(|r| r.current_settings()) {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => return IpcResponse::error(ErrorCode::Io, e.to_string()),
+            Err(e) => return e,
+        };
+        let mut engine = current.settings.engine.clone();
+        engine.daily_model = Some(parliq_core::settings::ModelChoice {
+            id: model.id.clone(),
+            sha256: model.sha256,
+        });
+        engine.language = manifest.caps().language_for(engine.language.as_deref());
+        let patch = parliq_core::settings::SettingsPatch {
+            engine: Some(engine),
+            ..Default::default()
+        };
+        let r = self.update_settings(expected, &patch, receipt);
+        if matches!(r, IpcResponse::Ack { .. }) {
+            tracing::info!(model = %model.id, "daily model chosen in Settings");
+            models.touch();
+        }
+        r
+    }
+
     fn update_settings(
         &mut self,
         expected: SettingsRevision,
@@ -1510,6 +1595,32 @@ impl Session<'_> {
             Err(e) => IpcResponse::error(ErrorCode::Io, e.to_string()),
         }
     }
+}
+
+/// 02b `ListInputDevices`, with `selected` from the current `audio.device`. Runs on its
+/// own thread (see `serve`), with a reader of its own.
+fn list_devices(ctx: &Arc<Context>) -> IpcResponse {
+    let Some(list) = &ctx.setup.devices else {
+        return IpcResponse::error(ErrorCode::Unsupported, "no device enumeration");
+    };
+    let mut devices = match list() {
+        Ok(d) => d,
+        Err(e) => return IpcResponse::error(ErrorCode::Io, e),
+    };
+    let chosen = (ctx.open_reader)()
+        .ok()
+        .and_then(|r| r.current_settings().ok())
+        .and_then(|c| match c.settings.audio.device {
+            parliq_core::settings::DeviceSelection::Explicit { uid } => Some(uid),
+            parliq_core::settings::DeviceSelection::SystemDefault { .. } => None,
+        });
+    for d in &mut devices {
+        d.selected = match &chosen {
+            Some(uid) => *uid == d.uid,
+            None => d.default,
+        };
+    }
+    IpcResponse::Devices(devices)
 }
 
 /// The receipt for a mutating request: its ID (checked) and the digest of the typed

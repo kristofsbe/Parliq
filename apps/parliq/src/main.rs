@@ -570,6 +570,24 @@ fn daily_model(#[allow(unused_variables)] args: &[String]) -> parliq_core::Model
     parliq_store::models::default_model()
 }
 
+/// The registry Settings › Model and the daily-model switch use, and the copies a download
+/// clones from: the profile's, or (dev harness, e2e `studio-models`) `--harness-models-dir`,
+/// a registry of the run's own (the shared dev models stay untouched, no seeds).
+#[cfg(target_os = "macos")]
+fn models_home(#[allow(unused_variables)] args: &[String]) -> (PathBuf, Vec<PathBuf>) {
+    #[cfg(feature = "dev-harness")]
+    if let Some(dir) = arg_value(args, "--harness-models-dir") {
+        return (PathBuf::from(dir), Vec::new());
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    (
+        data_dir(),
+        parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
+    )
+}
+
 /// Which machine wrote a timing line: `xtask perf physical` counts budgets only from the
 /// M1 Pro (AGENTS.md · Machines). Runs on the timing log's thread, once.
 #[cfg(target_os = "macos")]
@@ -765,7 +783,24 @@ fn start_dictation(
     let load_delay: Option<std::time::Duration> = None;
     // 04 §5.2: Core ML in-process, every other daily adapter in the daily worker; the loader
     // reads the selection at every load, so a switch takes effect at the next press.
-    let mut daily = daily_engine::DailyEngine::new(model_id, installed);
+    // `engine.daily_model` (13 §2.11 `[use]`, ADR-110) moves it; `--model` pins it.
+    let daily_cell = daily_engine::DailyCell::new(Some(model.clone()));
+    let (models_home, model_seeds) = models_home(args);
+    #[cfg(feature = "dev-harness")]
+    let pinned_model = arg_value(args, "--model").is_some();
+    #[cfg(not(feature = "dev-harness"))]
+    let pinned_model = false;
+    if pinned_model {
+        tracing::info!(model = %model_id, "--model pins the daily model; settings won't move it");
+    }
+    let mut daily = daily_engine::DailyEngine::new(
+        model_id,
+        installed,
+        parliq_store::models::Registry::new(&models_home),
+        model_seeds,
+        daily_cell.clone(),
+        pinned_model,
+    );
     // Dev A/B (`perf --no-pause-segmentation`): batch models decode whole takes at key-up.
     if cfg!(feature = "dev-harness") && args.iter().any(|a| a == "--no-pause-segmentation") {
         tracing::info!("pause segmentation off (--no-pause-segmentation)");
@@ -932,19 +967,18 @@ fn start_dictation(
         {
             tracing::warn!(error = %e, "engine dwell not applied");
         }
-        // `engine.daily_model` (02b): a new choice drops the old engine; the next press loads
-        // the new model. Settings apply only with no gesture in flight.
-        if let Some(choice) = &s.engine.daily_model
-            && daily.current().as_ref() != Some(&choice.id)
-        {
-            match daily.switch(&dwell_engine, &choice.id) {
-                Ok((model, manifest)) => {
-                    model_mailbox.post(coordinator::Event::DailyModel { model, manifest });
-                }
-                Err(e) => {
-                    tracing::error!(model = %choice.id, error = %e, "daily model not switched")
+        // `engine.daily_model` (02b, ADR-110): a new choice drops the old engine; the take in
+        // flight keeps its model and the next press loads the new one. Settings apply only
+        // with no gesture in flight. The language reaches each take through the engine.
+        let choice = s.engine.daily_model.as_ref().map(|c| &c.id);
+        match daily.switch(&dwell_engine, choice) {
+            Ok(Some((model, manifest))) => {
+                if !model_mailbox.post(coordinator::Event::DailyModel { model, manifest }) {
+                    tracing::warn!("daily model switched; coordinator queue full");
                 }
             }
+            Ok(None) => {}
+            Err(e) => tracing::error!(error = %e, "daily model not switched"),
         }
     }));
     // Residency changes: the App Nap bracket (04 §7.3 rule 2), the `engine.load` signpost
@@ -1041,7 +1075,8 @@ fn start_dictation(
                     store: store.handle(),
                     reader,
                     engine: coord.engine(),
-                    model: Some(model.clone()),
+                    // The startup revision may have switched it (`DailyEngine::switch`).
+                    model: daily_cell.get().or_else(|| Some(model.clone())),
                     busy: coord.busy_flag(),
                 });
             }
@@ -1093,7 +1128,7 @@ fn start_dictation(
     // Locked only to start a tap after a late Input Monitoring grant and to set the
     // gesture flags; the event-tap callback never takes it.
     let tap = Arc::new(std::sync::Mutex::new(tap));
-    let mut setup = setup_services(&tap, coord.mailbox(), args);
+    let mut setup = setup_services(&tap, coord.mailbox(), args, daily_cell.clone());
     setup.mic = Some(mic_test);
     // `cargo xtask update`: the coordinator calls the menu's Quit drain at its first idle
     // turn (08 §Install).
@@ -1113,7 +1148,11 @@ fn start_dictation(
     if let Some(store) = &store {
         let ops = history_ops::HistoryOps {
             engine: Some(coord.engine()),
-            model: Some(model.clone()),
+            model: daily_cell.clone(),
+            others: Some(history_ops::OtherModels {
+                registry: parliq_store::models::Registry::new(&models_home),
+                worker: labs::worker_path(),
+            }),
             busy: coord.busy_flag(),
             vocabulary: vocabulary.clone(),
             spool_root: history_dir().join("takes"),
@@ -1237,6 +1276,7 @@ fn setup_services(
     tap: &std::sync::Arc<std::sync::Mutex<parliq_macos::hotkey::TapHotkey>>,
     mailbox: coordinator::Mailbox,
     #[allow(unused_variables)] args: &[String],
+    daily_cell: daily_engine::DailyCell,
 ) -> setup::SetupIpc {
     use parliq_platform::HotkeySource;
     let (probe_tap, retry) = (tap.clone(), tap.clone());
@@ -1274,26 +1314,11 @@ fn setup_services(
         board.fake_unasked(&[P::Microphone, P::Ax, P::Listen, P::Post]);
         tracing::info!("harness: permissions reported not asked until requested");
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    #[allow(unused_mut)] // reassigned by the dev harness
-    let (mut models_home, mut seeds) = (
-        data_dir(),
-        parliq_store::models::legacy_s1_dirs(std::env::var_os("PARLIQ_MODELS"), &home),
-    );
-    // e2e `studio-models`: Settings › Model works on a registry of the run's own (the
-    // shared dev models stay untouched), downloading only from the pinned URLs.
-    #[cfg(feature = "dev-harness")]
-    if let Some(dir) = arg_value(args, "--harness-models-dir") {
-        models_home = PathBuf::from(dir);
-        seeds.clear();
-        tracing::info!(dir = %models_home.display(), "harness: Settings models in their own registry");
-    }
+    let (models_home, seeds) = models_home(args);
     let models = setup::ModelHost::new(
         parliq_store::models::Registry::new(&models_home),
-        daily_model(args),
-        daily_engine::DAILY_ADAPTERS,
+        daily_cell,
+        daily_engine::DAILY_ADAPTERS.to_vec(),
         seeds,
     )
     .with_in_use(Box::new(|_| {

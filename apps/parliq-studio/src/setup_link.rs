@@ -9,8 +9,9 @@ use crate::ipc_client::{CALL_TIMEOUT, Client};
 use parliq_core::settings::{DeviceSelection, SettingsPatch, SettingsV1};
 use parliq_core::{LeaseId, SettingsRevision, TakeId};
 use parliq_ipc::{
-    ErrorCode, InputDeviceView, IpcRequest, IpcResponse, LoginItemState, ModelAction, ModelKey,
-    ModelProgressView, ModelView, Page, PermissionAction, PermissionCapability, PermissionSnapshot,
+    ErrorCode, HfListingView, InputDeviceView, IpcRequest, IpcResponse, LoginItemState,
+    ModelAction, ModelKey, ModelProgressView, ModelView, Page, PermissionAction,
+    PermissionCapability, PermissionSnapshot,
 };
 use parliq_store::TakeDetail;
 use std::collections::VecDeque;
@@ -46,6 +47,21 @@ pub enum SetupCall {
     Frontmost,
     /// Settings › General "open at login": read (`None`) or set the agent's login item.
     LoginItem(Option<bool>),
+    /// Settings › Model `[use]` / Labs `Make active` (02b `SelectDailyModel`).
+    SelectDaily {
+        model: ModelKey,
+        expected: SettingsRevision,
+    },
+    /// Settings › Model › add: look up a Hugging Face link (ADR-111).
+    ResolveHf(String),
+    /// Add one file of the looked-up listing.
+    AddHf {
+        repo: String,
+        commit: String,
+        path: String,
+    },
+    /// Add a `.gguf` file from disk by its path.
+    ImportFile(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +102,10 @@ pub enum SetupReply {
         state: LoginItemState,
         changed: bool,
     },
+    /// A Hugging Face link resolved to a commit and its `.gguf` files.
+    HfListing(HfListingView),
+    /// An add was accepted; `ModelAdded` reports how it went.
+    AddStarted(String),
     /// The call didn't reach the agent or got an unexpected reply.
     Failed {
         what: String,
@@ -103,6 +123,12 @@ pub enum SetupEvent {
         model: ModelKey,
         state: ModelProgressView,
     },
+    /// An add finished its checks (the model, or why it was refused).
+    ModelAdded {
+        source: String,
+        model: Option<ModelKey>,
+        error: Option<String>,
+    },
     /// A live-meter level (02b `MicMeter`).
     Meter {
         lease: LeaseId,
@@ -111,34 +137,54 @@ pub enum SetupEvent {
     },
 }
 
-/// The worker thread and its reply queue.
+/// The worker threads and their shared reply queue. Calls that reach the audio hardware
+/// (the device list, the live meter) have a worker of their own, so a stalled CoreAudio
+/// never holds up settings, models or an add.
 pub struct SetupClient {
     work: Sender<SetupCall>,
+    audio: Sender<SetupCall>,
     replies: Arc<Mutex<VecDeque<SetupReply>>>,
+}
+
+fn worker(
+    name: &str,
+    client: Arc<Client>,
+    replies: Arc<Mutex<VecDeque<SetupReply>>>,
+) -> Result<Sender<SetupCall>, String> {
+    let (tx, rx) = mpsc::channel::<SetupCall>();
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            for call in rx {
+                let reply = perform(&client, call);
+                if let Ok(mut q) = replies.lock() {
+                    q.push_back(reply);
+                }
+                client.wake();
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(tx)
 }
 
 impl SetupClient {
     pub fn start(client: Arc<Client>) -> Result<Self, String> {
-        let (work, rx) = mpsc::channel::<SetupCall>();
         let replies: Arc<Mutex<VecDeque<SetupReply>>> = Arc::default();
-        let q = replies.clone();
-        std::thread::Builder::new()
-            .name("studio-setup".into())
-            .spawn(move || {
-                for call in rx {
-                    let reply = perform(&client, call);
-                    if let Ok(mut q) = q.lock() {
-                        q.push_back(reply);
-                    }
-                    client.wake();
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(Self { work, replies })
+        let work = worker("studio-setup", client.clone(), replies.clone())?;
+        let audio = worker("studio-setup-audio", client, replies.clone())?;
+        Ok(Self {
+            work,
+            audio,
+            replies,
+        })
     }
 
     pub fn send(&self, call: SetupCall) -> bool {
-        self.work.send(call).is_ok()
+        let q = match call {
+            SetupCall::Devices | SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => &self.audio,
+            _ => &self.work,
+        };
+        q.send(call).is_ok()
     }
 
     pub fn drain(&self) -> Vec<SetupReply> {
@@ -161,6 +207,10 @@ fn what(call: &SetupCall) -> String {
         SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => "mic meter".into(),
         SetupCall::Frontmost => "frontmost app".into(),
         SetupCall::LoginItem(_) => "open at login".into(),
+        SetupCall::SelectDaily { model, .. } => format!("use {}", model.id),
+        SetupCall::ResolveHf(_) => "hugging face link".into(),
+        SetupCall::AddHf { path, .. } => format!("add {path}"),
+        SetupCall::ImportFile(_) => "add from disk".into(),
     }
 }
 
@@ -199,6 +249,16 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         SetupCall::StopMeter(lease) => IpcRequest::StopMicTest { lease },
         SetupCall::Frontmost => IpcRequest::FrontmostApp,
         SetupCall::LoginItem(enable) => IpcRequest::LoginItem { enable },
+        SetupCall::SelectDaily {
+            ref model,
+            expected,
+        } => IpcRequest::SelectDailyModel {
+            model: model.clone(),
+            expected,
+        },
+        SetupCall::ResolveHf(link) => IpcRequest::ResolveHfLink { link },
+        SetupCall::AddHf { repo, commit, path } => IpcRequest::AddHfModel { repo, commit, path },
+        SetupCall::ImportFile(path) => IpcRequest::ImportModelFile { path },
     };
     let changed = matches!(request, IpcRequest::LoginItem { enable: Some(_) });
     let stopping = matches!(request, IpcRequest::StopMicTest { .. });
@@ -206,7 +266,14 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         IpcRequest::ModelAction { model, .. } => Some(model.clone()),
         _ => None,
     };
-    let saving = matches!(request, IpcRequest::UpdateSettings { .. });
+    let saving = matches!(
+        request,
+        IpcRequest::UpdateSettings { .. } | IpcRequest::SelectDailyModel { .. }
+    );
+    let adding = matches!(
+        request,
+        IpcRequest::AddHfModel { .. } | IpcRequest::ImportModelFile { .. }
+    );
     match c.call(request, CALL_TIMEOUT) {
         Err(message) => SetupReply::Failed { what: w, message },
         Ok(IpcResponse::Error {
@@ -231,6 +298,7 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
             revision: revision.unwrap_or(0),
             what: w,
         },
+        Ok(IpcResponse::Ack { .. }) if adding => SetupReply::AddStarted(w),
         Ok(IpcResponse::Ack { .. }) => match model {
             Some(m) => SetupReply::ModelStarted(m),
             None => SetupReply::Failed {
@@ -246,6 +314,7 @@ fn perform(c: &Client, call: SetupCall) -> SetupReply {
         }
         Ok(IpcResponse::Take { view }) => SetupReply::Take(view),
         Ok(IpcResponse::LoginItem { state }) => SetupReply::LoginItem { state, changed },
+        Ok(IpcResponse::HfListing(l)) => SetupReply::HfListing(l),
         Ok(_) => SetupReply::Failed {
             what: w,
             message: "unexpected reply".into(),

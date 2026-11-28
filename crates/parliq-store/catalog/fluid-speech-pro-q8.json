@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "id": "fluid-speech-pro-q8",
+  "display_name": "Fluid Speech Pro (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-4.0",
+    "export": "GGUF conversion by TalkMate (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "FluidVoice-Labs/fluid-speech-pro",
+    "upstream_sha": "unrecorded",
+    "export_repo": "TalkMate/fluid-speech-pro-gguf",
+    "export_sha": "d59dc79f7e04715c5b0ba07f01106f71ebea97dc"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/TalkMate/fluid-speech-pro-gguf/resolve/d59dc79f7e04715c5b0ba07f01106f71ebea97dc/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "bg",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "en",
+      "et",
+      "fi",
+      "fr",
+      "de",
+      "el",
+      "hu",
+      "it",
+      "lv",
+      "lt",
+      "mt",
+      "pl",
+      "pt",
+      "ro",
+      "ru",
+      "sk",
+      "sl",
+      "es",
+      "sv",
+      "uk"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": false
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "tdt-0.6b-fluid-speech-pro"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "fluid-speech-pro-Q8_0.gguf",
+      "bytes": 741819456,
+      "sha256": "c3848e98e1c54add4ff425e183b1f8cdb2a54ba6d576d08b07a07855634d693c"
+    }
+  ],
+  "root_sha256": "4e8bdff7b6f0c360c3573356f3d46023bc5d8ed9bc3a7621f0de0ced9d621daf",
+  "card": {
+    "speed": {
+      "realtime": "~33x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); Parakeet v3's figure (same model plus one block)"
+    },
+    "source_url": "https://huggingface.co/TalkMate/fluid-speech-pro-gguf/tree/d59dc79f7e04715c5b0ba07f01106f71ebea97dc"
+  }
+}

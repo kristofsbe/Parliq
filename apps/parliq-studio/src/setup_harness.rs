@@ -12,6 +12,11 @@
 //! `model ask-delete <id>` (shows the confirmation), `model delete <id>` (confirms);
 //! waits `wait model <id> downloading <MB>` (at least that much on disk), `wait model <id>
 //! <paused|missing|ready>`, `wait deleted N`, `wait refused N`.
+//! Daily model and adds (ADR-110, ADR-111, `e2e studio-model-switch`, `studio-model-hf`):
+//! `model use <id>`, `details <id>`, `language <code|auto>`, `hf-link <url>` (types it and
+//! looks it up), `hf-add <path>`, `disk-add <path>`; waits `wait daily <id>`, `wait language
+//! <code|auto>`, `wait listing`, `wait added N`, `wait add-refused N`, `wait no-model <id>`
+//! (gone from the list).
 //! Permissions repair (13 §2.10, `e2e stale-grant`): `ask-repair <mic|ax|listen>` (shows
 //! the confirmation), `repair <row>` (confirms); waits `wait stale <row>`, `wait repairs N`.
 //! Per-app rules: `add-frontmost`, `remove-app <bundle>`, `wait no-app <bundle>`.
@@ -93,6 +98,23 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
                 o.login_ok = true;
             }
         }
+        ["details", id] => {
+            if let Ok(id) = parliq_core::ModelId::new(*id) {
+                settings::toggle_details(s, id);
+            }
+        }
+        ["language", l] => {
+            settings::set_language(s, (*l != "auto").then(|| (*l).to_owned()));
+        }
+        ["hf-link", url] => {
+            s.settings.hf_link = TextEdit::new(*url);
+            settings::resolve_hf(s);
+        }
+        ["hf-add", path] => settings::add_hf(s, path),
+        ["disk-add", path] => {
+            s.settings.disk_path = TextEdit::new(*path);
+            settings::import_file(s);
+        }
         ["model", what, id] => {
             let Some(v) = s
                 .settings
@@ -104,6 +126,10 @@ pub fn start(step: &str, s: &mut Studio, _tx: &mut Tx) {
                 tracing::error!(step, "harness: no such model in the list");
                 return;
             };
+            if *what == "use" {
+                settings::use_model(s, v.model.clone());
+                return;
+            }
             let action = match *what {
                 "get" => Some(ModelAction::Download),
                 "pause" => Some(ModelAction::Pause),
@@ -187,7 +213,22 @@ pub fn done(step: &str, s: &mut Studio) -> bool {
             _ => false,
         },
         ["wait", "finished"] => s.onboarding.is_none(),
+        ["model", "use", _] => p.pending.is_none(),
+        ["language", _] => p.pending.is_none(),
         ["model", ..] => p.confirm_delete.is_some() || !w.contains(&"ask-delete"),
+        ["wait", "daily", id] => p
+            .models
+            .iter()
+            .any(|m| m.daily && m.model.id.as_str() == *id),
+        ["wait", "language", l] => {
+            cur.is_some_and(|c| c.engine.language.as_deref().unwrap_or("auto") == *l)
+        }
+        ["wait", "listing"] => p.hf_listing.is_some(),
+        ["wait", "no-model", id] => {
+            !p.models.is_empty() && !p.models.iter().any(|m| m.model.id.as_str() == *id)
+        }
+        ["wait", "added", ..] => p.added >= n(2),
+        ["wait", "add-refused", ..] => p.add_refused >= n(2),
         ["wait", "model", id, what, ..] => model_is(s, id, what, n(4) as u64),
         ["wait", "deleted", ..] => p.deleted >= n(2),
         ["wait", "stale", row] => Row::from_slug(row)

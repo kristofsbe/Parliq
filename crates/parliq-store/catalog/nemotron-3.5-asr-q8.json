@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "nemotron-3.5-asr-q8",
+  "display_name": "Nemotron 3.5 ASR Streaming (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "OpenMDW-1.1",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    "upstream_sha": "24b151a",
+    "export_repo": "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf",
+    "export_sha": "53ce288f69326b415aeef030cfcb02a08a8096dd"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd/"
+  },
+  "capabilities": {
+    "streaming": "native",
+    "languages": [
+      "en",
+      "es",
+      "fr",
+      "de",
+      "it",
+      "pt",
+      "nl",
+      "tr",
+      "ru",
+      "uk",
+      "pl",
+      "cs",
+      "sk",
+      "bg",
+      "hr",
+      "ro",
+      "hu",
+      "sv",
+      "da",
+      "fi",
+      "et",
+      "ar",
+      "hi",
+      "ja",
+      "ko",
+      "zh",
+      "vi"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "nemotron-3.5-asr-streaming-0.6b"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+      "bytes": 751094240,
+      "sha256": "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c"
+    }
+  ],
+  "root_sha256": "391fc6f8a493b83b0efea70e31d0104ce9abe1d4aa5b4f6c09c542db626328c8",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 3.05,
+        "language": "en",
+        "dataset": "LibriSpeech test-clean",
+        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~25x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); 0.55-0.97x Parakeet v3 on Hex's Vulkan GPU"
+    },
+    "source_url": "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/tree/53ce288f69326b415aeef030cfcb02a08a8096dd"
+  }
+}

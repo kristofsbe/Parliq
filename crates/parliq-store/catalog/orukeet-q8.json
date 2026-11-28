@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "id": "orukeet-q8",
+  "display_name": "Orukeet (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-SA-4.0",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "oruk/orukeet",
+    "upstream_sha": "b59c13a",
+    "export_repo": "handy-computer/orukeet-gguf",
+    "export_sha": "c5511a3850fce1cbbfa5d94ef815966e1d99275f"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/orukeet-gguf/resolve/c5511a3850fce1cbbfa5d94ef815966e1d99275f/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "bg",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "en",
+      "et",
+      "fi",
+      "fr",
+      "de",
+      "el",
+      "hu",
+      "it",
+      "lv",
+      "lt",
+      "mt",
+      "pl",
+      "pt",
+      "ro",
+      "ru",
+      "sk",
+      "sl",
+      "es",
+      "sv",
+      "uk"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": false
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "tdt-0.6b-orukeet"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "orukeet-Q8_0.gguf",
+      "bytes": 739508704,
+      "sha256": "68cd64b2a6c3c747f0a9f109884ed75b277c266c0fb8e5888c5a9f4d824fb9f7"
+    }
+  ],
+  "root_sha256": "049ac965ae9c6fe7d75ad8cf2f38e17ae13d28bec0f3c7e1084b17371631392f",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 1.86,
+        "language": "en",
+        "dataset": "LibriSpeech test-clean",
+        "source": "transcribe.cpp's published conversion benchmark (37273409, CUDA, batch 8), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~33x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); Parakeet v3's figure (the card says it runs as fast)"
+    },
+    "source_url": "https://huggingface.co/handy-computer/orukeet-gguf/tree/c5511a3850fce1cbbfa5d94ef815966e1d99275f"
+  }
+}

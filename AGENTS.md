@@ -51,7 +51,7 @@ If the code and the spec disagree, fix one of them in the same change. Record ne
 
 ## Hard rules
 - **Privacy.**
-  - No cloud anything: no network calls except explicit model downloads from pinned URLs with SHA-256 checks.
+  - No cloud anything: no network calls except explicit model downloads from pinned URLs with SHA-256 checks (the compiled-in catalog, and Hugging Face files the user added, pinned to a commit when added), plus the Hugging Face metadata calls an add makes (revision lookup, file listing, one header range read). Only Hugging Face links can be added; other models come in as files from disk (ADR-111 "models from Hugging Face").
   - No telemetry.
   - No LLM rewriting.
 - **Never lose the first word** (accepted gestures).

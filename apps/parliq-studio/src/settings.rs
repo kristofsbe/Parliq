@@ -85,6 +85,18 @@ pub struct SettingsPane {
     pub paused: u32,
     /// Settings › Output › per-app style: the bundle ID to add.
     pub new_app: TextEdit,
+    /// Settings › Model: the row whose details are open (sources, license page).
+    pub expanded: Option<ModelId>,
+    /// Settings › Model › add (ADR-111): the pasted Hugging Face link, its listing, and
+    /// whether a lookup is on its way.
+    pub hf_link: TextEdit,
+    pub hf_listing: Option<parliq_ipc::HfListingView>,
+    pub hf_busy: bool,
+    /// Settings › Model › from disk: the path of a `.gguf` file.
+    pub disk_path: TextEdit,
+    /// Adds the agent finished (the dev harness waits on them) and refused.
+    pub added: u32,
+    pub add_refused: u32,
     /// Dev harness: send the next write against an older revision (a CAS conflict).
     pub stale_next: bool,
     /// Counted for the dev harness's waits and the log.
@@ -116,6 +128,13 @@ impl Default for SettingsPane {
             deleted: 0,
             paused: 0,
             new_app: TextEdit::new(""),
+            expanded: None,
+            hf_link: TextEdit::new(""),
+            hf_listing: None,
+            hf_busy: false,
+            disk_path: TextEdit::new(""),
+            added: 0,
+            add_refused: 0,
             stale_next: false,
             saved: 0,
             refused: 0,
@@ -428,6 +447,94 @@ pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
     }
 }
 
+/// `[use]` (13 §2.11) and Labs' `Make active`: the agent saves `engine.daily_model` as a
+/// revision and switches at the next take; it refuses a model it can't run.
+pub fn use_model(s: &mut Studio, model: parliq_ipc::ModelKey) {
+    let Some((rev, _)) = s.settings.current.clone() else {
+        s.settings.notice = Some(Notice::Err(format!(
+            "use {} · needs the agent: settings are read-only until it answers",
+            model.id
+        )));
+        return;
+    };
+    tracing::info!(model = %model.id, expected = rev.get(), "use model");
+    let what = format!("use {}", model.id);
+    if send(
+        s,
+        SetupCall::SelectDaily {
+            model,
+            expected: rev,
+        },
+    ) {
+        s.settings.pending = Some(what);
+    } else {
+        s.settings.notice = Some(Notice::Err(format!("{what} · needs the agent")));
+    }
+}
+
+/// The language under the model (`None` = auto), for models that take a hint.
+pub fn set_language(s: &mut Studio, language: Option<String>) {
+    let what = format!("language {}", language.as_deref().unwrap_or("auto"));
+    edit_engine(s, &what, move |e| e.language = language);
+}
+
+/// A row's details (published figures with their sources, the license page).
+pub fn toggle_details(s: &mut Studio, id: ModelId) {
+    s.settings.expanded = match &s.settings.expanded {
+        Some(cur) if *cur == id => None,
+        _ => Some(id),
+    };
+}
+
+/// `[look up]`: the agent resolves the pasted link to a commit and lists its `.gguf` files.
+pub fn resolve_hf(s: &mut Studio) {
+    let link = s.settings.hf_link.text.trim().to_owned();
+    if link.is_empty() {
+        s.settings.notice = Some(Notice::Err(
+            "paste a hugging face link first (https://huggingface.co/<org>/<repo>)".into(),
+        ));
+        return;
+    }
+    if send(s, SetupCall::ResolveHf(link)) {
+        s.settings.hf_busy = true;
+        s.settings.hf_listing = None;
+    } else {
+        s.settings.notice = Some(Notice::Err("hugging face link · needs the agent".into()));
+    }
+}
+
+/// `[add]` on one listed file: pinned to the listing's commit (trust on first use).
+pub fn add_hf(s: &mut Studio, path: &str) {
+    let Some(l) = s.settings.hf_listing.clone() else {
+        return;
+    };
+    tracing::info!(repo = %l.repo, commit = %l.commit, path, "add from hugging face");
+    if !send(
+        s,
+        SetupCall::AddHf {
+            repo: l.repo,
+            commit: l.commit,
+            path: path.to_owned(),
+        },
+    ) {
+        s.settings.notice = Some(Notice::Err("add · needs the agent".into()));
+    }
+}
+
+/// `[add from disk]`: the agent reads the named `.gguf`, checks and copies it.
+pub fn import_file(s: &mut Studio) {
+    let path = s.settings.disk_path.text.trim().to_owned();
+    if path.is_empty() {
+        s.settings.notice = Some(Notice::Err(
+            "type the full path of a .gguf file first".into(),
+        ));
+        return;
+    }
+    if !send(s, SetupCall::ImportFile(path)) {
+        s.settings.notice = Some(Notice::Err("add from disk · needs the agent".into()));
+    }
+}
+
 /// `[delete]` asks first (13 §2.11: confirmation with the freed size); the model in use
 /// has no delete.
 pub fn ask_delete(s: &mut Studio, id: Option<ModelId>) {
@@ -439,10 +546,9 @@ const POLL: Duration = Duration::from_secs(1);
 
 /// Before every frame: agent replies for Settings and onboarding, and onboarding's poll.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
-    let visible = s.tab == Tab::Settings || s.onboarding.is_some();
-    if visible {
-        ensure_loaded(s);
-    }
+    // Settings, onboarding, History's re-run chooser and Labs' Make active all read the
+    // model list and settings: load them once, whatever tab opens first.
+    ensure_loaded(s);
     let mut changed = false;
     if let Some(o) = s.onboarding.as_mut()
         && o.poll_at.is_none_or(|t| t.elapsed() >= POLL)
@@ -515,8 +621,10 @@ fn drive_meter(s: &mut Studio) -> bool {
 pub fn on_event(s: &mut Studio, e: SetupEvent) {
     match e {
         SetupEvent::SettingsChanged => {
-            // Live invalidation (02b): whoever committed, re-read.
+            // Live invalidation (02b): whoever committed, re-read; the daily model may have
+            // changed (`[use]`, Labs' Make active), so the list too.
             send(s, SetupCall::GetSettings);
+            send(s, SetupCall::Models);
         }
         SetupEvent::Permissions(p) => s.settings.permissions = Some(p),
         SetupEvent::Meter { lease, peak, rms } => {
@@ -530,6 +638,27 @@ pub fn on_event(s: &mut Studio, e: SetupEvent) {
                 m.max_peak = m.max_peak.max(peak);
                 m.reports += 1;
             }
+        }
+        SetupEvent::ModelAdded {
+            source,
+            model,
+            error,
+        } => {
+            match (model, error) {
+                (Some(k), _) => {
+                    s.settings.added += 1;
+                    s.settings.hf_listing = None;
+                    s.settings.notice = Some(Notice::Ok(format!("added {} from {source}", k.id)));
+                }
+                (None, e) => {
+                    s.settings.add_refused += 1;
+                    s.settings.notice = Some(Notice::Err(format!(
+                        "! add {source}: {}",
+                        e.unwrap_or_else(|| "refused".into())
+                    )));
+                }
+            }
+            send(s, SetupCall::Models);
         }
         SetupEvent::ModelProgress { model, state } => {
             let end = matches!(
@@ -583,6 +712,11 @@ fn apply(s: &mut Studio, r: SetupReply) {
         } => {
             p.pending = None;
             p.login_pending = false;
+            let adding = what == "hugging face link" || what.starts_with("add");
+            if adding {
+                p.hf_busy = false;
+                p.add_refused += 1;
+            }
             let line = match code {
                 ErrorCode::Conflict => {
                     p.conflicts += 1;
@@ -590,6 +724,10 @@ fn apply(s: &mut Studio, r: SetupReply) {
                         "! {what}: settings changed elsewhere (revision {}); reloaded, nothing saved",
                         current_revision.unwrap_or(0)
                     )
+                }
+                ErrorCode::InvalidArgument if adding => {
+                    p.refused += 1;
+                    format!("! {what}: {message}")
                 }
                 ErrorCode::InvalidArgument => {
                     p.refused += 1;
@@ -600,7 +738,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
                     format!("! {what}: {code:?} · {message}")
                 }
             };
-            tracing::info!(?code, what, "agent refused a setup request");
+            tracing::info!(?code, what, %message, "agent refused a setup request");
             if p.repairing
                 .is_some_and(|c| format!("{c:?}").to_lowercase() == what)
             {
@@ -645,6 +783,22 @@ fn apply(s: &mut Studio, r: SetupReply) {
             p.models = m;
         }
         SetupReply::ModelStarted(m) => tracing::info!(model = %m.id, "model job accepted"),
+        SetupReply::HfListing(l) => {
+            tracing::info!(repo = %l.repo, commit = %l.commit, files = l.files.len(), "hugging face listing");
+            p.hf_busy = false;
+            p.notice = Some(Notice::Ok(format!(
+                "{} @ {} · {} .gguf file{} · pinned to this commit when you add one",
+                l.repo,
+                &l.commit[..7.min(l.commit.len())],
+                l.files.len(),
+                if l.files.len() == 1 { "" } else { "s" }
+            )));
+            p.hf_listing = Some(l);
+        }
+        SetupReply::AddStarted(what) => {
+            tracing::info!(what, "model add accepted");
+            p.notice = Some(Notice::Ok(format!("{what}: checking…")));
+        }
         SetupReply::MeterLease(lease) => {
             if meter_wanted(s) && s.settings.meter.state == MeterState::Starting {
                 tracing::info!("mic meter started");
@@ -716,6 +870,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
         SetupReply::Failed { what, message } => {
             p.pending = None;
             p.login_pending = false;
+            p.hf_busy = false;
             p.notice = Some(Notice::Err(format!("! {what}: {message}")));
         }
     }

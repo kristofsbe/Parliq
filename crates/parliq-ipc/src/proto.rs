@@ -301,6 +301,34 @@ pub enum IpcRequest {
     /// [`IpcResponse::Quitting`] at once; the connection closes when the agent exits.
     /// Additive to 02b.
     QuitWhenIdle,
+    /// 02b `SelectDailyModel` (13 §2.11 `[use]`, Labs `Make active`): makes an installed
+    /// model the one dictation runs, as a settings revision (compare-and-set on
+    /// `expected`). The agent refuses a model it can't run (`ModelUnavailable`, naming the
+    /// engine it needs) and resets `engine.language` when the new model can't take it.
+    /// The switch applies at the next take, never mid-take. Answers `Ack { revision }`.
+    SelectDailyModel {
+        model: ModelKey,
+        expected: SettingsRevision,
+    },
+    /// Settings › Model › add (ADR-111): resolves a Hugging Face link to a commit and lists
+    /// its `.gguf` files. Answers [`IpcResponse::HfListing`]. Additive to 02b.
+    ResolveHfLink {
+        link: String,
+    },
+    /// Adds one file of a resolved listing: the agent re-reads its pins from Hugging Face,
+    /// checks the GGUF header (one `Range` read), saves the pins and starts the download.
+    /// Answers `Ack`; [`IpcEvent::ModelAdded`] and `ModelProgress` follow. Additive.
+    AddHfModel {
+        repo: String,
+        commit: String,
+        path: String,
+    },
+    /// Settings › Model › add from disk (ADR-111): a `.gguf` file the user named. The agent
+    /// only reads it (a regular file with a GGUF header), hashes it and copies it into the
+    /// registry. Answers `Ack`; [`IpcEvent::ModelAdded`] follows. Additive to 02b.
+    ImportModelFile {
+        path: String,
+    },
 }
 
 impl IpcRequest {
@@ -318,6 +346,7 @@ impl IpcRequest {
                 | IpcRequest::StartBench { .. }
                 | IpcRequest::ControlBench { .. }
                 | IpcRequest::ModelAction { .. }
+                | IpcRequest::SelectDailyModel { .. }
         )
     }
 }
@@ -557,6 +586,8 @@ pub enum IpcResponse {
     Quitting {
         busy: bool,
     },
+    /// `ResolveHfLink` (additive): the repository at a commit and its model files.
+    HfListing(HfListingView),
     Error {
         code: ErrorCode,
         current_revision: Option<u64>,
@@ -617,6 +648,15 @@ pub enum IpcEvent {
         status_revision: u64,
         model: ModelKey,
         state: ModelProgressView,
+    },
+    /// `AddHfModel` / `ImportModelFile` finished its checks (additive, `Topic::Models`):
+    /// the new model's key (its download, if any, reports as `ModelProgress`), or why it
+    /// was refused. `source` is the link's repository or the file name.
+    ModelAdded {
+        status_revision: u64,
+        source: String,
+        model: Option<ModelKey>,
+        error: Option<String>,
     },
     /// The live meter (02b): peak and RMS since the last event, PCM16 magnitudes
     /// (0..=32767), about 10 Hz while the lease is held. Coalescible.
@@ -846,6 +886,62 @@ pub struct ModelView {
     pub daily: bool,
     /// The agent can run it (its adapter is built in); others are Labs-only.
     pub runnable: bool,
+    /// Why it can't be the daily model (`no adapter for it in this build`); `None` when it
+    /// can. Additive (ADR-110), like every field below.
+    #[serde(default)]
+    pub needs: Option<String>,
+    #[serde(default)]
+    pub adapter_id: String,
+    /// The model family (`Whisper`, `fastconformer-rnnt`).
+    #[serde(default)]
+    pub family: String,
+    /// Transcribes while the key is held; a batch model transcribes after release.
+    #[serde(default)]
+    pub streams: bool,
+    /// What Settings offers under the model (`auto` first when offered); empty when there
+    /// is nothing to choose.
+    #[serde(default)]
+    pub language_choices: Vec<String>,
+    #[serde(default)]
+    pub license: String,
+    /// Published error rates as labels (`1.60 % WER (en)`), each with its source.
+    #[serde(default)]
+    pub published: Vec<PublishedView>,
+    /// An upstream speed figure (`~33x`) and its source.
+    #[serde(default)]
+    pub speed: Option<PublishedView>,
+    /// The pinned page the card's facts come from.
+    #[serde(default)]
+    pub source_url: Option<String>,
+    /// How the user added it (`hugging face org/repo @ 9dd46e0`, `from disk`); `None`
+    /// for catalogue models.
+    #[serde(default)]
+    pub added: Option<String>,
+}
+
+/// A published figure and where it comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishedView {
+    pub label: String,
+    pub source: String,
+}
+
+/// `ResolveHfLink`'s answer: a Hugging Face repository pinned to a commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HfListingView {
+    pub repo: String,
+    /// 40 hex digits: the pin every download of this add uses.
+    pub commit: String,
+    pub license: Option<String>,
+    pub files: Vec<HfFileView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HfFileView {
+    pub path: String,
+    pub bytes: u64,
+    /// The quantization from the file name (`q8_0`), when it names one.
+    pub quant: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -964,6 +1060,10 @@ pub fn decode_request(body: &[u8]) -> Result<RequestFrame, RequestDecodeError> {
         "import_vocabulary",
         "login_item",
         "quit_when_idle",
+        "select_daily_model",
+        "resolve_hf_link",
+        "add_hf_model",
+        "import_model_file",
     ];
     if !known.contains(&kind) {
         return Err(RequestDecodeError::Rejected {

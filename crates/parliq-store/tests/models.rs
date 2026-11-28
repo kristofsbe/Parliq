@@ -420,3 +420,158 @@ fn remove_deletes_pinned_files_only() {
         Err(ModelError::NotInstalled(_))
     ));
 }
+
+/// A synthetic GGUF v3 file: a whisper header (as handy-computer's files declare it) and a
+/// few bytes standing in for the tensors.
+fn gguf_file(path: &Path, arch: &str) {
+    let mut b = Vec::new();
+    b.extend_from_slice(b"GGUF");
+    b.extend_from_slice(&3u32.to_le_bytes());
+    b.extend_from_slice(&0u64.to_le_bytes());
+    let kv: [(&str, &str); 3] = [
+        ("general.architecture", arch),
+        ("general.name", "Fixture Whisper"),
+        ("general.license", "mit"),
+    ];
+    b.extend_from_slice(&(kv.len() as u64 + 1).to_le_bytes());
+    let s = |b: &mut Vec<u8>, v: &str| {
+        b.extend_from_slice(&(v.len() as u64).to_le_bytes());
+        b.extend_from_slice(v.as_bytes());
+    };
+    for (k, v) in kv {
+        s(&mut b, k);
+        b.extend_from_slice(&8u32.to_le_bytes());
+        s(&mut b, v);
+    }
+    s(&mut b, "general.languages");
+    b.extend_from_slice(&9u32.to_le_bytes());
+    b.extend_from_slice(&8u32.to_le_bytes());
+    b.extend_from_slice(&2u64.to_le_bytes());
+    s(&mut b, "en");
+    s(&mut b, "nl");
+    b.extend_from_slice(&[0u8; 512]);
+    fs::write(path, b).unwrap();
+}
+
+// ADR-111 (add a GGUF file from disk): the file is hashed, its header checked, and it
+// installs under custom/ by digest; it deletes like any model and leaves no pins behind.
+#[test]
+fn gguf_from_disk_installs_and_deletes() {
+    let tmp = TempDir::new();
+    let reg = Registry::with_catalog(&tmp.0, Vec::new());
+    let file = tmp.0.join("my-whisper-Q8_0.gguf");
+    gguf_file(&file, "whisper");
+    let m = reg.import_gguf_file(&file).unwrap();
+    assert_eq!(m.location, Location::Custom);
+    assert!(m.id.as_str().starts_with("custom-"));
+    assert_eq!(m.manifest.caps().languages, vec!["en", "nl"]);
+    assert!(m.manifest.download.is_none());
+    assert_eq!(reg.custom_installed(), vec![m.id.clone()]);
+    assert!(matches!(reg.open(&m.id), Ok(o) if !o.rehashed));
+    assert!(reg.remove(&m.id).unwrap() > 0);
+    assert!(reg.custom_installed().is_empty());
+    // An architecture with no adapter is refused before anything is copied.
+    let llama = tmp.0.join("llama.gguf");
+    gguf_file(&llama, "llama");
+    assert!(matches!(
+        reg.import_gguf_file(&llama),
+        Err(ModelError::Gguf(
+            parliq_store::models::gguf::GgufError::Unsupported(_)
+        ))
+    ));
+    assert!(reg.custom_installed().is_empty());
+}
+
+// ADR-111 (models from Hugging Face): a user pin set is listed, resolves like a catalog
+// entry (status, install, open), and deleting the model also forgets the pins, even when
+// only a paused prefix exists.
+#[test]
+fn user_pins_install_and_forget() {
+    use parliq_store::models::gguf;
+    let tmp = TempDir::new();
+    let reg = Registry::with_catalog(&tmp.0, Vec::new());
+    let file = tmp.0.join("w.gguf");
+    gguf_file(&file, "whisper");
+    let bytes = fs::read(&file).unwrap();
+    let header = gguf::read_file_header(&file).unwrap();
+    let m = gguf::user_manifest(
+        &header,
+        &gguf::FileOrigin {
+            repo: Some("org/repo".into()),
+            commit: Some("9dd46e00ef0577e354e658c07b3ac5580e9cd211".into()),
+            path: "w.gguf".into(),
+            bytes: bytes.len() as u64,
+            sha256: Sha256(sha2::Sha256::digest(&bytes).into()),
+            card_license: None,
+        },
+    )
+    .unwrap();
+    reg.add_user(&m).unwrap();
+    assert_eq!(reg.user_entries().len(), 1);
+    assert_eq!(reg.status(&m.id), ModelStatus::Missing);
+    // A paused download keeps its prefix; delete removes it and the pins.
+    let mut flaky = Flaky {
+        files: vec![("w.gguf".into(), bytes.clone())],
+        upto: Some(100),
+        resumed_from: vec![],
+    };
+    let _ = reg.install(
+        &m,
+        Location::Custom,
+        &m.id,
+        &mut [&mut flaky],
+        &mut |_, _| {},
+    );
+    assert!(matches!(
+        reg.status(&m.id),
+        ModelStatus::Partial {
+            present_bytes: 100,
+            ..
+        }
+    ));
+    assert_eq!(reg.remove(&m.id).unwrap(), 100);
+    assert!(reg.user_entries().is_empty());
+    // Added again and installed in full, it opens from custom/.
+    reg.add_user(&m).unwrap();
+    let mut full = Flaky {
+        files: vec![("w.gguf".into(), bytes)],
+        upto: None,
+        resumed_from: vec![],
+    };
+    reg.install(
+        &m,
+        Location::Custom,
+        &m.id,
+        &mut [&mut full],
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert!(matches!(reg.status(&m.id), ModelStatus::Ready { .. }));
+    assert_eq!(reg.open(&m.id).unwrap().location, Location::Custom);
+}
+
+// ADR-111: the live Hugging Face contract the add flow relies on (revision → commit, LFS
+// SHA-256 in the listing, a Range read through the CDN redirect). Network: run by hand.
+#[cfg(feature = "download")]
+#[test]
+#[ignore = "network: cargo test -p parliq-store --features download -- --ignored hf_live"]
+fn hf_live() {
+    use parliq_store::models::{gguf, hf};
+    let link =
+        hf::parse_link("https://huggingface.co/handy-computer/whisper-tiny.en-gguf").unwrap();
+    let c = hf::HfClient::new();
+    let listing = c.resolve(&link).unwrap();
+    assert!(hf::is_commit(&listing.commit));
+    let f = listing
+        .files
+        .iter()
+        .find(|f| f.path == "whisper-tiny.en-Q8_0.gguf")
+        .unwrap();
+    assert_eq!(f.bytes, 45_904_544);
+    let head = c
+        .head(&link.repo, &listing.commit, &f.path, 4 << 20)
+        .unwrap();
+    assert_eq!(head.len(), 4 << 20);
+    let h = gguf::parse_header(&head).unwrap();
+    assert_eq!(gguf::supported(&h), Ok("whisper"));
+}

@@ -237,10 +237,28 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
 
     // ── model
     c = c.child(section("model", ink));
+    c = model_head(s, &cur, c, ink);
+    c = c.child(add_panel(s, ink));
     if p.models.is_empty() {
         c = c.child(note("no catalogue yet", ink));
     }
-    for (i, m) in p.models.iter().enumerate() {
+    // The model in use, then what's on disk (installed, partial, working) and the user's
+    // adds, then the rest of the catalogue: an add or a download stays in view at the top
+    // of a long list (ADR-111). Agent order within each group.
+    let rank = |m: &ModelView| {
+        let on_disk = !matches!(m.availability, ModelAvailability::Missing)
+            || s.settings.progress.contains_key(&m.model.id);
+        if m.daily {
+            0
+        } else if on_disk || m.added.is_some() {
+            1
+        } else {
+            2
+        }
+    };
+    let mut order: Vec<&ModelView> = p.models.iter().collect();
+    order.sort_by_key(|m| rank(m));
+    for (i, m) in order.into_iter().enumerate() {
         c = c.child(model_row(s, i, m, ink));
     }
     let dwell: Option<u32> = match cur.engine.warm_dwell {
@@ -644,6 +662,215 @@ fn lists_name(l: ListsSetting) -> &'static str {
     }
 }
 
+/// The model in use, its language choice (when it has more than one) and the batch note
+/// (13 §2.11, ADR-110).
+fn model_head(s: &Studio, cur: &parliq_core::settings::SettingsV1, mut c: El, ink: Ink) -> El {
+    let Some(d) = s.settings.models.iter().find(|m| m.daily) else {
+        return c;
+    };
+    c = c.child(line(
+        "IN USE",
+        row()
+            .gap(8.0)
+            .center_y()
+            .flex_wrap()
+            .child(text(d.display_name.clone()).font(UI).color(ink.fg).wrap())
+            .child(mono(d.model.id.to_string(), ink.muted).key("model-in-use")),
+        ink,
+    ));
+    if !d.language_choices.is_empty() {
+        let options: Vec<(usize, String)> =
+            d.language_choices.iter().cloned().enumerate().collect();
+        let current = cur
+            .engine
+            .language
+            .as_ref()
+            .and_then(|l| d.language_choices.iter().position(|c| c == l))
+            // No choice saved: auto when the model offers it, else none highlighted.
+            .unwrap_or(if d.language_choices[0] == "auto" {
+                0
+            } else {
+                usize::MAX
+            });
+        let choices_list = d.language_choices.clone();
+        let named: Vec<(usize, &str)> = options.iter().map(|(i, n)| (*i, n.as_str())).collect();
+        c = c.child(line(
+            "LANGUAGE",
+            choices("lang", &named, current, ink, move |s, i| {
+                let l = choices_list.get(i).cloned().filter(|l| l != "auto");
+                settings::set_language(s, l);
+            }),
+            ink,
+        ));
+    }
+    if !d.streams {
+        c = c.child(note(BATCH_NOTE, ink));
+    }
+    c
+}
+
+/// The one-line note for models that don't stream (13 §2.11, ADR-111).
+const BATCH_NOTE: &str = "transcribes after you release; long takes take longer";
+
+/// `ADD`: a Hugging Face link (looked up, then one file added, pinned to the commit) and
+/// `FROM DISK`: a `.gguf` path (ADR-111 "models from Hugging Face").
+fn add_panel(s: &Studio, ink: Ink) -> El {
+    let p = &s.settings;
+    let field = |edit: &rune::TextEdit, key: &str, label_: &str| {
+        text_input(edit, UI)
+            .key(key.to_owned())
+            .single_line()
+            .w(420.0)
+            .px(8.0)
+            .py(4.0)
+            .border(1.0, ink.border)
+            .color(ink.fg)
+            .label(label_.to_owned())
+    };
+    let link = field(&p.hf_link, "hf-link", "Hugging Face link")
+        .on_edit(|s: &mut Studio| &mut s.settings.hf_link);
+    let mut add = col().gap(6.0).items_start().child(
+        row().gap(8.0).center_y().child(link).child(
+            button(
+                "hf-resolve",
+                "↵",
+                if p.hf_busy {
+                    "looking up…"
+                } else {
+                    "look up"
+                },
+                ink,
+            )
+            .on_press(settings::resolve_hf),
+        ),
+    );
+    add = add.child(mono(
+        "hugging face only · huggingface.co/<org>/<repo> or a link to one .gguf file",
+        ink.muted,
+    ));
+    if let Some(l) = &p.hf_listing {
+        add = add.child(
+            mono(
+                format!(
+                    "{} @ {} · {}",
+                    l.repo,
+                    &l.commit[..7.min(l.commit.len())],
+                    l.license.as_deref().unwrap_or("license not declared")
+                ),
+                ink.fg,
+            )
+            .key("hf-listing"),
+        );
+        for (i, f) in l.files.iter().enumerate() {
+            let path = f.path.clone();
+            add = add.child(
+                row()
+                    .key(format!("hf-file-{i}"))
+                    .gap(8.0)
+                    .center_y()
+                    .child(
+                        row().w(330.0).child(
+                            mono(f.path.clone(), ink.fg)
+                                .single_line()
+                                .truncate()
+                                .min_w(0.0),
+                        ),
+                    )
+                    .child(row().w(110.0).child(mono(
+                        format!("{} · {}", mb(f.bytes), f.quant.as_deref().unwrap_or("?")),
+                        ink.muted,
+                    )))
+                    .child(
+                        button(&format!("hf-add-{i}"), "↓", "add", ink)
+                            .on_press(move |s: &mut Studio| settings::add_hf(s, &path)),
+                    ),
+            );
+        }
+    }
+    let disk = field(&p.disk_path, "disk-path", "Path of a .gguf file")
+        .on_edit(|s: &mut Studio| &mut s.settings.disk_path);
+    col()
+        .w_full()
+        .gap(10.0)
+        .child(line("ADD", add, ink))
+        .child(line(
+            "FROM DISK",
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(disk)
+                .child(button("disk-add", "+", "add file", ink).on_press(settings::import_file)),
+            ink,
+        ))
+}
+
+/// `25 languages`, `en`, `any language`.
+fn languages_word(m: &ModelView) -> String {
+    match m.languages.as_slice() {
+        [] => "languages not declared".into(),
+        [one] if one == "*" => "any language".into(),
+        [one] => one.clone(),
+        many if many.len() <= 3 => many.join(" "),
+        many => format!("{} languages", many.len()),
+    }
+}
+
+/// The muted line under a model row: name, family, languages, streaming, license, the first
+/// published error rate; open, every figure with its source and the card's page.
+fn model_details(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
+    let mut parts = vec![
+        m.display_name.clone(),
+        m.family.clone(),
+        languages_word(m),
+        if m.streams { "streams" } else { "batch" }.to_owned(),
+        m.license.clone(),
+    ];
+    if let Some(r) = m.published.first() {
+        parts.push(r.label.clone());
+    }
+    if let Some(a) = &m.added {
+        parts.push(a.clone());
+    }
+    parts.retain(|p| !p.is_empty());
+    let open = s.settings.expanded.as_ref() == Some(&m.model.id);
+    let mut c = col()
+        .gap(2.0)
+        .pl(LABEL_W + 8.0)
+        .key(format!("model-details-{i}"))
+        .child(
+            mono(
+                format!("{} {}", if open { "▾" } else { "▸" }, parts.join(" · ")),
+                ink.muted,
+            )
+            .wrap(),
+        );
+    if open {
+        for r in &m.published {
+            c = c.child(mono(format!("  {} · source: {}", r.label, r.source), ink.muted).wrap());
+        }
+        if m.published.is_empty() {
+            c = c.child(mono(
+                "  no published error rate in the catalogue",
+                ink.muted,
+            ));
+        }
+        if let Some(sp) = &m.speed {
+            c = c.child(mono(format!("  {} · source: {}", sp.label, sp.source), ink.muted).wrap());
+        }
+        if let Some(u) = &m.source_url {
+            c = c.child(mono(format!("  license and card: {u}"), ink.muted).wrap());
+        }
+        if !m.streams {
+            c = c.child(mono(format!("  {BATCH_NOTE}"), ink.muted));
+        }
+        if let Some(n) = &m.needs {
+            c = c.child(mono(format!("  {n}"), ink.muted));
+        }
+    }
+    let id = m.model.id.clone();
+    c.on_press(move |s: &mut Studio| settings::toggle_details(s, id.clone()))
+}
+
 /// Size in MB with no decimals (13 §2.11).
 pub(crate) fn mb(bytes: u64) -> String {
     format!("{} MB", bytes / 1_000_000)
@@ -701,13 +928,7 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
         ModelAvailability::Partial { present_bytes, .. } => Some(present_bytes),
         _ => None,
     };
-    let tag = if m.daily {
-        " · daily"
-    } else if !m.runnable {
-        " · labs only"
-    } else {
-        ""
-    };
+    let tag = if m.daily { " · in use" } else { "" };
     // Name and size hold fixed columns; state and controls share the control column and
     // wrap inside it (aligned with the state, never under the name).
     let cell = |w: f32, c: El| row().w(w).h(24.0).center_y().child(c);
@@ -731,7 +952,11 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
                 mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted),
             ))
             .child(ctl.grow(1.0).min_w(0.0));
-        line(if i == 0 { "CATALOGUE" } else { "" }, r, ink)
+        col()
+            .w_full()
+            .gap(2.0)
+            .child(line(if i == 0 { "MODELS" } else { "" }, r, ink))
+            .child(model_details(s, i, m, ink))
     };
     let state_el = |t: String| {
         row().h(24.0).center_y().min_w(0.0).child(
@@ -774,6 +999,18 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
             ctl = ctl.child(act("resume", "↓", "resume", ModelAction::Resume));
         } else {
             ctl = ctl.child(act("get", "↓", "get", ModelAction::Download));
+        }
+        if ready && !m.daily {
+            match &m.needs {
+                None => {
+                    let key = m.model.clone();
+                    ctl = ctl.child(
+                        button(&format!("model-use-{i}"), "●", "use", ink)
+                            .on_press(move |s: &mut Studio| settings::use_model(s, key.clone())),
+                    );
+                }
+                Some(why) => ctl = ctl.child(state_note(why, ink)),
+            }
         }
         if m.daily && ready {
             ctl = ctl.child(state_note("in use · can't delete", ink));

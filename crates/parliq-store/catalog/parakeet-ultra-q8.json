@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "id": "parakeet-ultra-q8",
+  "display_name": "Parakeet Ultra (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-4.0",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "moondream/parakeet-ultra",
+    "upstream_sha": "73175eb",
+    "export_repo": "handy-computer/parakeet-ultra-gguf",
+    "export_sha": "a1539be1b849ea7463b88343e5277b373d0c4ea9"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "bg",
+      "hr",
+      "cs",
+      "da",
+      "nl",
+      "en",
+      "et",
+      "fi",
+      "fr",
+      "de",
+      "el",
+      "hu",
+      "it",
+      "lv",
+      "lt",
+      "mt",
+      "pl",
+      "pt",
+      "ro",
+      "ru",
+      "sk",
+      "sl",
+      "es",
+      "sv",
+      "uk"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": false
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "tdt-0.6b-ultra"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "parakeet-ultra-Q8_0.gguf",
+      "bytes": 740363168,
+      "sha256": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59"
+    }
+  ],
+  "root_sha256": "8ce868b6a398a4288248f4fa8b40c7a2cb9798b8660669fcc63dc56eaba96d74",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 1.8,
+        "language": "en",
+        "dataset": "LibriSpeech test-clean",
+        "source": "transcribe.cpp's published conversion benchmark (021aa17d, CUDA, batch 8), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~33x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); Parakeet v3's figure (same speed on Hex's Vulkan GPU)"
+    },
+    "source_url": "https://huggingface.co/handy-computer/parakeet-ultra-gguf/tree/a1539be1b849ea7463b88343e5277b373d0c4ea9"
+  }
+}

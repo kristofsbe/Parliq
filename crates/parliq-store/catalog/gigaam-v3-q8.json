@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "gigaam-v3-q8",
+  "display_name": "GigaAM v3 (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "gigaam",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "MIT",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "ai-sage/GigaAM-v3",
+    "upstream_sha": "ec1dc1f",
+    "export_repo": "handy-computer/gigaam-v3-e2e-rnnt-gguf",
+    "export_sha": "3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/resolve/3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "ru"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": false
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "gigaam",
+      "variant": "q8_0",
+      "stt_variant": "gigaam-v3-e2e-rnnt"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "gigaam-v3-e2e-rnnt-Q8_0.gguf",
+      "bytes": 273724832,
+      "sha256": "78d63b47723b7f8d78c6113a6ef983b5a86e2a86f6c273e1f5cb6967b1c4467a"
+    }
+  ],
+  "root_sha256": "32240cfb2191401231876aae182c059deec4c3cfcfbc35b717fd8ee451aa7fc7",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 5.37,
+        "language": "ru",
+        "dataset": "FLEURS test",
+        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~40x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+    },
+    "source_url": "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/tree/3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d"
+  }
+}

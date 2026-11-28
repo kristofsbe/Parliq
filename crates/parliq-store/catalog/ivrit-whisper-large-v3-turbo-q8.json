@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "ivrit-whisper-large-v3-turbo-q8",
+  "display_name": "ivrit.ai Whisper large-v3-turbo (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "whisper",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by adolan (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "ivrit-ai/whisper-large-v3-turbo",
+    "upstream_sha": "f33172a8",
+    "export_repo": "adolan/ivrit-whisper-large-v3-turbo-gguf",
+    "export_sha": "a12befaff80add995ac6a8fe10cbb7f38438c7b5"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/adolan/ivrit-whisper-large-v3-turbo-gguf/resolve/a12befaff80add995ac6a8fe10cbb7f38438c7b5/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "he"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "whisper",
+      "variant": "q8_0",
+      "stt_variant": "ivrit-whisper-large-v3-turbo"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "ivrit-whisper-large-v3-turbo-Q8_0.gguf",
+      "bytes": 886381536,
+      "sha256": "23756afa3d3c52cd3cb55e259c8373373eba6d19c3858a67531ba2772b7f272f"
+    }
+  ],
+  "root_sha256": "051a1576de61319fd13df44260b81b10bf64baa6e9781e16f910f93c9cbb6cd6",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 18.45,
+        "language": "he",
+        "dataset": "FLEURS test",
+        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~19x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+    },
+    "source_url": "https://huggingface.co/adolan/ivrit-whisper-large-v3-turbo-gguf/tree/a12befaff80add995ac6a8fe10cbb7f38438c7b5"
+  }
+}

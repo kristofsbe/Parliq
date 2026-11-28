@@ -186,7 +186,8 @@ impl Agent {
             settings_lock: Mutex::new(()),
             ops: crate::history_ops::HistoryOps {
                 engine,
-                model: Some(test_model()),
+                model: crate::daily_engine::DailyCell::new(Some(test_model())),
+                others: None,
                 busy: Arc::default(),
                 vocabulary: crate::vocabulary::VocabularyCell::from_revision(None, user_rules),
                 spool_root: dir.join("takes"),

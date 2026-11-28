@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "granite-speech-5-q8",
+  "display_name": "Granite Speech 5.0 (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "granite_speech5_ctc",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "Apache-2.0",
+    "export": "GGUF conversion by 17slever17 (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "ibm-granite/granite-speech-5.0-470m-turboctc",
+    "upstream_sha": "1dd23f46",
+    "export_repo": "17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF",
+    "export_sha": "62f64d9d5ad35989b06caf199cafe7155944a22b"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF/resolve/62f64d9d5ad35989b06caf199cafe7155944a22b/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "en",
+      "fr",
+      "de",
+      "es",
+      "pt",
+      "it",
+      "ja"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": false
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "granite_speech5_ctc",
+      "variant": "q8_0",
+      "stt_variant": "granite-speech-5.0-470m-turboctc"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "granite-speech-5.0-470m-turboctc-multilingual-Q8_0.gguf",
+      "bytes": 505663136,
+      "sha256": "f3efdc05b85b3a764bb5bb7022e69f61cafcecc11605c881c6396a6ed07ec91b"
+    }
+  ],
+  "root_sha256": "0a6a7f10e5ffca803d8e441f07b7a3d69ce79c8a7bebc2fb654ca1e75235ed29",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 4.77,
+        "language": "en",
+        "dataset": "FLEURS test",
+        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~25x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+    },
+    "source_url": "https://huggingface.co/17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF/tree/62f64d9d5ad35989b06caf199cafe7155944a22b"
+  }
+}

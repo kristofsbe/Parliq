@@ -80,6 +80,12 @@ pub struct BenchModelView {
     pub display_name: String,
     pub backend: String,
     pub adapter_id: String,
+    /// The root digest, so Labs' `Make active` can name the model (additive, ADR-110).
+    #[serde(default)]
+    pub sha256: Option<parliq_core::Sha256>,
+    /// Why the agent can't run it as the daily model (`None` = it can).
+    #[serde(default)]
+    pub needs: Option<String>,
 }
 
 /// The Labs pickers in one reply: corpora and models.

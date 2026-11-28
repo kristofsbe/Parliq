@@ -334,6 +334,11 @@ impl LabsHost {
                 display_name: m.manifest.display_name.clone(),
                 backend: m.manifest.backend.clone(),
                 adapter_id: m.manifest.adapter_id.clone(),
+                sha256: Some(m.manifest.root_sha256),
+                needs: crate::daily_engine::needs(
+                    &m.manifest.adapter_id,
+                    crate::daily_engine::DAILY_ADAPTERS,
+                ),
             })
             .collect();
         Ok(BenchChoices { corpora, models })

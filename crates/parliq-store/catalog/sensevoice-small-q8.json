@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "id": "sensevoice-small-q8",
+  "display_name": "SenseVoice Small (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "sensevoice",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "FunASR Model License (card: other)",
+    "export": "GGUF conversion by handy-computer (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "FunAudioLLM/SenseVoiceSmall",
+    "upstream_sha": "unrecorded",
+    "export_repo": "handy-computer/SenseVoiceSmall-gguf",
+    "export_sha": "4a08b8e900b38a977e32eb08d5d0697d6e72ba04"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/handy-computer/SenseVoiceSmall-gguf/resolve/4a08b8e900b38a977e32eb08d5d0697d6e72ba04/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "zh",
+      "yue",
+      "en",
+      "ja",
+      "ko"
+    ],
+    "auto_language_detect": true,
+    "accepts_language_hint": true
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "sensevoice",
+      "variant": "q8_0",
+      "stt_variant": "sensevoice-small"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "SenseVoiceSmall-Q8_0.gguf",
+      "bytes": 252684608,
+      "sha256": "6c759ee4c9748c9b3f7a5a60ca74f0f7e685fb9d45d1378fce7cfd62f59adf29"
+    }
+  ],
+  "root_sha256": "b1befaf097168ba66d9396eb9e38fc4034348be56507b18ae2400f81c5a57024",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "cer",
+        "percent": 10.12,
+        "language": "zh",
+        "dataset": "FLEURS test",
+        "source": "transcribe.cpp benchmark record (7045d1c, legacy-published), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+      }
+    ],
+    "speed": {
+      "realtime": "~72x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+    },
+    "source_url": "https://huggingface.co/handy-computer/SenseVoiceSmall-gguf/tree/4a08b8e900b38a977e32eb08d5d0697d6e72ba04"
+  }
+}

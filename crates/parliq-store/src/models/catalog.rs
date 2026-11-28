@@ -18,11 +18,6 @@ const MANIFESTS: &[&str] = &[
     // The same export unquantized: the CUDA EP candidate on Linux (M8), because the INT8
     // graph's quantize/integer-matmul nodes stay on the CPU under CUDA (ADR-094).
     include_str!("../../catalog/nemotron-en-ort-1120ms-fp32.json"),
-    // transcribe.cpp GGUF models (04 §6.2 "GGUF models"): one file each, pinned like Hex's
-    // `src/transcription/artifacts.rs` at 4c07a74. On macOS they run in the daily worker.
-    include_str!("../../catalog/parakeet-v3-q8.json"),
-    include_str!("../../catalog/whisper-large-v3-turbo-q8.json"),
-    include_str!("../../catalog/qwen3-asr-0.6b-q8.json"),
 ];
 
 /// `source.export_repo` of a model converted on the developer's machine (tools/convert):
@@ -33,12 +28,16 @@ pub const LOCAL_EXPORT: &str = "parliq-local-convert";
 pub const KNOWN_ADAPTERS: &[&str] = &[
     "coreml-nemotron-en-v2",
     "ort-nemotron-en-sherpa",
-    "transcribe-cpp-gguf",
+    super::gguf::ADAPTER_ID,
 ];
 
-/// Every compiled-in manifest. A malformed one is a build bug, caught by the tests.
+/// Every compiled-in manifest (the GGUF list from `catalog_gguf.rs` after these). A
+/// malformed one is a build bug, caught by the tests.
 pub fn all() -> impl Iterator<Item = Manifest> {
-    MANIFESTS.iter().filter_map(|t| Manifest::parse(t).ok())
+    MANIFESTS
+        .iter()
+        .chain(super::catalog_gguf::MANIFESTS)
+        .filter_map(|t| Manifest::parse(t).ok())
 }
 
 pub fn get(id: &ModelId) -> Option<Manifest> {
@@ -58,12 +57,28 @@ mod tests {
     // downloadable over HTTPS (a local conversion is installed with `model import`, ADR-104).
     #[test]
     fn catalog_is_valid() {
-        assert_eq!(all().count(), MANIFESTS.len());
-        for t in MANIFESTS {
+        let texts: Vec<&str> = MANIFESTS
+            .iter()
+            .chain(super::super::catalog_gguf::MANIFESTS)
+            .copied()
+            .collect();
+        assert_eq!(all().count(), texts.len());
+        let mut ids: Vec<String> = all().map(|m| m.id.to_string()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), texts.len(), "catalog ids are unique");
+        for t in texts {
             let m = Manifest::parse(t).unwrap();
             assert!(KNOWN_ADAPTERS.contains(&m.adapter_id.as_str()), "{}", m.id);
             let local = m.source.export_repo.as_deref() == Some(LOCAL_EXPORT);
             assert_eq!(m.download.is_some(), !local, "{}", m.id);
+            if m.adapter_id == super::super::gguf::ADAPTER_ID {
+                // ADR-111: every GGUF entry meets the transcribe.cpp contract and names the
+                // source of its license and figures.
+                super::super::gguf::validate(&m).unwrap_or_else(|e| panic!("{}: {e}", m.id));
+                assert!(m.card.as_ref().is_some_and(|c| c.source_url.is_some()));
+                assert!(!m.license.upstream.trim().is_empty());
+            }
         }
         let d = get(&default_model()).unwrap();
         assert_eq!(d.audio.lead_in_ms, 160);

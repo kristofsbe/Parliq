@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "underdog-bark-3-clean-q8",
+  "display_name": "Underdog Bark 3.0 Clean (Q8_0, transcribe.cpp)",
+  "adapter_id": "transcribe-cpp-gguf",
+  "family": "parakeet",
+  "backend": "transcribe-cpp",
+  "license": {
+    "upstream": "CC-BY-4.0",
+    "export": "GGUF conversion by joshthomasdev (license per its card)"
+  },
+  "source": {
+    "upstream_repo": "ConwayResearch/Underdog-Bark-3.0-Clean",
+    "upstream_sha": "unrecorded",
+    "export_repo": "joshthomasdev/underdog-bark-3.0-clean-gguf",
+    "export_sha": "868701fd53d62c59d759ed1d79e095118f3fa7b9"
+  },
+  "download": {
+    "base_url": "https://huggingface.co/joshthomasdev/underdog-bark-3.0-clean-gguf/resolve/868701fd53d62c59d759ed1d79e095118f3fa7b9/"
+  },
+  "capabilities": {
+    "streaming": "none",
+    "languages": [
+      "en"
+    ],
+    "auto_language_detect": false,
+    "accepts_language_hint": false
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "lead_in_ms": 160
+  },
+  "decoder_config": {
+    "gguf": {
+      "architecture": "parakeet",
+      "variant": "q8_0",
+      "stt_variant": "tdt-0.6b-bark-3.0-clean"
+    }
+  },
+  "artifacts": [
+    {
+      "role": "gguf",
+      "path": "underdog-bark-3.0-clean-Q8_0.gguf",
+      "bytes": 739508480,
+      "sha256": "42ec2f70a3d14842e322391baf5186b2829f271cc7e396aed25580135ae46fae"
+    }
+  ],
+  "root_sha256": "0c34103a89fa2b8f1ceb4a3662477ed020edce9d6999f2f582f7b677b35d77a0",
+  "card": {
+    "error_rates": [
+      {
+        "metric": "wer",
+        "percent": 1.71,
+        "language": "en",
+        "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); dataset and conditions not recorded"
+      }
+    ],
+    "speed": {
+      "realtime": "~33x",
+      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+    },
+    "source_url": "https://huggingface.co/joshthomasdev/underdog-bark-3.0-clean-gguf/tree/868701fd53d62c59d759ed1d79e095118f3fa7b9"
+  }
+}
