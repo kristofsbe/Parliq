@@ -1128,3 +1128,54 @@ fn login_item_and_quit_when_idle_are_served() {
     );
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+// review 2026-11-28 B20: connection cap refuses excess clients before spawning a thread,
+// frees slots on disconnect, and ConnSlot releases on panic without leaking.
+#[test]
+fn connection_cap_refuses_excess_and_slot_releases_on_panic() {
+    let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let slot = crate::ipc::ConnSlot::try_acquire(&live, 1).expect("slot 1");
+    assert!(crate::ipc::ConnSlot::try_acquire(&live, 1).is_none());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _s = slot;
+        panic!("simulated ipc handler panic");
+    }));
+    assert!(panicked.is_err());
+    assert_eq!(
+        live.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "ConnSlot must release on panic"
+    );
+    assert!(crate::ipc::ConnSlot::try_acquire(&live, 1).is_some());
+
+    // Live server: 8 connections succeed; 9th gets Busy immediately; dropping one lets a new one in.
+    let agent = Agent::start();
+    let mut clients: Vec<Client> = (0..8)
+        .map(|_| {
+            let mut c = agent.client();
+            assert!(matches!(c.hello(1), ServerHello::Welcome(_)));
+            c
+        })
+        .collect();
+    let mut excess = agent.client();
+    let reply: ServerHello = read_json(&mut excess.0).unwrap();
+    assert!(matches!(
+        reply,
+        ServerHello::Error {
+            code: ErrorCode::Busy,
+            ..
+        }
+    ));
+    drop(clients.pop());
+    // Wait briefly for the closed reader thread to drop its ConnSlot.
+    let mut accepted = false;
+    for _ in 0..40 {
+        let mut c = agent.client();
+        if matches!(c.hello(1), ServerHello::Welcome(_)) {
+            accepted = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(accepted, "slot freed after client disconnected");
+}

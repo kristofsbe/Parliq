@@ -401,6 +401,31 @@ impl Context {
     }
 }
 
+/// RAII slot for one active IPC connection; guarantees the counter is released on normal
+/// exit, spawn failure, or panic (review 2026-11-28 B20).
+pub(crate) struct ConnSlot(Arc<AtomicUsize>);
+
+impl ConnSlot {
+    pub(crate) fn try_acquire(live: &Arc<AtomicUsize>, cap: usize) -> Option<Self> {
+        let mut n = live.load(Ordering::Acquire);
+        loop {
+            if n >= cap {
+                return None;
+            }
+            match live.compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(Self(live.clone())),
+                Err(seen) => n = seen,
+            }
+        }
+    }
+}
+
+impl Drop for ConnSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Starts the accept thread.
 pub fn spawn<T: IpcTransport + 'static>(
     mut transport: T,
@@ -411,7 +436,7 @@ pub fn spawn<T: IpcTransport + 'static>(
         .name("parliq-ipc-accept".into())
         .spawn(move || {
             loop {
-                let (conn, peer) = match transport.accept() {
+                let (mut conn, peer) = match transport.accept() {
                     Ok(c) => c,
                     Err(error) => {
                         tracing::warn!(%error, "ipc accept failed");
@@ -419,14 +444,26 @@ pub fn spawn<T: IpcTransport + 'static>(
                         continue;
                     }
                 };
-                let (ctx, live) = (ctx.clone(), live.clone());
+                // Review 2026-11-28 B20: enforce MAX_CONNECTIONS before spawning a thread.
+                let Some(slot) = ConnSlot::try_acquire(&live, MAX_CONNECTIONS) else {
+                    let _ = conn.set_write_timeout(Some(Duration::from_millis(100)));
+                    let _ = parliq_ipc::write_json(
+                        &mut conn,
+                        &ServerHello::Error {
+                            code: ErrorCode::Busy,
+                            message: "too many clients".into(),
+                        },
+                    );
+                    conn.shutdown();
+                    continue;
+                };
+                let ctx = ctx.clone();
                 let spawned = std::thread::Builder::new()
                     .name("parliq-ipc-conn".into())
                     .spawn(move || {
-                        let n = live.fetch_add(1, Ordering::AcqRel) + 1;
+                        let _slot = slot;
                         tracing::debug!(uid = peer.uid, pid = ?peer.pid, "ipc client");
-                        serve(conn, &ctx, n > MAX_CONNECTIONS);
-                        live.fetch_sub(1, Ordering::AcqRel);
+                        serve(conn, &ctx);
                     });
                 if let Err(error) = spawned {
                     tracing::warn!(%error, "ipc connection thread failed to start");
@@ -462,7 +499,7 @@ fn send<C: IpcConn>(w: &Writer<C>, frame: &ServerFrame) -> Result<(), FrameError
 }
 
 /// One client, from handshake to close.
-fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
+fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>) {
     let _ = conn.set_write_timeout(Some(WRITE_TIMEOUT));
     let _ = conn.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let refuse = |conn: &mut C, code, message: String| {
@@ -476,9 +513,6 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
         }
         Err(e) => return refuse(&mut conn, ErrorCode::Malformed, e.to_string()),
     };
-    if busy {
-        return refuse(&mut conn, ErrorCode::Busy, "too many clients".into());
-    }
     let (major, minor) = match parliq_ipc::negotiate(&hello) {
         Ok(v) => v,
         Err((code, message)) => return refuse(&mut conn, code, message),
@@ -537,6 +571,7 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
             // system is wedged: answered on its own thread, so the connection's other
             // requests (settings, models, the meter) never queue behind it.
             Ok(frame) if matches!(frame.request, IpcRequest::ListInputDevices) => {
+                let req_id = frame.request_id.clone();
                 let (c, w, id) = (ctx.clone(), writer.clone(), frame.request_id);
                 let spawned = std::thread::Builder::new()
                     .name("parliq-ipc-devices".into())
@@ -553,8 +588,9 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
                 if spawned.is_ok() {
                     continue;
                 }
+                // Review 2026-11-28 B20: preserve the caller's request_id on spawn failure.
                 (
-                    String::new(),
+                    req_id,
                     IpcResponse::error(ErrorCode::Busy, "no thread for the device list"),
                 )
             }
