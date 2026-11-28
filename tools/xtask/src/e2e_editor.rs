@@ -3,8 +3,8 @@
 //! its harness helpers.
 
 use super::{
-    Check, Session, check, clipboard, held_take, kill_agent, launch, play, run_db, say_fixture,
-    words,
+    Check, Session, check, clipboard, close_textedit, held_take, kill_agent, launch, play, run_db,
+    say_fixture, words,
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -287,7 +287,7 @@ pub(super) fn realtime_parity(
     takes: &mut Vec<Value>,
 ) -> Result<()> {
     let (wav, _, sha) = say_fixture(root, "5s")?;
-    let run = |s: &mut Session, rt: bool| -> Result<(Value, usize)> {
+    let run = |s: &mut Session, rt: bool| -> Result<(Value, usize, Vec<Value>)> {
         s.send(&json!({ "output": { "realtime": rt } }))?;
         std::thread::sleep(Duration::from_millis(1_500));
         let from = s.events.len();
@@ -296,11 +296,61 @@ pub(super) fn realtime_parity(
             .iter()
             .filter(|e| e.get("preview").is_some())
             .count();
-        Ok((t, previews))
+        Ok((t, previews, s.events[from..].to_vec()))
     };
-    let (a, pa) = run(s, false)?;
-    let (b, pb) = run(s, true)?;
-    let (c, pc) = run(s, false)?;
+    let (a, pa, ea) = run(s, false)?;
+    let (b, pb, eb) = run(s, true)?;
+    let (c, pc, ec) = run(s, false)?;
+    // 13 §2.9 step 4: with RT on, the final text (cleaned: it differs from the live raw
+    // text) holds the bubble for 600 ms before the outcome line; never with RT off.
+    let beat = |events: &[Value], t: &Value| {
+        events
+            .iter()
+            .find(|e| e["final_beat"]["gesture"] == t["gesture"])
+            .cloned()
+    };
+    let done_at = |events: &[Value], t: &Value| {
+        events
+            .iter()
+            .find(|e| e["hud"] == "done" && e["gesture"] == t["gesture"])
+            .and_then(|e| e["t_ns"].as_u64())
+    };
+    let bb = beat(&eb, &b);
+    let gap_ms = match (&bb, done_at(&eb, &b)) {
+        (Some(x), Some(done)) => x["t_ns"]
+            .as_u64()
+            .map(|t| done.saturating_sub(t) as f64 / 1e6),
+        _ => None,
+    };
+    checks.push(check(
+        "final_text_beat_600ms",
+        bb.as_ref()
+            .is_some_and(|x| x["final_beat"]["text"] == b["text"].as_str().unwrap_or("").trim())
+            && gap_ms.is_some_and(|g| (580.0..1_500.0).contains(&g)),
+        format!(
+            "beat {:?}, beat → outcome line {gap_ms:?} ms",
+            bb.map(|x| x["final_beat"].clone())
+        ),
+    ));
+    checks.push(check(
+        "no_beat_without_rt",
+        beat(&ea, &a).is_none() && beat(&ec, &c).is_none(),
+        "",
+    ));
+    // The beat starts after the take settled (its report follows the delivery): the paste
+    // never waits for the display.
+    let take_at = eb.iter().position(|e| e["take"]["gesture"] == b["gesture"]);
+    let beat_at = eb
+        .iter()
+        .position(|e| e["final_beat"]["gesture"] == b["gesture"]);
+    checks.push(check(
+        "beat_after_delivery",
+        b["outcome"] == "inserted" && matches!((take_at, beat_at), (Some(t), Some(x)) if t < x),
+        format!(
+            "take event #{take_at:?}, beat #{beat_at:?}, {}",
+            b["outcome"]
+        ),
+    ));
     checks.push(check(
         "previews_only_with_rt",
         pa == 0 && pc == 0 && pb >= 2 && b["previews"].as_u64().unwrap_or(0) >= 2,
@@ -321,6 +371,279 @@ pub(super) fn realtime_parity(
         format!("{} {} {}", a["outcome"], b["outcome"], c["outcome"]),
     ));
     takes.extend([a, b, c]);
+    Ok(())
+}
+
+/// The newest editor Send attempt's target app in the run's History.
+fn last_send_target() -> Option<String> {
+    sqlite_json(
+        "SELECT target_bundle_id AS bundle FROM delivery_attempts \
+         WHERE source = 'send' ORDER BY created_at_ms DESC LIMIT 1",
+    )
+    .first()
+    .and_then(|r| r["bundle"].as_str().map(str::to_owned))
+}
+
+fn screenshot(dir: &Path, name: &str) {
+    let _ = std::process::Command::new("screencapture")
+        .args(["-x", "-C"])
+        .arg(dir.join(name))
+        .status();
+}
+
+/// `editor-picker` (13 §3.2 `→ app ▾`, §2.8 `⌘↩`; AC-8.3): editor mode freezes the target
+/// as the destination; the title's picker lists the running apps (TextEdit and the target,
+/// never Parliq); picking TextEdit makes Send activate and deliver there, not to the
+/// target. Then, with TextEdit quit, a Send to it fails activation: the draft stays, the
+/// picker opens by itself, and picking the target delivers the draft there exactly once.
+pub(super) fn editor_picker(
+    s: &mut Session,
+    root: &Path,
+    dir: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let hello = root.join("fixtures/e2e/hello.wav");
+    let target = crate::perf::build_target_app(root)?;
+    let log = dir.join("target.jsonl");
+    // TextEdit is open (the runner opened it); the target comes in front of it.
+    crate::perf::launch_target(&target, &log)?;
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(&json!({ "output": { "editor_mode": true } }))?;
+    s.until("editor mode on", |v| v["output"]["editor_mode"] == true)?;
+    let t = held_take(s, &hello, true, 0)?;
+    let first = t["text"].as_str().unwrap_or_default().trim().to_owned();
+    checks.push(check(
+        "take_in_editor",
+        t["editor"] == "mode" && !first.is_empty(),
+        format!("{} {:?}", t["editor"], first),
+    ));
+    takes.push(t);
+    let snap = snapshot(s)?;
+    let target_bundle = snap["destination"]["bundle_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    checks.push(check(
+        "destination_frozen_target",
+        target_bundle.contains("parliq") && target_bundle.contains("target"),
+        snap["destination"].to_string(),
+    ));
+
+    // The title's `→ app ▾` opens the running-apps list.
+    s.send(&json!({ "editor": "picker" }))?;
+    std::thread::sleep(Duration::from_millis(600));
+    let snap = snapshot(s)?;
+    let listed: Vec<String> = snap["picker"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter_map(|b| b.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    checks.push(check(
+        "picker_lists_running_apps",
+        listed.iter().any(|b| b == "com.apple.TextEdit")
+            && listed.contains(&target_bundle)
+            && !listed.iter().any(|b| b.starts_with("app.parliq.agent")),
+        format!("{listed:?}"),
+    ));
+    screenshot(dir, "editor-picker.png");
+    std::thread::sleep(Duration::from_millis(1_500));
+    s.send(&json!({ "editor": "pick", "bundle": "com.apple.TextEdit" }))?;
+    let picked = editor(s, "destination")?;
+    let snap = snapshot(s)?;
+    checks.push(check(
+        "picked_textedit",
+        picked["bundle_id"] == "com.apple.TextEdit"
+            && snap["destination"]["bundle_id"] == "com.apple.TextEdit"
+            && snap["picker"].is_null(),
+        format!("{picked} {}", snap["destination"]),
+    ));
+    std::thread::sleep(Duration::from_millis(1_000));
+    screenshot(dir, "editor-picked.png");
+
+    // ⌘↩: TextEdit is activated (the one activation Parliq performs) and receives the draft.
+    s.send(&json!({ "editor": "send" }))?;
+    let sent = s.until("editor send result", |v| v.get("sent").is_some())?;
+    std::thread::sleep(Duration::from_millis(800));
+    let (changes, _) = crate::perf::read_target(&log);
+    checks.push(check(
+        "send_went_to_picked_app",
+        matches!(
+            sent["sent"]["outcome"].as_str(),
+            Some("inserted" | "unconfirmed")
+        ) && last_send_target().as_deref() == Some("com.apple.TextEdit"),
+        format!("{} → {:?}", sent["sent"], last_send_target()),
+    ));
+    checks.push(check(
+        "target_not_sent_to",
+        changes.is_empty(),
+        format!("{} target changes", changes.len()),
+    ));
+    std::thread::sleep(Duration::from_millis(1_000));
+    screenshot(dir, "editor-picker-sent.png");
+
+    // A Send whose activation fails keeps the draft and opens the picker (13 §2.8).
+    close_textedit();
+    std::thread::sleep(Duration::from_millis(1_000));
+    crate::perf::focus_target(&target);
+    let t = held_take(s, &hello, true, 0)?;
+    let second = t["text"].as_str().unwrap_or_default().trim().to_owned();
+    takes.push(t);
+    let snap = snapshot(s)?;
+    checks.push(check(
+        "pick_holds_for_later_takes",
+        snap["destination"]["bundle_id"] == "com.apple.TextEdit",
+        snap["destination"].to_string(),
+    ));
+    s.send(&json!({ "editor": "send" }))?;
+    let sent = s.until("editor send result", |v| v.get("sent").is_some())?;
+    std::thread::sleep(Duration::from_millis(1_000));
+    let snap = snapshot(s)?;
+    let listed: Vec<String> = snap["picker"]
+        .as_array()
+        .map(|l| {
+            l.iter()
+                .filter_map(|b| b.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    checks.push(check(
+        "failed_send_keeps_draft_and_opens_picker",
+        sent["sent"]["outcome"]
+            .as_str()
+            .is_some_and(|o| o.starts_with("failed"))
+            && snap["visible"] == true
+            && snap["text"].as_str().is_some_and(|x| x.trim() == second)
+            && listed.contains(&target_bundle),
+        format!("{} · {}", sent["sent"], snap),
+    ));
+    screenshot(dir, "editor-picker-after-failed-send.png");
+    std::thread::sleep(Duration::from_millis(1_500));
+    s.send(&json!({ "editor": "pick", "bundle": target_bundle }))?;
+    editor(s, "destination")?;
+    s.send(&json!({ "editor": "send" }))?;
+    let sent = s.until("editor send result", |v| v.get("sent").is_some())?;
+    std::thread::sleep(Duration::from_millis(800));
+    let (changes, _) = crate::perf::read_target(&log);
+    let pasted: Vec<&str> = changes.iter().map(|c| c.inserted.as_str()).collect();
+    checks.push(check(
+        "repicked_target_gets_draft_once",
+        sent["sent"]["outcome"] == "inserted" && pasted.len() == 1 && pasted[0].trim() == second,
+        format!("{} {pasted:?}", sent["sent"]),
+    ));
+    s.send(&json!({ "output": { "editor_mode": false } }))?;
+    crate::perf::quit_target();
+    Ok(())
+}
+
+/// `editor-preview` (13 §3.2, §2.8 step 2; AC-8.6, AC-9.2): with editor mode and realtime
+/// on, the live preview is drawn at the editor's caret (after the text already there, not
+/// on a line under it), it's never in the document or its autosave, and the take inserted
+/// at the end is byte-identical to the same fixture dictated with realtime off.
+pub(super) fn editor_preview(
+    s: &mut Session,
+    root: &Path,
+    dir: &Path,
+    checks: &mut Vec<Check>,
+    takes: &mut Vec<Value>,
+) -> Result<()> {
+    let (wav, _, sha) = say_fixture(root, "5s")?;
+    let target = crate::perf::build_target_app(root)?;
+    let log = dir.join("target.jsonl");
+    crate::perf::launch_target(&target, &log)?;
+    std::thread::sleep(Duration::from_millis(800));
+    s.send(&json!({ "output": { "editor_mode": true, "realtime": false } }))?;
+    s.until("editor mode on", |v| v["output"]["editor_mode"] == true)?;
+    std::thread::sleep(Duration::from_millis(1_000));
+    // Take A, realtime off: the editor's first paragraph, so the caret moves past it.
+    let a = held_take(s, &wav, true, 0)?;
+    let doc_a = snapshot(s)?["text"].as_str().unwrap_or_default().to_owned();
+
+    s.send(&json!({ "output": { "realtime": true } }))?;
+    s.until("realtime on", |v| v["output"]["realtime"] == true)?;
+    std::thread::sleep(Duration::from_millis(1_500));
+    let from = s.events.len();
+    s.edge("down")?;
+    s.hud("listening")?;
+    let player = play(&wav)?;
+    std::thread::sleep(Duration::from_millis(3_200));
+    let mid = snapshot(s)?;
+    screenshot(dir, "editor-preview-caret.png");
+    ensure!(
+        player.wait_with_output()?.status.success(),
+        "fixture playback failed"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    s.edge("up")?;
+    let b = s.take()?;
+    s.hud("hidden")?;
+    let at = mid["preview_at"].as_array().map(|p| {
+        (
+            p.first().and_then(Value::as_f64).unwrap_or(-1.0),
+            p.get(1).and_then(Value::as_f64).unwrap_or(-1.0),
+        )
+    });
+    checks.push(check(
+        "preview_drawn_at_caret",
+        mid["preview"].is_object()
+            && at.is_some_and(|(x, y)| (24.0..500.0).contains(&x) && (24.0..300.0).contains(&y)),
+        format!(
+            "preview_at {:?} preview {}",
+            mid["preview_at"], mid["preview"]
+        ),
+    ));
+    // The caret sits after take A's text, so the preview isn't at the text's first glyph.
+    checks.push(check(
+        "preview_follows_the_caret",
+        at.is_some_and(|(x, y)| x > 40.0 || y > 40.0),
+        format!("{at:?}"),
+    ));
+    checks.push(check(
+        "preview_not_in_document",
+        mid["text"].as_str() == Some(doc_a.as_str()),
+        format!("{:?} vs {doc_a:?}", mid["text"]),
+    ));
+    let saved_mid = s.events[from..]
+        .iter()
+        .take_while(|e| e.get("take").is_none())
+        .filter(|e| e["editor"].get("saved").is_some())
+        .count();
+    checks.push(check(
+        "preview_never_autosaved",
+        saved_mid == 0,
+        format!("{saved_mid} saves during the take"),
+    ));
+    let doc = snapshot(s)?["text"].as_str().unwrap_or_default().to_owned();
+    let same = a["text"] == b["text"] && a["raw_text"] == b["raw_text"];
+    checks.push(check(
+        "take_text_identical_rt_on_off",
+        same && a["text"].as_str().is_some_and(|t| !t.is_empty()),
+        format!(
+            "off {:?} | on {:?} (wav sha256 {sha})",
+            a["text"], b["text"]
+        ),
+    ));
+    checks.push(check(
+        "inserted_at_caret_after_preview",
+        doc == format!(
+            "{} {}",
+            doc_a,
+            b["text"].as_str().unwrap_or_default().trim()
+        ),
+        format!("{doc:?}"),
+    ));
+    let (changes, _) = crate::perf::read_target(&log);
+    checks.push(check(
+        "nothing_posted",
+        changes.is_empty(),
+        format!("{} changes", changes.len()),
+    ));
+    takes.extend([a, b]);
+    s.send(&json!({ "output": { "editor_mode": false, "realtime": false } }))?;
+    crate::perf::quit_target();
     Ok(())
 }
 

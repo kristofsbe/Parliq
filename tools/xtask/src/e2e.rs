@@ -1670,7 +1670,7 @@ fn take_ids(db: &Path) -> Result<Vec<String>> {
 }
 
 /// Scenarios, for usage and errors.
-pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, studio-models, stale-grant, onboarding, editor-draft, editor-recover, realtime-parity";
+pub const SCENARIOS: &str = "hello, clipboard-during-hold, settings-live, long-take, cleanup-fillers, per-app-style, first-word-cold, first-word-warm, onset-cold, draft-secure-field, cancel, warming-model, recover-after-kill, quit-drain, cold-after-park, pressure-park, pressure-dispatch, retention, studio-history, studio-actions, studio-labs, vocabulary, studio-polly, studio-vocabulary, studio-settings, studio-models, stale-grant, onboarding, editor-draft, editor-recover, editor-picker, editor-preview, realtime-parity";
 
 /// `rune_hud`: run the agent with the Rune overlay instead of the Core Animation HUD (the
 /// Windows/Linux renderer, ADR-040), to see the shared HUD logic drawn by Rune.
@@ -1823,6 +1823,7 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             "stale-grant",
             "editor-draft",
             "editor-recover",
+            "editor-preview",
         ]
         .contains(&scenario)
         {
@@ -2087,6 +2088,10 @@ pub fn e2e(scenario: &str, profile: Profile, rune_hud: bool) -> Result<()> {
             }
             "editor-recover" => editor::editor_recover(&mut s, &app, &root, &dir, &mut checks)?,
             "realtime-parity" => editor::realtime_parity(&mut s, &root, &mut checks, &mut takes)?,
+            "editor-picker" => editor::editor_picker(&mut s, &root, &dir, &mut checks, &mut takes)?,
+            "editor-preview" => {
+                editor::editor_preview(&mut s, &root, &dir, &mut checks, &mut takes)?
+            }
             "first-word-cold" => {
                 // Speak right at the press, without waiting for `listening`.
                 let t = held_take(&mut s, &hello, false, 0)?;
