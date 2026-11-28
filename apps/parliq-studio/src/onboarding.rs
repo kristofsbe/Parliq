@@ -169,7 +169,12 @@ impl Onboarding {
                 .models
                 .iter()
                 .any(|m| m.daily && matches!(m.availability, ModelAvailability::Ready { .. })),
-            Row::TryIt => self.try_take.is_some(),
+            // screen review 2026-11-28 #3: "try it" ticks only once its transcript has
+            // actually landed, not while the take is still capturing or finishing.
+            Row::TryIt => self
+                .try_text
+                .as_ref()
+                .is_some_and(|t| !t.final_text.is_empty()),
             // Already on (an earlier setup, or System Settings) needs no answer.
             Row::Login => self.login_ok || pane.login == Some(parliq_ipc::LoginItemState::Enabled),
         }
@@ -199,14 +204,14 @@ impl Onboarding {
     }
 
     /// What the list keeps in view: an open repair confirmation, else the current step, and
-    /// once every row is settled the "try it" row (again when its raw and final text land).
-    /// The flag tells two states of one element apart.
+    /// once every row is settled the last row so row 08 sits cleanly above the scroll fade
+    /// (screen review 2026-11-28 #13).
     fn in_view(&self, pane: &SettingsPane) -> Option<(String, bool)> {
         match pane.confirm_repair {
             Some(c) => Some((format!("repair-confirm-{c:?}"), false)),
             None => match Row::ALL.get(self.step(pane).wrapping_sub(1)) {
                 Some(r) => Some((format!("onb-{}", r.slug()), false)),
-                None => Some(("onb-try".to_owned(), self.try_text.is_some())),
+                None => Some(("onb-login".to_owned(), true)),
             },
         }
     }
@@ -301,5 +306,47 @@ pub fn grant_word(v: Option<&CapabilityView>) -> &'static str {
         Some(GrantState::Denied) => "denied",
         Some(GrantState::Restricted) => "restricted",
         Some(GrantState::Unknown) => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // screen review 2026-11-28 #3 & #13: Row::TryIt stays undone until final_text lands,
+    // and completing the checklist keeps row 08 (onb-login) scrolled into view.
+    #[test]
+    fn try_it_waits_for_final_text_and_complete_reveals_login() {
+        let mut o = Onboarding::default();
+        let pane = SettingsPane::default();
+        let take = TakeId::new();
+        assert!(o.take_committed(take));
+        assert!(!o.done(Row::TryIt, &pane));
+        o.try_text = Some(TryText {
+            raw: String::new(),
+            final_text: String::new(),
+            outcome: "pending".into(),
+        });
+        assert!(!o.done(Row::TryIt, &pane));
+        o.try_text = Some(TryText {
+            raw: "omarchy runs".into(),
+            final_text: "Omarchy runs.".into(),
+            outcome: "pasted ✓".into(),
+        });
+        assert!(o.done(Row::TryIt, &pane));
+
+        for r in [
+            Row::Microphone,
+            Row::Accessibility,
+            Row::InputMonitoring,
+            Row::TalkKey,
+            Row::WarmMic,
+            Row::Model,
+            Row::Login,
+        ] {
+            o.skipped.insert(r);
+        }
+        assert!(o.complete(&pane));
+        assert_eq!(o.in_view(&pane), Some(("onb-login".to_owned(), true)));
     }
 }

@@ -71,6 +71,13 @@ pub enum Detail {
 
 pub enum Audio {
     None,
+    /// Waveform preview loaded on select, before Play exports a playback WAV
+    /// (screen review 2026-11-28 #15).
+    WaveOnly {
+        take: TakeId,
+        wave: String,
+        duration_ms: u64,
+    },
     Loading(TakeId),
     Ready {
         take: TakeId,
@@ -144,6 +151,9 @@ pub struct Studio {
     /// The agent stored a held override: copy that version's text once its detail lands
     /// (13 §2.6 step 4: apply outside the editor copies; nothing is re-pasted).
     pending_copy: Option<TranscriptVersionId>,
+    /// An in-flight re-run `(take, previous version count)` so the "re-run: the agent is
+    /// transcribing…" notice updates when the new version arrives (screen review 2026-11-28 #8).
+    pending_rerun: Option<(TakeId, usize)>,
     /// An agent event changed History: re-read the list (and the open take) once.
     stale: Option<Option<TakeId>>,
     /// Held edits applied and copied, and tab switches from the agent, this session
@@ -195,6 +205,7 @@ impl Studio {
             export,
             waker: None,
             pending_copy: None,
+            pending_rerun: None,
             stale: None,
             copied: 0,
             navigated: 0,
@@ -283,6 +294,7 @@ impl Studio {
         }
         self.selected = Some(take);
         self.confirm_delete = None;
+        self.pending_rerun = None;
         self.notice = None;
         self.stop_audio();
         self.detail = Detail::Loading;
@@ -384,6 +396,10 @@ impl Studio {
                     self.notice = Some(match (&req, result) {
                         (AgentRequest::Rerun { .. }, Ok(_)) => {
                             "re-run: the agent is transcribing; the new version appears here".into()
+                        }
+                        (AgentRequest::Rerun { .. }, Err(m)) => {
+                            self.pending_rerun = None;
+                            format!("{what} · {m}")
                         }
                         (
                             AgentRequest::ApplyHeld { take, .. },
@@ -517,6 +533,9 @@ impl Studio {
     /// `Rerun`, through the agent; another model runs in a fresh worker).
     pub fn rerun(&mut self) {
         let Some(d) = self.detail() else { return };
+        let take = d.summary.take;
+        let expected = d.summary.revision;
+        let prev_versions = d.versions.len();
         let model = self.rerun_with.clone();
         let what = match &model {
             Some(m) => {
@@ -531,10 +550,11 @@ impl Studio {
             None => "re-run".to_owned(),
         };
         let req = AgentRequest::Rerun {
-            take: d.summary.take,
-            expected: d.summary.revision,
+            take,
+            expected,
             model,
         };
+        self.pending_rerun = Some((take, prev_versions));
         self.ask(req, &what);
     }
 
@@ -666,6 +686,7 @@ impl Studio {
                 if self.selected != Some(take) {
                     return;
                 }
+                let mut wave_req = None;
                 self.detail = match detail {
                     Ok(Some(d)) => {
                         tracing::info!(
@@ -676,11 +697,53 @@ impl Studio {
                             marks = crate::present::coverage_lines(&d.summary).len(),
                             "take detail loaded"
                         );
+                        // screen review 2026-11-28 #8: clear the stale "re-run: the agent is
+                        // transcribing…" notice once the new version lands.
+                        if self
+                            .pending_rerun
+                            .is_some_and(|(t, prev)| t == take && d.versions.len() > prev)
+                        {
+                            self.pending_rerun = None;
+                            if self
+                                .notice
+                                .as_deref()
+                                .is_some_and(|n| n.starts_with("re-run"))
+                            {
+                                self.notice = Some("re-run complete · new version shown".into());
+                            }
+                        }
+                        // screen review 2026-11-28 #15: fetch the waveform on select so the
+                        // audio strip shows its shape before Play is pressed.
+                        let has_audio = matches!(
+                            &self.audio,
+                            Audio::Ready { take: t, .. }
+                                | Audio::WaveOnly { take: t, .. }
+                                | Audio::Loading(t)
+                                if *t == take
+                        );
+                        if !has_audio && d.audio.state == parliq_store::AudioRowState::Sealed {
+                            wave_req = Some(d.audio);
+                        }
                         Detail::Loaded(d)
                     }
                     Ok(None) => Detail::Failed("this take is gone".into()),
                     Err(e) => Detail::Failed(e),
                 };
+                if let Some(info) = wave_req {
+                    self.backend.send(Request::Waveform { take, info });
+                }
+            }
+            Reply::Waveform { take, wave } => {
+                if self.selected == Some(take)
+                    && matches!(self.audio, Audio::None)
+                    && let Ok((wave, duration_ms)) = wave
+                {
+                    self.audio = Audio::WaveOnly {
+                        take,
+                        wave,
+                        duration_ms,
+                    };
+                }
             }
             Reply::Audio { take, audio } => {
                 if self.selected != Some(take) {
@@ -953,5 +1016,108 @@ mod tests {
         // Forgetting the take removes the cached playback WAV immediately (C6a).
         studio.forget(take);
         assert!(!wav.exists(), "playback WAV must be removed on take delete");
+    }
+
+    // screen review 2026-11-28 #8: the "re-run: the agent is transcribing…" notice updates
+    // to "re-run complete · new version shown" once the take reloads with a new version.
+    #[test]
+    fn rerun_notice_clears_when_new_version_arrives() {
+        use parliq_core::{AudioArtifactId, DumpId, Sha256, TranscriptVersionId};
+        use parliq_store::{
+            AudioInfo, AudioRowState, OutputRowState, TakeRowState, TakeSummary, TranscriptPurpose,
+            VersionDetail,
+        };
+
+        let take = TakeId::new();
+        let make_ver = |ordinal, purpose| VersionDetail {
+            id: TranscriptVersionId::new(),
+            ordinal,
+            purpose,
+            parent: None,
+            created_at_ms: 0,
+            model_id: "nemotron-en".into(),
+            model_sha256: Sha256([0; 32]),
+            rule_revision: 1,
+            raw_text: "hello".into(),
+            clean_text: "Hello.".into(),
+            kept_text: None,
+            clean: CleanData::Absent,
+            timing: serde_json::json!({}),
+        };
+        let make_detail = |versions| {
+            Box::new(TakeDetail {
+                summary: TakeSummary {
+                    take,
+                    dump: DumpId::new(),
+                    ordinal: 0,
+                    revision: 1,
+                    state: TakeRowState::Complete,
+                    output: OutputRowState::Inserted,
+                    audio: AudioRowState::Gone,
+                    capture_start: None,
+                    coverage: None,
+                    start_uncovered_us: None,
+                    sample_ready_us: None,
+                    ready_cue_us: None,
+                    clip_suspected: None,
+                },
+                accepted_at_ms: 1_000,
+                app_name: None,
+                app_bundle_id: None,
+                audio: AudioInfo {
+                    artifact: AudioArtifactId::new(),
+                    state: AudioRowState::Gone,
+                    samples: None,
+                    sha256: None,
+                },
+                key_up_sample: None,
+                fence_sample: None,
+                model: None,
+                settings_revision: 1,
+                rule_revision: 1,
+                timing: serde_json::json!({}),
+                pinned: false,
+                text_purged: false,
+                versions,
+                attempts: vec![],
+            })
+        };
+
+        let link = FakeLink::default();
+        let mut studio = Studio::new(
+            Tab::History,
+            Backend::inline(Box::new(Unavailable("offline".into())), None),
+            Box::new(link.clone()),
+            None,
+        );
+        studio.selected = Some(take);
+        studio.detail = Detail::Loaded(make_detail(vec![make_ver(1, TranscriptPurpose::Original)]));
+
+        studio.rerun();
+        link.events.lock().unwrap().push(LinkEvent::Done {
+            req: AgentRequest::Rerun {
+                take,
+                expected: 1,
+                model: None,
+            },
+            result: Ok(None),
+        });
+        studio.link_events();
+        assert_eq!(
+            studio.notice.as_deref(),
+            Some("re-run: the agent is transcribing; the new version appears here")
+        );
+
+        studio.apply(Reply::Detail {
+            take,
+            detail: Ok(Some(make_detail(vec![
+                make_ver(1, TranscriptPurpose::Original),
+                make_ver(2, TranscriptPurpose::Rerun),
+            ]))),
+        });
+        assert_eq!(
+            studio.notice.as_deref(),
+            Some("re-run complete · new version shown")
+        );
     }
 }

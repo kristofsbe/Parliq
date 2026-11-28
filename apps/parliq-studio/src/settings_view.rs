@@ -60,6 +60,42 @@ pub(crate) fn choices<T: Copy + PartialEq + 'static>(
     r
 }
 
+/// Exclusive key-name chips with the modifier glyph rendered in `MONO_11` (`Parliq Glyphs`)
+/// so `⌃` draws as U+2303 instead of Space Grotesk's caret fallback (screen review 2026-11-28 #18).
+pub(crate) fn key_choices<T: Copy + PartialEq + 'static>(
+    key: &str,
+    options: &[(T, &str, &str)],
+    current: T,
+    ink: Ink,
+    on: impl Fn(&mut Studio, T) + 'static,
+) -> El {
+    let on = Rc::new(on);
+    let mut r = row().gap(6.0).center_y().flex_wrap();
+    for (i, (v, prefix, glyph)) in options.iter().enumerate() {
+        let (v, f) = (*v, on.clone());
+        let active = v == current;
+        let fg = if active { ink.bg } else { ink.fg };
+        let el = row()
+            .key(format!("{key}-{i}"))
+            .h(22.0)
+            .px(8.0)
+            .gap(4.0)
+            .center_y()
+            .border(1.0, ink.border)
+            .role("radio")
+            .label(format!("{prefix} {glyph}"))
+            .child(text((*prefix).to_owned()).font(UI).color(fg).single_line())
+            .child(mono(*glyph, fg))
+            .on_press(move |s: &mut Studio| f(s, v));
+        r = r.child(if active {
+            el.fill(ink.fg)
+        } else {
+            el.hover(ink.hover)
+        });
+    }
+    r
+}
+
 fn line(name: &str, content: El, ink: Ink) -> El {
     row()
         .w_full()
@@ -76,7 +112,7 @@ fn note(s: impl Into<String>, ink: Ink) -> El {
 pub fn settings(s: &Studio, ink: Ink) -> El {
     let p = &s.settings;
     let cur = p.shown();
-    let mut c = col().w_full().gap(10.0).pb(24.0);
+    let mut c = col().w_full().gap(10.0).pb(32.0);
     let status = match (&p.current, s.link.setup().is_some()) {
         (Some((rev, _)), _) => format!("settings r{}", rev.get()),
         (None, true) => "loading settings…".into(),
@@ -84,7 +120,9 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             "read-only: settings change through the agent, which isn't connected".into()
         }
     };
-    c = c.child(
+    // screen review 2026-11-28 #6: keep the header, section jump links and notice pinned
+    // above the scroll viewport so action feedback is visible from any section (e.g. Model).
+    let mut head = col().w_full().gap(6.0).pb(8.0).child(
         row()
             .w_full()
             .gap(8.0)
@@ -92,18 +130,48 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
             .child(section("settings", ink).grow(1.0))
             .child(mono(status, ink.muted).key("settings-status")),
     );
+    let mut jumps = row().w_full().gap(6.0).center_y().flex_wrap();
+    for (slug, label_) in [
+        ("general", "general"),
+        ("talk-key", "talk key"),
+        ("microphone", "microphone"),
+        ("model", "model"),
+        ("output", "output"),
+        ("cleanup", "cleanup"),
+        ("retention", "retention"),
+        ("permissions", "permissions"),
+        ("advanced", "advanced"),
+    ] {
+        let target = format!("sec-{slug}");
+        jumps = jumps.child(
+            row()
+                .key(format!("jump-{slug}"))
+                .h(20.0)
+                .px(6.0)
+                .center_y()
+                .border(1.0, ink.rule)
+                .hover(ink.hover)
+                .role("button")
+                .label(format!("Jump to {label_}"))
+                .child(mono(label_, ink.muted))
+                .on_press_tx(move |_s: &mut Studio, tx| {
+                    tx.scroll_into_view_in("settings", target.clone());
+                }),
+        );
+    }
+    head = head.child(jumps);
     if let Some(n) = &p.notice {
         let (t, color) = match n {
             Notice::Ok(t) => (t.clone(), ink.muted),
             Notice::Err(t) => (t.clone(), ink.fg),
         };
-        c = c.child(mono(t, color).wrap().key("settings-notice"));
+        head = head.child(mono(t, color).wrap().key("settings-notice"));
     } else if let Some(w) = &p.pending {
-        c = c.child(mono(format!("{w}: saving…"), ink.muted).key("settings-notice"));
+        head = head.child(mono(format!("{w}: saving…"), ink.muted).key("settings-notice"));
     }
 
     // ── general
-    c = c.child(section("general", ink));
+    c = c.child(section("general", ink).key("sec-general"));
     let login_on = matches!(
         p.login,
         Some(LoginItemState::Enabled | LoginItemState::RequiresApproval)
@@ -132,16 +200,16 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     );
 
     // ── talk key
-    c = c.child(section("talk key", ink));
+    c = c.child(section("talk key", ink).key("sec-talk-key"));
     c = c.child(line(
         "KEY",
-        choices(
+        key_choices(
             "key",
             &[
-                (KeyName::RightOption, "right ⌥"),
-                (KeyName::RightCommand, "right ⌘"),
-                (KeyName::RightCtrl, "right ⌃"),
-                (KeyName::RightShift, "right ⇧"),
+                (KeyName::RightOption, "right", "⌥"),
+                (KeyName::RightCommand, "right", "⌘"),
+                (KeyName::RightCtrl, "right", "⌃"),
+                (KeyName::RightShift, "right", "⇧"),
             ],
             cur.input.talk_key.key,
             ink,
@@ -178,7 +246,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     ));
 
     // ── microphone
-    c = c.child(section("microphone", ink));
+    c = c.child(section("microphone", ink).key("sec-microphone"));
     let chosen = match &cur.audio.device {
         DeviceSelection::Explicit { uid } => Some(uid.clone()),
         DeviceSelection::SystemDefault { .. } => None,
@@ -236,7 +304,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     c = c.child(note(warm_note, ink).key("warm-note"));
 
     // ── model
-    c = c.child(section("model", ink));
+    c = c.child(section("model", ink).key("sec-model"));
     c = model_head(s, &cur, c, ink);
     c = c.child(add_panel(s, ink));
     if p.models.is_empty() {
@@ -289,7 +357,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     ));
 
     // ── output
-    c = c.child(section("output", ink));
+    c = c.child(section("output", ink).key("sec-output"));
     c = c.child(line(
         "DEFAULT",
         choices(
@@ -320,7 +388,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     ));
 
     // ── cleanup
-    c = c.child(section("cleanup", ink));
+    c = c.child(section("cleanup", ink).key("sec-cleanup"));
     let styles = [
         (OutputStyle::Light, "light"),
         (OutputStyle::AsIType, "as I type"),
@@ -403,6 +471,8 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
         .py(4.0)
         .border(1.0, ink.border)
         .color(ink.fg)
+        .caret(ink.accent, ink.fg.alpha(0.22))
+        .placeholder("com.example.App", ink.muted)
         .label("Bundle ID to add");
     apps = apps.child(
         row()
@@ -421,7 +491,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     ));
 
     // ── retention
-    c = c.child(section("retention", ink));
+    c = c.child(section("retention", ink).key("sec-retention"));
     let periods = |extra_week: bool| {
         let mut v = Vec::new();
         if extra_week {
@@ -464,7 +534,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     ));
 
     // ── permissions
-    c = c.child(section("permissions", ink));
+    c = c.child(section("permissions", ink).key("sec-permissions"));
     for cap in PermissionCapability::ALL {
         let v = p.permissions.as_ref().and_then(|x| x.get(cap));
         let name = match cap {
@@ -522,29 +592,35 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     );
 
     // ── advanced
-    c = c.child(section("advanced", ink));
+    c = c.child(section("advanced", ink).key("sec-advanced"));
     c = c.child(line(
         "LOGS",
         mono("~/Library/Logs/Parliq/agent.log · studio.log", ink.muted),
         ink,
     ));
 
-    col().grow(1.0).h_full().min_h(0.0).padding(12.0).child(
-        col()
-            .key("settings")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            // 13 §5.5: a row the viewport's edge cuts fades out instead of losing glyph
-            // parts at a hard line; at either end the edge is hard and the content's own
-            // bottom padding shows.
-            .scroll_edge_fade(SCROLL_FADE)
-            .scroll_margin(SCROLL_FADE)
-            .child(c),
-    )
+    col()
+        .grow(1.0)
+        .h_full()
+        .min_h(0.0)
+        .padding(12.0)
+        .child(head)
+        .child(
+            col()
+                .key("settings")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                // 13 §5.5: a row the viewport's edge cuts fades out instead of losing glyph
+                // parts at a hard line; at either end the edge is hard and the content's own
+                // bottom padding shows.
+                .scroll_edge_fade(SCROLL_FADE)
+                .scroll_margin(SCROLL_FADE)
+                .child(c),
+        )
 }
 
 /// Studio's scroll viewports fade an edge with content under it over this many points.
@@ -716,7 +792,7 @@ const BATCH_NOTE: &str = "transcribes after you release; long takes take longer"
 /// `FROM DISK`: a `.gguf` path (ADR-111 "models from Hugging Face").
 fn add_panel(s: &Studio, ink: Ink) -> El {
     let p = &s.settings;
-    let field = |edit: &rune::TextEdit, key: &str, label_: &str| {
+    let field = |edit: &rune::TextEdit, key: &str, label_: &str, hint: &str| {
         text_input(edit, UI)
             .key(key.to_owned())
             .single_line()
@@ -725,10 +801,17 @@ fn add_panel(s: &Studio, ink: Ink) -> El {
             .py(4.0)
             .border(1.0, ink.border)
             .color(ink.fg)
+            .caret(ink.accent, ink.fg.alpha(0.22))
+            .placeholder(hint.to_owned(), ink.muted)
             .label(label_.to_owned())
     };
-    let link = field(&p.hf_link, "hf-link", "Hugging Face link")
-        .on_edit(|s: &mut Studio| &mut s.settings.hf_link);
+    let link = field(
+        &p.hf_link,
+        "hf-link",
+        "Hugging Face link",
+        "https://huggingface.co/org/repo",
+    )
+    .on_edit(|s: &mut Studio| &mut s.settings.hf_link);
     let mut add = col().gap(6.0).items_start().child(
         row().gap(8.0).center_y().child(link).child(
             button(
@@ -787,8 +870,13 @@ fn add_panel(s: &Studio, ink: Ink) -> El {
             );
         }
     }
-    let disk = field(&p.disk_path, "disk-path", "Path of a .gguf file")
-        .on_edit(|s: &mut Studio| &mut s.settings.disk_path);
+    let disk = field(
+        &p.disk_path,
+        "disk-path",
+        "Path of a .gguf file",
+        "/Users/you/Downloads/model.gguf",
+    )
+    .on_edit(|s: &mut Studio| &mut s.settings.disk_path);
     col()
         .w_full()
         .gap(10.0)
@@ -942,33 +1030,34 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
         _ => None,
     };
     let tag = if m.daily { " · in use" } else { "" };
-    // Name and size hold fixed columns; state and controls share the control column and
-    // wrap inside it (aligned with the state, never under the name).
-    let cell = |w: f32, c: El| row().w(w).h(24.0).center_y().child(c);
+    // screen review 2026-11-28 #6: two-line model row so full display names (e.g. the
+    // Nemotron chunk variants) never truncate before distinguishing themselves, and actions
+    // sit cleanly on line 2.
     let head = |ctl: El| {
-        let r = row()
+        let top = row()
             .key(format!("model-{i}"))
             .w_full()
-            .gap(8.0)
-            .items_start()
-            .child(cell(
-                280.0,
+            .gap(12.0)
+            .center_y()
+            .child(
                 text(format!("{}{tag}", model_name(m)))
                     .font(UI)
                     .color(ink.fg)
-                    .single_line()
-                    .truncate()
+                    .wrap()
+                    .grow(1.0)
                     .min_w(0.0),
-            ))
-            .child(cell(
-                170.0,
-                mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted),
-            ))
-            .child(ctl.grow(1.0).min_w(0.0));
+            )
+            .child(mono(format!("{} · {}", mb(m.bytes), m.runtime), ink.muted));
         col()
             .w_full()
-            .gap(2.0)
-            .child(line(if i == 0 { "MODELS" } else { "" }, r, ink))
+            .gap(4.0)
+            .child(line(if i == 0 { "MODELS" } else { "" }, top, ink))
+            .child(
+                row()
+                    .w_full()
+                    .pl(LABEL_W + 8.0)
+                    .child(ctl.grow(1.0).min_w(0.0)),
+            )
             .child(model_details(s, i, m, ink))
     };
     let state_el = |t: String| {

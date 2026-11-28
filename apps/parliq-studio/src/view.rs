@@ -103,12 +103,16 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let ink = Ink::new(cx.env().system_dark);
     // 13 §3.3.6: onboarding replaces the tabs until it's done or skipped.
     if s.onboarding.is_some() {
-        return col()
+        let root = col()
             .w_full()
             .h_full()
             .fill(ink.bg)
             .child(header(s, ink))
             .child(crate::onboarding_view::onboarding(s, ink));
+        return match crate::vocab_view::teach_sheet(s, ink, 0.0, HEADER_H) {
+            Some(sheet) => root.child(sheet),
+            None => root,
+        };
     }
     let root = col()
         .w_full()
@@ -208,15 +212,16 @@ fn history(s: &Studio, ink: Ink) -> El {
         .py(5.0)
         .border(1.0, ink.border)
         .color(ink.fg)
+        .caret(ink.accent, ink.fg.alpha(0.22))
+        .placeholder("search takes (is:held, app:…)", ink.muted)
         .label("Search History");
     let top = row()
         .w_full()
         .gap(8.0)
         .center_y()
         .child(section("history", ink).grow(1.0))
-        .child(mono("[⌘F", ink.muted))
-        .child(search)
-        .child(mono("]", ink.muted));
+        .child(mono("⌘F", ink.muted))
+        .child(search);
     col()
         .grow(1.0)
         .h_full()
@@ -455,6 +460,8 @@ fn take_detail(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
 
 /// History's re-run model chooser (13 §2.12 step 5): the daily model, or another installed
 /// one (run in a fresh worker by the agent). Hidden while only one model is installed.
+/// Compact mono chips so they read as secondary selectors next to the primary action buttons
+/// (screen review 2026-11-28 #18).
 fn rerun_with(s: &Studio, ink: Ink) -> Option<El> {
     let ready: Vec<&parliq_ipc::ModelView> = s
         .settings
@@ -465,21 +472,36 @@ fn rerun_with(s: &Studio, ink: Ink) -> Option<El> {
     if ready.len() < 2 {
         return None;
     }
+    let slim = |key: String, text_: &str, on: bool| {
+        let el = row()
+            .key(key)
+            .h(20.0)
+            .px(6.0)
+            .center_y()
+            .border(1.0, ink.border)
+            .role("radio")
+            .label(text_)
+            .child(mono(text_, if on { ink.bg } else { ink.fg }));
+        if on {
+            el.fill(ink.fg)
+        } else {
+            el.hover(ink.hover)
+        }
+    };
     let mut r = row().gap(6.0).center_y().flex_wrap();
     let daily_on = s.rerun_with.is_none();
     r = r.child(
-        crate::settings_view::chip("rerun-daily".into(), "model in use", daily_on, ink)
+        slim("rerun-daily".into(), "model in use", daily_on)
             .on_press(|s: &mut Studio| s.rerun_with = None),
     );
     for m in ready.into_iter().filter(|m| !m.daily) {
         let key = m.model.clone();
         let on = s.rerun_with.as_ref() == Some(&m.model);
         r = r.child(
-            crate::settings_view::chip(
+            slim(
                 format!("rerun-{}", m.model.id),
                 crate::settings_view::model_name(m),
                 on,
-                ink,
             )
             .on_press(move |s: &mut Studio| s.rerun_with = Some(key.clone())),
         );
@@ -559,7 +581,13 @@ fn kept(v: &VersionDetail, ink: Ink) -> El {
     }
     let mut c = col().gap(4.0).key("kept");
     for (i, h) in lines.into_iter().enumerate() {
-        let line = format!("◆ {}  \"{}\"  {}", h.detail, h.said, h.rule);
+        // screen review 2026-11-28 #7: show both what was kept and what applying would change it to.
+        let to = if h.proposed.is_empty() {
+            "(delete)".to_owned()
+        } else {
+            format!("\"{}\"", h.proposed)
+        };
+        let line = format!("◆ {}  \"{}\" → {}  {}", h.detail, h.said, to, h.rule);
         let spans = vec![Span::new(0, '◆'.len_utf8()).color(ink.accent)];
         let patch = r.held_back[i].patch.id;
         c = c.child(
@@ -584,7 +612,21 @@ fn kept(v: &VersionDetail, ink: Ink) -> El {
 
 fn audio(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
     let take = d.summary.take;
-    let play = button("act-play", "Space", "▶ play", ink)
+    // screen review 2026-11-28 #15: render `▶` in MONO_11 (Parliq Glyphs) instead of UI
+    // (Space Grotesk, which lacks `▶` and triggers an oversized system fallback).
+    let play = row()
+        .key("act-play")
+        .h(24.0)
+        .px(8.0)
+        .gap(5.0)
+        .center_y()
+        .border(1.0, ink.border)
+        .hover(ink.hover)
+        .role("button")
+        .label("play")
+        .child(mono("[Space", ink.muted))
+        .child(mono("▶", ink.fg))
+        .child(text("play]").font(UI).color(ink.fg).single_line())
         .on_press_tx(|s: &mut Studio, tx| s.toggle_play(tx));
     let status = match &s.audio {
         Audio::Ready {
@@ -627,6 +669,15 @@ fn audio(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
                     ink.muted,
                 ))
         }
+        Audio::WaveOnly {
+            take: t,
+            wave,
+            duration_ms,
+        } if *t == take => row()
+            .gap(8.0)
+            .center_y()
+            .child(mono(wave.clone(), ink.muted).key("wave"))
+            .child(mono(present::clock(*duration_ms), ink.muted)),
         Audio::Loading(t) if *t == take => row().child(mono("loading audio…", ink.muted)),
         Audio::Failed(t, e) if *t == take => row().child(mono(e.clone(), ink.muted)),
         _ => row().child(mono(

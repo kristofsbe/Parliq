@@ -157,6 +157,31 @@ impl SettingsPane {
     pub fn device(&self) -> Option<&InputDeviceView> {
         self.devices.iter().find(|d| d.selected)
     }
+
+    /// Friendly display name for `id` when the model list knows it (screen review 2026-11-28 #5).
+    pub fn model_label(&self, id: &ModelId) -> String {
+        self.models
+            .iter()
+            .find(|m| m.model.id == *id)
+            .map(crate::settings_view::model_name)
+            .unwrap_or(id.as_str())
+            .to_owned()
+    }
+
+    /// Resolves a setup request's `what` string when it names a registry model id
+    /// (e.g. `custom-…` or `use custom-…`) into its display name.
+    pub fn resolve_what(&self, what: &str) -> String {
+        if let Some(rest) = what.strip_prefix("use ")
+            && let Some(m) = self.models.iter().find(|m| m.model.id.as_str() == rest)
+        {
+            return format!("use {}", crate::settings_view::model_name(m));
+        }
+        self.models
+            .iter()
+            .find(|m| m.model.id.as_str() == what)
+            .map(|m| crate::settings_view::model_name(m).to_owned())
+            .unwrap_or_else(|| what.to_owned())
+    }
 }
 
 fn send(s: &mut Studio, call: SetupCall) -> bool {
@@ -425,6 +450,7 @@ pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
         s.settings.notice = Some(Notice::Err("model · needs the agent".into()));
         return;
     }
+    s.settings.notice = None;
     tracing::info!(model = %view.model.id, ?action, "model action");
     if matches!(
         action,
@@ -450,15 +476,15 @@ pub fn model_action(s: &mut Studio, view: &ModelView, action: ModelAction) {
 /// `[use]` (13 §2.11) and Labs' `Make active`: the agent saves `engine.daily_model` as a
 /// revision and switches at the next take; it refuses a model it can't run.
 pub fn use_model(s: &mut Studio, model: parliq_ipc::ModelKey) {
+    let name = s.settings.model_label(&model.id);
     let Some((rev, _)) = s.settings.current.clone() else {
         s.settings.notice = Some(Notice::Err(format!(
-            "use {} · needs the agent: settings are read-only until it answers",
-            model.id
+            "use {name} · needs the agent: settings are read-only until it answers"
         )));
         return;
     };
     tracing::info!(model = %model.id, expected = rev.get(), "use model");
-    let what = format!("use {}", model.id);
+    let what = format!("use {name}");
     if send(
         s,
         SetupCall::SelectDaily {
@@ -466,6 +492,7 @@ pub fn use_model(s: &mut Studio, model: parliq_ipc::ModelKey) {
             expected: rev,
         },
     ) {
+        s.settings.notice = None;
         s.settings.pending = Some(what);
     } else {
         s.settings.notice = Some(Notice::Err(format!("{what} · needs the agent")));
@@ -496,6 +523,8 @@ pub fn resolve_hf(s: &mut Studio) {
         return;
     }
     if send(s, SetupCall::ResolveHf(link)) {
+        // screen review 2026-11-28 #5: clear any stale notice from an earlier attempt.
+        s.settings.notice = None;
         s.settings.hf_busy = true;
         s.settings.hf_listing = None;
     } else {
@@ -509,7 +538,7 @@ pub fn add_hf(s: &mut Studio, path: &str) {
         return;
     };
     tracing::info!(repo = %l.repo, commit = %l.commit, path, "add from hugging face");
-    if !send(
+    if send(
         s,
         SetupCall::AddHf {
             repo: l.repo,
@@ -517,6 +546,8 @@ pub fn add_hf(s: &mut Studio, path: &str) {
             path: path.to_owned(),
         },
     ) {
+        s.settings.notice = None;
+    } else {
         s.settings.notice = Some(Notice::Err("add · needs the agent".into()));
     }
 }
@@ -530,7 +561,9 @@ pub fn import_file(s: &mut Studio) {
         ));
         return;
     }
-    if !send(s, SetupCall::ImportFile(path)) {
+    if send(s, SetupCall::ImportFile(path)) {
+        s.settings.notice = None;
+    } else {
         s.settings.notice = Some(Notice::Err("add from disk · needs the agent".into()));
     }
 }
@@ -648,7 +681,15 @@ pub fn on_event(s: &mut Studio, e: SetupEvent) {
                 (Some(k), _) => {
                     s.settings.added += 1;
                     s.settings.hf_listing = None;
-                    s.settings.notice = Some(Notice::Ok(format!("added {} from {source}", k.id)));
+                    // screen review 2026-11-28 #5: never show raw `custom-<16hex>` ids in
+                    // user-facing notices; fall back to `source` until the model list refreshes.
+                    let label = s.settings.model_label(&k.id);
+                    let notice = if label == k.id.as_str() && label.starts_with("custom-") {
+                        format!("added {source}")
+                    } else {
+                        format!("added {label} from {source}")
+                    };
+                    s.settings.notice = Some(Notice::Ok(notice));
                 }
                 (None, e) => {
                     s.settings.add_refused += 1;
@@ -665,16 +706,16 @@ pub fn on_event(s: &mut Studio, e: SetupEvent) {
                 state.stage,
                 ModelStage::Ready | ModelStage::Failed | ModelStage::Paused
             );
+            let name = s.settings.model_label(&model.id);
             if state.stage == ModelStage::Paused {
                 s.settings.paused += 1;
                 s.settings.notice = Some(Notice::Ok(format!(
-                    "{} · paused at {} · resume continues from there",
-                    model.id,
+                    "{name} · paused at {} · resume continues from there",
                     crate::settings_view::mb(state.completed_bytes.unwrap_or(0))
                 )));
             }
             if let Some(e) = &state.error {
-                s.settings.notice = Some(Notice::Err(format!("{} · {e}", model.id)));
+                s.settings.notice = Some(Notice::Err(format!("{name} · {e}")));
             }
             s.settings.progress.insert(model.id, state);
             if end {
@@ -696,7 +737,10 @@ fn apply(s: &mut Studio, r: SetupReply) {
         SetupReply::Saved { revision, what } => {
             p.saved += 1;
             p.pending = None;
-            p.notice = Some(Notice::Ok(format!("{what}: saved · revision {revision}")));
+            let what_label = p.resolve_what(&what);
+            p.notice = Some(Notice::Ok(format!(
+                "{what_label}: saved · revision {revision}"
+            )));
             tracing::info!(revision, what, "settings saved by the agent");
             // The invalidation re-reads too; this covers a lost event.
             send(s, SetupCall::GetSettings);
@@ -717,27 +761,12 @@ fn apply(s: &mut Studio, r: SetupReply) {
                 p.hf_busy = false;
                 p.add_refused += 1;
             }
-            let line = match code {
-                ErrorCode::Conflict => {
-                    p.conflicts += 1;
-                    format!(
-                        "! {what}: settings changed elsewhere (revision {}); reloaded, nothing saved",
-                        current_revision.unwrap_or(0)
-                    )
-                }
-                ErrorCode::InvalidArgument if adding => {
-                    p.refused += 1;
-                    format!("! {what}: {message}")
-                }
-                ErrorCode::InvalidArgument => {
-                    p.refused += 1;
-                    format!("! {what}: not saved · {message}")
-                }
-                _ => {
-                    p.refused += 1;
-                    format!("! {what}: {code:?} · {message}")
-                }
-            };
+            let what_label = p.resolve_what(&what);
+            let line = format_refusal(&what_label, code, current_revision, &message, adding);
+            match code {
+                ErrorCode::Conflict => p.conflicts += 1,
+                _ => p.refused += 1,
+            }
             tracing::info!(?code, what, %message, "agent refused a setup request");
             if p.repairing
                 .is_some_and(|c| format!("{c:?}").to_lowercase() == what)
@@ -832,6 +861,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
         SetupReply::ModelDeleted { model, freed_bytes } => {
             p.deleted += 1;
             p.progress.remove(&model.id);
+            let name = p.model_label(&model.id);
             // The agent removed what the registry owns, so the row reads `not installed` in
             // the frame that shows the notice; the re-read below brings the new revision.
             let row_updated = match p.models.iter_mut().find(|v| v.model.id == model.id) {
@@ -843,8 +873,7 @@ fn apply(s: &mut Studio, r: SetupReply) {
             };
             tracing::info!(model = %model.id, freed_bytes, row_updated, "model deleted");
             p.notice = Some(Notice::Ok(format!(
-                "deleted {} · {} freed",
-                model.id,
+                "deleted {name} · {} freed",
                 crate::settings_view::mb(freed_bytes)
             )));
             send(s, SetupCall::Models);
@@ -871,8 +900,29 @@ fn apply(s: &mut Studio, r: SetupReply) {
             p.pending = None;
             p.login_pending = false;
             p.hf_busy = false;
-            p.notice = Some(Notice::Err(format!("! {what}: {message}")));
+            let what_label = p.resolve_what(&what);
+            p.notice = Some(Notice::Err(format!("! {what_label}: {message}")));
         }
+    }
+}
+
+/// User-facing notice for a refused setup call: plain English, never raw `ErrorCode` names
+/// like `Precondition ·` (screen review 2026-11-28 #5).
+fn format_refusal(
+    what: &str,
+    code: ErrorCode,
+    current_revision: Option<u64>,
+    message: &str,
+    adding: bool,
+) -> String {
+    match code {
+        ErrorCode::Conflict => format!(
+            "! {what}: settings changed elsewhere (revision {}); reloaded, nothing saved",
+            current_revision.unwrap_or(0)
+        ),
+        ErrorCode::InvalidArgument if adding => format!("! {what}: {message}"),
+        ErrorCode::InvalidArgument => format!("! {what}: not saved · {message}"),
+        _ => format!("! {what}: {message}"),
     }
 }
 
@@ -884,5 +934,62 @@ pub fn take_committed(s: &mut Studio, take: parliq_core::TakeId) {
         .is_some_and(|o| o.take_committed(take));
     if want {
         send(s, SetupCall::Take(take));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parliq_core::Sha256;
+    use parliq_ipc::{ModelAvailability, ModelKey};
+
+    // screen review 2026-11-28 #5: refusal notices omit raw ErrorCode names like
+    // `Precondition ·`, and model ids resolve to display names.
+    #[test]
+    fn refusal_and_model_label_use_plain_display_names() {
+        let mut pane = SettingsPane::default();
+        pane.models.push(ModelView {
+            model: ModelKey {
+                id: ModelId::new("custom-1234567890abcdef").unwrap(),
+                sha256: Sha256([1; 32]),
+            },
+            display_name: "Whisper Tiny (Q5_1)".into(),
+            revision: 1,
+            runtime: "gguf".into(),
+            languages: vec!["en".into()],
+            bytes: 32_000_000,
+            availability: ModelAvailability::Ready {
+                receipt_current: true,
+            },
+            daily: true,
+            runnable: true,
+            needs: None,
+            adapter_id: "transcribe-cpp-gguf".into(),
+            family: "whisper".into(),
+            streams: false,
+            language_choices: vec![],
+            license: "MIT".into(),
+            published: vec![],
+            speed: None,
+            source_url: None,
+            added: Some("hugging face".into()),
+        });
+        assert_eq!(
+            pane.resolve_what("custom-1234567890abcdef"),
+            "Whisper Tiny (Q5_1)"
+        );
+        assert_eq!(
+            pane.resolve_what("use custom-1234567890abcdef"),
+            "use Whisper Tiny (Q5_1)"
+        );
+        let msg = format_refusal(
+            "Whisper Tiny (Q5_1)",
+            ErrorCode::Precondition,
+            None,
+            "Whisper Tiny (Q5_1) is the model in use; it can't be deleted",
+            false,
+        );
+        assert!(!msg.contains("Precondition"), "{msg}");
+        assert!(msg.contains("Whisper Tiny (Q5_1)"), "{msg}");
     }
 }

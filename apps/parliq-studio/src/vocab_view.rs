@@ -41,6 +41,8 @@ fn input(edit: &TextEdit, key: &str, label: &str, ink: Ink) -> El {
         .py(5.0)
         .border(1.0, ink.border)
         .color(ink.fg)
+        .caret(ink.accent, ink.fg.alpha(0.22))
+        .placeholder(label, ink.muted)
         .label(label)
 }
 
@@ -336,6 +338,8 @@ fn import_sheet(s: &Studio, ink: Ink) -> El {
                 .py(5.0)
                 .border(1.0, ink.border)
                 .color(ink.fg)
+                .caret(ink.accent, ink.fg.alpha(0.22))
+                .placeholder("term, typed, sounds like, keep case", ink.muted)
                 .label("CSV rows"),
         );
     if !plan.rows.is_empty() {
@@ -529,8 +533,9 @@ fn test_field(s: &Studio, ink: Ink) -> El {
     c
 }
 
-/// The teach sheet (13 §3.3.3), drawn over the window while open.
-pub fn teach_sheet(s: &Studio, ink: Ink, left: f32, top: f32) -> Option<El> {
+/// The teach sheet (13 §3.3.3), centred over a translucent backdrop scrim while open
+/// (screen review 2026-11-28 #17).
+pub fn teach_sheet(s: &Studio, ink: Ink, _left: f32, _top: f32) -> Option<El> {
     let v = &s.vocab;
     let sheet = v.teach.as_ref()?;
     let keep = sheet.keep_case;
@@ -577,10 +582,18 @@ pub fn teach_sheet(s: &Studio, ink: Ink, left: f32, top: f32) -> Option<El> {
             ink,
         ))
         .child(rule(1.0, ink.rule));
-    let (count, body) = match &sheet.preview {
-        PreviewState::Idle => (String::new(), None),
-        PreviewState::Waiting => ("replaying History…".to_owned(), None),
-        PreviewState::Failed(e) => (format!("! {e}"), None),
+    let (count, count_color, body) = match &sheet.preview {
+        PreviewState::Idle => (
+            if v.teach_check.edit.is_some() {
+                "checking earlier takes…".to_owned()
+            } else {
+                "enter heard and should-be to preview".to_owned()
+            },
+            ink.muted,
+            None,
+        ),
+        PreviewState::Waiting => ("replaying History…".to_owned(), ink.muted, None),
+        PreviewState::Failed(e) => (format!("! {e}"), ink.fg, None),
         PreviewState::Ready(p) => {
             let n = p.matches;
             let line = format!(
@@ -588,7 +601,7 @@ pub fn teach_sheet(s: &Studio, ink: Ink, left: f32, top: f32) -> Option<El> {
                 if n == 1 { "" } else { "s" },
                 p.scanned
             );
-            (line, Some(p))
+            (line, ink.fg, Some(p))
         }
     };
     let expanded = sheet.expanded;
@@ -597,7 +610,7 @@ pub fn teach_sheet(s: &Studio, ink: Ink, left: f32, top: f32) -> Option<El> {
             .w_full()
             .gap(8.0)
             .center_y()
-            .child(mono(count, ink.fg).key("teach-count").grow(1.0))
+            .child(mono(count, count_color).key("teach-count").grow(1.0))
             .child(
                 plain_button(
                     "teach-expand",
@@ -676,5 +689,13 @@ pub fn teach_sheet(s: &Studio, ink: Ink, left: f32, top: f32) -> Option<El> {
                     .on_press(|s: &mut Studio| s.vocab.save_teach()),
             ),
     );
-    Some(c.absolute(left + 40.0, top + 40.0))
+    Some(
+        rune::el()
+            .key("teach-scrim")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(ink.bg.alpha(0.75))
+            .hit()
+            .center()
+            .child(c),
+    )
 }

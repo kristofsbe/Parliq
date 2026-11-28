@@ -452,11 +452,8 @@ impl PermissionBoard {
                 || (c == PermissionCapability::ActiveTap
                     && st.fake_unasked.contains(&PermissionCapability::Listen));
             let (grant, working, reason) = if fake {
-                (
-                    GrantState::NotAsked,
-                    None,
-                    Some("harness: reported not asked".into()),
-                )
+                // screen review 2026-11-28 #18: never leak internal harness strings into the UI.
+                (GrantState::NotAsked, None, None)
             } else if c == PermissionCapability::ActiveTap {
                 let listen = os_grant(PermissionCapability::Listen);
                 if tap {
@@ -800,6 +797,17 @@ impl ModelHost {
             .collect()
     }
 
+    /// Friendly display name for `id` (falls back to the registry id only if unknown;
+    /// screen review 2026-11-28 #5).
+    fn label(&self, id: &ModelId) -> String {
+        self.manifests()
+            .into_iter()
+            .find(|(m, _)| &m.id == id)
+            .map(|(m, _)| m.display_name)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| id.to_string())
+    }
+
     /// `SelectDailyModel` (13 §2.11 `[use]`): the model's manifest when it is installed,
     /// matches the key the client saw, and this agent's engine runs it.
     pub fn check_daily(&self, model: &ModelKey) -> Result<models::Manifest, Refusal> {
@@ -810,17 +818,22 @@ impl ModelHost {
             .ok_or_else(|| {
                 (
                     ErrorCode::Missing,
-                    format!("{} isn't in the model list", model.id),
+                    format!("{} isn't in the model list", self.label(&model.id)),
                 )
             })?;
+        let name = if m.display_name.trim().is_empty() {
+            m.id.as_str()
+        } else {
+            m.display_name.as_str()
+        };
         if !matches!(self.registry.status(&model.id), ModelStatus::Ready { .. }) {
             return Err((
                 ErrorCode::Precondition,
-                format!("{} isn't installed; get it first", model.id),
+                format!("{name} isn't installed; get it first"),
             ));
         }
         if let Some(why) = crate::daily_engine::needs(&m.adapter_id, &self.runnable) {
-            return Err((ErrorCode::ModelUnavailable, format!("{}: {why}", model.id)));
+            return Err((ErrorCode::ModelUnavailable, format!("{name}: {why}")));
         }
         Ok(m)
     }
@@ -1021,9 +1034,10 @@ impl ModelHost {
             .lock()
             .map_err(|_| (ErrorCode::Io, "poisoned".into()))?;
         if let Some(j) = job.as_ref() {
+            let active = self.label(&j.id);
             return Err((
                 ErrorCode::Busy,
-                format!("{} is in progress; wait for it or pause it", j.id),
+                format!("{active} is in progress; wait for it or pause it"),
             ));
         }
         *job = Some(Job {
@@ -1057,16 +1071,20 @@ impl ModelHost {
                 tracing::info!(model = %id, "model download pausing");
                 Ok(ModelDone::Pausing)
             }
-            _ => Err((ErrorCode::Precondition, format!("{id} isn't downloading"))),
+            _ => Err((
+                ErrorCode::Precondition,
+                format!("{} isn't downloading", self.label(id)),
+            )),
         }
     }
 
     /// Never the daily model (the engine runs it), never one a job or a bench is using.
     fn delete(&self, id: &ModelId) -> Result<ModelDone, Refusal> {
+        let name = self.label(id);
         if id == &self.daily_id() {
             return Err((
                 ErrorCode::Precondition,
-                format!("{id} is the model in use; it can't be deleted"),
+                format!("{name} is the model in use; it can't be deleted"),
             ));
         }
         if let Some(why) = self.in_use.as_ref().and_then(|f| f(id)) {
@@ -1079,7 +1097,7 @@ impl ModelHost {
         if job.as_ref().is_some_and(|j| &j.id == id) {
             return Err((
                 ErrorCode::Busy,
-                format!("{id} is downloading; pause it first"),
+                format!("{name} is downloading; pause it first"),
             ));
         }
         // Holding the job lock: no download of it can start while the files go.

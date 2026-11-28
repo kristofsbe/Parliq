@@ -367,6 +367,16 @@ impl Labs {
         }));
     }
 
+    /// Friendly display name for a model id from the loaded choices (screen review 2026-11-28 #18).
+    pub fn model_label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.choices
+            .as_ref()
+            .and_then(|c| c.models.iter().find(|m| m.id.as_str() == id))
+            .map(|m| m.display_name.as_str())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(id)
+    }
+
     /// A `BenchProgress` event from the agent.
     pub fn on_progress(&mut self, run: String, state: BenchProgressView) {
         let finished = state.stage.finished();
@@ -682,15 +692,27 @@ fn controls(l: &Labs, ink: Ink) -> El {
         Some(c) => format!("corpus: {} ({}) ▾", c.name, c.with_audio),
         None => "corpus: — ▾".into(),
     };
-    let mut models = row().gap(6.0).center_y().child(mono("models:", ink.muted));
+    // screen review 2026-11-28 #10 & #18: wrap controls across clear rows so [⌘R run] and
+    // [⌘. stop] are never pushed off-screen at 980 px, and show display names for models.
+    let mut models = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(mono("models:", ink.muted));
     if let Some(c) = &l.choices {
         for m in &c.models {
             let on = l.models.contains(&m.id);
             let id = m.id.clone();
+            let name = if m.display_name.trim().is_empty() {
+                m.id.as_str()
+            } else {
+                m.display_name.as_str()
+            };
             models = models.child(
                 chip(
                     format!("labs-model-{}", m.id),
-                    format!("{} {}", if on { "☑" } else { "☐" }, m.id),
+                    format!("{} {name}", if on { "☑" } else { "☐" }),
                     false,
                     ink,
                 )
@@ -699,8 +721,10 @@ fn controls(l: &Labs, ink: Ink) -> El {
         }
     }
     let line1 = row()
+        .w_full()
         .gap(8.0)
         .center_y()
+        .flex_wrap()
         .child(
             chip("labs-corpus".into(), corpus_label, false, ink)
                 .on_press(|s: &mut Studio| s.labs.next_corpus()),
@@ -729,10 +753,11 @@ fn controls(l: &Labs, ink: Ink) -> El {
             )
             .on_press(|s: &mut Studio| s.labs.reviewed_only = !s.labs.reviewed_only),
         );
-    let line2 = row()
+    let line3 = row()
+        .w_full()
         .gap(8.0)
         .center_y()
-        .child(models)
+        .flex_wrap()
         .child(
             chip(
                 "labs-cleanup".into(),
@@ -753,7 +778,12 @@ fn controls(l: &Labs, ink: Ink) -> El {
         )
         .child(button("labs-run", "⌘R", "run", ink).on_press(|s: &mut Studio| s.labs.start()))
         .child(button("labs-stop", "⌘.", "stop", ink).on_press(|s: &mut Studio| s.labs.stop()));
-    let mut c = col().gap(6.0).child(line1).child(line2);
+    let mut c = col()
+        .w_full()
+        .gap(6.0)
+        .child(line1)
+        .child(models)
+        .child(line3);
     if let Some(e) = &l.choices_error {
         c = c.child(mono(format!("! {e}"), ink.muted).wrap());
     }
@@ -813,8 +843,18 @@ fn make_active(s: &Studio, ink: Ink) -> El {
 
 fn bench(l: &Labs, ink: Ink) -> El {
     let mut c = col().gap(10.0).child(controls(l, ink));
-    if let Some((_, p)) = &l.progress {
-        c = c.child(mono(present::progress_line(p), ink.fg).key("labs-progress"));
+    if let Some((run_id, p)) = &l.progress {
+        let run_still_active = l.run.as_ref().is_some_and(|(r, _)| {
+            r.summary.run_id == *run_id
+                && matches!(r.summary.status.as_str(), "running" | "queued" | "paused")
+        });
+        c = c.child(
+            mono(
+                present::progress_line_with(p, |id| l.model_label(id), run_still_active),
+                ink.fg,
+            )
+            .key("labs-progress"),
+        );
     }
     match &l.run {
         Some((run, attempts)) => c = c.child(scorecard(run, attempts, l, ink)),
@@ -827,7 +867,7 @@ fn bench(l: &Labs, ink: Ink) -> El {
         }
     }
     if let (Some((_, a)), Some((cv, b))) = (&l.run, &l.compare_run) {
-        c = c.child(compare(a, cv, b, ink));
+        c = c.child(compare(a, cv, b, l, ink));
     }
     if l.drill.is_some() {
         c = c.child(drill(l, ink));
@@ -874,7 +914,7 @@ fn scorecard(run: &BenchRunView, attempts: &[BenchAttemptView], l: &Labs, ink: I
         let mut r = table_row().center_y().child(model_cell(
             format!(
                 "{} {}",
-                present::row_label(a),
+                present::row_label_with(a, |id| l.model_label(id)),
                 if a.status == "completed" {
                     String::new()
                 } else {
@@ -996,7 +1036,13 @@ fn export_dir_box(l: &Labs, ink: Ink) -> El {
         .on_press(|s: &mut Studio| s.labs.export_dir.focused = true)
 }
 
-fn compare(a: &[BenchAttemptView], bv: &BenchRunView, b: &[BenchAttemptView], ink: Ink) -> El {
+fn compare(
+    a: &[BenchAttemptView],
+    bv: &BenchRunView,
+    b: &[BenchAttemptView],
+    l: &Labs,
+    ink: Ink,
+) -> El {
     let when = LocalTime::at(bv.summary.created_at_ms);
     let mut t = col()
         .key("labs-compare")
@@ -1012,7 +1058,7 @@ fn compare(a: &[BenchAttemptView], bv: &BenchRunView, b: &[BenchAttemptView], in
             ink,
         ))
         .child(table_head(ink));
-    for p in present::compare(a, b) {
+    for p in present::compare_with(a, b, |id| l.model_label(id)) {
         let mut r = table_row().child(model_cell(p.label, ink.fg));
         for c in &COLS {
             r = r.child(cellw(present::cell(p.other, c), COL_W, ink.fg));
@@ -1039,7 +1085,7 @@ fn drill(l: &Labs, ink: Ink) -> El {
         .run
         .as_ref()
         .and_then(|(_, a)| a.iter().find(|x| Some(&x.attempt_id) == l.drill.as_ref()))
-        .map(present::row_label)
+        .map(|a| present::row_label_with(a, |id| l.model_label(id)))
         .unwrap_or_default();
     let mut c = col()
         .key("labs-drill-rows")
@@ -1138,6 +1184,7 @@ fn runs(l: &Labs, ink: Ink) -> El {
         let on = l.selected.as_deref() == Some(r.run_id.as_str());
         let cmp = l.compare.as_deref() == Some(r.run_id.as_str());
         let t = LocalTime::at(r.created_at_ms);
+        let models: Vec<&str> = r.models.iter().map(|id| l.model_label(id)).collect();
         let line = format!(
             "{:04}-{:02}-{:02} {:02}:{:02}  {:<28} {:>3} items  {:<10} {}",
             t.year,
@@ -1148,7 +1195,7 @@ fn runs(l: &Labs, ink: Ink) -> El {
             r.corpus_id,
             r.item_count,
             r.status,
-            r.models.join(", "),
+            models.join(", "),
         );
         let id = r.run_id.clone();
         let id2 = r.run_id.clone();
@@ -1204,13 +1251,15 @@ fn cleanup_ab(l: &Labs, ink: Ink) -> El {
                     .find(|x| Some(&x.attempt_id) == l.drill.as_ref())
                     .or(a.first())
             })
-            .map(present::row_label)
+            .map(|a| present::row_label_with(a, |id| l.model_label(id)))
             .unwrap_or_else(|| "—".into());
         format!("source: selected run · {label} ▾")
     };
     let controls = row()
+        .w_full()
         .gap(8.0)
         .center_y()
+        .flex_wrap()
         .child(
             chip("labs-ab-source".into(), source, false, ink)
                 .on_press(|s: &mut Studio| s.labs.ab_corpus_source = !s.labs.ab_corpus_source),
@@ -1254,19 +1303,23 @@ fn cleanup_ab(l: &Labs, ink: Ink) -> El {
         col()
             .key("labs-ab-summary")
             .gap(2.0)
-            .child(mono(
-                format!(
-                    "{} · A = {} · B = {} · {} takes · {} differ · CWER Δ(B−A) {} · NER cleanup Δ(B−A) {}",
-                    v.title,
-                    v.a_label,
-                    v.b_label,
-                    v.takes,
-                    v.differing,
-                    v.cwer_delta.map_or("—".into(), |d| present::signed(d * 100.0, 2)),
-                    present::signed(v.ner_cleanup_delta_delta, 2),
-                ),
-                ink.fg,
-            ).wrap())
+            .child(
+                mono(
+                    format!(
+                        "{} · A = {} · B = {} · {} takes · {} differ",
+                        v.title, v.a_label, v.b_label, v.takes, v.differing,
+                    ),
+                    ink.fg,
+                )
+                .wrap(),
+            )
+            .child(
+                mono(
+                    present::ab_delta_line(v.cwer_delta, v.ner_cleanup_delta_delta),
+                    ink.fg,
+                )
+                .wrap(),
+            )
             .child(mono(format!("A: {}", held(&v.a)), ink.muted))
             .child(mono(format!("B: {}", held(&v.b)), ink.muted)),
     );

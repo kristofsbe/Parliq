@@ -6,7 +6,7 @@
 use crate::app::{Studio, Tab};
 use crate::onboarding::{Onboarding, Row, cap, grant_word};
 use crate::settings::{self, Notice, SettingsPane};
-use crate::settings_view::{SCROLL_FADE, choices, model_state};
+use crate::settings_view::{SCROLL_FADE, choices, key_choices, model_name, model_state};
 use crate::view::{BODY, Ink, UI, button, mono};
 use parliq_core::settings::{KeyName, WarmWindow};
 use parliq_ipc::{GrantState, ModelAction, ModelAvailability, PermissionAction};
@@ -28,19 +28,25 @@ pub fn onboarding(s: &Studio, ink: Ink) -> El {
     } else {
         format!("[step {step} of {}]", Row::ALL.len())
     };
-    let mut c = col().w_full().max_w(720.0).gap(10.0).pb(12.0);
-    c = c.child(mono("░▒▓ piq is hatching ▓▒░", ink.muted));
+    let mut c = col().w_full().max_w(720.0).gap(10.0).pb(32.0);
+    // screen review 2026-11-28 #18: real Piq egg pixel sprite instead of `░▒▓` placeholder.
+    let egg_frame = egg_stage(s);
+    let mut head_left = row().gap(10.0).center_y();
+    if let Some(px) = crate::polly::egg_sprite(egg_frame) {
+        head_left = head_left.child(el().key("onb-piq-egg").size(36.0, 36.0).pixels(px));
+    }
+    head_left = head_left.child(
+        text("PARLIQ · setup")
+            .font(DISPLAY)
+            .color(ink.fg)
+            .single_line(),
+    );
     c = c.child(
         row()
             .w_full()
             .center_y()
             .justify_between()
-            .child(
-                text("PARLIQ · setup")
-                    .font(DISPLAY)
-                    .color(ink.fg)
-                    .single_line(),
-            )
+            .child(head_left)
             .child(mono(step_line, ink.fg).key("onboarding-step")),
     );
     c = c.child(rule(1.0, ink.rule));
@@ -145,10 +151,13 @@ fn row_el(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> El 
         "[ ]"
     };
     let (state, actions, help) = detail(s, o, p, r, ink);
-    let head = row()
-        .w_full()
+    // screen review 2026-11-28 #3: invert only the left status strip during the 120 ms tick
+    // flash so action buttons and the prompt/input field beneath stay legible.
+    let strip = row()
         .gap(10.0)
         .center_y()
+        .px(4.0)
+        .py(2.0)
         .child(mono(tick, fg).w(28.0).key(format!("onb-tick-{}", r.slug())))
         .child(mono(format!("{:02}", r.number()), muted).w(20.0))
         .child(text(r.title()).font(UI).color(fg).single_line().w(140.0))
@@ -156,7 +165,13 @@ fn row_el(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> El 
             mono(state, fg)
                 .w(120.0)
                 .key(format!("onb-state-{}", r.slug())),
-        )
+        );
+    let strip = if flash { strip.fill(ink.fg) } else { strip };
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .child(strip)
         .child(actions.grow(1.0).min_w(0.0));
     let mut c = col()
         .key(format!("onb-{}", r.slug()))
@@ -174,7 +189,7 @@ fn row_el(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> El 
                 .child(h.grow(1.0).min_w(0.0)),
         );
     }
-    if flash { c.fill(ink.fg) } else { c }
+    c
 }
 
 /// A row's state word, its controls and the lines under it.
@@ -246,16 +261,17 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
             }
             if r == Row::InputMonitoring {
                 let tap = cap(p, parliq_ipc::PermissionCapability::ActiveTap);
+                let unasked = cap(p, c).is_some_and(|v| v.grant == GrantState::NotAsked);
                 if o.done(r, p) && !cap(p, c).is_some_and(|v| v.ok()) {
                     help.push(mono(
                         "not needed on this macOS: the talk-key tap works",
                         ink.muted,
                     ));
-                } else if let Some(t) = tap.filter(|t| !t.ok()) {
-                    help.push(mono(
-                        format!("talk-key tap: {}", t.reason.clone().unwrap_or_default()),
-                        ink.muted,
-                    ));
+                } else if !unasked
+                    && let Some(t) = tap.filter(|t| !t.ok())
+                    && let Some(reason) = t.reason.as_deref().filter(|s| !s.is_empty())
+                {
+                    help.push(mono(format!("talk-key tap: {reason}"), ink.muted));
                 }
             }
             if let Some(v) = v.filter(|v| {
@@ -291,6 +307,8 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                 .py(3.0)
                 .border(1.0, ink.border)
                 .color(ink.fg)
+                .caret(ink.accent, ink.fg.alpha(0.22))
+                .placeholder("{ [ |", ink.muted)
                 .label("Type { [ | here");
             if !o.talk_ok {
                 actions =
@@ -304,12 +322,12 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                             },
                         ));
             }
-            actions = actions.child(choices(
+            actions = actions.child(key_choices(
                 "onb-key",
                 &[
-                    (KeyName::RightOption, "right ⌥"),
-                    (KeyName::RightCommand, "right ⌘"),
-                    (KeyName::RightCtrl, "right ⌃"),
+                    (KeyName::RightOption, "right", "⌥"),
+                    (KeyName::RightCommand, "right", "⌘"),
+                    (KeyName::RightCtrl, "right", "⌃"),
                 ],
                 key,
                 ink,
@@ -375,7 +393,7 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                     help.push(mono(
                         format!(
                             "{} · {} MB · pinned download, every file SHA-256 checked",
-                            m.model.id,
+                            model_name(m),
                             m.bytes / 1_000_000
                         ),
                         ink.muted,
@@ -417,9 +435,11 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                     .py(6.0)
                     .border(1.0, ink.border)
                     .color(ink.fg)
+                    .caret(ink.accent, ink.fg.alpha(0.22))
+                    .placeholder("hold the talk key and speak here", ink.muted)
                     .label("Try it here"),
             );
-            if let Some(t) = &o.try_text {
+            if let Some(t) = o.try_text.as_ref().filter(|t| !t.final_text.is_empty()) {
                 help.push(
                     row()
                         .gap(16.0)
@@ -442,16 +462,31 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                 );
                 help.push(mono(t.outcome.clone(), ink.muted));
                 if !t.final_text.to_lowercase().contains("omarchy") {
-                    help.push(mono(
-                        "\"omarchy\" came out different: add it in Vocabulary (⌘2) to teach it",
-                        ink.muted,
-                    ));
+                    let take = o.try_take;
+                    let mut hint = row()
+                        .gap(8.0)
+                        .center_y()
+                        .flex_wrap()
+                        .child(mono("\"omarchy\" came out different:", ink.muted));
+                    if let Some(take) = take {
+                        hint = hint.child(
+                            button("onb-teach-omarchy", "T", "teach this", ink).on_press_tx(
+                                move |s: &mut Studio, tx| {
+                                    s.open_teach_with(take, "", "Omarchy");
+                                    tx.focus("vocab-heard", true);
+                                },
+                            ),
+                        );
+                    }
+                    help.push(hint);
                 }
             } else if !o.done(r, p) {
                 actions = actions.child(skip(r));
             }
-            if o.try_take.is_some() {
+            if o.done(r, p) {
                 "done"
+            } else if o.try_take.is_some() {
+                "finishing…"
             } else {
                 "waiting"
             }
@@ -512,8 +547,30 @@ fn key_name(k: KeyName) -> &'static str {
     }
 }
 
-/// The egg cracks at 33/66/100 % (13 §2.10 step 5); the Piq sprite replaces these glyphs
-/// when the atlas lands.
+/// Which frame of Piq's `EGG` sprite (`0..4`: whole, hairline crack, wider crack, hatched)
+/// to show in the onboarding header (13 §2.10 step 5).
+fn egg_stage(s: &Studio) -> usize {
+    let Some(m) = s.settings.models.iter().find(|m| m.daily) else {
+        return 0;
+    };
+    if matches!(m.availability, ModelAvailability::Ready { .. }) {
+        return 3;
+    }
+    let pct = s
+        .settings
+        .progress
+        .get(&m.model.id)
+        .and_then(|p| Some(p.completed_bytes? * 100 / p.total_bytes.filter(|t| *t > 0)?))
+        .unwrap_or(0);
+    match pct {
+        0..33 => 0,
+        33..66 => 1,
+        66..100 => 2,
+        _ => 3,
+    }
+}
+
+/// The egg cracks at 33/66/100 % (13 §2.10 step 5).
 fn egg(s: &Studio, m: &parliq_ipc::ModelView) -> String {
     let pct = s
         .settings

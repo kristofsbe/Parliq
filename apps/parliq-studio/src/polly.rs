@@ -165,7 +165,7 @@ pub fn over(s: &Studio, content: El, dark: bool, reduced_motion: bool) -> El {
     } else {
         Appearance::Light
     });
-    let (fg, muted, bg) = (color(r.fg), color(r.muted), color(r.bg));
+    let (fg, muted, bg, border) = (color(r.fg), color(r.muted), color(r.bg), color(r.rule));
     match p.stage(reduced_motion) {
         Stage::Flight(step) => el()
             .key("polly")
@@ -173,7 +173,7 @@ pub fn over(s: &Studio, content: El, dark: bool, reduced_motion: bool) -> El {
             .h_full()
             .min_h(0.0)
             .child(content.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-            .child(flight(step, dark).pin(Some(0.0), Some(96.0), Some(0.0), None))
+            .child(flight(step, dark, bg, border).pin(Some(0.0), Some(96.0), Some(0.0), None))
             .on_press(|s: &mut Studio| s.polly = None),
         Stage::Report | Stage::Done => {
             report_view(p.report(), fg, muted, bg).on_press(|s: &mut Studio| s.polly = None)
@@ -181,8 +181,10 @@ pub fn over(s: &Studio, content: El, dark: bool, reduced_motion: bool) -> El {
     }
 }
 
-/// Piq at fraction `step / (FLIGHT_STEPS - 1)` of the width, the dithered trail behind it.
-fn flight(step: u64, dark: bool) -> El {
+/// Piq at fraction `step / (FLIGHT_STEPS - 1)` of the width, the dithered trail behind it,
+/// on a crisp `bg`-filled runway lane so the sprite never collides with list rows underneath
+/// (screen review 2026-11-28 #12).
+fn flight(step: u64, dark: bool, bg: Color, border: Color) -> El {
     let sprites = sprites();
     let t = step as f32 / (FLIGHT_STEPS - 1) as f32;
     // A one-pixel bob with the wing beat.
@@ -193,7 +195,13 @@ fn flight(step: u64, dark: bool) -> El {
         &sprites.trail_light
     };
     let size = CELL as f32 * ART_PT;
-    let mut r = row().key("polly-flight").w_full().h(size + ART_PT);
+    let mut r = row()
+        .key("polly-flight")
+        .w_full()
+        .h(size + ART_PT + 16.0)
+        .py(8.0)
+        .fill(bg)
+        .border_sides([1.0, 0.0, 1.0, 0.0], border);
     r = r.child(el().key("polly-before").grow(t.max(0.0001)));
     // Oldest (faintest) first, so the densest segment sits right behind Piq; the first
     // steps show only as much trail as Piq has flown.
@@ -320,23 +328,41 @@ fn box_lines(rows: &[(&str, String)], error: Option<&str>) -> Vec<String> {
 
 struct Sprites {
     fly: Vec<Pixels>,
+    egg: Vec<Pixels>,
     trail_light: Vec<Pixels>,
     trail_dark: Vec<Pixels>,
 }
 
-/// Piq's `fly` frames cut from the Studio atlas and pre-scaled to whole texels per art px
-/// (Rune samples bilinearly; 13 §1.3 wants integer pre-scaled sprites), and the trail's
-/// dither segments in each appearance's fg. Built once, on the first egg.
+/// Piq's `egg` frame (`0..4`: whole, hairline crack, wider crack, hatched) pre-scaled to
+/// integer texels per art px (13 §2.10 step 5, screen review 2026-11-28 #18).
+pub fn egg_sprite(step: usize) -> Option<&'static Pixels> {
+    let egg = &sprites().egg;
+    if egg.is_empty() {
+        None
+    } else {
+        egg.get(step.min(egg.len() - 1))
+    }
+}
+
+/// Piq's `fly` and `egg` frames cut from the Studio atlas and pre-scaled to whole texels
+/// per art px (Rune samples bilinearly; 13 §1.3 wants integer pre-scaled sprites), and the
+/// trail's dither segments in each appearance's fg. Built once, on first use.
 fn sprites() -> &'static Sprites {
     static S: OnceLock<Sprites> = OnceLock::new();
     S.get_or_init(|| {
-        let fly = decode_atlas()
-            .map(|(w, rgba)| {
-                (0..atlas::FLY.frames)
-                    .map(|i| frame(&rgba, w, atlas::FLY, i))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let decoded = decode_atlas();
+        let cut = |state: State| -> Vec<Pixels> {
+            decoded
+                .as_ref()
+                .map(|(w, rgba)| {
+                    (0..state.frames)
+                        .map(|i| frame(rgba, *w, state, i))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let fly = cut(atlas::FLY);
+        let egg = cut(atlas::EGG);
         let trail = |a: Appearance| {
             TRAIL_LEVELS
                 .iter()
@@ -345,6 +371,7 @@ fn sprites() -> &'static Sprites {
         };
         Sprites {
             fly,
+            egg,
             trail_light: trail(Appearance::Light),
             trail_dark: trail(Appearance::Dark),
         }

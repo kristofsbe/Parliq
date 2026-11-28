@@ -222,6 +222,11 @@ pub enum Request {
         take: TakeId,
         info: AudioInfo,
     },
+    /// Waveform preview for the open take before Play is pressed (screen review 2026-11-28 #15).
+    Waveform {
+        take: TakeId,
+        info: AudioInfo,
+    },
 }
 
 /// Audio ready to show and play: the waveform, and the WAV export view (none when the
@@ -245,6 +250,10 @@ pub enum Reply {
     Audio {
         take: TakeId,
         audio: Result<ReadyAudio, String>,
+    },
+    Waveform {
+        take: TakeId,
+        wave: Result<(String, u64), String>,
     },
 }
 
@@ -276,6 +285,15 @@ fn serve(src: &mut dyn HistorySource, export: Option<&Path>, req: Request) -> Re
         Request::Audio { take, info } => Reply::Audio {
             take,
             audio: src.audio(take, &info).map(|a| prepare(a, export)),
+        },
+        Request::Waveform { take, info } => Reply::Waveform {
+            take,
+            wave: src.audio(take, &info).map(|a| {
+                (
+                    crate::present::waveform(&crate::present::peaks(&a.pcm)),
+                    a.pcm.len() as u64 / 16,
+                )
+            }),
         },
     }
 }

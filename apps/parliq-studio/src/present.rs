@@ -5,7 +5,9 @@ use parliq_core::{
     CleanRecord, CoverageCause, DeliveryEvidence, DeliveryOutcome, OnsetEvidence, Patch,
     PatchClass, Reason, Stage, StartCoverage,
 };
-use parliq_store::{HistoryRow, OutputRowState, TakeDetail, TakeRowState, TakeSummary};
+use parliq_store::{
+    HistoryRow, OutputRowState, TakeDetail, TakeRowState, TakeSummary, TranscriptPurpose,
+};
 
 /// One glyph per 250 ms of audio (13 §3.3.2 audio player).
 pub const WAVE_BIN_MS: u64 = 250;
@@ -115,11 +117,33 @@ pub fn outcome_line(d: &TakeDetail) -> String {
             None => "no delivery recorded".into(),
         },
     };
-    let latency = d
-        .latest()
+    // screen review 2026-11-28 #11: never claim a newer held-override or re-run version was
+    // pasted when only the original version was delivered.
+    let latest = d.latest();
+    let label = match latest.map(|v| v.purpose) {
+        Some(TranscriptPurpose::HeldOverride) => {
+            format!("held edit applied · not pasted (original: {base})")
+        }
+        Some(TranscriptPurpose::Rerun | TranscriptPurpose::CleanupRerun) => {
+            format!("re-run · not pasted (original: {base})")
+        }
+        Some(TranscriptPurpose::Kept) => {
+            format!("edited · not pasted (original: {base})")
+        }
+        _ if latest.is_some_and(|v| {
+            attempt
+                .and_then(|a| a.version)
+                .is_some_and(|delivered| delivered != v.id)
+        }) =>
+        {
+            format!("updated · not pasted (original: {base})")
+        }
+        _ => base,
+    };
+    let latency = latest
         .and_then(|v| v.timing["key_up_to_transcript_ns"].as_u64())
         .map(|ns| format!(" · {} ms key-up→transcript", ns / 1_000_000));
-    format!("{base}{}", latency.unwrap_or_default())
+    format!("{label}{}", latency.unwrap_or_default())
 }
 
 fn cause_text(c: CoverageCause) -> &'static str {
@@ -221,11 +245,12 @@ pub fn diff(rec: &CleanRecord) -> Marked {
     m
 }
 
-/// One "kept as said" item: what was held back, why, and where.
+/// One "kept as said" item: what was held back, what applying it would change it to, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldLine {
     pub detail: String,
     pub said: String,
+    pub proposed: String,
     pub rule: String,
 }
 
@@ -237,6 +262,7 @@ pub fn held_lines(rec: &CleanRecord) -> Vec<HeldLine> {
             HeldLine {
                 detail: h.detail.to_string(),
                 said: rec.source.get(span).unwrap_or_default().trim().to_owned(),
+                proposed: h.patch.replacement.to_string(),
                 rule: h.patch.rule.to_string(),
             }
         })
@@ -331,5 +357,114 @@ mod tests {
         assert_eq!(p, [0, 16_000, 8_000]);
         assert_eq!(waveform(&p), "▁█▅");
         assert_eq!(waveform(&[]), "");
+    }
+
+    // screen review 2026-11-28 #7: kept-as-said lines include the proposed replacement so
+    // the user can see what `[A apply]` will change before clicking it.
+    #[test]
+    fn held_lines_include_proposed_replacement() {
+        let mut rec = record("ship it on friday", vec![]);
+        rec.held_back.push(parliq_core::HeldBack {
+            patch: patch(11..17, "5", PatchClass::Lexical, Stage::S5Dictionary),
+            by: parliq_core::HeldBy::Refusal(RuleId::borrowed("number")),
+            detail: "number changed".into(),
+        });
+        let lines = held_lines(&rec);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].said, "friday");
+        assert_eq!(lines[0].proposed, "5");
+    }
+
+    // screen review 2026-11-28 #11: once a held override or re-run creates a newer version,
+    // outcome_line must not label that un-pasted version as `pasted ✓ (exact text)`.
+    #[test]
+    fn outcome_line_distinguishes_override_and_rerun_from_pasted_original() {
+        use parliq_core::{
+            AudioArtifactId, DeliveryAttemptId, DumpId, Sha256, TakeId, TranscriptVersionId,
+        };
+        use parliq_store::{
+            AttemptDetail, AttemptSource, AudioInfo, AudioRowState, CleanData, VersionDetail,
+        };
+
+        let v1 = TranscriptVersionId::new();
+        let v2 = TranscriptVersionId::new();
+        let make_ver = |id, ordinal, purpose| VersionDetail {
+            id,
+            ordinal,
+            purpose,
+            parent: None,
+            created_at_ms: 0,
+            model_id: "nemotron-en".into(),
+            model_sha256: Sha256([0; 32]),
+            rule_revision: 1,
+            raw_text: "hello".into(),
+            clean_text: "Hello.".into(),
+            kept_text: None,
+            clean: CleanData::Absent,
+            timing: serde_json::Value::Null,
+        };
+        let mut detail = TakeDetail {
+            summary: TakeSummary {
+                take: TakeId::new(),
+                dump: DumpId::new(),
+                ordinal: 1,
+                revision: 1,
+                state: TakeRowState::Complete,
+                output: OutputRowState::Inserted,
+                audio: AudioRowState::Sealed,
+                capture_start: None,
+                coverage: None,
+                start_uncovered_us: None,
+                sample_ready_us: None,
+                ready_cue_us: None,
+                clip_suspected: None,
+            },
+            accepted_at_ms: 0,
+            app_name: None,
+            app_bundle_id: None,
+            audio: AudioInfo {
+                artifact: AudioArtifactId::new(),
+                state: AudioRowState::Sealed,
+                samples: None,
+                sha256: None,
+            },
+            key_up_sample: None,
+            fence_sample: None,
+            model: None,
+            settings_revision: 1,
+            rule_revision: 1,
+            timing: serde_json::Value::Null,
+            pinned: false,
+            text_purged: false,
+            versions: vec![make_ver(v1, 1, TranscriptPurpose::Original)],
+            attempts: vec![AttemptDetail {
+                id: DeliveryAttemptId::new(),
+                created_at_ms: 0,
+                source: AttemptSource::Automatic,
+                version: Some(v1),
+                outcome: Some(DeliveryOutcome::Inserted),
+                evidence: Some(DeliveryEvidence::ExactText),
+                clipboard: None,
+                route: None,
+                target_name: None,
+                reason: None,
+                payload_bytes: None,
+            }],
+        };
+        assert_eq!(outcome_line(&detail), "pasted ✓ (exact text)");
+
+        detail
+            .versions
+            .push(make_ver(v2, 2, TranscriptPurpose::HeldOverride));
+        assert_eq!(
+            outcome_line(&detail),
+            "held edit applied · not pasted (original: pasted ✓ (exact text))"
+        );
+
+        detail.versions.last_mut().unwrap().purpose = TranscriptPurpose::Rerun;
+        assert_eq!(
+            outcome_line(&detail),
+            "re-run · not pasted (original: pasted ✓ (exact text))"
+        );
     }
 }

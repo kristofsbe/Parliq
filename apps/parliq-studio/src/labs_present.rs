@@ -196,8 +196,14 @@ pub fn delta(base: Option<&Scorecard>, x: Option<&Scorecard>, c: &Col) -> Option
 }
 
 /// `MODEL [style]` for a table row.
+#[allow(dead_code)]
 pub fn row_label(a: &BenchAttemptView) -> String {
-    format!("{} [{}]", a.model_id, a.cleanup_style)
+    row_label_with(a, |id| id)
+}
+
+/// `MODEL [style]` using a resolved display name (screen review 2026-11-28 #18).
+pub fn row_label_with<'a>(a: &'a BenchAttemptView, name: impl Fn(&'a str) -> &'a str) -> String {
+    format!("{} [{}]", name(&a.model_id), a.cleanup_style)
 }
 
 /// One candidate across two runs: this run's attempt and the other run's.
@@ -209,7 +215,17 @@ pub struct ComparePair<'a> {
 
 /// Run A vs run B, candidate by candidate: the same model with the same cleanup style
 /// first, else the same model (so a light run compares with an off run), else alone.
+#[allow(dead_code)]
 pub fn compare<'a>(a: &'a [BenchAttemptView], b: &'a [BenchAttemptView]) -> Vec<ComparePair<'a>> {
+    compare_with(a, b, |id| id)
+}
+
+/// [`compare`] with a model display-name resolver (screen review 2026-11-28 #18).
+pub fn compare_with<'a>(
+    a: &'a [BenchAttemptView],
+    b: &'a [BenchAttemptView],
+    name: impl Fn(&'a str) -> &'a str,
+) -> Vec<ComparePair<'a>> {
     let mut used = vec![false; b.len()];
     let mut out = Vec::new();
     for x in a {
@@ -228,9 +244,14 @@ pub fn compare<'a>(a: &'a [BenchAttemptView], b: &'a [BenchAttemptView]) -> Vec<
         out.push(ComparePair {
             label: match other {
                 Some(o) if o.cleanup_style != x.cleanup_style => {
-                    format!("{} [{} → {}]", x.model_id, x.cleanup_style, o.cleanup_style)
+                    format!(
+                        "{} [{} → {}]",
+                        name(&x.model_id),
+                        x.cleanup_style,
+                        o.cleanup_style
+                    )
                 }
-                _ => row_label(x),
+                _ => row_label_with(x, &name),
             },
             this: x.scorecard.as_deref(),
             other: other.and_then(|o| o.scorecard.as_deref()),
@@ -238,7 +259,7 @@ pub fn compare<'a>(a: &'a [BenchAttemptView], b: &'a [BenchAttemptView]) -> Vec<
     }
     for (y, _) in b.iter().zip(&used).filter(|(_, u)| !**u) {
         out.push(ComparePair {
-            label: format!("{} (other run only)", row_label(y)),
+            label: format!("{} (other run only)", row_label_with(y, &name)),
             this: None,
             other: y.scorecard.as_deref(),
         });
@@ -258,24 +279,49 @@ pub fn bar(done: u32, total: u32, width: usize, finished: bool) -> String {
 }
 
 /// The progress row: `model  [▒▒▒░░] 3/12 · candidate 1/2 · paused · dictating`.
+#[allow(dead_code)]
 pub fn progress_line(p: &BenchProgressView) -> String {
-    let state = match p.stage {
-        BenchStage::Running => "running",
-        BenchStage::PausedForDictation => "paused · dictating",
-        BenchStage::Completed => "done",
-        BenchStage::Partial => "partial",
-        BenchStage::Failed => "failed",
-        BenchStage::Cancelled => "stopped",
+    progress_line_with(p, |id| id, false)
+}
+
+/// [`progress_line`] using a display-name resolver and deferring `"done"` while the
+/// selected run's scorecard header is still catching up from `"running"`
+/// (screen review 2026-11-28 #18).
+pub fn progress_line_with<'a>(
+    p: &'a BenchProgressView,
+    name: impl Fn(&'a str) -> &'a str,
+    run_still_active: bool,
+) -> String {
+    let finished = p.stage.finished() && !run_still_active;
+    let state = if p.stage.finished() && run_still_active {
+        "finishing…"
+    } else {
+        match p.stage {
+            BenchStage::Running => "running",
+            BenchStage::PausedForDictation => "paused · dictating",
+            BenchStage::Completed => "done",
+            BenchStage::Partial => "partial",
+            BenchStage::Failed => "failed",
+            BenchStage::Cancelled => "stopped",
+        }
     };
     format!(
         "{}  {} {}/{} · candidate {}/{} · {state}",
-        p.model,
-        bar(p.done, p.total, 30, p.stage.finished()),
+        name(&p.model),
+        bar(p.done, p.total, 30, finished),
         p.done,
         p.total,
         p.candidate + 1,
         p.candidates.max(1),
     )
+}
+
+/// Cleanup A/B delta summary line with non-breaking spaces before each signed value so
+/// `±0.00` never orphans onto a new line (screen review 2026-11-28 #18).
+pub fn ab_delta_line(cwer_delta: Option<f64>, ner_cleanup_delta_delta: f64) -> String {
+    let cwer = cwer_delta.map_or("—".into(), |d| signed(d * 100.0, 2));
+    let ner = signed(ner_cleanup_delta_delta, 2);
+    format!("CWER Δ(B−A)\u{00A0}{cwer} · NER cleanup Δ(B−A)\u{00A0}{ner}")
 }
 
 /// The header's `bench 33/50` while a run goes (13 §3.3.1).
@@ -414,5 +460,27 @@ mod tests {
         assert_eq!(bar(1, 4, 8, false), "[▒▒░░░░░░]");
         assert_eq!(bar(9, 4, 4, true), "[████]");
         assert_eq!(bar(0, 0, 3, false), "[░░░]");
+    }
+
+    // screen review 2026-11-28 #18: progress_line_with uses display names and waits on the
+    // scorecard status before showing "done"; ab_delta_line binds signed values with NBSP.
+    #[test]
+    fn progress_sync_and_ab_delta_line_no_orphan() {
+        let p = BenchProgressView {
+            stage: BenchStage::Completed,
+            candidate: 0,
+            candidates: 1,
+            model: "nemotron-en".into(),
+            done: 2,
+            total: 2,
+        };
+        let syncing = progress_line_with(&p, |_| "Nemotron Speech 0.6B (0.56s)", true);
+        assert!(syncing.starts_with("Nemotron Speech 0.6B (0.56s)"));
+        assert!(syncing.ends_with("finishing…"), "{syncing}");
+        let done = progress_line_with(&p, |_| "Nemotron Speech 0.6B (0.56s)", false);
+        assert!(done.ends_with("done"), "{done}");
+
+        let delta = ab_delta_line(Some(0.0), 0.0);
+        assert!(delta.contains("Δ(B−A)\u{00A0}±0.00"), "{delta}");
     }
 }
