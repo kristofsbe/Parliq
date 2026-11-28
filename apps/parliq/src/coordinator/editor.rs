@@ -237,6 +237,11 @@ impl Coordinator {
                     None => done(true),
                 }
             }
+            // The picker's choice is the draft's target from now on (autosave, Send, takes).
+            EditorEvent::Destination(d) => {
+                tracing::info!(bundle = %d.bundle_id, "editor destination picked");
+                self.flow.destination = Some(d);
+            }
             EditorEvent::Visible(_) | EditorEvent::Copied { .. } | EditorEvent::Snapshot { .. } => {
             }
         }
@@ -349,6 +354,7 @@ impl Coordinator {
             self.flow.realtime = on;
             self.engine.set_preview(on);
             if !on {
+                self.finish_beat();
                 self.clear_preview();
             }
             changed = true;
@@ -388,6 +394,7 @@ impl Coordinator {
             stable: update.stable_preview,
             tentative: update.tentative_preview,
         };
+        t.shown_preview = Some(format!("{} {}", p.stable, p.tentative));
         self.hud.preview(Some(p.clone()));
         if self.flow.editor_mode
             && let Some(e) = &self.editor
@@ -470,4 +477,49 @@ impl Coordinator {
             Err(error) => tracing::warn!(%take, %error, "cancelled take not recovered"),
         }
     }
+
+    /// 13 §2.9 step 4: when the delivered text differs from the live text the bubble last
+    /// showed, the bubble shows the final text for [`FINAL_BEAT`] before the outcome line.
+    /// Display only: the text was delivered before this runs, byte for byte the same with RT
+    /// on or off. Returns false (show the outcome now) when there's nothing to beat.
+    pub(super) fn begin_beat(
+        &mut self,
+        gesture: GestureId,
+        t: &Take,
+        outcome: super::OutcomeLine,
+    ) -> bool {
+        let Some(shown) = t.shown_preview.as_deref() else {
+            return false;
+        };
+        let text = t.report.text.trim();
+        if !self.flow.realtime
+            || text.is_empty()
+            || text.split_whitespace().eq(shown.split_whitespace())
+        {
+            return false;
+        }
+        let p = Preview {
+            generation: gesture.0,
+            stable: text.to_owned(),
+            tentative: String::new(),
+        };
+        self.hud.final_text(p);
+        if let Some(o) = self.observer.as_mut() {
+            o.final_beat(gesture, text);
+        }
+        let due = (self.clock)() + FINAL_BEAT.as_nanos() as u64;
+        self.beat = Some((gesture, due, outcome));
+        true
+    }
+
+    /// The beat is over (or cut short): the preview clears and the outcome line shows.
+    pub(super) fn finish_beat(&mut self) {
+        if let Some((gesture, _, o)) = self.beat.take() {
+            self.clear_preview();
+            self.show_outcome(gesture, o.kind, o.words, o.partial, o.onset, o.held);
+        }
+    }
 }
+
+/// 13 §2.9 step 4: how long the bubble shows the final text before the outcome line.
+pub const FINAL_BEAT: Duration = Duration::from_millis(600);

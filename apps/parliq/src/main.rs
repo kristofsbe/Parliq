@@ -185,7 +185,10 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             None => GpuPolicy::DEFAULT,
         };
         let editor = (!skip).then(|| {
-            std::sync::Arc::new(parliq_ui::editor::RuneEditor::install_with(&mut app, gpu))
+            let e = parliq_ui::editor::RuneEditor::install_with(&mut app, gpu);
+            // 13 §3.2 `→ app ▾`: the picker lists the running apps when it opens.
+            e.set_app_lister(std::sync::Arc::new(parliq_macos::activate::running_apps));
+            std::sync::Arc::new(e)
         });
         // Keep the tap, store and instance lock alive for the life of the process.
         let agent = start_dictation(args, hud, editor)?;

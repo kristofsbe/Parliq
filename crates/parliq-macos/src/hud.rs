@@ -185,7 +185,19 @@ impl HudSurface for CaHud {
         }
         let s = self.shared.clone();
         DispatchQueue::main().exec_async(move || {
-            with_view(|v| v.set_preview(preview, &s));
+            with_view(|v| v.set_preview(preview, false, &s));
+        });
+    }
+
+    /// 13 §2.9 step 4: the final text for the beat, never dropped by the 160 ms limit and
+    /// drawn without the live caret.
+    fn final_text(&self, preview: Preview) {
+        if let Ok(mut at) = self.shared.preview_at.lock() {
+            *at = Some(Instant::now());
+        }
+        let s = self.shared.clone();
+        DispatchQueue::main().exec_async(move || {
+            with_view(|v| v.set_preview(Some(preview), true, &s));
         });
     }
 
@@ -536,14 +548,15 @@ impl HudView {
     }
 
     /// 13 §2.9: stable preview in paper, tentative in ash, under the bars; the bubble grows
-    /// to `W_RT × H_RT` around its bottom centre. `None` shrinks it back.
-    fn set_preview(&mut self, preview: Option<Preview>, shared: &Shared) {
+    /// to `W_RT × H_RT` around its bottom centre. `None` shrinks it back. `final_text`: the
+    /// take's final text for the 600 ms beat, without the live caret.
+    fn set_preview(&mut self, preview: Option<Preview>, final_text: bool, shared: &Shared) {
         match preview {
             Some(p)
                 if p.generation == self.generation
                     && matches!(self.phase, HudPhase::Listening | HudPhase::Processing) =>
             {
-                let text = self.rt_string(&p);
+                let text = self.rt_string(&p, !final_text);
                 self.commit(shared, |v| {
                     v.set_rt(true);
                     let obj: &AnyObject = &text;
@@ -558,7 +571,7 @@ impl HudView {
     }
 
     /// The last two lines' worth of preview: whole words, stable then tentative.
-    fn rt_string(&self, p: &Preview) -> Retained<NSMutableAttributedString> {
+    fn rt_string(&self, p: &Preview, caret: bool) -> Retained<NSMutableAttributedString> {
         const KEEP: usize = 110;
         let skip = p.stable.chars().count().saturating_sub(KEEP);
         let mut stable: String = p.stable.chars().skip(skip).collect();
@@ -576,7 +589,7 @@ impl HudView {
         for (text, color) in [
             (stable.as_str(), &self.colors.paper),
             (tentative.as_str(), &self.colors.ash),
-            ("▌", &self.colors.ember),
+            (if caret { "▌" } else { "" }, &self.colors.ember),
         ] {
             out.appendAttributedString(&attributed(text, &self.rt_font, color));
         }

@@ -16,7 +16,9 @@
 //! M6b: `{"output":{"editor_mode":true,"realtime":false}}` sets editor mode and realtime
 //! (either key may be left out), `{"edge":"toggle_editor"|"toggle_realtime"|"recover"}` are
 //! the ⌃⌥E/⌃⌥R/⌃⌥Z edges, and `{"editor":"send"|"copy"|"discard"|"undo_discard"|"hide"|
-//! "new"|"report"}` runs the editor's own actions. The editor's answers stream back as
+//! "new"|"report"|"picker"}` runs the editor's own actions, and `{"editor":"pick","bundle":
+//! "<id>"}` picks a row of the open destination picker. The final-text beat streams as
+//! `{"final_beat":{"gesture":…,"text":…}}`. The editor's answers stream back as
 //! `{"editor":{…}}`, mode changes as `{"output":{…}}`, realtime previews as
 //! `{"preview":{…}}` and Send results as `{"sent":{…}}`.
 
@@ -107,15 +109,22 @@ impl Observer for HarnessObserver {
             EditorEvent::Discarded => json!({ "discarded": true }),
             EditorEvent::Visible(v) => json!({ "visible": v }),
             EditorEvent::Copied { chars } => json!({ "copied": chars }),
+            EditorEvent::Destination(d) => {
+                json!({ "destination": { "bundle_id": d.bundle_id, "name": d.name } })
+            }
             EditorEvent::Snapshot {
                 text,
                 visible,
                 preview,
                 destination,
+                picker,
+                preview_at,
             } => json!({ "snapshot": {
                 "text": text, "visible": visible,
                 "preview": preview.as_ref().map(|p| json!({ "stable": p.stable, "tentative": p.tentative })),
                 "destination": destination.as_ref().map(|d| json!({ "bundle_id": d.bundle_id, "name": d.name })),
+                "picker": picker.as_ref().map(|l| l.iter().map(|d| d.bundle_id.clone()).collect::<Vec<_>>()),
+                "preview_at": preview_at,
             } }),
         };
         broadcast(
@@ -127,6 +136,12 @@ impl Observer for HarnessObserver {
         broadcast(
             &self.clients,
             &json!({ "output": { "editor_mode": editor_mode, "realtime": realtime }, "t_ns": (self.clock)() }),
+        );
+    }
+    fn final_beat(&mut self, gesture: GestureId, text: &str) {
+        broadcast(
+            &self.clients,
+            &json!({ "final_beat": { "gesture": gesture.0, "text": text }, "t_ns": (self.clock)() }),
         );
     }
     fn preview(&mut self, p: &Preview) {
@@ -339,6 +354,11 @@ pub fn serve(
                                 "hide" => EditorCommand::Hide,
                                 "new" => EditorCommand::NewDraft,
                                 "report" => EditorCommand::Report,
+                                "picker" => EditorCommand::OpenPicker,
+                                "pick" => match v.get("bundle").and_then(|b| b.as_str()) {
+                                    Some(b) => EditorCommand::Pick(b.to_owned()),
+                                    None => continue,
+                                },
                                 _ => continue,
                             };
                             mailbox.post(Event::EditorCommand(command));

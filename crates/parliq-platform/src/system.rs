@@ -198,6 +198,12 @@ pub trait HudSurface: Send + Sync {
     /// of stable (paper) and tentative (ash) preview. `None` clears it. Renderers apply at
     /// most one update per `motion::RT_MIN_INTERVAL_MS`.
     fn preview(&self, _preview: Option<crate::Preview>) {}
+    /// 13 §2.9 step 4: the take's final text, shown in place of the live preview for the
+    /// 600 ms beat before the outcome line when it differs from what was on screen. Never
+    /// rate-limited (it's the last update), drawn without the live caret. Display only.
+    fn final_text(&self, preview: crate::Preview) {
+        self.preview(Some(preview));
+    }
 }
 
 /// What the transport verified about an accepted peer (02b: the current UID).

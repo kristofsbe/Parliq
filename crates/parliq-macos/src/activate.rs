@@ -25,6 +25,32 @@ pub fn frontmost() -> Option<Destination> {
     Some(Destination { bundle_id, name })
 }
 
+/// The editor's destination picker (13 §3.2 `→ app ▾`): the running regular apps (the ones
+/// with a Dock icon), not Parliq's own, by name. **Thread:** main (the picker opens on the
+/// editor's UI thread), once per opening; no observer is kept.
+pub fn running_apps() -> Vec<Destination> {
+    use objc2_app_kit::NSApplicationActivationPolicy;
+    let mut out: Vec<Destination> = NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular)
+        .filter_map(|app| {
+            let bundle_id = app.bundleIdentifier()?.to_string();
+            if bundle_id.starts_with("app.parliq.") {
+                return None;
+            }
+            let name = app
+                .localizedName()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| bundle_id.rsplit('.').next().unwrap_or_default().to_owned());
+            Some(Destination { bundle_id, name })
+        })
+        .collect();
+    out.sort_by_key(|d| d.name.to_lowercase());
+    out.dedup_by(|a, b| a.bundle_id == b.bundle_id);
+    out
+}
+
 /// The app the user was in before Studio (13 §3.3.4 "add the frontmost app"): the owner
 /// of the frontmost ordinary (layer 0) on-screen window that isn't Parliq's own (Studio,
 /// the agent), and only a regular app. Stateless: one window-list query when Studio asks,

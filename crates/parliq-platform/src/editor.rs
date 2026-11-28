@@ -83,18 +83,27 @@ pub enum EditorEvent {
     Visible(bool),
     /// `⌘⇧C`: the whole text went to the clipboard (a user-directed write).
     Copied { chars: usize },
+    /// The user picked another Send destination in the title's picker (13 §3.2 `→ app ▾`).
+    /// It holds for this draft: later takes don't replace it.
+    Destination(Destination),
     /// The answer to [`EditorCommand::Report`] (the e2e harness's view of the editor).
     Snapshot {
         text: String,
         visible: bool,
         preview: Option<Preview>,
         destination: Option<Destination>,
+        /// The destination picker's list while it's open.
+        picker: Option<Vec<Destination>>,
+        /// Where the preview was last drawn: at the caret rect `[x, y]` (13 §3.2), or
+        /// `None` for the fallback line under the text.
+        preview_at: Option<[i32; 2]>,
     },
 }
 
 /// The editor's own actions, run as if its key was pressed (`⌘↩`, `⌘⇧C`, `⌘⌫`, `Esc`,
-/// `⌘N`): the menu and the e2e harness use these; the keys themselves need key focus.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `⌘N`) or its title clicked: the menu and the e2e harness use these; the keys themselves
+/// need key focus.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorCommand {
     Send,
     CopyAll,
@@ -103,7 +112,15 @@ pub enum EditorCommand {
     Hide,
     NewDraft,
     Report,
+    /// The title's `→ app ▾`: open (or close) the running-apps destination picker.
+    OpenPicker,
+    /// A row of the open picker, by bundle id, as a click on it.
+    Pick(String),
 }
+
+/// The running apps the destination picker lists (13 §3.2). **Thread:** the editor's UI
+/// thread (main on macOS), only when the picker opens.
+pub type AppLister = Arc<dyn Fn() -> Vec<Destination> + Send + Sync>;
 
 /// The callback the editor answers through. **Thread:** called on the UI thread; posts only.
 pub type EditorSink = Arc<dyn Fn(EditorEvent) + Send + Sync>;

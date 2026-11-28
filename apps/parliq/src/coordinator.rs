@@ -230,6 +230,8 @@ pub trait Observer: Send {
     fn output(&mut self, _editor_mode: bool, _realtime: bool) {}
     /// A realtime preview reached the HUD and editor.
     fn preview(&mut self, _preview: &Preview) {}
+    /// The bubble shows a take's final text for the 600 ms beat (13 §2.9 step 4).
+    fn final_beat(&mut self, _gesture: GestureId, _text: &str) {}
     /// An editor Send settled.
     fn sent(&mut self, _outcome: &Outcome, _chars: usize) {}
 }
@@ -421,6 +423,19 @@ struct Take {
     vocab: Arc<Vocabulary>,
     /// The frozen target's bundle id, kept past delivery for the editor's `→ <name>`.
     target_bundle: Option<String>,
+    /// The last realtime preview sent to the bubble (stable and tentative), for the
+    /// final-text beat (13 §2.9 step 4).
+    shown_preview: Option<String>,
+}
+
+/// The outcome line a take ends on, held back during the final-text beat.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutcomeLine {
+    kind: HudOutcome,
+    words: u32,
+    partial: bool,
+    onset: bool,
+    held: u8,
 }
 
 pub struct Coordinator {
@@ -473,6 +488,9 @@ pub struct Coordinator {
     release_hook: Option<Box<dyn FnMut(bool) + Send>>,
     /// Quit is draining; called once every in-flight take has settled.
     quitting: Option<Box<dyn FnOnce() + Send>>,
+    /// The 600 ms final-text beat (13 §2.9 step 4): the gesture, when it ends, and the
+    /// outcome line that follows it.
+    beat: Option<(GestureId, u64, OutcomeLine)>,
     /// `QuitWhenIdle`: called at the end of the first idle turn.
     quit_when_idle: Option<Box<dyn FnOnce() + Send>>,
     /// Shows or hides the recovered-take indicator (count of recovered drafts).
@@ -530,6 +548,7 @@ impl Coordinator {
             was_busy: false,
             release_hook: None,
             quitting: None,
+            beat: None,
             quit_when_idle: None,
             on_recovered: None,
             live: Default::default(),
@@ -850,6 +869,10 @@ impl Coordinator {
     }
 
     fn set_phase(&mut self, gesture: GestureId, phase: HudPhase) {
+        // A newer take owns the bubble: an older take's final-text beat ends unseen.
+        if self.beat.as_ref().is_some_and(|(g, _, _)| *g != gesture) {
+            self.beat = None;
+        }
         self.hud.set_phase(phase, gesture.0);
         if let Some(o) = self.observer.as_mut() {
             o.hud(gesture, phase);
@@ -909,6 +932,7 @@ impl Coordinator {
             self.reducer.deadline(),
             processing,
             self.hide_at.map(|(_, t)| t),
+            self.beat.as_ref().map(|(_, t, _)| *t),
             self.flow.recover_deadline(),
         ]
         .into_iter()
@@ -934,6 +958,9 @@ impl Coordinator {
                 HudPhase::Processing
             };
             self.set_phase(g, phase);
+        }
+        if self.beat.as_ref().is_some_and(|(_, at, _)| now >= *at) {
+            self.finish_beat();
         }
         if let Some((g, at)) = self.hide_at
             && now >= at
@@ -1224,6 +1251,7 @@ impl Coordinator {
                         cleanup: None,
                         vocab,
                         target_bundle: None,
+                        shown_preview: None,
                     },
                 );
                 self.hide_at = None;
@@ -1558,7 +1586,10 @@ impl Coordinator {
         // this take deferred are released with it, unless another take is mid-release.
         self.window.remove(&gesture);
         self.seal(t.id);
-        if self.flow.realtime {
+        // A newer take's beat... or this one's: whichever was showing is over.
+        self.finish_beat();
+        let owns_bubble = self.reducer.active().is_none() || self.reducer.active() == Some(gesture);
+        if self.flow.realtime && !(owns_bubble && t.shown_preview.is_some()) {
             self.clear_preview();
         }
         if !t.report.text.is_empty() && self.store.is_some() {
@@ -1597,7 +1628,19 @@ impl Coordinator {
                 Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
                 Some(Outcome::Failed(_)) | None => HudOutcome::Error,
             };
-            self.show_outcome(gesture, kind, words, partial, onset, held);
+            let line = OutcomeLine {
+                kind,
+                words,
+                partial,
+                onset,
+                held,
+            };
+            if !self.begin_beat(gesture, &t, line) {
+                if self.flow.realtime {
+                    self.clear_preview();
+                }
+                self.show_outcome(gesture, kind, words, partial, onset, held);
+            }
         }
     }
 

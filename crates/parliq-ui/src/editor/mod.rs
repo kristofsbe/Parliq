@@ -9,8 +9,12 @@
 //!   that wasn't pasted, recovered takes) — [`doc::Doc`].
 //! - Autosave is event-driven: 2 s after the last edit and after each take. No timers run
 //!   while nothing changes; a hidden editor runs no view at all.
-//! - The realtime preview is a separate non-editable line, never part of the document, its
-//!   undo or autosave (AC-8.6).
+//! - The realtime preview is a separate non-editable element drawn at the caret rect (13
+//!   §3.2), never part of the document, its undo or autosave (AC-8.6). The field holds
+//!   Rune's input focus while shown (not the keyboard: the panel isn't key), so its caret
+//!   is drawn and `Cx::caret` reports where the next take lands.
+//! - The title's `→ app ▾` opens a picker of the running apps; the pick is Send's
+//!   destination for this draft (13 §3.2, §2.8 `⌘↩`). A Send whose activation fails opens it.
 //! - Other threads feed it owned messages through [`RuneEditor`] (`EditorSurface`).
 
 pub mod doc;
@@ -19,14 +23,15 @@ use crate::tokens::{self, MONO_11, SANS_15};
 use doc::Doc;
 use parliq_core::design::{Appearance, motion, roles};
 use parliq_platform::{
-    Destination, EditorAvailability, EditorCommand, EditorContext, EditorEvent, EditorSink,
-    EditorSurface, EditorTake, Preview,
+    AppLister, Destination, EditorAvailability, EditorCommand, EditorContext, EditorEvent,
+    EditorSink, EditorSurface, EditorTake, Preview,
 };
 use rune::{
     Align, Availability, Cx, El, KeyEvent, KeyPolicy, OverlayHandle, OverlayInput, OverlayOptions,
-    OverlaySpec, ScreenEdge, Tx, col, edit::Key, el, row, text,
+    OverlaySpec, ScreenEdge, Span, Tx, col, edit::Key, el, row, text,
 };
 use rune_kit::Kit;
+use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -41,6 +46,12 @@ const DISCARD_UNDO: Duration = Duration::from_secs(5);
 const NOTE_FOR: Duration = Duration::from_millis(900);
 /// macOS `NSFloatingWindowLevel`: above normal windows, below the HUD's status level.
 const FLOATING_LEVEL: isize = 3;
+/// The caret preview moves to the next line when less than this is left right of the caret.
+const PREVIEW_MIN_W: f32 = 140.0;
+/// The text's left edge in window points (the body's 8 pt padding plus the field's inset).
+const TEXT_LEFT: f32 = 24.0;
+/// The caret preview keeps the newest characters of the stable text.
+const PREVIEW_CHARS: usize = 160;
 
 /// A short footer note in place of the key hints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +83,14 @@ pub struct EditorState {
     discarded: Option<(Doc, Instant)>,
     /// A Send is in flight: the text stays until the coordinator answers.
     sending: bool,
+    /// The destination picker's running apps while it's open, and the highlighted row.
+    picker: Option<Vec<Destination>>,
+    picker_sel: usize,
+    /// The user picked the destination: takes don't replace it until the draft ends.
+    picked: bool,
+    apps: Option<AppLister>,
+    /// Where the view last drew the preview (`[x, y]` at the caret), for the harness.
+    drawn_at: Cell<Option<[f32; 2]>>,
     sink: Option<EditorSink>,
     context: Arc<Mutex<EditorContext>>,
     handle: Option<OverlayHandle<EditorState>>,
@@ -90,6 +109,11 @@ impl EditorState {
             note: None,
             discarded: None,
             sending: false,
+            picker: None,
+            picker_sel: 0,
+            picked: false,
+            apps: None,
+            drawn_at: Cell::new(None),
             sink: None,
             context,
             handle: None,
@@ -126,6 +150,13 @@ impl EditorState {
             return;
         }
         self.shown = shown;
+        if shown {
+            // Rune's input focus, not the keyboard (the panel only becomes key on a click):
+            // the caret draws and `Cx::caret` places the realtime preview there (13 §3.2).
+            self.doc.edit.focused = true;
+        } else {
+            self.picker = None;
+        }
         if let Some(h) = &self.handle {
             if shown {
                 h.show();
@@ -150,8 +181,46 @@ impl EditorState {
         }
     }
 
+    /// The title's `→ app ▾`: lists the running apps (the current destination highlighted),
+    /// or closes the list when it's open.
+    fn toggle_picker(&mut self) {
+        if self.picker.take().is_some() {
+            return;
+        }
+        let Some(apps) = &self.apps else { return };
+        let list = apps();
+        let current = self.destination.as_ref().map(|d| d.bundle_id.as_str());
+        self.picker_sel = list
+            .iter()
+            .position(|d| Some(d.bundle_id.as_str()) == current)
+            .unwrap_or(0);
+        self.picker = Some(list);
+    }
+
+    /// A picker row: the draft's Send destination from now on (the coordinator stores it as
+    /// the draft's target).
+    fn pick(&mut self, bundle_id: &str) {
+        let found = self
+            .picker
+            .as_ref()
+            .and_then(|l| l.iter().find(|d| d.bundle_id == bundle_id).cloned());
+        let Some(d) = found else { return };
+        self.picker = None;
+        self.picked = true;
+        self.destination = Some(d.clone());
+        self.emit(EditorEvent::Destination(d));
+    }
+
+    /// The draft ended (sent, new): the next one takes its destination from its takes again.
+    fn draft_ended(&mut self) {
+        self.picked = false;
+        self.picker = None;
+    }
+
     fn run(&mut self, command: EditorCommand, tx: &mut Tx) {
         match command {
+            EditorCommand::OpenPicker => self.toggle_picker(),
+            EditorCommand::Pick(bundle_id) => self.pick(&bundle_id),
             EditorCommand::Send => {
                 if self.doc.text().trim().is_empty() || self.sending {
                     return;
@@ -197,6 +266,7 @@ impl EditorState {
                 // 13 §3.2 `⌘N`: the current draft stays in History.
                 self.save_now();
                 self.doc.reset();
+                self.draft_ended();
                 self.discarded = None;
                 self.publish_context();
                 self.emit(EditorEvent::Discarded);
@@ -206,6 +276,12 @@ impl EditorState {
                 visible: self.shown,
                 preview: self.preview.clone(),
                 destination: self.destination.clone(),
+                picker: self.picker.clone(),
+                preview_at: self
+                    .preview
+                    .as_ref()
+                    .and(self.drawn_at.get())
+                    .map(|[x, y]| [x.round() as i32, y.round() as i32]),
             }),
         }
     }
@@ -249,8 +325,25 @@ fn poll(s: &mut EditorState, _t: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// 13 §3.2 shortcuts. `⌘↩` also arrives as the `TextArea`'s submit.
+/// 13 §3.2 shortcuts. `⌘↩` also arrives as the `TextArea`'s submit. While the picker is
+/// open, ↑/↓ move, ↩ picks and Esc closes it.
 fn on_key(s: &mut EditorState, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(list) = &s.picker {
+        let n = list.len();
+        match &e.key {
+            Key::Up => s.picker_sel = s.picker_sel.saturating_sub(1),
+            Key::Down if n > 0 => s.picker_sel = (s.picker_sel + 1).min(n - 1),
+            Key::Enter => {
+                if let Some(d) = list.get(s.picker_sel) {
+                    let b = d.bundle_id.clone();
+                    s.pick(&b);
+                }
+            }
+            Key::Escape => s.picker = None,
+            _ => return false,
+        }
+        return true;
+    }
     let command = match &e.key {
         Key::Enter if e.mods.cmd => EditorCommand::Send,
         Key::Command('c') if e.mods.shift => EditorCommand::CopyAll,
@@ -304,9 +397,10 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
     s.publish_context();
     let k = &s.kits[usize::from(dark)];
 
+    let caret = if s.apps.is_some() { " ▾" } else { "" };
     let destination = match &s.destination {
-        Some(d) => format!("→ {}", d.name.to_lowercase()),
-        None => "→ draft".to_owned(),
+        Some(d) => format!("→ {}{caret}", d.name.to_lowercase()),
+        None => format!("→ draft{caret}"),
     };
     let state = if s.dirty_since.is_some() {
         "draft · saving…"
@@ -319,11 +413,22 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
         .h(24.0)
         .center_y()
         .px(16.0)
-        .child(text(destination).key("destination").font(MONO_11).color(fg))
+        .child(
+            text(destination)
+                .key("destination")
+                .font(MONO_11)
+                .color(fg)
+                .role("button")
+                .label("Send destination")
+                .hit()
+                .on_press_tx(|s: &mut EditorState, tx| s.run(EditorCommand::OpenPicker, tx)),
+        )
         .child(el().grow(1.0))
         .child(text(state).key("saved").font(MONO_11).color(ash));
 
-    let body = if s.discarded.is_some() {
+    let body = if let Some(list) = &s.picker {
+        picker_view(list, s.picker_sel, s.destination.as_ref(), fg, ash, bg)
+    } else if s.discarded.is_some() {
         col().key("body").w_full().grow(1.0).padding(16.0).child(
             text("discarded · ↶ undo (⌘Z)")
                 .key("undo")
@@ -352,8 +457,16 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
             .child(area)
     };
 
-    // The realtime preview (AC-8.6): its own element, never the document.
-    let preview = s.preview.as_ref().map(|p| {
+    // The realtime preview (AC-8.6): its own element, never the document. At the caret rect
+    // when the field reports one (13 §3.2), else the line under the text.
+    let at_caret = match (&s.preview, cx.caret("body"), &s.picker) {
+        (Some(p), Some(c), None) if s.discarded.is_none() => Some((p, c)),
+        _ => None,
+    };
+    s.drawn_at.set(at_caret.map(|(_, c)| [c[0], c[1]]));
+    let caret_preview =
+        at_caret.map(|(p, c)| caret_preview(p, c, fg, ash, bg, tokens::color(r.accent)));
+    let preview = s.preview.as_ref().filter(|_| at_caret.is_none()).map(|p| {
         row()
             .key("preview")
             .w_full()
@@ -397,7 +510,8 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
     }
     panel = panel.child(footer);
     // 13 §3.2: square, 1 px border, hard shadow.
-    el().key("root")
+    let root = el()
+        .key("root")
         .size(SIZE.0, SIZE.1)
         .child(
             el().key("shadow")
@@ -405,7 +519,137 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
                 .pin(Some(2.0), Some(2.0), None, None)
                 .fill(shadow),
         )
-        .child(panel)
+        .child(panel);
+    match caret_preview {
+        Some(p) => root.child(p),
+        None => root,
+    }
+}
+
+/// The destination picker (13 §3.2): the running apps, the current one inverse; a click
+/// or ↩ picks, Esc closes.
+fn picker_view(
+    list: &[Destination],
+    sel: usize,
+    current: Option<&Destination>,
+    fg: rune::Color,
+    ash: rune::Color,
+    bg: rune::Color,
+) -> El {
+    let mut c = col()
+        .key("picker")
+        .role("list")
+        .label("Send to")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(8.0)
+        .py(6.0)
+        .gap(2.0)
+        .child(
+            text("send to · ↑↓ ↩ pick · esc")
+                .font(MONO_11)
+                .color(ash)
+                .px(8.0),
+        );
+    if list.is_empty() {
+        c = c.child(
+            text("no other apps are running")
+                .font(MONO_11)
+                .color(ash)
+                .px(8.0),
+        );
+    }
+    let mut rows = col().key("picker-rows").w_full().gap(0.0);
+    for (i, d) in list.iter().enumerate() {
+        let on = i == sel;
+        let mark = if current.is_some_and(|c| c.bundle_id == d.bundle_id) {
+            "→ "
+        } else {
+            "  "
+        };
+        let b = d.bundle_id.clone();
+        let mut r = row()
+            .key(format!("pick-{}", d.bundle_id))
+            .role("option")
+            .label(d.name.as_str())
+            .w_full()
+            .h(22.0)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(format!("{mark}{}", d.name.to_lowercase()))
+                    .font(MONO_11)
+                    .color(if on { bg } else { fg })
+                    .single_line(),
+            )
+            .child(el().grow(1.0))
+            .child(
+                text(d.bundle_id.as_str())
+                    .font(MONO_11)
+                    .color(if on { bg } else { ash })
+                    .single_line()
+                    .truncate_head(),
+            )
+            .hit()
+            .on_press_tx(move |s: &mut EditorState, tx| s.run(EditorCommand::Pick(b.clone()), tx));
+        if on {
+            r = r.fill(fg);
+        }
+        rows = rows.child(r);
+    }
+    c.child(
+        rows.scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .grow(1.0)
+        .min_h(0.0),
+    )
+}
+
+/// The realtime preview at the caret rect (13 §3.2): stable in the text colour, tentative
+/// in ash, the ember `▌`, on the panel's background so nothing after the caret shows
+/// through. Right of the caret when there's room, else from the next line's start.
+fn caret_preview(
+    p: &Preview,
+    caret: [f32; 4],
+    fg: rune::Color,
+    ash: rune::Color,
+    bg: rune::Color,
+    ember: rune::Color,
+) -> El {
+    let [x, y, _, h] = caret;
+    let right = SIZE.0 - TEXT_LEFT;
+    let (x0, y0) = if right - x >= PREVIEW_MIN_W {
+        (x + 3.0, y)
+    } else {
+        (TEXT_LEFT, y + h)
+    };
+    let bottom = SIZE.1 - 26.0; // above the footer rule
+    let stable = tail(&p.stable, PREVIEW_CHARS);
+    let gap = if stable.is_empty() || p.tentative.is_empty() {
+        ""
+    } else {
+        " "
+    };
+    let content = format!("{stable}{gap}{}▌", p.tentative);
+    let t0 = stable.len() + gap.len();
+    let t1 = t0 + p.tentative.len();
+    let spans = vec![
+        Span::new(0, t0).color(fg),
+        Span::new(t0, t1).color(ash),
+        Span::new(t1, content.len()).color(ember),
+    ];
+    el().key("preview")
+        .role("status")
+        .label("live preview")
+        .pin(Some(x0), Some(y0), None, None)
+        .w((right - x0).max(PREVIEW_MIN_W))
+        .max_h((bottom - y0).max(h))
+        .clip_rounded(0.0)
+        .fill(bg)
+        .child(text(content).font(SANS_15).color(fg).spans(spans).wrap())
 }
 
 /// The last `n` characters of `s`, whole characters only.
@@ -484,6 +728,15 @@ impl RuneEditor {
         Self { handle, context }
     }
 
+    /// Where the destination picker gets the running apps (13 §3.2 `→ app ▾`). Without it
+    /// the title shows the destination only.
+    pub fn set_app_lister(&self, apps: AppLister) {
+        self.handle.update_if(move |s, _| {
+            s.apps = Some(apps);
+            false
+        });
+    }
+
     /// Frames presented since launch (footprint checks: zero while hidden).
     pub fn presents(&self) -> u64 {
         self.handle.surface_stats().totals.presents
@@ -500,7 +753,7 @@ impl EditorSurface for RuneEditor {
 
     fn insert_take(&self, take: EditorTake) {
         self.handle.update(move |s, tx| {
-            if take.destination.is_some() {
+            if take.destination.is_some() && !s.picked {
                 s.destination = take.destination.clone();
             }
             // A discarded draft whose undo window is still open goes for good: new text
@@ -519,7 +772,7 @@ impl EditorSurface for RuneEditor {
 
     fn set_visible(&self, visible: bool, destination: Option<Destination>) {
         self.handle.update(move |s, tx| {
-            if destination.is_some() {
+            if destination.is_some() && !s.picked {
                 s.destination = destination;
             }
             s.set_shown(visible);
@@ -563,10 +816,15 @@ impl EditorSurface for RuneEditor {
             if delivered {
                 // The coordinator closed the draft as sent; a new one starts here.
                 s.doc.reset();
+                s.draft_ended();
                 s.publish_context();
             } else {
+                // 13 §2.8 `⌘↩`: the draft stays and the destination picker opens.
                 s.note(Note::SendFailed, tx);
                 s.set_shown(true);
+                if s.picker.is_none() {
+                    s.toggle_picker();
+                }
             }
         });
     }

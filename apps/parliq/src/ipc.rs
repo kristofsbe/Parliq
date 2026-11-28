@@ -341,6 +341,10 @@ impl Observer for Tee {
         self.0.preview(p);
         self.1.preview(p);
     }
+    fn final_beat(&mut self, g: GestureId, text: &str) {
+        self.0.final_beat(g, text);
+        self.1.final_beat(g, text);
+    }
     fn sent(&mut self, o: &crate::coordinator::Outcome, chars: usize) {
         self.0.sent(o, chars);
         self.1.sent(o, chars);
