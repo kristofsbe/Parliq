@@ -902,3 +902,63 @@ fn vocabulary_edits_write_rule_revisions() -> R {
     ));
     Ok(())
 }
+
+// review 2026-11-28 #5: onset clip evidence reported during a take must not be wiped when
+// a later OnsetReported writes ready_cue_us with clip_suspected = None.
+#[test]
+fn onset_clip_suspected_survives_ready_cue_update() -> R {
+    use parliq_core::OnsetEvidence;
+    let dir = TempDir::new();
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    let h = store.handle();
+    post(
+        &h,
+        StoreCmd::RegisterModel {
+            model: model()?,
+            manifest: serde_json::json!({}),
+            at_ms: 1,
+        },
+    )?;
+    let take = TakeId::new();
+    post(&h, accept(take, DumpId::new(), 1_000)?)?;
+    // First report: acoustic onset evidence detected during the take.
+    post(
+        &h,
+        StoreCmd::OnsetReported {
+            take,
+            onset: OnsetReport {
+                start: CaptureStart::Cold,
+                coverage: StartCoverage::Partial {
+                    cause: CoverageCause::Cold,
+                },
+                start_uncovered_us: 30_000,
+                sample_ready_us: 30_000,
+                ready_cue_us: None,
+                clip_suspected: Some(OnsetEvidence::EarlyGate),
+            },
+        },
+    )?;
+    // Second report: ready_cue_us recorded at finish, with clip_suspected = None.
+    post(
+        &h,
+        StoreCmd::OnsetReported {
+            take,
+            onset: OnsetReport {
+                start: CaptureStart::Cold,
+                coverage: StartCoverage::Partial {
+                    cause: CoverageCause::Cold,
+                },
+                start_uncovered_us: 30_000,
+                sample_ready_us: 30_000,
+                ready_cue_us: Some(45_000),
+                clip_suspected: None,
+            },
+        },
+    )?;
+    h.flush_blocking()?;
+    let reader = store.reader()?;
+    let row = reader.take(take)?.ok_or("take missing")?;
+    assert_eq!(row.ready_cue_us, Some(45_000));
+    assert_eq!(row.clip_suspected, Some(OnsetEvidence::EarlyGate));
+    Ok(())
+}

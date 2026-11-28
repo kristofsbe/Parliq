@@ -633,7 +633,9 @@ fn onset_reported(
         "UPDATE takes SET capture_start = ?2, start_coverage = ?3, start_uncovered_us = ?4,
                           start_coverage_cause = ?5, sample_ready_us = ?6,
                           ready_cue_us = COALESCE(?7, ready_cue_us),
-                          onset_clip_suspected = ?8, onset_evidence = ?9,
+                          onset_clip_suspected = CASE WHEN onset_clip_suspected != 0 OR ?8 != 0
+                                                      THEN 1 ELSE 0 END,
+                          onset_evidence = COALESCE(?9, onset_evidence),
                           revision = revision + 1, updated_at_ms = ?10
          WHERE id = ?1",
         params![
@@ -644,7 +646,7 @@ fn onset_reported(
             cause,
             o.sample_ready_us,
             o.ready_cue_us,
-            o.clip_suspected.is_some(),
+            i32::from(o.clip_suspected.is_some()),
             o.clip_suspected.map(|e| e.as_sql()),
             crate::now_ms(),
         ],
