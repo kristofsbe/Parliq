@@ -129,34 +129,54 @@ pub enum SetupEvent {
     },
 }
 
-/// The worker thread and its reply queue.
+/// The worker threads and their shared reply queue. Calls that reach the audio hardware
+/// (the device list, the live meter) have a worker of their own, so a stalled CoreAudio
+/// never holds up settings, models or an add.
 pub struct SetupClient {
     work: Sender<SetupCall>,
+    audio: Sender<SetupCall>,
     replies: Arc<Mutex<VecDeque<SetupReply>>>,
+}
+
+fn worker(
+    name: &str,
+    client: Arc<Client>,
+    replies: Arc<Mutex<VecDeque<SetupReply>>>,
+) -> Result<Sender<SetupCall>, String> {
+    let (tx, rx) = mpsc::channel::<SetupCall>();
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            for call in rx {
+                let reply = perform(&client, call);
+                if let Ok(mut q) = replies.lock() {
+                    q.push_back(reply);
+                }
+                client.wake();
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(tx)
 }
 
 impl SetupClient {
     pub fn start(client: Arc<Client>) -> Result<Self, String> {
-        let (work, rx) = mpsc::channel::<SetupCall>();
         let replies: Arc<Mutex<VecDeque<SetupReply>>> = Arc::default();
-        let q = replies.clone();
-        std::thread::Builder::new()
-            .name("studio-setup".into())
-            .spawn(move || {
-                for call in rx {
-                    let reply = perform(&client, call);
-                    if let Ok(mut q) = q.lock() {
-                        q.push_back(reply);
-                    }
-                    client.wake();
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(Self { work, replies })
+        let work = worker("studio-setup", client.clone(), replies.clone())?;
+        let audio = worker("studio-setup-audio", client, replies.clone())?;
+        Ok(Self {
+            work,
+            audio,
+            replies,
+        })
     }
 
     pub fn send(&self, call: SetupCall) -> bool {
-        self.work.send(call).is_ok()
+        let q = match call {
+            SetupCall::Devices | SetupCall::StartMeter(_) | SetupCall::StopMeter(_) => &self.audio,
+            _ => &self.work,
+        };
+        q.send(call).is_ok()
     }
 
     pub fn drain(&self) -> Vec<SetupReply> {

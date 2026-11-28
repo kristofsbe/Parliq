@@ -529,6 +529,31 @@ fn serve<C: IpcConn>(mut conn: C, ctx: &Arc<Context>, busy: bool) {
             }
         };
         let (request_id, response) = match parliq_ipc::decode_request(&body) {
+            // The device list asks CoreAudio, which can stall for minutes when the audio
+            // system is wedged: answered on its own thread, so the connection's other
+            // requests (settings, models, the meter) never queue behind it.
+            Ok(frame) if matches!(frame.request, IpcRequest::ListInputDevices) => {
+                let (c, w, id) = (ctx.clone(), writer.clone(), frame.request_id);
+                let spawned = std::thread::Builder::new()
+                    .name("parliq-ipc-devices".into())
+                    .spawn(move || {
+                        let response = list_devices(&c);
+                        let _ = send(
+                            &w,
+                            &ServerFrame::Reply {
+                                request_id: id,
+                                response,
+                            },
+                        );
+                    });
+                if spawned.is_ok() {
+                    continue;
+                }
+                (
+                    String::new(),
+                    IpcResponse::error(ErrorCode::Busy, "no thread for the device list"),
+                )
+            }
             Ok(frame) => {
                 let response = session.handle(&frame.request_id, frame.request, &writer);
                 (frame.request_id, response)
@@ -743,7 +768,7 @@ impl Session<'_> {
                     None => IpcResponse::error(ErrorCode::Unsupported, "no permission probes"),
                 }
             }
-            IpcRequest::ListInputDevices => self.list_devices(),
+            IpcRequest::ListInputDevices => list_devices(self.ctx),
             IpcRequest::ListModels { .. } => match &self.ctx.setup.models {
                 Some(m) => IpcResponse::Models(PageOf {
                     items: m.list(),
@@ -856,32 +881,6 @@ impl Session<'_> {
                 }
             }
         }
-    }
-
-    /// 02b `ListInputDevices`, with `selected` from the current `audio.device`.
-    fn list_devices(&mut self) -> IpcResponse {
-        let Some(list) = &self.ctx.setup.devices else {
-            return IpcResponse::error(ErrorCode::Unsupported, "no device enumeration");
-        };
-        let mut devices = match list() {
-            Ok(d) => d,
-            Err(e) => return IpcResponse::error(ErrorCode::Io, e),
-        };
-        let chosen = self
-            .reader()
-            .ok()
-            .and_then(|r| r.current_settings().ok())
-            .and_then(|c| match c.settings.audio.device {
-                parliq_core::settings::DeviceSelection::Explicit { uid } => Some(uid),
-                parliq_core::settings::DeviceSelection::SystemDefault { .. } => None,
-            });
-        for d in &mut devices {
-            d.selected = match &chosen {
-                Some(uid) => *uid == d.uid,
-                None => d.default,
-            };
-        }
-        IpcResponse::Devices(devices)
     }
 
     fn list_history(
@@ -1563,6 +1562,32 @@ impl Session<'_> {
             Err(e) => IpcResponse::error(ErrorCode::Io, e.to_string()),
         }
     }
+}
+
+/// 02b `ListInputDevices`, with `selected` from the current `audio.device`. Runs on its
+/// own thread (see `serve`), with a reader of its own.
+fn list_devices(ctx: &Arc<Context>) -> IpcResponse {
+    let Some(list) = &ctx.setup.devices else {
+        return IpcResponse::error(ErrorCode::Unsupported, "no device enumeration");
+    };
+    let mut devices = match list() {
+        Ok(d) => d,
+        Err(e) => return IpcResponse::error(ErrorCode::Io, e),
+    };
+    let chosen = (ctx.open_reader)()
+        .ok()
+        .and_then(|r| r.current_settings().ok())
+        .and_then(|c| match c.settings.audio.device {
+            parliq_core::settings::DeviceSelection::Explicit { uid } => Some(uid),
+            parliq_core::settings::DeviceSelection::SystemDefault { .. } => None,
+        });
+    for d in &mut devices {
+        d.selected = match &chosen {
+            Some(uid) => *uid == d.uid,
+            None => d.default,
+        };
+    }
+    IpcResponse::Devices(devices)
 }
 
 /// The receipt for a mutating request: its ID (checked) and the digest of the typed
