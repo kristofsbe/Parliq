@@ -51,6 +51,8 @@ pub(crate) struct CancelledTake {
 pub struct Flow {
     pub editor_mode: bool,
     pub realtime: bool,
+    /// Cleanup style override picked in the editor footer (13 §3.2); applies to next editor take.
+    pub editor_style: Option<parliq_core::settings::OutputStyle>,
     /// Editor mode's Send destination, frozen when it turned on (13 §2.8 step 1).
     destination: Option<Destination>,
     /// The editor document's draft row, once it autosaved.
@@ -323,6 +325,10 @@ impl Coordinator {
             EditorEvent::Destination(d) => {
                 tracing::info!(bundle = %d.bundle_id, "editor destination picked");
                 self.flow.destination = Some(d);
+            }
+            EditorEvent::Style(style) => {
+                tracing::info!(?style, "editor style picked");
+                self.flow.editor_style = Some(style);
             }
             EditorEvent::Visible(_) | EditorEvent::Copied { .. } | EditorEvent::Snapshot { .. } => {
             }

@@ -86,6 +86,9 @@ pub enum EditorEvent {
     /// The user picked another Send destination in the title's picker (13 §3.2 `→ app ▾`).
     /// It holds for this draft: later takes don't replace it.
     Destination(Destination),
+    /// The user changed the cleanup style in the editor footer (13 §3.2); applies to the
+    /// next take in editor mode.
+    Style(parliq_core::settings::OutputStyle),
     /// The answer to [`EditorCommand::Report`] (the e2e harness's view of the editor).
     Snapshot {
         text: String,
@@ -159,6 +162,8 @@ pub trait EditorSurface: Send + Sync {
     /// How the last [`EditorEvent::Send`] ended: delivered starts a new draft; otherwise
     /// the draft stays and the editor shows again with a note (13 §2.8 `⌘↩`).
     fn send_result(&self, delivered: bool);
+    /// Updates the cleanup style shown in the editor footer (13 §3.2).
+    fn set_style(&self, _style: parliq_core::settings::OutputStyle) {}
     /// The text before the caret, for cleanup's S9 join.
     fn context(&self) -> Option<EditorContext>;
     fn availability(&self) -> EditorAvailability;

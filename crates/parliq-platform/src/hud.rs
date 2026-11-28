@@ -2,7 +2,7 @@
 //! Rune overlay (Windows, Linux) and the Core Animation panel (macOS, ADR-040).
 //! Renderers only draw; what the bubble shows and when it changes lives here.
 
-use crate::{HudOutcome, HudPhase, MeterLevel};
+use crate::{DraftWhy, HudOutcome, HudPhase, MeterLevel};
 use parliq_core::design::piq::hud as atlas;
 use parliq_core::design::sprite::State;
 use parliq_core::design::{fonts, hud as dims, motion};
@@ -33,7 +33,7 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             let glyph = match kind {
                 HudOutcome::Pasted => format!("✓ {words} w"),
                 HudOutcome::Sent | HudOutcome::SentUnverified => format!("→ {words} w"),
-                HudOutcome::Draft | HudOutcome::DraftInEditor => "⌁ draft".into(),
+                HudOutcome::Draft(_) | HudOutcome::DraftInEditor(_) => "⌁ draft".into(),
                 HudOutcome::InEditor => format!("✎ {words} w"),
                 HudOutcome::TooShort
                 | HudOutcome::HeardNothing
@@ -64,9 +64,20 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             HudOutcome::Pasted => format!("✓ pasted · {words} w"),
             HudOutcome::Sent => format!("→ sent · {words} w"),
             HudOutcome::SentUnverified => "→ sent · couldn't verify · ⌃⌥V".into(),
-            HudOutcome::Draft => "⌁ kept as draft · ⌃⌥V".into(),
+            // 13 §2.1 edge states & §2.7 step 2: name the reason when known.
+            HudOutcome::Draft(DraftWhy::SecureField)
+            | HudOutcome::DraftInEditor(DraftWhy::SecureField) => {
+                "secure field · kept as draft".into()
+            }
+            HudOutcome::Draft(DraftWhy::FocusMoved)
+            | HudOutcome::DraftInEditor(DraftWhy::FocusMoved) => {
+                "focus moved · kept as draft".into()
+            }
+            HudOutcome::Draft(DraftWhy::AppClosed)
+            | HudOutcome::DraftInEditor(DraftWhy::AppClosed) => "app closed · kept as draft".into(),
+            HudOutcome::Draft(DraftWhy::Generic) => "⌁ kept as draft · ⌃⌥V".into(),
             // 13 §2.7 step 2: the editor holds it; ⌘↩ sends it.
-            HudOutcome::DraftInEditor => "⌁ kept as draft · ⌘↩ insert".into(),
+            HudOutcome::DraftInEditor(DraftWhy::Generic) => "⌁ kept as draft · ⌘↩ insert".into(),
             HudOutcome::InEditor => format!("✎ in editor · {words} w"),
             HudOutcome::TooShort => "too short · discarded".into(),
             HudOutcome::HeardNothing => "heard nothing".into(),
@@ -76,6 +87,49 @@ pub fn status_text(phase: HudPhase, slow_arming: bool) -> String {
             HudOutcome::CancelledRecoverable => "cancelled · ⌃⌥Z recover".into(),
         },
         _ => String::new(),
+    }
+}
+
+/// Colour spans inside a HUD outcome line (13 §2.6 step 2, §2.1 edge states):
+/// - `done_held`: `◆` and the count are ember, rest paper;
+/// - `onset`: `◆` is ember, `" start may be cut"` is ash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusAccent {
+    pub ember: std::ops::Range<usize>,
+    pub ash: Option<std::ops::Range<usize>>,
+}
+
+pub fn status_accent(phase: HudPhase, status: &str) -> Option<StatusAccent> {
+    let start = status.find('◆')?;
+    let after_diamond = start + '◆'.len_utf8();
+    match phase {
+        HudPhase::Outcome { onset: true, .. } => Some(StatusAccent {
+            ember: start..after_diamond,
+            ash: (after_diamond < status.len()).then_some(after_diamond..status.len()),
+        }),
+        HudPhase::Outcome {
+            kind: HudOutcome::Pasted | HudOutcome::Sent,
+            held: 1..,
+            ..
+        } => {
+            // Ember covers `◆ N` (13 §2.6 step 2: "The ◆ and count are ember").
+            let rest = &status[after_diamond..];
+            let mut end = after_diamond;
+            if let Some(after_space) = rest.strip_prefix(' ') {
+                let digits = after_space
+                    .bytes()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+                if digits > 0 {
+                    end = after_diamond + 1 + digits;
+                }
+            }
+            Some(StatusAccent {
+                ember: start..end,
+                ash: None,
+            })
+        }
+        _ => None,
     }
 }
 
@@ -102,7 +156,7 @@ pub fn piq_state(phase: HudPhase) -> Option<(State, bool)> {
             Pasted | Sent if held > 0 => (atlas::HELD, true),
             Pasted | Sent | SentUnverified => (atlas::DONE, true),
             // Calm lines: Piq perched, not hopping.
-            Draft | TooShort | HeardNothing | Cancelled | DraftInEditor | InEditor
+            Draft(_) | TooShort | HeardNothing | Cancelled | DraftInEditor(_) | InEditor
             | CancelledRecoverable => (atlas::DONE, false),
         },
     })
@@ -164,7 +218,7 @@ pub fn outcome_hold(phase: HudPhase) -> Duration {
         } => ms(1_500),
         // 13 §2.7 step 2 & §3.1.2: `draft` (in editor or Paste Last) holds 3 s.
         HudPhase::Outcome {
-            kind: HudOutcome::Draft | HudOutcome::DraftInEditor,
+            kind: HudOutcome::Draft(_) | HudOutcome::DraftInEditor(_),
             ..
         } => ms(3_000),
         HudPhase::Outcome {
@@ -245,8 +299,12 @@ pub fn glyph_inventory() -> Vec<String> {
         Pasted,
         Sent,
         SentUnverified,
-        Draft,
-        DraftInEditor,
+        Draft(DraftWhy::Generic),
+        Draft(DraftWhy::SecureField),
+        Draft(DraftWhy::FocusMoved),
+        Draft(DraftWhy::AppClosed),
+        DraftInEditor(DraftWhy::Generic),
+        DraftInEditor(DraftWhy::SecureField),
         InEditor,
         TooShort,
         HeardNothing,
@@ -452,7 +510,7 @@ mod tests {
                 (Some("done"), false),
             ),
             (
-                with(HudOutcome::Draft, 2, false, false),
+                with(HudOutcome::Draft(DraftWhy::Generic), 2, false, false),
                 (Some("done"), true),
             ),
             (
@@ -500,7 +558,7 @@ mod tests {
             ),
             // review 2026-11-28 B8: Draft holds 3 s and SentUnverified holds 1.5 s (13 §3.1.2).
             (
-                out(HudOutcome::Draft, false, 2),
+                out(HudOutcome::Draft(DraftWhy::Generic), false, 2),
                 "⌁ kept as draft · ⌃⌥V",
                 3_000,
             ),
@@ -511,8 +569,24 @@ mod tests {
             ),
             // 13 §2.7 step 2 (M6b): the editor holds the draft, 3 s.
             (
-                out(HudOutcome::DraftInEditor, false, 0),
+                out(HudOutcome::DraftInEditor(DraftWhy::Generic), false, 0),
                 "⌁ kept as draft · ⌘↩ insert",
+                3_000,
+            ),
+            // screen review 2026-11-28 #4: draft HUD names the reason when known (13 §2.1, §2.7).
+            (
+                out(HudOutcome::DraftInEditor(DraftWhy::SecureField), false, 0),
+                "secure field · kept as draft",
+                3_000,
+            ),
+            (
+                out(HudOutcome::Draft(DraftWhy::FocusMoved), false, 0),
+                "focus moved · kept as draft",
+                3_000,
+            ),
+            (
+                out(HudOutcome::DraftInEditor(DraftWhy::AppClosed), false, 0),
+                "app closed · kept as draft",
                 3_000,
             ),
             (
@@ -524,6 +598,38 @@ mod tests {
         ] {
             assert_eq!(status_text(phase, false), text);
             assert_eq!(outcome_hold(phase), ms(hold), "{text}");
+        }
+    }
+
+    // screen review 2026-11-28 #4: HUD `◆` (and count in `kept as said`, `◆` + ash tail
+    // in `start may be cut`) gets ember accent spans, and draft reasons fit inside the bubble
+    // alongside the `✂?` partial-coverage slot.
+    #[test]
+    fn hud_accent_spans_and_draft_reason_fit() {
+        let held = out(HudOutcome::Pasted, false, 12);
+        let s = status_text(held, false);
+        let acc = status_accent(held, &s).expect("held accent");
+        assert_eq!(&s[acc.ember], "◆ 12");
+        assert_eq!(acc.ash, None);
+
+        let onset = out(HudOutcome::Pasted, true, 0);
+        let s = status_text(onset, false);
+        let acc = status_accent(onset, &s).expect("onset accent");
+        assert_eq!(&s[acc.ember], "◆");
+        assert_eq!(acc.ash.map(|r| &s[r]), Some(" start may be cut"));
+
+        let max_with_mark = dims::W - 2.0 * dims::PAD - dims::MARK_SLOT;
+        for why in [
+            DraftWhy::SecureField,
+            DraftWhy::FocusMoved,
+            DraftWhy::AppClosed,
+        ] {
+            let line = status_text(out(HudOutcome::DraftInEditor(why), false, 0), false);
+            assert!(
+                line_width(&line) <= max_with_mark,
+                "{line:?} width {} > {max_with_mark}",
+                line_width(&line)
+            );
         }
     }
 

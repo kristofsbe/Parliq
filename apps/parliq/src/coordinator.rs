@@ -711,6 +711,13 @@ impl Coordinator {
         if let Some(c) = self.cleaner.as_mut() {
             c.set_settings(&settings.cleanup);
         }
+        if let Some(e) = &self.editor {
+            e.set_style(
+                self.flow
+                    .editor_style
+                    .unwrap_or(settings.cleanup.default_style),
+            );
+        }
         self.vocabulary_bias = settings.engine.vocabulary_bias;
         self.language.clone_from(&settings.engine.language);
         self.apply_output_settings(&settings.output);
@@ -1523,11 +1530,19 @@ impl Coordinator {
                 );
                 self.hide_at = None;
                 self.sink.prepare(gesture);
-                // The per-app style is read at key-down, from the target frozen just now.
-                let cleanup = self
+                // The per-app style is read at key-down, from the target frozen just now
+                // (or the editor footer's style override when editor mode is on, 13 §3.2).
+                let mut cleanup = self
                     .cleaner
                     .as_ref()
                     .map(|c| c.resolve(self.sink.target_bundle(gesture).as_deref()));
+                if self.flow.editor_mode
+                    && let Some(style) = self.flow.editor_style
+                    && let Some(c) = cleanup.as_mut()
+                {
+                    c.style = style;
+                    c.lists = parliq_core::settings::ListsSetting::default_for(style);
+                }
                 if let Some(t) = self.takes.get_mut(&gesture) {
                     t.cleanup = cleanup;
                 }
@@ -1823,7 +1838,7 @@ impl Coordinator {
             _ => 0,
         };
         let words = snapshot_text.split_whitespace().count() as u32;
-        let kind = hud_outcome_for(Some(&outcome), Some(evidence), t.report.editor, words);
+        let kind = hud_outcome_for(Some(&outcome), Some(evidence), None, t.report.editor, words);
         if self.reducer.active().is_none() || self.reducer.active() == Some(gesture) {
             let line = OutcomeLine {
                 kind,
@@ -2018,6 +2033,7 @@ impl Coordinator {
             let kind = hud_outcome_for(
                 t.report.outcome.as_ref(),
                 receipt.as_ref().map(|r| r.evidence),
+                receipt.as_ref().and_then(|r| r.reason),
                 t.report.editor,
                 words,
             );
@@ -2112,20 +2128,28 @@ fn delivery_timing(
     }
 }
 
-/// Maps delivery outcome + receipt evidence to the HUD outcome line (13 §3.1.2,
-/// review 2026-11-28 B8: `ObservedMismatch` / `CrashUncertain` → `SentUnverified`).
+/// Maps delivery outcome + receipt evidence + reason to the HUD outcome line (13 §3.1.2,
+/// §2.1 edge states, §2.7 step 2; review 2026-11-28 B8 & screen #4).
 fn hud_outcome_for(
     outcome: Option<&Outcome>,
     evidence: Option<parliq_deliver::DeliveryEvidence>,
+    reason: Option<parliq_deliver::DeliveryReason>,
     editor: Option<&'static str>,
     words: u32,
 ) -> HudOutcome {
-    use parliq_deliver::DeliveryEvidence as E;
+    use parliq_deliver::{DeliveryEvidence as E, DeliveryReason as R};
+    use parliq_platform::DraftWhy;
+    let why = match reason {
+        Some(R::SecureField | R::SecureInput) => DraftWhy::SecureField,
+        Some(R::FocusChanged | R::TargetChanged) => DraftWhy::FocusMoved,
+        Some(R::TargetGone) => DraftWhy::AppClosed,
+        _ => DraftWhy::Generic,
+    };
     if editor == Some("mode") {
         return HudOutcome::InEditor;
     }
     if editor == Some("draft") {
-        return HudOutcome::DraftInEditor;
+        return HudOutcome::DraftInEditor(why);
     }
     match outcome {
         Some(Outcome::Inserted) => HudOutcome::Pasted,
@@ -2133,10 +2157,10 @@ fn hud_outcome_for(
             Some(E::ObservedMismatch | E::CrashUncertain) => HudOutcome::SentUnverified,
             _ => HudOutcome::Sent,
         },
-        Some(Outcome::Draft) => HudOutcome::Draft,
+        Some(Outcome::Draft) => HudOutcome::Draft(why),
         Some(Outcome::Empty) => HudOutcome::HeardNothing,
         // 06: a failure with text kept recovers to a draft.
-        Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft,
+        Some(Outcome::Failed(_)) if words > 0 => HudOutcome::Draft(why),
         Some(Outcome::Failed(_)) | None => HudOutcome::Error,
     }
 }
@@ -2146,11 +2170,12 @@ const QUIT_SAVES_WAIT_NS: u64 = 2_000_000_000;
 
 /// HUD notice for a Paste Last attempt that did not post (review #8).
 fn paste_last_notice(outcome: &Outcome, words: u32) -> Option<HudOutcome> {
+    use parliq_platform::DraftWhy;
     match outcome {
         Outcome::Inserted | Outcome::Unconfirmed => None,
-        Outcome::Draft => Some(HudOutcome::Draft),
+        Outcome::Draft => Some(HudOutcome::Draft(DraftWhy::Generic)),
         Outcome::Empty => Some(HudOutcome::HeardNothing),
-        Outcome::Failed(_) if words > 0 => Some(HudOutcome::Draft),
+        Outcome::Failed(_) if words > 0 => Some(HudOutcome::Draft(DraftWhy::Generic)),
         Outcome::Failed(_) => Some(HudOutcome::Error),
     }
 }
@@ -2197,15 +2222,16 @@ mod unit_tests {
     // review 2026-11-28 #8: Paste Last surfaces a HUD notice whenever it does not post.
     #[test]
     fn paste_last_notice_shows_on_non_posted_outcomes() {
+        use parliq_platform::DraftWhy;
         assert_eq!(paste_last_notice(&Outcome::Inserted, 2), None);
         assert_eq!(paste_last_notice(&Outcome::Unconfirmed, 2), None);
         assert_eq!(
             paste_last_notice(&Outcome::Draft, 2),
-            Some(HudOutcome::Draft)
+            Some(HudOutcome::Draft(DraftWhy::Generic))
         );
         assert_eq!(
             paste_last_notice(&Outcome::Failed("err".into()), 2),
-            Some(HudOutcome::Draft)
+            Some(HudOutcome::Draft(DraftWhy::Generic))
         );
         assert_eq!(
             paste_last_notice(&Outcome::Failed("err".into()), 0),
@@ -2213,15 +2239,17 @@ mod unit_tests {
         );
     }
 
-    // review 2026-11-28 B8: Unconfirmed + ObservedMismatch/CrashUncertain maps to
-    // SentUnverified ("couldn't verify"), while DispatchOnly stays Sent.
+    // review 2026-11-28 B8 & screen #4: Unconfirmed + ObservedMismatch/CrashUncertain maps to
+    // SentUnverified ("couldn't verify"), and Draft carries its known reason to the HUD.
     #[test]
     fn hud_outcome_maps_unverified_evidence() {
-        use parliq_deliver::DeliveryEvidence as E;
+        use parliq_deliver::{DeliveryEvidence as E, DeliveryReason as R};
+        use parliq_platform::DraftWhy;
         assert_eq!(
             hud_outcome_for(
                 Some(&Outcome::Unconfirmed),
                 Some(E::ObservedMismatch),
+                None,
                 None,
                 3
             ),
@@ -2232,17 +2260,42 @@ mod unit_tests {
                 Some(&Outcome::Unconfirmed),
                 Some(E::CrashUncertain),
                 None,
+                None,
                 3
             ),
             HudOutcome::SentUnverified
         );
         assert_eq!(
-            hud_outcome_for(Some(&Outcome::Unconfirmed), Some(E::DispatchOnly), None, 3),
+            hud_outcome_for(
+                Some(&Outcome::Unconfirmed),
+                Some(E::DispatchOnly),
+                None,
+                None,
+                3
+            ),
             HudOutcome::Sent
         );
         assert_eq!(
-            hud_outcome_for(Some(&Outcome::Inserted), Some(E::ExactText), None, 3),
+            hud_outcome_for(Some(&Outcome::Inserted), Some(E::ExactText), None, None, 3),
             HudOutcome::Pasted
+        );
+        assert_eq!(
+            hud_outcome_for(
+                Some(&Outcome::Draft),
+                None,
+                Some(R::SecureField),
+                Some("draft"),
+                3
+            ),
+            HudOutcome::DraftInEditor(DraftWhy::SecureField)
+        );
+        assert_eq!(
+            hud_outcome_for(Some(&Outcome::Draft), None, Some(R::FocusChanged), None, 3),
+            HudOutcome::Draft(DraftWhy::FocusMoved)
+        );
+        assert_eq!(
+            hud_outcome_for(Some(&Outcome::Draft), None, Some(R::TargetGone), None, 3),
+            HudOutcome::Draft(DraftWhy::AppClosed)
         );
     }
 

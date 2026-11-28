@@ -112,6 +112,7 @@ impl Observer for HarnessObserver {
             EditorEvent::Destination(d) => {
                 json!({ "destination": { "bundle_id": d.bundle_id, "name": d.name } })
             }
+            EditorEvent::Style(s) => json!({ "style": s }),
             EditorEvent::Snapshot {
                 text,
                 visible,

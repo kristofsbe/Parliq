@@ -138,6 +138,16 @@ pub enum HudPhase {
     },
 }
 
+/// Why a take was kept as a draft rather than pasted (13 §2.1 edge states, §2.7 step 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DraftWhy {
+    #[default]
+    Generic,
+    SecureField,
+    FocusMoved,
+    AppClosed,
+}
+
 /// What the outcome line says (06 outcomes in 13's words).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudOutcome {
@@ -148,9 +158,9 @@ pub enum HudOutcome {
     /// `Unconfirmed` with an observed mismatch or crash-uncertain.
     SentUnverified,
     /// `Draft` / `Failed` with the text kept.
-    Draft,
+    Draft(DraftWhy),
     /// `Draft` / `Failed` with the text kept and shown in the floating editor (13 §2.7).
-    DraftInEditor,
+    DraftInEditor(DraftWhy),
     /// Editor mode: the take went to the editor's caret, nothing was posted (13 §2.8).
     InEditor,
     /// Released before the intent threshold after `listening` was shown.

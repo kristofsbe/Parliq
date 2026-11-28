@@ -32,11 +32,12 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{
-    CFArray, CFDictionary, CFRetained, CFString, CFType, CFURL, CGFloat, CGPoint, CGRect, CGSize,
+    CFArray, CFAttributedString, CFDictionary, CFIndex, CFRetained, CFString, CFType, CFURL,
+    CGFloat, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{CGColor, CGPath};
 use objc2_core_text::{
-    CTFont, CTFontDescriptor, CTFontManagerRegisterFontsForURL, CTFontManagerScope,
+    CTFont, CTFontDescriptor, CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTTypesetter,
     kCTFontAttributeName, kCTFontCascadeListAttribute, kCTFontNameAttribute,
     kCTForegroundColorAttributeName,
 };
@@ -55,7 +56,7 @@ use parliq_core::design::sprite::{Mode, State};
 use parliq_core::design::{Appearance, Rgba, fonts, hud as dims, roles};
 use parliq_platform::hud::{
     Heights, MIN_HEIGHTS, MeterTicker, ONSET_GLYPH, ONSET_TEXT, ONSET_WARNING, coverage_mark,
-    phase_timer, piq_bucket, piq_shows, piq_state, status_text, timer_text,
+    phase_timer, piq_bucket, piq_shows, piq_state, status_accent, status_text, timer_text,
 };
 use parliq_platform::signpost::{self, Name};
 use parliq_platform::{HudPhase, HudSurface, MeterLevel, Preview};
@@ -286,10 +287,11 @@ struct HudView {
     panel: Retained<NSPanel>,
     /// The panel's bottom centre on screen: it grows around it for realtime text.
     anchor: CGPoint,
-    /// Realtime text (13 §2.9): two lines under the bars while a preview shows.
+    /// Realtime text (13 §2.9): two lines above the bars while a preview shows.
     rt_text: Retained<CATextLayer>,
     rt: bool,
     rt_font: CFRetained<CTFont>,
+    mono_font: CFRetained<CTFont>,
     root: Retained<CALayer>,
     shadow: Retained<CALayer>,
     bubble: Retained<CALayer>,
@@ -535,14 +537,21 @@ impl HudView {
         warn.setForegroundColor(Some(&colors.paper));
         warn.setHidden(true);
         bubble.addSublayer(&warn);
-        // Realtime text: Space Grotesk 13/18, two lines, wrapped (13 §2.9).
-        let rt_text = text_layer(scale, rect(PAD, h, f64::from(dims::W_RT) - 2.0 * PAD, 36.0));
+        // Realtime text: Space Grotesk 13/18, two lines above the meter row (13 §2.9).
+        // `bubble` is bottom-up (y=0..36 is the meter row; y=36..84 is 48 pt above it), so
+        // 40 pt height comfortably fits two full lines without vertical clipping.
+        let rt_h = f64::from(dims::H_RT) - h - 6.0;
+        let rt_text = text_layer(
+            scale,
+            rect(PAD, h + 2.0, f64::from(dims::W_RT) - 2.0 * PAD, rt_h),
+        );
         rt_text.setWrapped(true);
         rt_text.setHidden(true);
         bubble.addSublayer(&rt_text);
         // SAFETY: a valid name and size; Core Text falls back if the family is missing.
         let rt_font =
             unsafe { CTFont::with_name(&CFString::from_str(fonts::SANS), 13.0, std::ptr::null()) };
+        let mono_font = hud_font(11.0);
 
         // Ordered in once and never out: a hidden root draws nothing, and the
         // reveal is a layer change instead of a window ordering (S-UI2).
@@ -554,6 +563,7 @@ impl HudView {
             rt_text,
             rt: false,
             rt_font,
+            mono_font,
             root,
             shadow,
             bubble,
@@ -637,28 +647,74 @@ impl HudView {
         }
     }
 
-    /// The last two lines' worth of preview: whole words, stable then tentative.
+    /// The last two wrapped lines of preview (13 §2.9 step 3, screen review #1): whole-word
+    /// breaks measured by Core Text `CTTypesetter`, scrolling by whole lines so the newest
+    /// words and ember `▌` caret are never clipped on line 1.
     fn rt_string(&self, p: &Preview, caret: bool) -> Retained<NSMutableAttributedString> {
-        const KEEP: usize = 110;
-        let skip = p.stable.chars().count().saturating_sub(KEEP);
+        const KEEP_CHARS: usize = 360;
+        let skip = p.stable.chars().count().saturating_sub(KEEP_CHARS);
         let mut stable: String = p.stable.chars().skip(skip).collect();
         if skip > 0
             && let Some(i) = stable.find(' ')
         {
-            stable = format!("…{}", &stable[i..]);
+            stable = stable[i + 1..].to_owned();
         }
-        let out = NSMutableAttributedString::new();
-        let tentative = if stable.is_empty() || p.tentative.is_empty() {
-            p.tentative.clone()
+        let gap = if stable.is_empty() || p.tentative.is_empty() {
+            ""
         } else {
-            format!(" {}", p.tentative)
+            " "
         };
-        for (text, color) in [
-            (stable.as_str(), &self.colors.paper),
-            (tentative.as_str(), &self.colors.ash),
-            (if caret { "▌" } else { "" }, &self.colors.ember),
-        ] {
-            out.appendAttributedString(&attributed(text, &self.rt_font, color));
+        let caret_s = if caret { "▌" } else { "" };
+        let full = format!("{stable}{gap}{}{caret_s}", p.tentative);
+        let stable_end = stable.len();
+        let tentative_end = stable.len() + gap.len() + p.tentative.len();
+
+        // Map UTF-16 code unit indices (Core Text) back to Rust UTF-8 byte indices.
+        let mut u16_to_byte = Vec::with_capacity(full.len() + 1);
+        for (byte_idx, ch) in full.char_indices() {
+            for _ in 0..ch.len_utf16() {
+                u16_to_byte.push(byte_idx);
+            }
+        }
+        u16_to_byte.push(full.len());
+        let total_u16 = u16_to_byte.len().saturating_sub(1);
+
+        // Leave 12 pt for the optional leading `…` when older lines scroll off.
+        let wrap_w = (f64::from(dims::W_RT) - 2.0 * PAD - 12.0).max(80.0);
+        let measure = attributed(&full, &self.rt_font, &self.colors.paper);
+        let lines = break_lines_u16(&measure, total_u16, wrap_w);
+
+        let scrolled = skip > 0 || lines.len() > 2;
+        let kept = &lines[lines.len().saturating_sub(2)..];
+
+        let out = NSMutableAttributedString::new();
+        for (line_idx, &(u0, u1)) in kept.iter().enumerate() {
+            if line_idx > 0 {
+                out.appendAttributedString(&attributed("\n", &self.rt_font, &self.colors.paper));
+            }
+            let b0 = u16_to_byte.get(u0).copied().unwrap_or(full.len());
+            let b1 = u16_to_byte.get(u1).copied().unwrap_or(full.len());
+            let slice = &full[b0..b1];
+            let trim_start = slice.len() - slice.trim_start_matches(' ').len();
+            let trim_end = slice.trim_end_matches(' ').len();
+            let s0 = (b0 + trim_start).min(b1);
+            let s1 = (b0 + trim_end).max(s0);
+            if line_idx == 0 && scrolled {
+                out.appendAttributedString(&attributed("…", &self.rt_font, &self.colors.paper));
+            }
+            for (seg_start, seg_end, color) in [
+                (s0, s1.min(stable_end), &self.colors.paper),
+                (s0.max(stable_end), s1.min(tentative_end), &self.colors.ash),
+                (s0.max(tentative_end), s1, &self.colors.ember),
+            ] {
+                if seg_start < seg_end {
+                    out.appendAttributedString(&attributed(
+                        &full[seg_start..seg_end],
+                        &self.rt_font,
+                        color,
+                    ));
+                }
+            }
         }
         out
     }
@@ -794,7 +850,39 @@ impl HudView {
         };
         self.status.setForegroundColor(Some(color));
         let status = status_text(phase, self.slow_arming);
-        self.set_text(&self.status, &status);
+        if let Some(acc) = status_accent(phase, &status) {
+            let attr = NSMutableAttributedString::new();
+            if acc.ember.start > 0 {
+                attr.appendAttributedString(&attributed(
+                    &status[..acc.ember.start],
+                    &self.mono_font,
+                    &self.colors.paper,
+                ));
+            }
+            attr.appendAttributedString(&attributed(
+                &status[acc.ember.clone()],
+                &self.mono_font,
+                &self.colors.ember,
+            ));
+            if let Some(ash_range) = acc.ash {
+                attr.appendAttributedString(&attributed(
+                    &status[ash_range],
+                    &self.mono_font,
+                    &self.colors.ash,
+                ));
+            } else if acc.ember.end < status.len() {
+                attr.appendAttributedString(&attributed(
+                    &status[acc.ember.end..],
+                    &self.mono_font,
+                    &self.colors.paper,
+                ));
+            }
+            let obj: &AnyObject = &attr;
+            // SAFETY: CATextLayer accepts an NSAttributedString.
+            unsafe { self.status.setString(Some(obj)) };
+        } else {
+            self.set_text(&self.status, &status);
+        }
         let mark = coverage_mark(phase);
         self.mark.setHidden(mark.is_empty());
         self.set_text(&self.mark, mark);
@@ -944,6 +1032,28 @@ fn frame_rect(state: State, i: u32) -> CGRect {
 /// 13 §5.8: under Reduce Motion Piq holds a still frame.
 fn reduce_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// Breaks `attr` (length `total_u16` in UTF-16 code units) into Core Text lines fitting
+/// `width` points. Always returns at least one span when `total_u16 > 0`.
+fn break_lines_u16(attr: &NSAttributedString, total_u16: usize, width: f64) -> Vec<(usize, usize)> {
+    if total_u16 == 0 {
+        return Vec::new();
+    }
+    // SAFETY: `NSAttributedString` is toll-free bridged to `CFAttributedString`.
+    let cf_attr = unsafe { &*(attr as *const NSAttributedString as *const CFAttributedString) };
+    let ts = unsafe { CTTypesetter::with_attributed_string(cf_attr) };
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    while start < total_u16 {
+        // SAFETY: `start < total_u16` is a valid UTF-16 offset into `cf_attr`.
+        let count = unsafe { ts.suggest_line_break(start as CFIndex, width) };
+        let step = usize::try_from(count).unwrap_or(0).max(1);
+        let end = (start + step).min(total_u16);
+        lines.push((start, end));
+        start = end;
+    }
+    lines
 }
 
 /// One run of text in `font` and `color`, as Core Text attributes CATextLayer draws.

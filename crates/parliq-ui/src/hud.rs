@@ -22,13 +22,13 @@ use crate::tokens::{self, MONO_11};
 use parliq_core::design::{Appearance, hud as dims, roles};
 use parliq_platform::hud::{
     Heights, MIN_HEIGHTS, MeterTicker, ONSET_GLYPH, ONSET_TEXT, ONSET_WARNING, OnsetWarning,
-    coverage_mark, phase_timer, status_text, timer_text,
+    coverage_mark, phase_timer, status_accent, status_text, timer_text,
 };
 use parliq_platform::{HudPhase, HudSurface, MeterLevel};
 use rune::compose::{Compositor, Frame};
 use rune::{
-    Align, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, el,
-    row, text,
+    Align, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Span, Tx,
+    el, rich, row, text,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -217,14 +217,24 @@ fn view(s: &HudState, _: &mut Cx<HudState>) -> El {
             )
         };
     } else {
-        content = content
-            .child(el().grow(1.0))
-            .child(
+        let status_el = match status_accent(s.phase, &status) {
+            Some(acc) => {
+                let mut spans = vec![Span::new(acc.ember.start, acc.ember.end).color(ember)];
+                if let Some(a) = acc.ash {
+                    spans.push(Span::new(a.start, a.end).color(ash));
+                }
+                rich(status, spans).key("status").font(MONO_11).color(paper)
+            }
+            None => {
                 text(status)
                     .key("status")
                     .font(MONO_11)
-                    .color(if arming { ash } else { paper }),
-            )
+                    .color(if arming { ash } else { paper })
+            }
+        };
+        content = content
+            .child(el().grow(1.0))
+            .child(status_el)
             .child(el().grow(1.0));
         let mark = coverage_mark(s.phase);
         if !mark.is_empty() {

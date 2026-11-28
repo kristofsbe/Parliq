@@ -46,7 +46,9 @@ pub fn running_apps() -> Vec<Destination> {
             Some(Destination { bundle_id, name })
         })
         .collect();
-    out.sort_by_key(|d| d.name.to_lowercase());
+    // Sort Finder last so a fallback selection after a target quits picks a real app first
+    // (screen review 2026-11-28 #9).
+    out.sort_by_key(|d| (d.bundle_id == "com.apple.finder", d.name.to_lowercase()));
     out.dedup_by(|a, b| a.bundle_id == b.bundle_id);
     out
 }

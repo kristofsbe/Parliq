@@ -63,8 +63,8 @@ pub(super) fn editor_draft(
     ));
     let lines = status_lines(&s.events, &t["gesture"]);
     checks.push(check(
-        "hud_kept_as_draft_insert",
-        lines.iter().any(|l| l == "⌁ kept as draft · ⌘↩ insert"),
+        "hud_kept_as_draft_secure_field",
+        lines.iter().any(|l| l == "secure field · kept as draft"),
         format!("{lines:?}"),
     ));
     let text = t["text"].as_str().unwrap_or_default().to_owned();
