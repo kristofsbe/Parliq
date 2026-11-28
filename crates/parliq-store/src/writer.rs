@@ -71,7 +71,10 @@ pub(crate) fn run(
                 let marked = retention_mark(&mut conn, leases, now_ms, limit);
                 drop(span);
                 match &marked {
-                    Ok(r) if r.audio_expired.is_empty() && r.cancelled_deleted.is_empty() => {}
+                    Ok(r)
+                        if r.audio_expired.is_empty()
+                            && r.text_expired.is_empty()
+                            && r.cancelled_deleted.is_empty() => {}
                     Ok(_) => dirty = true,
                     Err(error) => tracing::warn!(%error, "retention mark failed"),
                 }
@@ -278,7 +281,10 @@ fn retention_mark(
     let mut table = leases.lock();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let report = crate::retention::mark(&tx, &mut table, now_ms, limit).map_err(guard_error)?;
-    if !report.audio_expired.is_empty() || !report.cancelled_deleted.is_empty() {
+    if !report.audio_expired.is_empty()
+        || !report.text_expired.is_empty()
+        || !report.cancelled_deleted.is_empty()
+    {
         bump_commit(&tx)?;
     }
     tx.commit()?;
@@ -367,7 +373,9 @@ fn apply_inner(
             }
             outcome_effects(&tx, attempt, crate::now_ms())?;
         }
-        StoreCmd::DraftSaved(d) => draft_saved(&tx, &d)?,
+        StoreCmd::DraftSaved(d) => {
+            let _ = draft_saved(&tx, &d)?;
+        }
         StoreCmd::DraftClosed { draft, end, at_ms } => {
             let column = match end {
                 crate::DraftEnd::Sent => "sent_at_ms",
@@ -886,7 +894,7 @@ pub(crate) fn outcome_effects(
 /// 02b: keep the current and four previous autosaved draft snapshots.
 const DRAFT_SNAPSHOTS: i64 = 5;
 
-pub(crate) fn draft_saved(tx: &Transaction<'_>, d: &NewDraftRevision) -> Result<(), StoreError> {
+pub(crate) fn draft_saved(tx: &Transaction<'_>, d: &NewDraftRevision) -> Result<i64, StoreError> {
     let draft = d.draft.to_string();
     let head: Option<i64> = tx
         .query_row(
@@ -963,5 +971,5 @@ pub(crate) fn draft_saved(tx: &Transaction<'_>, d: &NewDraftRevision) -> Result<
         "DELETE FROM draft_revisions WHERE draft_id = ?1 AND revision <= ?2",
         params![draft, revision - DRAFT_SNAPSHOTS],
     )?;
-    Ok(())
+    Ok(revision)
 }

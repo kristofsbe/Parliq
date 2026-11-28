@@ -1225,3 +1225,176 @@ fn delete_removes_derived_copies() {
     w.flush();
     assert!(w.failed("delete_take", t.take).is_some());
 }
+
+// review 2026-11-28 C2: an undecodable unrelated settings field must NOT cause retention
+// to fall back to 30 days and expire "forever" audio; and an unreadable retention field
+// fails safe to Forever.
+#[test]
+fn retention_ignores_unrelated_corrupt_settings_and_fails_safe() {
+    let mut w = World::new();
+    let old = w.seed(400 * DAY_MS, Kind::Delivered);
+    let mut settings = default_settings_v1();
+    settings["retention"] = serde_json::json!({
+        "audio": { "type": "forever" },
+        "text": { "type": "forever" },
+        "pinned_audio": { "type": "forever" }
+    });
+    // Corrupt an unrelated settings group.
+    settings["input"] = serde_json::json!({ "unknown_future_field": 999 });
+    let db = w.db();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute(
+        "INSERT INTO settings_revisions(id, created_at_ms, format_version, settings_json)
+         VALUES ((SELECT max(id) + 1 FROM settings_revisions), ?1, 1, ?2)",
+        rusqlite::params![w.now, settings.to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE store_state SET current_settings_id = (SELECT max(id) FROM settings_revisions)",
+        [],
+    )
+    .unwrap();
+
+    let r = w.pass();
+    assert!(
+        r.mark.audio_expired.is_empty(),
+        "forever audio must survive an unrelated undecodable settings field"
+    );
+    assert!(exists(&w.dir_of(old.take)));
+
+    // Corrupt retention.audio itself: must fail safe to Forever, never 30 days.
+    w.set_retention(serde_json::json!({
+        "audio": { "type": "future_unit", "data": 5 },
+        "text": { "type": "forever" },
+        "pinned_audio": { "type": "forever" }
+    }));
+    let r2 = w.pass();
+    assert!(
+        r2.mark.audio_expired.is_empty(),
+        "unreadable retention.audio must fail safe to Forever"
+    );
+    assert!(exists(&w.dir_of(old.take)));
+}
+
+// review 2026-11-28 C5: retention.text = 30 d actually purges aged unpinned take text,
+// versions, delivery receipts, search rows, linked drafts and affected bench runs, while
+// keeping pinned and fresh takes intact.
+#[test]
+fn text_retention_purges_aged_unpinned_takes() {
+    let mut w = World::new();
+    let aged = w.seed(31 * DAY_MS, Kind::Delivered);
+    let pinned = w.seed(400 * DAY_MS, Kind::Delivered);
+    let fresh = w.seed(10 * DAY_MS, Kind::Delivered);
+    w.post(StoreCmd::SetPin {
+        take: pinned.take,
+        pinned: true,
+        at_ms: w.now,
+    });
+    w.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+        draft: DraftId::new(),
+        at_ms: w.now,
+        reason: "editor".into(),
+        dump: None,
+        target: TargetApp::default(),
+        text: "linked to aged".into(),
+        selection_utf16: None,
+        sources: vec![aged.take],
+    })));
+    w.flush();
+    let db = w.db();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch(&format!(
+        "INSERT INTO bench_corpora(corpus_id, name, kind, created_at_ms, updated_at_ms)
+             VALUES ('pinned', 'Pinned', 'pinned', 0, 0);
+         INSERT INTO bench_corpus_snapshots(snapshot_id, corpus_id, snapshot_sha256,
+             item_count, total_audio_sec, created_at_ms) VALUES ('s1', 'pinned', 'x', 1, 1.0, 0);
+         INSERT INTO bench_corpus_snapshot_items(snapshot_id, ordinal, take_id, audio_sha256,
+             audio_samples, reference_text) VALUES ('s1', 0, '{t}', 'x', 1, 'a');
+         INSERT INTO bench_runs(run_id, created_at_ms, snapshot_id, replay_mode, timing_mode,
+             passes_k, env_stamp_json, status)
+             VALUES ('r1', 0, 's1', 'offline', 'background', 1, '{{}}', 'completed');",
+        t = aged.take
+    ))
+    .unwrap();
+    w.set_retention(serde_json::json!({
+        "audio": { "type": "forever" },
+        "text": { "type": "days", "data": 30 },
+        "pinned_audio": { "type": "forever" }
+    }));
+
+    let r = w.pass();
+    assert_eq!(r.mark.text_expired, vec![aged.take]);
+    assert!(w.texts(aged.take).is_empty(), "transcript versions removed");
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM history_search_rows WHERE take_id = ?1",
+            aged.take
+        ),
+        0
+    );
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM delivery_attempts WHERE take_id = ?1",
+            aged.take
+        ),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM drafts", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0,
+        "linked draft removed"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM bench_runs", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0,
+        "affected bench run dropped"
+    );
+    let rows = w
+        .store()
+        .reader()
+        .unwrap()
+        .history(&HistoryFilter::default(), None, 50)
+        .unwrap();
+    let aged_row = rows.iter().find(|r| r.take == aged.take).unwrap();
+    assert!(aged_row.text_purged && aged_row.final_text.is_empty());
+    assert_eq!(w.texts(pinned.take), ["hello world"], "pinned text kept");
+    assert_eq!(w.texts(fresh.take), ["hello world"], "fresh text kept");
+    // A second pass is a no-op.
+    assert!(w.pass().is_empty());
+}
+
+// review 2026-11-28 C21a: when `limit` expired rows are all held by live leases, the pass
+// makes no progress and must NOT set `more = true` (which would spin every 1 s).
+#[test]
+fn leased_batch_does_not_report_more_and_spin() {
+    let mut w = World::new();
+    let t1 = w.seed(31 * DAY_MS, Kind::Delivered);
+    let t2 = w.seed(32 * DAY_MS, Kind::Delivered);
+    let reader = w.store().reader().unwrap();
+    let leases = w.store().leases();
+    let _l1 = leases
+        .lease_audio(
+            &reader,
+            t1.take,
+            LeaseHolder::Playback,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    let _l2 = leases
+        .lease_audio(
+            &reader,
+            t2.take,
+            LeaseHolder::Playback,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    let mut job = w.job(Hook::default());
+    job.limit = 2;
+    let r = job.pass(w.now).unwrap();
+    assert_eq!(r.mark.held_by_lease.len(), 2);
+    assert!(r.mark.audio_expired.is_empty());
+    assert!(!r.more, "all-leased batch must not trigger 1 s spin");
+}

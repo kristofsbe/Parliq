@@ -84,7 +84,12 @@ pub(crate) fn migrate_with(
 
     match (app_id, version) {
         (0, 0) if objects == 0 => {}
-        (0, _) | (APPLICATION_ID, 0) => {
+        (0, _) => {
+            return Err(StoreError::Inconsistent(format!(
+                "application_id {app_id:#x}, user_version {version}, {objects} schema objects"
+            )));
+        }
+        (APPLICATION_ID, v) if v <= 0 => {
             return Err(StoreError::Inconsistent(format!(
                 "application_id {app_id:#x}, user_version {version}, {objects} schema objects"
             )));
@@ -242,6 +247,13 @@ mod tests {
         assert!(matches!(
             migrate(&mut conn, &seed),
             Err(StoreError::Newer(v, SCHEMA_VERSION)) if v == SCHEMA_VERSION + 1
+        ));
+
+        // review 2026-11-28 C20: negative user_version must be refused, never cast to usize::MAX.
+        conn.pragma_update(None, "user_version", -1)?;
+        assert!(matches!(
+            migrate(&mut conn, &seed),
+            Err(StoreError::Inconsistent(_))
         ));
 
         // Someone else's DB, and tables with no Parliq identity.

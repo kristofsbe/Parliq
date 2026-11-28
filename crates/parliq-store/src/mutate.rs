@@ -275,8 +275,8 @@ pub(crate) fn apply(
             }
             let draft = match &h.draft {
                 Some(d) => {
-                    crate::writer::draft_saved(&tx, d)?;
-                    Some(d.draft)
+                    let rev = crate::writer::draft_saved(&tx, d)?;
+                    Some((d.draft, rev))
                 }
                 None => None,
             };
@@ -289,8 +289,8 @@ pub(crate) fn apply(
                     id,
                     h.source.to_string(),
                     version.map(|v| v.to_string()),
-                    draft.map(|d| d.to_string()),
-                    draft.map(|_| 1i64),
+                    draft.map(|(d, _)| d.to_string()),
+                    draft.map(|(_, rev)| rev),
                     i64::from(h.patch.0),
                     h.rule_id,
                     serde_json::to_string(&h.held_by)?,

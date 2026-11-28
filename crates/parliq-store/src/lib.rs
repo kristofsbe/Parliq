@@ -78,6 +78,8 @@ pub enum StoreError {
     Foreign(i32),
     #[error("database schema v{0} is newer than this build (v{1})")]
     Newer(i64, i64),
+    #[error("database schema v{0} is older than this build (v{1}); start the agent to migrate it")]
+    Older(i64, i64),
     #[error("inconsistent store: {0}")]
     Inconsistent(String),
     #[error("unknown code {value:?} in {column}")]

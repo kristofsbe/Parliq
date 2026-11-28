@@ -559,3 +559,144 @@ fn term_usage_counts_takes_per_term() -> R {
     );
     Ok(())
 }
+
+// review 2026-11-28 C4: History page must succeed when a newly accepted take has NULL
+// start_coverage (right after TakeAccepted, before OnsetReported).
+#[test]
+fn history_page_handles_null_start_coverage() -> R {
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("parliq-history-nullcov-{}", ulid::Ulid::generate())),
+    );
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    let h = store.handle();
+    let take = TakeId::new();
+    post(
+        &h,
+        StoreCmd::TakeAccepted(Box::new(NewTake {
+            take,
+            dump: DumpId::new(),
+            audio_artifact: AudioArtifactId::new(),
+            accepted_at_ms: 1_000,
+            key_down_host_ns: 1,
+            settings_revision: None,
+            rules_revision: None,
+            resolved_settings: serde_json::json!({}),
+            model: None,
+            target: TargetApp::default(),
+        })),
+    )?;
+    h.flush_blocking()?;
+    let r = StoreReader::open_read_only(&dir.0)?;
+    let rows = r.history(&HistoryFilter::default(), None, 50)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].take, take);
+    assert!(!rows[0].start_marked);
+    Ok(())
+}
+
+// review 2026-11-28 C20: read-only open distinguishes older DBs (`Older`) and invalid
+// versions (`Inconsistent`) from newer ones (`Newer`).
+#[test]
+fn read_only_open_reports_older_and_negative_versions_accurately() -> R {
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("parliq-history-ver-{}", ulid::Ulid::generate())),
+    );
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    drop(store);
+    let db = rusqlite::Connection::open(dir.0.join(DB_FILE))?;
+    db.pragma_update(None, "user_version", SCHEMA_VERSION - 1)?;
+    assert!(matches!(
+        StoreReader::open_read_only(&dir.0),
+        Err(StoreError::Older(v, cur)) if v == SCHEMA_VERSION - 1 && cur == SCHEMA_VERSION
+    ));
+    db.pragma_update(None, "user_version", -5)?;
+    assert!(matches!(
+        StoreReader::open_read_only(&dir.0),
+        Err(StoreError::Inconsistent(_))
+    ));
+    db.pragma_update(None, "user_version", SCHEMA_VERSION + 2)?;
+    assert!(matches!(
+        StoreReader::open_read_only(&dir.0),
+        Err(StoreError::Newer(v, cur)) if v == SCHEMA_VERSION + 2 && cur == SCHEMA_VERSION
+    ));
+    Ok(())
+}
+
+// review 2026-11-28 C21b: held_overrides.draft_revision records the actual saved draft
+// revision instead of hardcoding 1.
+#[test]
+fn held_override_records_actual_draft_revision() -> R {
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("parliq-history-drev-{}", ulid::Ulid::generate())),
+    );
+    let (store, _) = Store::open(&dir.0, StoreOptions::default())?;
+    let h = store.handle();
+    post(
+        &h,
+        StoreCmd::RegisterModel {
+            model: model()?,
+            manifest: serde_json::json!({}),
+            at_ms: 1,
+        },
+    )?;
+    let src = "I can, sorry, can't make it";
+    let take = write(
+        &h,
+        Take {
+            at_ms: 1_000,
+            app: "TextEdit",
+            text: src,
+            clean: Some(held_record(src)),
+            coverage: StartCoverage::Full,
+            outcome: Some(DeliveryOutcome::Inserted),
+            cancelled: false,
+        },
+    )?;
+    let draft = parliq_core::DraftId::new();
+    post(
+        &h,
+        StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+            draft,
+            at_ms: 2_000,
+            reason: "editor".into(),
+            dump: None,
+            target: TargetApp::default(),
+            text: "rev 1".into(),
+            selection_utf16: None,
+            sources: vec![take],
+        })),
+    )?;
+    h.flush_blocking()?;
+    let r = StoreReader::open_read_only(&dir.0)?;
+    let inputs = r.version_inputs(Some(take), None)?.ok_or("inputs")?;
+    let held = HeldEdit {
+        take,
+        expected: inputs.take_revision,
+        source: inputs.version,
+        patch: PatchId(3),
+        rule_id: "repair.sorry".into(),
+        held_by: serde_json::json!({ "guard": "G2Negations" }),
+        action: HeldEditAction::NewDraft,
+        result: None,
+        draft: Some(NewDraftRevision {
+            draft,
+            at_ms: 3_000,
+            reason: "held_override".into(),
+            dump: None,
+            target: TargetApp::default(),
+            text: "rev 2".into(),
+            selection_utf16: None,
+            sources: vec![take],
+        }),
+        at_ms: 3_000,
+    };
+    h.edit_blocking(HistoryEdit::Held(Box::new(held)), None)?;
+    let db = rusqlite::Connection::open(dir.0.join(DB_FILE))?;
+    let stored_rev: i64 = db.query_row(
+        "SELECT draft_revision FROM held_overrides WHERE take_id = ?1",
+        [take.to_string()],
+        |row| row.get(0),
+    )?;
+    assert_eq!(stored_rev, 2);
+    Ok(())
+}

@@ -28,7 +28,7 @@ const HELD_SQL: &str = "COALESCE(json_array_length(v.clean_record_json, '$.recor
 const ROW_SELECT: &str = "
 SELECT t.id, t.dump_id, t.revision, t.accepted_at_ms, d.target_display_name, d.target_bundle_id,
        COALESCE(v.kept_text, v.clean_text, ''), t.canonical_sample_count, t.state, t.output_state,
-       {held}, (t.start_coverage = 'partial' OR t.onset_clip_suspected = 1),
+       {held}, (t.start_coverage IS 'partial' OR t.onset_clip_suspected = 1),
        t.pinned_at_ms IS NOT NULL,
        EXISTS (SELECT 1 FROM transcript_versions k WHERE k.take_id = t.id
                AND (k.purpose = 'kept' OR k.kept_text IS NOT NULL)),
@@ -64,7 +64,7 @@ fn badge_sql(b: HistoryBadge) -> String {
         HistoryBadge::Cancelled => "(t.state = 'cancelled' OR t.output_state = 'cancelled')".into(),
         HistoryBadge::Unconfirmed => "t.output_state = 'unconfirmed'".into(),
         HistoryBadge::Partial => {
-            "(t.start_coverage = 'partial' OR t.onset_clip_suspected = 1)".into()
+            "(t.start_coverage IS 'partial' OR t.onset_clip_suspected = 1)".into()
         }
     }
 }
@@ -108,8 +108,16 @@ impl StoreReader {
         if app_id != schema::APPLICATION_ID {
             return Err(StoreError::Foreign(app_id));
         }
-        if version != schema::SCHEMA_VERSION {
+        if version <= 0 {
+            return Err(StoreError::Inconsistent(format!(
+                "invalid user_version {version}"
+            )));
+        }
+        if version > schema::SCHEMA_VERSION {
             return Err(StoreError::Newer(version, schema::SCHEMA_VERSION));
+        }
+        if version < schema::SCHEMA_VERSION {
+            return Err(StoreError::Older(version, schema::SCHEMA_VERSION));
         }
         Ok(reader)
     }

@@ -67,11 +67,11 @@ impl From<RetentionPeriod> for Keep {
     }
 }
 
-/// The audio retention settings a pass applies. Text is kept forever (`retention.text`
-/// other than Forever is not applied yet, see ADR "retention job as built").
+/// The retention settings a pass applies (02b §Settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetentionPolicy {
     pub audio: Keep,
+    pub text: Keep,
     pub pinned_audio: Keep,
 }
 
@@ -79,29 +79,80 @@ impl Default for RetentionPolicy {
     fn default() -> Self {
         Self {
             audio: Keep::Days(DEFAULT_AUDIO_DAYS),
+            text: Keep::Forever,
             pinned_audio: Keep::Forever,
         }
     }
 }
 
 impl RetentionPolicy {
+    /// Fail-safe policy used when stored retention settings cannot be decoded: never
+    /// shrink an unreadable policy to 30 days and risk deleting "forever" data.
+    fn fail_safe() -> Self {
+        Self {
+            audio: Keep::Forever,
+            text: Keep::Forever,
+            pinned_audio: Keep::Forever,
+        }
+    }
+
     /// The typed `retention` group (02b, validated by `SettingsV1::validate`).
     pub fn from_settings(r: &RetentionSettings) -> Self {
         Self {
             audio: r.audio.into(),
+            text: r.text.into(),
             pinned_audio: r.pinned_audio.into(),
         }
     }
 
-    /// The current settings revision's policy. A record this build can't read keeps 02b's
-    /// defaults (logged), never a shorter window.
+    /// The current settings revision's policy. Parses `retention` independently of
+    /// unrelated settings groups, and fails safe to `Forever` for any unreadable field
+    /// so a corrupt or newer settings field never expires "forever" data.
     fn current(conn: &rusqlite::Connection) -> Self {
-        match crate::settings::current(conn) {
-            Ok(c) => Self::from_settings(&c.settings.retention),
+        let json: String = match conn.query_row(
+            "SELECT r.settings_json
+             FROM store_state s JOIN settings_revisions r ON r.id = s.current_settings_id",
+            [],
+            |r| r.get(0),
+        ) {
+            Ok(j) => j,
             Err(error) => {
-                tracing::warn!(%error, "retention settings unreadable; using the defaults");
-                Self::default()
+                tracing::warn!(%error, "retention settings unreadable; keeping everything");
+                return Self::fail_safe();
             }
+        };
+        let val: serde_json::Value = match serde_json::from_str(&json) {
+            Ok(v) => v,
+            Err(error) => {
+                tracing::warn!(%error, "retention settings JSON unreadable; keeping everything");
+                return Self::fail_safe();
+            }
+        };
+        let Some(ret) = val.get("retention") else {
+            tracing::warn!("retention settings group missing; keeping everything");
+            return Self::fail_safe();
+        };
+        let field = |name: &str| match ret.get(name) {
+            Some(v) => match serde_json::from_value::<RetentionPeriod>(v.clone()) {
+                Ok(p) => Keep::from(p),
+                Err(error) => {
+                    tracing::warn!(
+                        field = name,
+                        %error,
+                        "retention field unreadable; keeping forever"
+                    );
+                    Keep::Forever
+                }
+            },
+            None => {
+                tracing::warn!(field = name, "retention field missing; keeping forever");
+                Keep::Forever
+            }
+        };
+        Self {
+            audio: field("audio"),
+            text: field("text"),
+            pinned_audio: field("pinned_audio"),
         }
     }
 }
@@ -132,11 +183,13 @@ pub struct MarkReport {
     pub policy: Option<RetentionPolicy>,
     /// Audio marked `gone`, purge key queued.
     pub audio_expired: Vec<TakeId>,
+    /// Text purged (`text_purged_at_ms` set, derived text/drafts/bench rows dropped).
+    pub text_expired: Vec<TakeId>,
     /// Unrecovered cancelled takes deleted (row removed, tombstone queued).
     pub cancelled_deleted: Vec<TakeId>,
     /// Expired, but a live lease holds it: renewal is now withheld; a later pass expires it.
     pub held_by_lease: Vec<TakeId>,
-    /// A limit was reached; run another pass soon.
+    /// A limit was reached and progress was made; run another pass soon.
     pub more: bool,
 }
 
@@ -172,7 +225,8 @@ pub(crate) fn mark(
          ORDER BY t.accepted_at_ms, t.id LIMIT ?2",
         params![now_ms.saturating_sub(CANCELLED_EXPIRY_MS), limit],
     )?;
-    report.more |= cancelled.len() as u32 == limit;
+    let cancelled_len = cancelled.len() as u32;
+    let mut cancelled_done = 0u32;
     for take in cancelled {
         if leases.holds(take, now) {
             leases.request_expiry(take);
@@ -180,8 +234,10 @@ pub(crate) fn mark(
         } else {
             delete_take(tx, leases, take, now_ms)?;
             report.cancelled_deleted.push(take);
+            cancelled_done += 1;
         }
     }
+    report.more |= cancelled_len == limit && cancelled_done > 0;
 
     // Audio expiry. Pinned takes use the later of the two deadlines (rule 3: once the
     // pinned interval has elapsed, the ordinary thresholds apply).
@@ -202,7 +258,8 @@ pub(crate) fn mark(
              ORDER BY t.accepted_at_ms, t.id LIMIT ?3",
             params![cutoff, pinned_cutoff, limit],
         )?;
-        report.more |= expired.len() as u32 == limit;
+        let expired_len = expired.len() as u32;
+        let mut audio_done = 0u32;
         for take in expired {
             if leases.holds(take, now) {
                 leases.request_expiry(take);
@@ -225,9 +282,134 @@ pub(crate) fn mark(
             )?;
             queue_purge(tx, PurgeKind::Audio, take, now_ms)?;
             report.audio_expired.push(take);
+            audio_done += 1;
         }
+        report.more |= expired_len == limit && audio_done > 0;
+    }
+
+    // Text expiry (02b rule 4): purge transcript versions, delivery payloads/receipts,
+    // held overrides, search rows, suggestion observations, linked drafts and affected
+    // bench runs, leaving the take row with `text_purged_at_ms` set. Bench-pinned takes
+    // keep text forever (13 §3.3.4).
+    if let Some(cutoff) = policy.text.cutoff(now_ms) {
+        let expired = select_ids(
+            tx,
+            "SELECT t.id FROM takes t
+             WHERE t.text_purged_at_ms IS NULL AND t.accepted_at_ms <= ?1
+               AND t.state != 'capturing' AND t.output_state != 'pending'
+               AND t.pinned_at_ms IS NULL
+               AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.take_id = t.id
+                               AND j.state IN ('running', 'paused'))
+               AND NOT EXISTS (SELECT 1 FROM bench_corpus_snapshot_items i
+                               JOIN bench_runs r ON r.snapshot_id = i.snapshot_id
+                               WHERE i.take_id = t.id
+                                 AND r.status IN ('queued', 'running', 'paused'))
+             ORDER BY t.accepted_at_ms, t.id LIMIT ?2",
+            params![cutoff, limit],
+        )?;
+        let expired_len = expired.len() as u32;
+        for take in expired {
+            purge_take_text(tx, take, now_ms)?;
+            report.text_expired.push(take);
+        }
+        report.more |= expired_len == limit && !report.text_expired.is_empty();
     }
     Ok(report)
+}
+
+/// Drops bench runs, snapshots, corpus references, linked drafts and orphaned suggestions
+/// tied to `take_id` (shared by full delete and text-only expiry, 02b rule 4).
+fn purge_derived_for_take(tx: &Transaction<'_>, id: &str) -> Result<Vec<String>, StoreError> {
+    let runs = select_strings(
+        tx,
+        "SELECT r.run_id FROM bench_runs r
+         JOIN bench_corpus_snapshot_items i ON i.snapshot_id = r.snapshot_id
+         WHERE i.take_id = ?1
+         UNION
+         SELECT a.run_id FROM bench_attempts a
+         JOIN bench_take_results x ON x.attempt_id = a.attempt_id
+         WHERE x.take_id = ?1",
+        id,
+    )?;
+    let snapshots = select_strings(
+        tx,
+        "SELECT DISTINCT snapshot_id FROM bench_corpus_snapshot_items WHERE take_id = ?1",
+        id,
+    )?;
+    let suggestions = select_strings(
+        tx,
+        "SELECT DISTINCT suggestion_id FROM suggestion_observations WHERE take_id = ?1",
+        id,
+    )?;
+    for run in &runs {
+        tx.execute(
+            "DELETE FROM entity_revisions WHERE kind = 'bench_run' AND entity_id = ?1",
+            [run],
+        )?;
+        tx.execute("DELETE FROM bench_runs WHERE run_id = ?1", [run])?;
+    }
+    for snapshot in &snapshots {
+        tx.execute(
+            "DELETE FROM bench_corpus_snapshots WHERE snapshot_id = ?1
+               AND NOT EXISTS (SELECT 1 FROM bench_runs WHERE snapshot_id = ?1)",
+            [snapshot],
+        )?;
+    }
+    // Linked drafts, including mixed-source copies (their content can't be separated).
+    tx.execute(
+        "DELETE FROM drafts WHERE id IN (SELECT draft_id FROM draft_sources WHERE take_id = ?1)",
+        [id],
+    )?;
+    Ok(suggestions)
+}
+
+fn cleanup_orphaned_suggestions(
+    tx: &Transaction<'_>,
+    suggestions: &[String],
+) -> Result<(), StoreError> {
+    for suggestion in suggestions {
+        tx.execute(
+            "DELETE FROM vocab_suggestions
+             WHERE id = ?1 AND state IN ('collecting', 'pending')
+               AND (SELECT count(*) FROM suggestion_observations WHERE suggestion_id = ?1) < 2",
+            [suggestion],
+        )?;
+    }
+    Ok(())
+}
+
+/// Rule 4 text-only expiry: removes all derived text, receipts, drafts and bench evidence
+/// for `take`, retaining the take row and its audio metadata with `text_purged_at_ms` set.
+fn purge_take_text(tx: &Transaction<'_>, take: TakeId, now_ms: i64) -> Result<(), StoreError> {
+    let id = take.to_string();
+    let suggestions = purge_derived_for_take(tx, &id)?;
+    tx.execute("DELETE FROM bench_corpus_takes WHERE take_id = ?1", [&id])?;
+    tx.execute(
+        "DELETE FROM bench_corpus_snapshot_items WHERE take_id = ?1",
+        [&id],
+    )?;
+    tx.execute("DELETE FROM bench_take_results WHERE take_id = ?1", [&id])?;
+    tx.execute("DELETE FROM held_overrides WHERE take_id = ?1", [&id])?;
+    tx.execute("DELETE FROM delivery_attempts WHERE take_id = ?1", [&id])?;
+    tx.execute("DELETE FROM history_search_rows WHERE take_id = ?1", [&id])?;
+    tx.execute(
+        "DELETE FROM suggestion_observations WHERE take_id = ?1",
+        [&id],
+    )?;
+    tx.execute("DELETE FROM transcript_versions WHERE take_id = ?1", [&id])?;
+    tx.execute(
+        "UPDATE jobs SET state = 'cancelled', error_code = 'text_expired',
+                         revision = revision + 1, updated_at_ms = ?2
+         WHERE take_id = ?1 AND state = 'queued'",
+        params![id, now_ms],
+    )?;
+    cleanup_orphaned_suggestions(tx, &suggestions)?;
+    tx.execute(
+        "UPDATE takes SET text_purged_at_ms = ?2, revision = revision + 1, updated_at_ms = ?2
+         WHERE id = ?1 AND text_purged_at_ms IS NULL",
+        params![id, now_ms],
+    )?;
+    Ok(())
 }
 
 fn select_ids(
@@ -283,58 +465,10 @@ pub(crate) fn delete_take(
     };
     leases.revoke(take);
 
-    // Bench: choose affected runs before deleting source rows, then drop each whole run
-    // (no aggregate keeps derived evidence) and invalidate the snapshots holding the take.
-    let runs = select_strings(
-        tx,
-        "SELECT r.run_id FROM bench_runs r
-         JOIN bench_corpus_snapshot_items i ON i.snapshot_id = r.snapshot_id
-         WHERE i.take_id = ?1
-         UNION
-         SELECT a.run_id FROM bench_attempts a
-         JOIN bench_take_results x ON x.attempt_id = a.attempt_id
-         WHERE x.take_id = ?1",
-        &id,
-    )?;
-    let snapshots = select_strings(
-        tx,
-        "SELECT DISTINCT snapshot_id FROM bench_corpus_snapshot_items WHERE take_id = ?1",
-        &id,
-    )?;
-    let suggestions = select_strings(
-        tx,
-        "SELECT DISTINCT suggestion_id FROM suggestion_observations WHERE take_id = ?1",
-        &id,
-    )?;
-    for run in &runs {
-        tx.execute(
-            "DELETE FROM entity_revisions WHERE kind = 'bench_run' AND entity_id = ?1",
-            [run],
-        )?;
-        tx.execute("DELETE FROM bench_runs WHERE run_id = ?1", [run])?;
-    }
-    for snapshot in &snapshots {
-        tx.execute(
-            "DELETE FROM bench_corpus_snapshots WHERE snapshot_id = ?1
-               AND NOT EXISTS (SELECT 1 FROM bench_runs WHERE snapshot_id = ?1)",
-            [snapshot],
-        )?;
-    }
-    // Linked drafts, including mixed-source copies (their content can't be separated).
-    tx.execute(
-        "DELETE FROM drafts WHERE id IN (SELECT draft_id FROM draft_sources WHERE take_id = ?1)",
-        [&id],
-    )?;
+    let suggestions = purge_derived_for_take(tx, &id)?;
     tx.execute("DELETE FROM takes WHERE id = ?1", [&id])?;
     // 02b: an inbox item needs two distinct observations; accepted terms stay user-authored.
-    for suggestion in &suggestions {
-        tx.execute(
-            "DELETE FROM vocab_suggestions
-             WHERE id = ?1 AND state IN ('collecting', 'pending')
-               AND (SELECT count(*) FROM suggestion_observations WHERE suggestion_id = ?1) < 2",
-            [suggestion],
-        )?;
-    }
+    cleanup_orphaned_suggestions(tx, &suggestions)?;
     // Drop an empty Dump with no drafts.
     tx.execute(
         "DELETE FROM dumps WHERE id = ?1
@@ -363,6 +497,7 @@ pub struct PassReport {
 impl PassReport {
     pub fn is_empty(&self) -> bool {
         self.mark.audio_expired.is_empty()
+            && self.mark.text_expired.is_empty()
             && self.mark.cancelled_deleted.is_empty()
             && self.mark.held_by_lease.is_empty()
             && self.unlinked.is_empty()
@@ -463,7 +598,8 @@ impl RetentionJob {
         }
         report.mark = self.store.retention_mark(now_ms, self.limit)?;
         let pending = self.reader.pending_purges(self.limit)?;
-        report.more = report.mark.more || pending.len() as u32 == self.limit;
+        let pending_len = pending.len() as u32;
+        report.more = report.mark.more;
         for key in pending {
             if (self.busy)() {
                 report.yielded = true;
@@ -483,6 +619,9 @@ impl RetentionJob {
                     report.unlink_failed.push(key);
                 }
             }
+        }
+        if pending_len == self.limit && !report.unlinked.is_empty() {
+            report.more = true;
         }
         self.store.flush_blocking()?;
         Ok(report)
@@ -515,6 +654,7 @@ impl RetentionJob {
                             if !r.is_empty() {
                                 tracing::info!(
                                     audio_expired = r.mark.audio_expired.len(),
+                                    text_expired = r.mark.text_expired.len(),
                                     cancelled_deleted = r.mark.cancelled_deleted.len(),
                                     held_by_lease = r.mark.held_by_lease.len(),
                                     unlinked = r.unlinked.len(),
@@ -525,6 +665,8 @@ impl RetentionJob {
                             }
                             if r.more {
                                 schedule.between_batches
+                            } else if !r.mark.held_by_lease.is_empty() {
+                                Duration::from_secs(60).min(schedule.period)
                             } else {
                                 schedule.period
                             }
