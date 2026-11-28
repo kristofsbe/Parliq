@@ -14,7 +14,7 @@
 //! time an initialized-but-stopped unit separately (03 suggests testing it).
 
 use super::alloc_audit;
-use super::devices::{default_input, device_for_uid};
+use super::devices::{DeviceListener, resolve_input};
 use super::ffi::{Timebase, now_ticks, timebase};
 use objc2_audio_toolbox::{
     AURenderCallbackStruct, AudioComponentDescription, AudioComponentFindNext,
@@ -41,6 +41,7 @@ use parliq_platform::{
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const INPUT_ELEMENT: u32 = 1;
@@ -335,13 +336,18 @@ struct Prepared {
     device: AudioObjectID,
     epoch: SourceEpoch,
     format: DriverFormat,
+    _listener: Option<DeviceListener>,
 }
+
+/// Callback invoked when the active device dies or its stream format changes.
+pub type DeviceEventHandler = Arc<dyn Fn(&'static str) + Send + Sync>;
 
 /// AUHAL [`MicDriver`]. **Thread:** the capture owner (ingress) thread.
 #[derive(Default)]
 pub struct AuhalDriver {
     prepared: Option<Prepared>,
     last_stats: CallbackStats,
+    on_device_event: Option<DeviceEventHandler>,
 }
 
 // SAFETY: the raw unit/context pointers are only used from the owning thread;
@@ -351,6 +357,15 @@ unsafe impl Send for AuhalDriver {}
 impl AuhalDriver {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Attaches a listener for active-device disconnect / stream-format changes (03).
+    pub fn with_device_listener(on_device_event: DeviceEventHandler) -> Self {
+        Self {
+            prepared: None,
+            last_stats: CallbackStats::default(),
+            on_device_event: Some(on_device_event),
+        }
     }
 
     /// Steps 1–11 of 03's setup: everything except `AudioOutputUnitStart`.
@@ -369,11 +384,7 @@ impl AuhalDriver {
         if self.prepared.is_some() {
             self.close()?;
         }
-        let device = match &capture.device_uid {
-            Some(uid) => device_for_uid(uid)?,
-            None => default_input()
-                .ok_or_else(|| SourceError::DeviceUnavailable("no default input".into()))?,
-        };
+        let device = resolve_input(capture.device_uid.as_deref(), capture.prefer_non_bluetooth)?;
         let desc = AudioComponentDescription {
             componentType: kAudioUnitType_Output,
             componentSubType: kAudioUnitSubType_HALOutput,
@@ -413,6 +424,10 @@ impl AuhalDriver {
         match configure(unit, ctx, device) {
             Ok(format) => {
                 let epoch = next_epoch();
+                let listener = self.on_device_event.as_ref().map(|cb| {
+                    let cb = cb.clone();
+                    DeviceListener::start(device, move |why| cb(why))
+                });
                 self.prepared = Some(Prepared {
                     unit,
                     ctx,
@@ -420,6 +435,7 @@ impl AuhalDriver {
                     device,
                     epoch,
                     format,
+                    _listener: listener,
                 });
                 Ok((epoch, format))
             }
@@ -486,11 +502,7 @@ impl AuhalDriver {
 
     /// Geometry of the device `capture` resolves to.
     pub fn probe(&self, capture: &FrozenCapture) -> Result<DeviceGeometry, SourceError> {
-        let id = match &capture.device_uid {
-            Some(uid) => device_for_uid(uid)?,
-            None => default_input()
-                .ok_or_else(|| SourceError::DeviceUnavailable("no default input".into()))?,
-        };
+        let id = resolve_input(capture.device_uid.as_deref(), capture.prefer_non_bluetooth)?;
         let d = super::devices::describe(id);
         if d.input_channels == 0 {
             return Err(SourceError::DeviceUnavailable(format!(

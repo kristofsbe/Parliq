@@ -120,6 +120,9 @@ struct Shared {
     /// The key code of a consumed ⌃⌥ chord's down (V, E, R or Z), or -1; its up is
     /// consumed too (06: owned down/up pairs).
     chord_held: AtomicI64,
+    /// ⌃⌥V pressed; defer firing `Edge::PasteLast` until `V` and all modifiers release so
+    /// the post preflight doesn't immediately fail with `modifiers_held` (review #8).
+    pending_paste_last: AtomicBool,
     ordinal: AtomicU64,
     overflow: AtomicU64,
     tap: AtomicPtr<CFMachPort>,
@@ -186,6 +189,18 @@ impl TapHotkey {
     }
 }
 
+/// Modifiers that would turn a synthetic ⌘V into another chord.
+const PASTE_BLOCKING_MODS: u64 = CGEventFlags::MaskCommand.0
+    | CGEventFlags::MaskControl.0
+    | CGEventFlags::MaskShift.0
+    | CGEventFlags::MaskAlternate.0;
+
+/// True when a deferred `⌃⌥V` is ready to fire: `V` is up and no paste-blocking modifier
+/// remains physically held.
+fn paste_last_ready(pending: bool, chord_held: i64, flags: u64) -> bool {
+    pending && chord_held != KEY_V && (flags & PASTE_BLOCKING_MODS) == 0
+}
+
 unsafe extern "C-unwind" fn callback(
     _proxy: CGEventTapProxy,
     ty: CGEventType,
@@ -204,6 +219,7 @@ unsafe extern "C-unwind" fn callback(
             CGEvent::tap_enable(unsafe { tap.as_ref() }, true);
         }
         s.talk_down.store(false, Ordering::Relaxed);
+        s.pending_paste_last.store(false, Ordering::Release);
         s.offer(Edge::Invalidated, crate::audio::ffi::now_ns());
         return pass;
     }
@@ -240,11 +256,22 @@ unsafe extern "C-unwind" fn callback(
         } else if talk && bare {
             s.offer(Edge::Chord, t);
         }
+        if paste_last_ready(
+            s.pending_paste_last.load(Ordering::Acquire),
+            s.chord_held.load(Ordering::Relaxed),
+            flags,
+        ) && s.pending_paste_last.swap(false, Ordering::AcqRel)
+        {
+            s.offer(Edge::PasteLast, t);
+        }
         return pass;
     }
     if ty == CGEventType::KeyDown {
         let repeat =
             CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventAutorepeat) != 0;
+        if key == KEY_ESCAPE && s.pending_paste_last.swap(false, Ordering::AcqRel) {
+            return std::ptr::null_mut();
+        }
         if key == KEY_ESCAPE && s.gesture_active.load(Ordering::Relaxed) {
             if !repeat {
                 s.esc_held.store(true, Ordering::Relaxed);
@@ -269,7 +296,12 @@ unsafe extern "C-unwind" fn callback(
         {
             if !repeat {
                 s.chord_held.store(key, Ordering::Relaxed);
-                s.offer(edge, t);
+                if edge == Edge::PasteLast {
+                    // Wait for V and ⌃⌥ to be physically released before firing PasteLast.
+                    s.pending_paste_last.store(true, Ordering::Release);
+                } else {
+                    s.offer(edge, t);
+                }
             }
             return std::ptr::null_mut();
         }
@@ -283,6 +315,12 @@ unsafe extern "C-unwind" fn callback(
             .compare_exchange(key, -1, Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
     {
+        if key == KEY_V
+            && paste_last_ready(s.pending_paste_last.load(Ordering::Acquire), -1, flags)
+            && s.pending_paste_last.swap(false, Ordering::AcqRel)
+        {
+            s.offer(Edge::PasteLast, t);
+        }
         return std::ptr::null_mut();
     }
     if ty == CGEventType::KeyUp && key == KEY_ESCAPE && s.esc_held.swap(false, Ordering::Relaxed) {
@@ -313,6 +351,7 @@ impl HotkeySource for TapHotkey {
             recover_eligible: AtomicBool::new(false),
             esc_held: AtomicBool::new(false),
             chord_held: AtomicI64::new(-1),
+            pending_paste_last: AtomicBool::new(false),
             ordinal: AtomicU64::new(0),
             overflow: AtomicU64::new(0),
             tap: AtomicPtr::new(std::ptr::null_mut()),
@@ -430,4 +469,24 @@ fn run_tap(
     src.invalidate();
     shared.tap.store(std::ptr::null_mut(), Ordering::Release);
     tap.invalidate();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 #8: ⌃⌥V defers Edge::PasteLast until both V and all paste-blocking
+    // modifiers are physically released, so preflight doesn't fail with modifiers_held.
+    #[test]
+    fn paste_last_waits_for_v_and_modifiers_to_clear() {
+        let ctrl_opt = CGEventFlags::MaskControl.0 | CGEventFlags::MaskAlternate.0;
+        assert!(!paste_last_ready(false, -1, 0));
+        assert!(!paste_last_ready(true, KEY_V, ctrl_opt));
+        assert!(!paste_last_ready(true, -1, ctrl_opt));
+        assert!(!paste_last_ready(true, -1, CGEventFlags::MaskControl.0));
+        assert!(!paste_last_ready(true, KEY_V, 0));
+        assert!(paste_last_ready(true, -1, 0));
+        // Non-blocking flags (e.g., CapsLock/Fn) don't block Paste Last.
+        assert!(paste_last_ready(true, -1, CGEventFlags::MaskAlphaShift.0));
+    }
 }

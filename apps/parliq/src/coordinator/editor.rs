@@ -40,8 +40,14 @@ pub struct Flow {
     destination: Option<Destination>,
     /// The editor document's draft row, once it autosaved.
     draft: Option<DraftId>,
+    /// Newest saved revision of the current draft.
+    saved_revision: u64,
+    /// Revision currently being sent (`Some` while Send is in flight).
+    sending_revision: Option<u64>,
     /// Takes whose text is in the editor's document (02b `draft_sources`).
     sources: Vec<TakeId>,
+    /// Takes that arrived while Send was in flight; promoted after Send settles.
+    deferred_sources: Vec<TakeId>,
     /// The last accepted take cancelled with Esc, and when.
     cancelled: Option<(TakeId, u64)>,
     spool_root: Option<PathBuf>,
@@ -56,12 +62,33 @@ impl Flow {
         self.spool_root.is_some()
             && self
                 .cancelled
-                .is_some_and(|(_, at)| now_ns < at + RECOVER_WINDOW_NS)
+                .is_some_and(|(_, at)| now_ns < at.saturating_add(RECOVER_WINDOW_NS))
     }
 
     /// When the ⌃⌥Z window closes (the tap stops consuming it then).
     pub fn recover_deadline(&self) -> Option<u64> {
-        self.cancelled.map(|(_, at)| at + RECOVER_WINDOW_NS)
+        self.cancelled
+            .map(|(_, at)| at.saturating_add(RECOVER_WINDOW_NS))
+    }
+
+    /// Retires an expired ⌃⌥Z recovery window so `recover_deadline` stops firing.
+    pub fn expire_cancelled(&mut self, now_ns: u64) -> bool {
+        if self
+            .cancelled
+            .is_some_and(|(_, at)| now_ns >= at.saturating_add(RECOVER_WINDOW_NS))
+        {
+            self.cancelled = None;
+            return true;
+        }
+        false
+    }
+
+    fn push_source(&mut self, id: TakeId) {
+        if self.sending_revision.is_some() {
+            self.deferred_sources.push(id);
+        } else {
+            self.sources.push(id);
+        }
     }
 }
 
@@ -130,7 +157,7 @@ impl Coordinator {
             });
         }
         if t.stored {
-            self.flow.sources.push(t.id);
+            self.flow.push_source(t.id);
         }
         t.report.editor = Some("mode");
         self.complete(gesture, t, Outcome::Draft, None);
@@ -168,7 +195,7 @@ impl Coordinator {
             });
         }
         if t.stored {
-            self.flow.sources.push(t.id);
+            self.flow.push_source(t.id);
         }
         t.report.editor = Some("draft");
     }
@@ -185,7 +212,9 @@ impl Coordinator {
                 context_epoch: None,
             });
         }
-        self.flow.sources.extend_from_slice(takes);
+        for &id in takes {
+            self.flow.push_source(id);
+        }
     }
 
     pub(super) fn editor_event(&mut self, e: EditorEvent) {
@@ -193,7 +222,8 @@ impl Coordinator {
             o.editor(&e);
         }
         match e {
-            EditorEvent::Saved { text, .. } => {
+            EditorEvent::Saved { text, revision } => {
+                self.flow.saved_revision = revision;
                 if self.store.is_none() {
                     return;
                 }
@@ -225,6 +255,7 @@ impl Coordinator {
                 destination,
                 revision,
             } => {
+                self.flow.sending_revision = Some(revision);
                 let mailbox = self.mailbox.clone();
                 let done: Box<dyn FnOnce(bool) + Send> = Box::new(move |ok| {
                     mailbox.post(Event::SendActivated { ok, text, revision });
@@ -249,6 +280,7 @@ impl Coordinator {
 
     fn close_draft(&mut self, end: DraftEnd) {
         self.flow.sources.clear();
+        self.flow.saved_revision = 0;
         if let Some(draft) = self.flow.draft.take()
             && self.store.is_some()
         {
@@ -263,6 +295,9 @@ impl Coordinator {
     pub(super) fn send_activated(&mut self, ok: bool, text: String, revision: u64) {
         if !ok {
             tracing::info!("editor send: destination not frontmost; draft kept");
+            self.flow.sending_revision = None;
+            let deferred = std::mem::take(&mut self.flow.deferred_sources);
+            self.flow.sources.extend(deferred);
             if let Some(e) = &self.editor {
                 e.send_result(false);
             }
@@ -291,6 +326,8 @@ impl Coordinator {
         let chars = text.chars().count();
         let posted = matches!(d.outcome, Outcome::Inserted | Outcome::Unconfirmed);
         tracing::info!(outcome = ?d.outcome, revision, "editor send");
+        self.flow.sending_revision = None;
+        let deferred = std::mem::take(&mut self.flow.deferred_sources);
         if let (Some(r), Some(draft)) = (&d.receipt, self.flow.draft) {
             self.post(StoreCmd::DeliveryRecorded(Box::new(
                 parliq_store::NewAttempt {
@@ -320,9 +357,10 @@ impl Coordinator {
                 },
             )));
         }
-        if posted {
+        if posted && self.flow.saved_revision <= revision {
             self.close_draft(DraftEnd::Sent);
         }
+        self.flow.sources.extend(deferred);
         if let Some(e) = &self.editor {
             e.send_result(posted);
         }
@@ -474,7 +512,7 @@ impl Coordinator {
                         context_epoch: None,
                     });
                 }
-                self.flow.sources.push(take);
+                self.flow.push_source(take);
             }
             Ok(_) => tracing::info!(%take, "cancelled take recovered: heard nothing"),
             Err(error) => tracing::warn!(%take, %error, "cancelled take not recovered"),
@@ -527,3 +565,41 @@ impl Coordinator {
 
 /// 13 §2.9 step 4: how long the bubble shows the final text before the outcome line.
 pub const FINAL_BEAT: Duration = Duration::from_millis(600);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // review 2026-11-28 #3: an Esc-cancel's 60 s recovery deadline must retire when
+    // expired so `next_deadline()` returns None instead of spinning recv_timeout(0).
+    #[test]
+    fn recover_deadline_retires_after_window() {
+        let mut f = Flow {
+            spool_root: Some(PathBuf::from("/tmp")),
+            ..Flow::default()
+        };
+        let t0 = 1_000_000_000u64;
+        f.cancelled(TakeId::new(), t0);
+        assert!(f.recoverable(t0 + RECOVER_WINDOW_NS - 1));
+        assert_eq!(f.recover_deadline(), Some(t0 + RECOVER_WINDOW_NS));
+        assert!(!f.expire_cancelled(t0 + RECOVER_WINDOW_NS - 1));
+        assert!(f.expire_cancelled(t0 + RECOVER_WINDOW_NS));
+        assert!(!f.recoverable(t0 + RECOVER_WINDOW_NS));
+        assert_eq!(f.recover_deadline(), None);
+        assert!(!f.expire_cancelled(t0 + RECOVER_WINDOW_NS + 1));
+    }
+
+    // review 2026-11-28 #10: takes arriving while Editor Send is in flight queue into
+    // `deferred_sources` rather than mixing with the draft being closed as Sent.
+    #[test]
+    fn flow_defers_sources_while_send_in_flight() {
+        let mut f = Flow::default();
+        let t1 = TakeId::new();
+        let t2 = TakeId::new();
+        f.push_source(t1);
+        f.sending_revision = Some(1);
+        f.push_source(t2);
+        assert_eq!(f.sources, vec![t1]);
+        assert_eq!(f.deferred_sources, vec![t2]);
+    }
+}

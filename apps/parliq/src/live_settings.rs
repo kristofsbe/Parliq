@@ -104,15 +104,18 @@ pub fn take_language(resolved: &serde_json::Value, current: Option<&str>) -> Opt
 }
 
 /// 02b `audio.device` / `audio.channel` → the capture owner's input. `SystemDefault`
-/// leaves the choice to the platform default input (`prefer_non_bluetooth` needs device
-/// enumeration, which the Settings › Audio picker brings); `Auto` takes channel 0 (03
-/// step 2, initial).
+/// passes `prefer_non_bluetooth` to the platform driver (03 §Device selection); `Auto`
+/// takes channel 0 (03 step 2, initial).
 pub fn input_cmd(s: &SettingsV1) -> CaptureCmd {
+    let (device_uid, prefer_non_bluetooth) = match &s.audio.device {
+        DeviceSelection::SystemDefault {
+            prefer_non_bluetooth,
+        } => (None, *prefer_non_bluetooth),
+        DeviceSelection::Explicit { uid } => (Some(uid.clone()), false),
+    };
     CaptureCmd::SetInput {
-        device_uid: match &s.audio.device {
-            DeviceSelection::SystemDefault { .. } => None,
-            DeviceSelection::Explicit { uid } => Some(uid.clone()),
-        },
+        device_uid,
+        prefer_non_bluetooth,
         channel: match s.audio.channel {
             ChannelSelection::Auto => 0,
             ChannelSelection::Index(n) => usize::from(n),
@@ -188,5 +191,42 @@ mod tests {
                 "{resolved}"
             );
         }
+    }
+
+    // review 2026-11-28 #6: audio.device SystemDefault{prefer_non_bluetooth} must reach
+    // CaptureCmd::SetInput so the driver can pick built-in over Bluetooth HFP.
+    #[test]
+    fn input_cmd_preserves_prefer_non_bluetooth() {
+        let mut s = SettingsV1::default();
+        assert_eq!(
+            input_cmd(&s),
+            CaptureCmd::SetInput {
+                device_uid: None,
+                prefer_non_bluetooth: true,
+                channel: 0,
+            }
+        );
+        s.audio.device = DeviceSelection::SystemDefault {
+            prefer_non_bluetooth: false,
+        };
+        assert_eq!(
+            input_cmd(&s),
+            CaptureCmd::SetInput {
+                device_uid: None,
+                prefer_non_bluetooth: false,
+                channel: 0,
+            }
+        );
+        s.audio.device = DeviceSelection::Explicit {
+            uid: "AirPods-UID".into(),
+        };
+        assert_eq!(
+            input_cmd(&s),
+            CaptureCmd::SetInput {
+                device_uid: Some("AirPods-UID".into()),
+                prefer_non_bluetooth: false,
+                channel: 0,
+            }
+        );
     }
 }

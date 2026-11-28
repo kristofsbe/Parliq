@@ -74,7 +74,19 @@ impl MicDriver for CpalDriver {
         self.close()?;
         let device = match self.device.clone() {
             Some(d) => d,
-            None => resolve(capture.device_uid.as_deref())?,
+            None => {
+                let uid = match &capture.device_uid {
+                    Some(u) => Some(u.clone()),
+                    None if capture.prefer_non_bluetooth => {
+                        super::devices::resolve_input(None, true)
+                            .ok()
+                            .map(|id| super::devices::describe(id).uid)
+                            .filter(|u| !u.is_empty())
+                    }
+                    None => None,
+                };
+                resolve(uid.as_deref())?
+            }
         };
         let supported = device
             .default_input_config()

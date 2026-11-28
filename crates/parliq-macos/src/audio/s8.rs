@@ -456,6 +456,7 @@ fn capture_for(d: &DeviceInfo) -> FrozenCapture {
     FrozenCapture {
         track: TrackId::Mic,
         device_uid: Some(d.uid.clone()),
+        prefer_non_bluetooth: false,
         settings_revision: None,
     }
 }

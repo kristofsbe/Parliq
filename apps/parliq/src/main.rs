@@ -467,6 +467,8 @@ struct Agent {
     drain: std::sync::Arc<std::sync::Mutex<Option<Drain>>>,
     mailbox: coordinator::Mailbox,
     _pressure: parliq_macos::residency::DispatchPressure,
+    _route_listener: parliq_macos::audio::devices::AudioRouteListener,
+    _lifecycle: parliq_macos::residency::SystemLifecycleMonitor,
     _lock: Option<std::fs::File>,
 }
 
@@ -1110,12 +1112,38 @@ fn start_dictation(
     }
     // Settings › Microphone's live meter: idle (no lease, no command) until Studio asks.
     let mic_test = Arc::new(setup::MicTest::default());
+    // Active-device disconnect / format-change listener (03): forwards to the capture owner.
+    let capture_slot: Arc<std::sync::OnceLock<CaptureHandle>> =
+        Arc::new(std::sync::OnceLock::new());
+    let dev_slot = capture_slot.clone();
     let capture = CaptureHandle::spawn_with_spool(
-        parliq_macos::audio::AuhalDriver::new,
+        move || {
+            parliq_macos::audio::AuhalDriver::with_device_listener(Arc::new(move |why| {
+                if let Some(c) = dev_slot.get() {
+                    c.send(parliq_audio::capture::CaptureCmd::DeviceLost(
+                        why.to_owned(),
+                    ));
+                }
+            }))
+        },
         CaptureConfig::new(now_ns),
         Box::new(coord.capture_bridge().with_mic_test(mic_test.clone())),
         spool_feed,
     )?;
+    let _ = capture_slot.set(capture.clone());
+    let route_ctl = capture.clone();
+    let route_listener = parliq_macos::audio::devices::AudioRouteListener::start(move || {
+        route_ctl.send(parliq_audio::capture::CaptureCmd::RouteChanged);
+    });
+    let life_box = coord.mailbox();
+    let lifecycle = parliq_macos::residency::SystemLifecycleMonitor::start(move |ev| match ev {
+        parliq_macos::residency::SystemEvent::Suspend => {
+            life_box.post(coordinator::Event::SystemSuspend);
+        }
+        parliq_macos::residency::SystemEvent::Resume => {
+            life_box.post(coordinator::Event::RouteChanged);
+        }
+    });
     let meter_ctl = capture.clone();
     mic_test.set_switch(Box::new(move |on| {
         meter_ctl.send(parliq_audio::capture::CaptureCmd::Meter(on));
@@ -1228,6 +1256,8 @@ fn start_dictation(
         drain,
         mailbox,
         _pressure: pressure,
+        _route_listener: route_listener,
+        _lifecycle: lifecycle,
         _lock: lock,
     })
 }

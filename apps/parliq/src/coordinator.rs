@@ -87,9 +87,15 @@ pub enum Event {
     PasteLastDone {
         outcome: Outcome,
         chars: usize,
+        words: u32,
     },
     /// Paste Last from the menu (the recovered-take item).
     PasteLast,
+    /// System sleep, screen lock or inactive console session (03, 08): invalidate any
+    /// active gesture (no auto-paste) and close capture hardware immediately.
+    SystemSuspend,
+    /// OS audio route / device list changed or system woke (03): re-resolve input on demand.
+    RouteChanged,
     /// Startup recovery saved these recovered takes' text as drafts (offered, never
     /// pasted; `recovery.rs`), with the takes they came from.
     Recovered {
@@ -815,7 +821,10 @@ impl Coordinator {
                 display_name: None,
             },
         }));
-        let onset = t.report.start.map(|s| (t.id, onset(&s, None)));
+        let onset = t
+            .report
+            .start
+            .map(|s| (t.id, onset(&s, None, t.report.onset)));
         self.post(cmd);
         if let Some((take, onset)) = onset {
             self.post(StoreCmd::OnsetReported { take, onset });
@@ -861,8 +870,7 @@ impl Coordinator {
             sp.onset(id, evidence);
         }
         if stored && let Some(start) = start {
-            let mut o = onset(&start, None);
-            o.clip_suspected = Some(evidence);
+            let o = onset(&start, None, Some(evidence));
             self.post(StoreCmd::OnsetReported { take: id, onset: o });
         }
         if !released {
@@ -955,6 +963,9 @@ impl Coordinator {
     }
 
     fn tick(&mut self, now: u64) {
+        // Retire expired ⌃⌥Z recovery windows before reducing/publishing tap flags so
+        // `next_deadline()` stops returning the elapsed deadline (review #3).
+        self.flow.expire_cancelled(now);
         self.reduce(KeyInput::Tick(now));
         let due: Vec<GestureId> = self
             .takes
@@ -1043,7 +1054,7 @@ impl Coordinator {
                     if t.stored {
                         post = Some(StoreCmd::OnsetReported {
                             take: t.id,
-                            onset: onset(&report, None),
+                            onset: onset(&report, None, t.report.onset),
                         });
                     }
                     let ready_ns = t
@@ -1113,6 +1124,9 @@ impl Coordinator {
                     let id = t.id;
                     let _ = self.engine.cancel(id);
                     self.finish(g, Err(EngineError::Inference(error)));
+                    if self.reducer.active() == Some(g) {
+                        self.reduce(KeyInput::Invalidated((self.clock)()));
+                    }
                 }
             }
             Event::Mic(live) => {
@@ -1126,18 +1140,35 @@ impl Coordinator {
             Event::Spool(n) => self.spool_notice(n),
             Event::Transcript { gesture, result } => self.finish(gesture, result),
             Event::Delivered { gesture, delivered } => self.delivered(gesture, delivered),
-            Event::PasteLastDone { outcome, chars } => {
+            Event::PasteLastDone {
+                outcome,
+                chars,
+                words,
+            } => {
                 tracing::info!(?outcome, chars, "paste last");
                 if matches!(outcome, Outcome::Inserted | Outcome::Unconfirmed)
                     && let Some(f) = &self.on_recovered
                 {
                     f(0);
                 }
+                // When Paste Last didn't post (e.g. Draft on secure field / modifiers_held,
+                // or delivery error), surface it on the HUD so ⌃⌥V never fails silently.
+                if self.reducer.active().is_none()
+                    && let Some(kind) = paste_last_notice(&outcome, words)
+                {
+                    self.show_outcome(GestureId(0), kind, words, false, false, 0);
+                }
                 if let Some(o) = self.observer.as_mut() {
                     o.paste_last(&outcome, chars);
                 }
             }
             Event::PasteLast => self.paste_last(),
+            Event::SystemSuspend => {
+                tracing::info!("system suspend/lock: invalidating gesture and closing audio");
+                self.reduce(KeyInput::Invalidated((self.clock)()));
+                self.send(CaptureCmd::Suspend);
+            }
+            Event::RouteChanged => self.send(CaptureCmd::RouteChanged),
             Event::Editor(e) => self.editor_event(e),
             Event::EditorCommand(c) => {
                 if let Some(ed) = &self.editor {
@@ -1213,12 +1244,14 @@ impl Coordinator {
                     tracing::info!("paste last: the original may already be in the target");
                 }
                 let chars = p.text.chars().count();
+                let words = p.text.split_whitespace().count() as u32;
                 self.sink.deliver(GestureId(0), p.text, false, {
                     let mailbox = self.mailbox.clone();
                     Box::new(move |d| {
                         mailbox.post(Event::PasteLastDone {
                             outcome: d.outcome,
                             chars,
+                            words,
                         });
                     })
                 });
@@ -1413,7 +1446,7 @@ impl Coordinator {
         {
             self.post(StoreCmd::OnsetReported {
                 take: t.id,
-                onset: onset(&start, Some(cue_us)),
+                onset: onset(&start, Some(cue_us), t.report.onset),
             });
         }
         // 03's engine-side onset rule: a first word within 160 ms of a cold take's start.
@@ -1744,14 +1777,72 @@ fn delivery_timing(
     }
 }
 
-/// 03's onset report from the capture start (and the presented cue, once known).
-fn onset(s: &StartReport, ready_cue_us: Option<i64>) -> OnsetReport {
+/// HUD notice for a Paste Last attempt that did not post (review #8).
+fn paste_last_notice(outcome: &Outcome, words: u32) -> Option<HudOutcome> {
+    match outcome {
+        Outcome::Inserted | Outcome::Unconfirmed => None,
+        Outcome::Draft => Some(HudOutcome::Draft),
+        Outcome::Empty => Some(HudOutcome::HeardNothing),
+        Outcome::Failed(_) if words > 0 => Some(HudOutcome::Draft),
+        Outcome::Failed(_) => Some(HudOutcome::Error),
+    }
+}
+
+/// 03's onset report from the capture start (and the presented cue and clip evidence, once known).
+fn onset(
+    s: &StartReport,
+    ready_cue_us: Option<i64>,
+    clip_suspected: Option<OnsetEvidence>,
+) -> OnsetReport {
     OnsetReport {
         start: s.start,
         coverage: s.coverage,
         start_uncovered_us: s.start_uncovered_us,
         sample_ready_us: s.sample_ready_us,
         ready_cue_us,
-        clip_suspected: None,
+        clip_suspected,
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use parliq_core::{CaptureStart, CoverageCause, StartCoverage};
+
+    // review 2026-11-28 #5: building the final OnsetReport with ready_cue_us must preserve
+    // any OnsetEvidence recorded during the take.
+    #[test]
+    fn onset_helper_preserves_clip_suspected() {
+        let start = StartReport {
+            start: CaptureStart::Cold,
+            coverage: StartCoverage::Partial {
+                cause: CoverageCause::Cold,
+            },
+            start_uncovered_us: 35_000,
+            sample_ready_us: 35_000,
+            origin_host_ns: 1_000_000,
+        };
+        let o = onset(&start, Some(42_000), Some(OnsetEvidence::EarlyGate));
+        assert_eq!(o.ready_cue_us, Some(42_000));
+        assert_eq!(o.clip_suspected, Some(OnsetEvidence::EarlyGate));
+    }
+
+    // review 2026-11-28 #8: Paste Last surfaces a HUD notice whenever it does not post.
+    #[test]
+    fn paste_last_notice_shows_on_non_posted_outcomes() {
+        assert_eq!(paste_last_notice(&Outcome::Inserted, 2), None);
+        assert_eq!(paste_last_notice(&Outcome::Unconfirmed, 2), None);
+        assert_eq!(
+            paste_last_notice(&Outcome::Draft, 2),
+            Some(HudOutcome::Draft)
+        );
+        assert_eq!(
+            paste_last_notice(&Outcome::Failed("err".into()), 2),
+            Some(HudOutcome::Draft)
+        );
+        assert_eq!(
+            paste_last_notice(&Outcome::Failed("err".into()), 0),
+            Some(HudOutcome::Error)
+        );
     }
 }

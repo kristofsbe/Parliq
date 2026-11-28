@@ -54,6 +54,9 @@ pub struct FrozenCapture {
     pub track: TrackId,
     /// Platform device UID; `None` selects the system default input.
     pub device_uid: Option<String>,
+    /// When `device_uid` is `None`, prefer the built-in input over a Bluetooth/BLE default
+    /// input when the built-in is usable (03 §Device selection, default true).
+    pub prefer_non_bluetooth: bool,
     pub settings_revision: Option<parliq_core::SettingsRevision>,
 }
 

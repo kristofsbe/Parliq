@@ -49,6 +49,9 @@ pub struct CaptureConfig {
     pub base_tail_ms: u32,
     /// No first block this long after a start interrupts the take (03 step 5: initial 750 ms).
     pub first_block_timeout: Duration,
+    /// No advancing audio this long after the mic went live interrupts the take and closes
+    /// the stalled device (03 step 5: watchdog active while capturing).
+    pub stall_timeout: Duration,
     /// Bluetooth input: how long a leading exact-zero run may hold the ready cue back,
     /// from its first block (03 · Ready cue, ADR-051: initial 200 ms). After it the take
     /// starts with the next block, still `partial`.
@@ -63,6 +66,7 @@ impl CaptureConfig {
             capture: FrozenCapture {
                 track: parliq_core::TrackId::Mic,
                 device_uid: None,
+                prefer_non_bluetooth: true,
                 settings_revision: None,
             },
             channel: 0,
@@ -71,6 +75,7 @@ impl CaptureConfig {
             lookback_ms: 300,
             base_tail_ms: 120,
             first_block_timeout: Duration::from_millis(750),
+            stall_timeout: Duration::from_millis(750),
             signal_wait: Duration::from_millis(200),
             clock,
         }
@@ -108,14 +113,25 @@ pub enum CaptureCmd {
     /// from now on; a running idle window ends now if the new one is off or already over.
     SetWarmWindow(Option<Duration>),
     /// A new `audio.device` / `audio.channel` (02b, applied live between gestures): the
-    /// platform device UID (`None` = system default) and the channel taken from
-    /// multichannel devices. A changed device closes the prepared unit and any warm window,
-    /// so the next press prepares the new one. Sent during a take, it waits for the take
-    /// to end: a running take never changes input.
+    /// platform device UID (`None` = system default), whether `SystemDefault` prefers a
+    /// built-in input over Bluetooth, and the channel taken from multichannel devices. A
+    /// changed device closes the prepared unit and any warm window, so the next press
+    /// prepares the new one. Sent during a take, it waits for the take to end: a running
+    /// take never changes input.
     SetInput {
         device_uid: Option<String>,
+        prefer_non_bluetooth: bool,
         channel: usize,
     },
+    /// OS audio device list or default input changed (03 §Device selection): re-resolve
+    /// when idle, or drop the warm window after the current take so the next take re-probes.
+    RouteChanged,
+    /// The active hardware device died or its stream geometry broke (03 §Device selection):
+    /// interrupt any active take and tear down the prepared unit immediately.
+    DeviceLost(String),
+    /// System sleep, screen lock or inactive console session (03, 08): cut any live take at
+    /// its emitted audio, close hardware immediately and drop the prepared unit.
+    Suspend,
     /// Settings › Microphone's live meter (13 §3.3.4, 02b `StartMicTest`) on or off. On, it
     /// runs the selected input if it's stopped and reports [`CaptureOutput::meter`] at most
     /// every [`METER_EVERY`]. Samples still go only to the pre-roll ring (no spool, no
@@ -268,6 +284,10 @@ struct Live {
     next_native: u64,
     origin_ns: u64,
     rs: Resampler,
+    gate: SpeechGate,
+    /// Quantized samples produced but not yet emitted; `held[0]` is sample `emitted`.
+    held: Vec<i16>,
+    nonfinite: u64,
     onset: OnsetDetector,
     /// Canonical samples already sent to the output and the spool.
     emitted: u64,
@@ -296,15 +316,11 @@ struct Take {
     phase: Phase,
 }
 
-/// Per-take working buffers, allocated once and reused.
+/// Reusable per-block scratch buffers, allocated once and reused across takes.
 struct Work {
-    gate: SpeechGate,
-    /// Quantized samples produced but not yet emitted; `held[0]` is sample `Live::emitted`.
-    held: Vec<i16>,
     canon: Vec<f32>,
     q: Vec<i16>,
     f: Vec<f32>,
-    nonfinite: u64,
 }
 
 /// Where emitted audio goes.
@@ -326,10 +342,16 @@ struct Owner<D: MicDriver> {
     spool: Option<SpoolFeed>,
     prepared: Option<Prepared>,
     mic: Mic,
+    /// Host time of the last block drained while `Mic::Live`, for the stall watchdog.
+    last_block_ns: u64,
     warm_until: Option<u64>,
     take: Option<Take>,
+    /// Released previous takes finishing their bounded tail while a new press is armed.
+    draining: Vec<Take>,
     /// A `SetInput` that arrived during a take, applied once it ends.
-    pending_input: Option<(Option<String>, usize)>,
+    pending_input: Option<(Option<String>, bool, usize)>,
+    /// A default-route / device-list change seen during a take; re-prepare once idle.
+    route_dirty: bool,
     /// The last reliable `N10`, for the next cold take's onset check.
     noise_ref: Option<NoiseRef>,
     /// The live meter is on (`CaptureCmd::Meter`).
@@ -354,19 +376,19 @@ impl<D: MicDriver> Owner<D> {
             spool,
             prepared: None,
             mic: Mic::Stopped,
+            last_block_ns: 0,
             warm_until: None,
             take: None,
+            draining: Vec::new(),
             pending_input: None,
+            route_dirty: false,
             noise_ref: None,
             meter: None,
             scratch: Vec::with_capacity(8192),
             work: Work {
-                gate: SpeechGate::new(),
-                held: Vec::with_capacity(8192),
                 canon: Vec::with_capacity(4096),
                 q: Vec::with_capacity(4096),
                 f: Vec::with_capacity(8192),
-                nonfinite: 0,
             },
         }
     }
@@ -399,8 +421,10 @@ impl<D: MicDriver> Owner<D> {
             }
             while let Ok(cmd) = self.rx.try_recv() {
                 if cmd == CaptureCmd::Shutdown {
-                    if let (Some(t), Some(s)) = (self.take.take(), self.spool.as_ref()) {
-                        s.interrupt(t.take, EndReason::Shutdown);
+                    for t in self.draining.drain(..).chain(self.take.take()) {
+                        if let Some(s) = self.spool.as_ref() {
+                            s.interrupt(t.take, EndReason::Shutdown);
+                        }
                     }
                     self.stop_mic();
                     let _ = self.driver.close();
@@ -414,11 +438,13 @@ impl<D: MicDriver> Owner<D> {
     }
 
     fn wait_timeout(&self) -> Option<Duration> {
-        match (self.mic, &self.take) {
-            (Mic::Stopped, None) => None,
-            (_, Some(_)) => Some(Duration::from_millis(20)),
-            // Warm idle: producer wakes are off; drain on a ≤ 100 ms timer (ADR-036).
-            (_, None) => Some(Duration::from_millis(100)),
+        if self.take.is_some() || !self.draining.is_empty() {
+            return Some(Duration::from_millis(20));
+        }
+        match self.mic {
+            Mic::Stopped => None,
+            // Warm idle or starting meter: drain on a ≤ 100 ms timer (ADR-036).
+            Mic::Starting(_) | Mic::Live => Some(Duration::from_millis(100)),
         }
     }
 
@@ -492,6 +518,11 @@ impl<D: MicDriver> Owner<D> {
     /// Nothing needs the mic any more (a take or a warm window ended): stop it, unless the
     /// live meter is on, which keeps it running for the ring and the meter alone.
     fn idle_mic(&mut self) {
+        // A released take is still draining its tail: keep the mic until it settles
+        // (`finish_if_fenced` hands the mic decision to the last one).
+        if !self.draining.is_empty() {
+            return;
+        }
         if self.meter.is_some() && self.mic != Mic::Stopped {
             self.warm_until = None;
             if let Some(p) = self.prepared.as_ref() {
@@ -592,31 +623,108 @@ impl<D: MicDriver> Owner<D> {
             }
             CaptureCmd::SetInput {
                 device_uid,
+                prefer_non_bluetooth,
                 channel,
             } => {
-                self.pending_input = Some((device_uid, channel));
+                self.pending_input = Some((device_uid, prefer_non_bluetooth, channel));
                 self.apply_input();
             }
+            CaptureCmd::RouteChanged => self.route_changed(),
+            CaptureCmd::DeviceLost(reason) => self.fail_hardware(reason),
+            CaptureCmd::Suspend => self.suspend(),
             CaptureCmd::Shutdown => {}
         }
     }
 
     /// Applies a pending `SetInput` once no take is open.
     fn apply_input(&mut self) {
-        if self.take.is_some() {
+        if self.take.is_some() || !self.draining.is_empty() {
             return;
         }
-        let Some((uid, channel)) = self.pending_input.take() else {
+        let Some((uid, prefer_non_bluetooth, channel)) = self.pending_input.take() else {
             return;
         };
         self.cfg.channel = channel;
-        if self.cfg.capture.device_uid != uid {
-            tracing::info!(explicit = uid.is_some(), "input device changed");
+        if self.cfg.capture.device_uid != uid
+            || self.cfg.capture.prefer_non_bluetooth != prefer_non_bluetooth
+        {
+            tracing::info!(
+                explicit = uid.is_some(),
+                prefer_non_bluetooth,
+                "input device changed"
+            );
             self.cfg.capture.device_uid = uid;
-            self.stop_mic();
-            let _ = self.driver.close();
-            self.prepared = None;
+            self.cfg.capture.prefer_non_bluetooth = prefer_non_bluetooth;
+            self.reset_hardware();
         }
+    }
+
+    /// OS device list or default input changed (03 §Device selection).
+    fn route_changed(&mut self) {
+        if self.take.is_some() || !self.draining.is_empty() {
+            self.route_dirty = true;
+            return;
+        }
+        let meter_on = self.meter.is_some();
+        self.reset_hardware();
+        if meter_on && let Err(e) = self.start_mic() {
+            self.out.failed(None, e.to_string());
+        }
+    }
+
+    /// Stops and closes the prepared hardware unit so the next open re-resolves it.
+    fn reset_hardware(&mut self) {
+        self.stop_mic();
+        let _ = self.driver.close();
+        self.prepared = None;
+        self.route_dirty = false;
+    }
+
+    /// Hardware died or stalled while live: interrupt every active/draining take and drop
+    /// the dead unit so the next press re-resolves a working device.
+    fn fail_hardware(&mut self, error: String) {
+        let mut had_take = false;
+        for t in self.draining.drain(..).chain(self.take.take()) {
+            had_take = true;
+            if let Some(s) = self.spool.as_ref() {
+                s.interrupt(t.take, EndReason::Device);
+            }
+            self.out.failed(Some(t.gesture), error.clone());
+        }
+        if !had_take {
+            tracing::warn!(%error, "idle input stalled or lost; closing device");
+        }
+        self.reset_hardware();
+    }
+
+    /// Sleep, screen lock or inactive console session (03, 08): cut any live take that
+    /// already has audio at its emitted extent so it finishes cleanly as a draft, interrupt
+    /// any pending/empty take, and close hardware immediately.
+    fn suspend(&mut self) {
+        let now = self.now();
+        let pending: Vec<Take> = self.draining.drain(..).chain(self.take.take()).collect();
+        for mut t in pending {
+            if let Phase::Live(live) = &mut t.phase
+                && live.emitted > 0
+            {
+                let key_up_host_ns = t.key_up_ns.unwrap_or(now);
+                let f = ReleaseFence {
+                    key_up_sample: SampleIndex(live.emitted),
+                    fence_sample: SampleIndex(live.emitted),
+                    key_up_host_ns,
+                    extended_for_speech: false,
+                };
+                live.fence = Some(f);
+                self.complete_fenced(t, false);
+            } else {
+                if let Some(s) = self.spool.as_ref() {
+                    s.interrupt(t.take, EndReason::Device);
+                }
+                self.out
+                    .failed(Some(t.gesture), "capture suspended (sleep or lock)".into());
+            }
+        }
+        self.reset_hardware();
     }
 
     fn accept(&mut self, gesture: GestureId) {
@@ -632,40 +740,45 @@ impl<D: MicDriver> Owner<D> {
 
     fn arm(&mut self, gesture: GestureId, take: TakeId, press_ns: u64) {
         // A fresh press bounds a take still in its tail at this press (03 step 5).
-        if let Some(t) = self.take.as_mut()
-            && let Phase::Live(live) = &mut t.phase
-        {
-            let bound = project(press_ns, live.origin_ns).0;
-            let f = match (live.fence, live.tracker.as_mut()) {
-                (Some(mut f), _) => {
-                    if f.fence_sample.0 > bound {
-                        f.fence_sample = SampleIndex(bound.max(live.emitted));
+        // A live previous take finishes draining its bounded tail concurrently instead of
+        // failing as "superseded" when the last HAL block hasn't arrived yet. One whose
+        // key-up never arrived is bounded at this press, as before.
+        if let Some(mut prev) = self.take.take() {
+            if let Phase::Live(live) = &mut prev.phase {
+                let bound = project(press_ns, live.origin_ns).0;
+                let f = match (live.fence, live.tracker.as_mut()) {
+                    (Some(mut f), _) => {
+                        if f.fence_sample.0 > bound {
+                            f.fence_sample = SampleIndex(bound.max(live.emitted));
+                        }
+                        f
                     }
-                    f
-                }
-                (None, Some(tr)) => tr.bound(bound, live.emitted),
-                (None, None) => {
-                    t.key_up_ns = Some(press_ns);
-                    ReleaseFence {
-                        key_up_sample: SampleIndex(bound),
-                        fence_sample: SampleIndex(bound.max(live.emitted)),
-                        key_up_host_ns: press_ns,
-                        extended_for_speech: false,
+                    (None, Some(tr)) => tr.bound(bound, live.emitted),
+                    (None, None) => {
+                        prev.key_up_ns = Some(press_ns);
+                        ReleaseFence {
+                            key_up_sample: SampleIndex(bound),
+                            fence_sample: SampleIndex(bound.max(live.emitted)),
+                            key_up_host_ns: press_ns,
+                            extended_for_speech: false,
+                        }
                     }
+                };
+                live.fence = Some(f);
+                let ids = (prev.gesture, prev.take);
+                let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
+                advance_and_emit(&mut self.work, live, &mut sinks);
+                if live.emitted >= f.fence_sample.0 {
+                    self.complete_fenced(prev, false);
+                } else {
+                    self.draining.push(prev);
                 }
-            };
-            live.fence = Some(f);
-            let ids = (t.gesture, t.take);
-            let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
-            advance_and_emit(&mut self.work, live, &mut sinks);
-            self.drain();
-            self.finish_if_fenced();
-        }
-        if let Some(old) = self.take.take() {
-            self.out
-                .failed(Some(old.gesture), "superseded by a new press".into());
-            if let Some(s) = self.spool.as_ref() {
-                s.interrupt(old.take, EndReason::Superseded);
+            } else {
+                self.out
+                    .failed(Some(prev.gesture), "superseded by a new press".into());
+                if let Some(s) = self.spool.as_ref() {
+                    s.interrupt(prev.take, EndReason::Superseded);
+                }
             }
         }
         if self.mic == Mic::Stopped {
@@ -693,12 +806,13 @@ impl<D: MicDriver> Owner<D> {
         self.tick();
     }
 
-    /// Drains the ring into the pre-roll and feeds the live take block by block.
+    /// Drains the ring into the pre-roll and feeds any draining and live takes block by block.
     fn drain(&mut self) {
         let Some(p) = self.prepared.as_mut() else {
             return;
         };
         let channel = self.cfg.channel;
+        let draining = &mut self.draining;
         let take = &mut self.take;
         let out = &mut self.out;
         let spool = &mut self.spool;
@@ -713,28 +827,18 @@ impl<D: MicDriver> Owner<D> {
             if let Some(m) = meter.as_mut() {
                 m.add(samples, channels, channel.min(channels - 1));
             }
-            if let Some(t) = take.as_mut()
-                && let Phase::Live(live) = &mut t.phase
-            {
-                scratch.clear();
-                let to = p.preroll.next_index();
-                let silent = p.preroll.read(live.next_native, to, scratch);
-                live.next_native = to;
-                work.canon.clear();
-                live.rs.process(scratch, &mut work.canon);
-                let gap =
-                    (silent > 0).then(|| work.gate.next() + work.canon.len() as u64 + GAP_SMEAR);
-                let mut sinks = Sinks {
-                    out: out.as_mut(),
-                    spool: spool.as_mut(),
-                    gesture: t.gesture,
-                    take: t.take,
-                };
-                process(work, live, &mut sinks, gap);
+            for dt in draining.iter_mut() {
+                feed_live(&p.preroll, dt, scratch, work, out, spool);
+            }
+            if let Some(t) = take.as_mut() {
+                feed_live(&p.preroll, t, scratch, work, out, spool);
             }
         });
-        if blocks > 0 && matches!(self.mic, Mic::Starting(_)) {
-            self.mic = Mic::Live;
+        if blocks > 0 {
+            self.last_block_ns = (self.cfg.clock)();
+            if matches!(self.mic, Mic::Starting(_)) {
+                self.mic = Mic::Live;
+            }
         }
         if p.ring.take_overflow()
             && let Some(t) = take.as_ref()
@@ -798,12 +902,13 @@ impl<D: MicDriver> Owner<D> {
                 p.preroll.read(dec.start_index, to, &mut self.scratch);
                 self.work.canon.clear();
                 rs.process(&self.scratch, &mut self.work.canon);
-                self.work.gate.restart();
-                self.work.held.clear();
                 let mut live = Box::new(Live {
                     next_native: to,
                     origin_ns,
                     rs,
+                    gate: SpeechGate::new(),
+                    held: Vec::with_capacity(8192),
+                    nonfinite: 0,
                     onset: OnsetDetector::new(dec.start, n_ref),
                     emitted: 0,
                     tracker: None,
@@ -817,28 +922,41 @@ impl<D: MicDriver> Owner<D> {
                 self.project_fence();
             }
         }
-        // Watchdog: a start that never delivered audio.
-        if let Mic::Starting(at) = self.mic
-            && now.saturating_sub(at) > self.cfg.first_block_timeout.as_nanos() as u64
-        {
-            let failed = self.take.take();
-            if let (Some(t), Some(s)) = (failed.as_ref(), self.spool.as_ref()) {
-                s.interrupt(t.take, EndReason::Device);
+        // Watchdog: a start that never delivered audio, or a live mic that stalled
+        // (USB unplug, BT drop; 03 step 5).
+        let stalled_reason = match self.mic {
+            Mic::Starting(at) if now.saturating_sub(at) > nanos(self.cfg.first_block_timeout) => {
+                let name = self
+                    .prepared
+                    .as_ref()
+                    .map(|p| p.geometry.name.clone())
+                    .unwrap_or_default();
+                Some(format!("no audio from {name}"))
             }
-            let gesture = failed.map(|t| t.gesture);
-            let name = self
-                .prepared
-                .as_ref()
-                .map(|p| p.geometry.name.clone())
-                .unwrap_or_default();
-            self.out.failed(gesture, format!("no audio from {name}"));
-            self.stop_mic();
-            self.prepared = None;
-            let _ = self.driver.close();
+            Mic::Live if now.saturating_sub(self.last_block_ns) > nanos(self.cfg.stall_timeout) => {
+                let name = self
+                    .prepared
+                    .as_ref()
+                    .map(|p| p.geometry.name.clone())
+                    .unwrap_or_default();
+                Some(format!("audio stalled from {name}"))
+            }
+            _ => None,
+        };
+        if let Some(reason) = stalled_reason {
+            if matches!(self.mic, Mic::Starting(_))
+                && self.take.is_none()
+                && self.draining.is_empty()
+            {
+                // Starting watchdog for a meter-only open: report failure as before.
+                self.out.failed(None, reason.clone());
+            }
+            self.fail_hardware(reason);
         }
         self.finish_if_fenced();
         // Warm window expiry.
         if self.take.is_none()
+            && self.draining.is_empty()
             && let Some(until) = self.warm_until
             && now >= until
         {
@@ -875,6 +993,23 @@ impl<D: MicDriver> Owner<D> {
     }
 
     fn finish_if_fenced(&mut self) {
+        // First complete any released previous takes whose bounded tail just finished.
+        let mut i = 0;
+        while i < self.draining.len() {
+            let done = match &self.draining[i].phase {
+                Phase::Live(live) => live.fence.is_some_and(|f| live.emitted >= f.fence_sample.0),
+                Phase::Pending => false,
+            };
+            if done {
+                let t = self.draining.remove(i);
+                // The last draining take settles the mic once the newer take has gone
+                // (abandoned or cancelled while this tail was still arriving).
+                let last = self.take.is_none() && self.draining.is_empty();
+                self.complete_fenced(t, last);
+            } else {
+                i += 1;
+            }
+        }
         let done = self.take.as_ref().is_some_and(|t| match &t.phase {
             Phase::Live(live) => live.fence.is_some_and(|f| live.emitted >= f.fence_sample.0),
             Phase::Pending => false,
@@ -883,32 +1018,45 @@ impl<D: MicDriver> Owner<D> {
             return;
         }
         let Some(t) = self.take.take() else { return };
-        if let Phase::Live(live) = &t.phase
-            && let Some(f) = live.fence
-        {
-            self.out.fence(t.gesture, f);
-            if let Some(s) = self.spool.as_ref() {
-                s.fence(t.take, f);
+        self.complete_fenced(t, true);
+    }
+
+    fn complete_fenced(&mut self, t: Take, update_mic: bool) {
+        if let Phase::Live(mut live) = t.phase {
+            if let Some(f) = live.fence {
+                self.out.fence(t.gesture, f);
+                if let Some(s) = self.spool.as_ref() {
+                    s.fence(t.take, f);
+                }
+            }
+            if live.nonfinite > 0 {
+                tracing::warn!(
+                    gesture = t.gesture.0,
+                    samples = live.nonfinite,
+                    "non-finite input normalized to silence"
+                );
+            }
+            // Remember the noise floor for the next cold take on this device.
+            if let (Some(n), Some(p)) = (live.gate.noise(), self.prepared.as_ref())
+                && n.reliable()
+            {
+                self.noise_ref = Some(NoiseRef {
+                    device: p.geometry.name.clone(),
+                    n10: n.n10,
+                    at_ns: self.now(),
+                });
             }
         }
-        self.work.held.clear();
-        if self.work.nonfinite > 0 {
-            tracing::warn!(
-                gesture = t.gesture.0,
-                samples = self.work.nonfinite,
-                "non-finite input normalized to silence"
-            );
-            self.work.nonfinite = 0;
+        if !update_mic {
+            return;
         }
-        // Remember the noise floor for the next cold take on this device.
-        if let (Some(n), Some(p)) = (self.work.gate.noise(), self.prepared.as_ref())
-            && n.reliable()
-        {
-            self.noise_ref = Some(NoiseRef {
-                device: p.geometry.name.clone(),
-                n10: n.n10,
-                at_ns: self.now(),
-            });
+        if self.route_dirty && self.draining.is_empty() {
+            let meter_on = self.meter.is_some();
+            self.reset_hardware();
+            if meter_on && let Err(e) = self.start_mic() {
+                self.out.failed(None, e.to_string());
+            }
+            return;
         }
         if t.accepted {
             self.after_accepted(t.resume_warm);
@@ -977,16 +1125,44 @@ pub fn pcm16_to_f32(q: i16) -> f32 {
     f32::from(q) / 32_768.0
 }
 
-/// New canonical samples in `w.canon` (continuing at `w.gate.next()`): quantize, run the
+/// Feeds newly arrived pre-roll samples into one live take.
+fn feed_live(
+    preroll: &PreRoll,
+    t: &mut Take,
+    scratch: &mut Vec<f32>,
+    work: &mut Work,
+    out: &mut Box<dyn CaptureOutput>,
+    spool: &mut Option<SpoolFeed>,
+) {
+    let Phase::Live(live) = &mut t.phase else {
+        return;
+    };
+    scratch.clear();
+    let to = preroll.next_index();
+    let silent = preroll.read(live.next_native, to, scratch);
+    live.next_native = to;
+    work.canon.clear();
+    live.rs.process(scratch, &mut work.canon);
+    let gap = (silent > 0).then(|| live.gate.next() + work.canon.len() as u64 + GAP_SMEAR);
+    let mut sinks = Sinks {
+        out: out.as_mut(),
+        spool: spool.as_mut(),
+        gesture: t.gesture,
+        take: t.take,
+    };
+    process(work, live, &mut sinks, gap);
+}
+
+/// New canonical samples in `w.canon` (continuing at `live.gate.next()`): quantize, run the
 /// gate and the onset check, then emit what the fence allows. `gap_until` marks samples a
 /// device gap filled with silence.
 fn process(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>, gap_until: Option<u64>) {
     if w.canon.is_empty() {
         return;
     }
-    let first = w.gate.next();
+    let first = live.gate.next();
     if let Some(until) = gap_until {
-        w.gate.reset_until(until);
+        live.gate.reset_until(until);
         if let Some(s) = sinks.spool.as_deref() {
             s.gap(sinks.take, first, first + w.canon.len() as u64);
         }
@@ -994,13 +1170,13 @@ fn process(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>, gap_until: Opti
     w.q.clear();
     w.f.clear();
     for &s in &w.canon {
-        let q = quantize(s, &mut w.nonfinite);
+        let q = quantize(s, &mut live.nonfinite);
         w.q.push(q);
         w.f.push(pcm16_to_f32(q));
     }
     let mut evidence = None;
     let onset = &mut live.onset;
-    w.gate.push(&w.f, |frame| {
+    live.gate.push(&w.f, |frame| {
         if evidence.is_none() {
             evidence = onset.frame(frame);
         }
@@ -1011,7 +1187,7 @@ fn process(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>, gap_until: Opti
             s.onset(sinks.take, e);
         }
     }
-    w.held.extend_from_slice(&w.q);
+    live.held.extend_from_slice(&w.q);
     advance_and_emit(w, live, sinks);
 }
 
@@ -1021,7 +1197,7 @@ fn advance_and_emit(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>) {
     if live.fence.is_none()
         && let Some(t) = live.tracker.as_mut()
     {
-        match t.advance(&mut w.gate, live.emitted) {
+        match t.advance(&mut live.gate, live.emitted) {
             FenceStep::Wait { emit_to } => limit = emit_to,
             FenceStep::Done(f) => live.fence = Some(f),
         }
@@ -1029,19 +1205,19 @@ fn advance_and_emit(w: &mut Work, live: &mut Live, sinks: &mut Sinks<'_>) {
     if let Some(f) = live.fence {
         limit = f.fence_sample.0;
     }
-    let n = (limit.saturating_sub(live.emitted)).min(w.held.len() as u64) as usize;
+    let n = (limit.saturating_sub(live.emitted)).min(live.held.len() as u64) as usize;
     if n == 0 {
         return;
     }
     w.f.clear();
-    w.f.extend(w.held[..n].iter().map(|&q| f32::from(q) / 32_768.0));
+    w.f.extend(live.held[..n].iter().map(|&q| f32::from(q) / 32_768.0));
     sinks
         .out
         .audio(sinks.gesture, SampleIndex(live.emitted), &w.f);
     if let Some(s) = sinks.spool.as_deref_mut() {
-        s.pcm(sinks.take, live.emitted, &w.held[..n]);
+        s.pcm(sinks.take, live.emitted, &live.held[..n]);
     }
-    w.held.drain(..n);
+    live.held.drain(..n);
     live.emitted += n as u64;
 }
 

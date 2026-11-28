@@ -630,3 +630,211 @@ fn meter_opens_the_mic_but_never_warms_it() {
     });
     h.send(CaptureCmd::Shutdown);
 }
+
+// review 2026-11-28 #7: a second press during the previous take's release tail must bound
+// the previous take at the second press and finish it cleanly once its last block arrives,
+// instead of failing it as "superseded".
+#[test]
+fn second_press_during_release_tail_does_not_supersede_previous_take() {
+    let (h, log) = spawn_with(talking);
+    let g1 = GestureId(10);
+    arm(&h, g1);
+    wait_for(&log, "g1 ready", |l| l.ready.iter().any(|r| r.0 == g1));
+    thread::sleep(Duration::from_millis(120));
+    let up1 = clock();
+    h.send(CaptureCmd::Release {
+        gesture: g1,
+        key_up_ns: up1,
+    });
+    // Press g2 immediately (30 ms after release, well inside g1's 120-200 ms speech tail
+    // and before the HAL block covering press2 has even arrived).
+    thread::sleep(Duration::from_millis(30));
+    let g2 = GestureId(11);
+    arm(&h, g2);
+    wait_for(&log, "g1 fenced", |l| l.fence.iter().any(|f| f.0 == g1));
+    wait_for(&log, "g2 ready", |l| l.ready.iter().any(|r| r.0 == g2));
+    thread::sleep(Duration::from_millis(120));
+    h.send(CaptureCmd::Release {
+        gesture: g2,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "g2 fenced", |l| l.fence.iter().any(|f| f.0 == g2));
+    let l = log.lock().unwrap();
+    assert!(
+        l.failed.is_empty(),
+        "g1 must not be failed as superseded: {:?}",
+        l.failed
+    );
+    let f1 = l.fence.iter().find(|f| f.0 == g1).unwrap().1;
+    let f2 = l.fence.iter().find(|f| f.0 == g2).unwrap().1;
+    let a1 = take_audio(&l, g1, &f1);
+    let a2 = take_audio(&l, g2, &f2);
+    assert!(!a1.is_empty() && !a2.is_empty());
+    drop(l);
+    h.send(CaptureCmd::Shutdown);
+}
+
+// review 2026-11-28 #7 follow-up: a second press abandoned (or cancelled) while the previous
+// take is still draining its tail must not stop the mic under it; the previous take still
+// fences instead of waiting forever.
+#[test]
+fn abandoned_second_press_lets_draining_take_finish() {
+    let (h, log) = spawn_with(talking);
+    let g1 = GestureId(20);
+    arm(&h, g1);
+    wait_for(&log, "g1 ready", |l| l.ready.iter().any(|r| r.0 == g1));
+    thread::sleep(Duration::from_millis(120));
+    h.send(CaptureCmd::Release {
+        gesture: g1,
+        key_up_ns: clock(),
+    });
+    // Stamp the second press ahead of the audio delivered so far, so g1's bounded fence is
+    // still in the future and g1 is certainly draining when g2 is abandoned.
+    let g2 = GestureId(21);
+    h.send(CaptureCmd::Arm {
+        gesture: g2,
+        take: TakeId::new(),
+        press_ns: clock() + 100_000_000,
+    });
+    h.send(CaptureCmd::Abandon { gesture: g2 });
+    wait_for(&log, "g1 fenced", |l| l.fence.iter().any(|f| f.0 == g1));
+    let l = log.lock().unwrap();
+    assert!(l.failed.is_empty(), "g1 must not fail: {:?}", l.failed);
+    let f1 = l.fence.iter().find(|f| f.0 == g1).unwrap().1;
+    assert!(!take_audio(&l, g1, &f1).is_empty());
+    drop(l);
+    h.send(CaptureCmd::Shutdown);
+}
+
+/// Fake driver that stops delivering blocks after `max_blocks` (simulates USB unplug / BT drop).
+struct StallDriver {
+    sink: Arc<Mutex<Option<RawBlockSinkHandle>>>,
+    run: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    max_blocks: u64,
+}
+
+impl MicDriver for StallDriver {
+    fn probe(&self, _: &FrozenCapture) -> Result<DeviceGeometry, SourceError> {
+        Ok(DeviceGeometry {
+            name: "usb-mic".into(),
+            rate_hz: f64::from(RATE),
+            channels: 1,
+            slice_frames: BLOCK,
+            bluetooth: false,
+        })
+    }
+    fn prepare(
+        &mut self,
+        _: &FrozenCapture,
+        sink: RawBlockSinkHandle,
+    ) -> Result<(SourceEpoch, DriverFormat), SourceError> {
+        *self.sink.lock().unwrap() = Some(sink);
+        Ok((
+            SourceEpoch(1),
+            DriverFormat {
+                native_rate_hz: f64::from(RATE),
+                native_channels: 1,
+            },
+        ))
+    }
+    fn start(&mut self) -> Result<SourceEpoch, SourceError> {
+        self.run.store(true, Ordering::SeqCst);
+        let (sink, run, max_blocks) = (self.sink.clone(), self.run.clone(), self.max_blocks);
+        self.worker = Some(thread::spawn(move || {
+            let t0 = clock();
+            let buf = vec![0.05f32; BLOCK as usize];
+            for n in 0..max_blocks {
+                if !run.load(Ordering::SeqCst) {
+                    break;
+                }
+                let meta = RawBlockMeta {
+                    host_ns: t0 + n * u64::from(BLOCK) * 1_000_000_000 / u64::from(RATE),
+                    device_sample: n * u64::from(BLOCK),
+                    callback_ns: clock(),
+                    frames: BLOCK,
+                    channels: 1,
+                    host_time_valid: true,
+                    sample_time_valid: true,
+                    discontinuity: false,
+                };
+                if let Some(s) = sink.lock().unwrap().as_mut() {
+                    s.push(meta, &buf);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            // Then silently stop delivering blocks until stopped.
+            while run.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }));
+        Ok(SourceEpoch(1))
+    }
+    fn stop(&mut self) -> Result<(), SourceError> {
+        self.run.store(false, Ordering::SeqCst);
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+        Ok(())
+    }
+    fn close(&mut self) -> Result<(), SourceError> {
+        self.stop()
+    }
+}
+
+// review 2026-11-28 #9: if a live mic stalls after delivering its first blocks (USB unplug,
+// BT drop), the stall watchdog interrupts the take and closes the device instead of hanging.
+#[test]
+fn mic_stall_after_first_block_fails_take_and_closes_device() {
+    let log = Arc::new(Mutex::new(Log::default()));
+    let mut cfg = CaptureConfig::new(clock);
+    cfg.stall_timeout = Duration::from_millis(150);
+    let h = CaptureHandle::spawn(
+        || StallDriver {
+            sink: Arc::default(),
+            run: Arc::default(),
+            worker: None,
+            max_blocks: 3,
+        },
+        cfg,
+        Box::new(Out(log.clone())),
+    )
+    .unwrap();
+    let g = GestureId(42);
+    arm(&h, g);
+    wait_for(&log, "ready", |l| l.ready.iter().any(|r| r.0 == g));
+    h.send(CaptureCmd::Release {
+        gesture: g,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "stall failure", |l| !l.failed.is_empty());
+    wait_for(&log, "mic closed after stall", |l| {
+        l.mic.last() == Some(&false)
+    });
+    let l = log.lock().unwrap();
+    assert!(
+        l.failed[0].contains("stalled"),
+        "expected stall error, got {:?}",
+        l.failed
+    );
+    drop(l);
+    h.send(CaptureCmd::Shutdown);
+}
+
+// review 2026-11-28 #9: Suspend (sleep/lock) cuts an active take with emitted audio cleanly
+// at its emitted extent and closes hardware immediately.
+#[test]
+fn suspend_cuts_live_take_and_closes_mic() {
+    let (h, log) = spawn_with(talking);
+    let g = GestureId(50);
+    arm(&h, g);
+    wait_for(&log, "audio emitted", |l| !l.audio.is_empty());
+    h.send(CaptureCmd::Suspend);
+    wait_for(&log, "fenced on suspend", |l| {
+        l.fence.iter().any(|f| f.0 == g)
+    });
+    wait_for(&log, "mic closed on suspend", |l| {
+        l.mic.last() == Some(&false)
+    });
+    h.send(CaptureCmd::Shutdown);
+}

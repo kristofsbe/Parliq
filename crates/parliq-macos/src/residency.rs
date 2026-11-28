@@ -247,6 +247,114 @@ fn end_activity() {
     });
 }
 
+// ---------------------------------------------------------------------------------------
+// Sleep, wake, session activity and screen-lock observers (03, 08 §System notifications)
+
+/// System lifecycle transition reported to the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemEvent {
+    /// System will sleep, session resigned active, or screen locked: close hardware and
+    /// invalidate automatic delivery immediately.
+    Suspend,
+    /// System woke or session became active: refresh devices on demand.
+    Resume,
+}
+
+/// Observes `NSWorkspace` sleep/wake/session notifications plus the supplemental
+/// `com.apple.screenIsLocked` distributed notification (08 §System notifications).
+/// **Thread:** register and drop on the main thread (or keep alive for the process).
+pub struct SystemLifecycleMonitor {
+    ws_tokens: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    dist_tokens: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+}
+
+// SAFETY: tokens are only removed on Drop; callbacks invoke a Send+Sync closure.
+unsafe impl Send for SystemLifecycleMonitor {}
+
+impl SystemLifecycleMonitor {
+    pub fn start(on_event: impl Fn(SystemEvent) + Send + Sync + 'static) -> Self {
+        use block2::RcBlock;
+        use objc2_app_kit::{
+            NSWorkspace, NSWorkspaceDidWakeNotification,
+            NSWorkspaceSessionDidBecomeActiveNotification,
+            NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
+        };
+        use objc2_foundation::{NSDistributedNotificationCenter, NSNotification};
+        use std::ptr::NonNull;
+        use std::sync::Arc;
+
+        let cb = Arc::new(on_event);
+        let mut ws_tokens = Vec::new();
+        let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: `NSWorkspace*Notification` are static framework notification names.
+        let ws_pairs: [(&objc2_foundation::NSNotificationName, SystemEvent); 4] = unsafe {
+            [
+                (NSWorkspaceWillSleepNotification, SystemEvent::Suspend),
+                (
+                    NSWorkspaceSessionDidResignActiveNotification,
+                    SystemEvent::Suspend,
+                ),
+                (NSWorkspaceDidWakeNotification, SystemEvent::Resume),
+                (
+                    NSWorkspaceSessionDidBecomeActiveNotification,
+                    SystemEvent::Resume,
+                ),
+            ]
+        };
+        for (name, ev) in ws_pairs {
+            let cb = cb.clone();
+            let block = RcBlock::new(move |_note: NonNull<NSNotification>| cb(ev));
+            // SAFETY: valid center, static name, nil object/queue, copied block.
+            let token = unsafe {
+                ws_center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+            };
+            ws_tokens.push(token);
+        }
+
+        let mut dist_tokens = Vec::new();
+        let dist_center = NSDistributedNotificationCenter::defaultCenter();
+        let locked_name = NSString::from_str("com.apple.screenIsLocked");
+        let cb_lock = cb;
+        let lock_block =
+            RcBlock::new(move |_note: NonNull<NSNotification>| cb_lock(SystemEvent::Suspend));
+        // SAFETY: valid distributed center, name string, nil object/queue, copied block.
+        let token = unsafe {
+            dist_center.addObserverForName_object_queue_usingBlock(
+                Some(&locked_name),
+                None,
+                None,
+                &lock_block,
+            )
+        };
+        dist_tokens.push(token);
+
+        Self {
+            ws_tokens,
+            dist_tokens,
+        }
+    }
+}
+
+impl Drop for SystemLifecycleMonitor {
+    fn drop(&mut self) {
+        use objc2::runtime::AnyObject;
+        use objc2_app_kit::NSWorkspace;
+        use objc2_foundation::NSDistributedNotificationCenter;
+        let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+        for t in self.ws_tokens.drain(..) {
+            let obj: &AnyObject = t.as_ref();
+            // SAFETY: token came from `ws_center.addObserverForName_object_queue_usingBlock`.
+            unsafe { ws_center.removeObserver(obj) };
+        }
+        let dist_center = NSDistributedNotificationCenter::defaultCenter();
+        for t in self.dist_tokens.drain(..) {
+            let obj: &AnyObject = t.as_ref();
+            // SAFETY: token came from `dist_center.addObserverForName_object_queue_usingBlock`.
+            unsafe { dist_center.removeObserver(obj) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
