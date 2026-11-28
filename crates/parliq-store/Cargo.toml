@@ -22,8 +22,8 @@ ureq = { workspace = true, optional = true }
 parliq-audio.workspace = true
 
 [features]
-# HTTPS model downloads from pinned URLs (04 §6.3). Off for the agent until the
-# in-app download lands; `cargo xtask model fetch` enables it.
+# HTTPS model downloads from pinned URLs and Hugging Face add metadata (04 §6.3, ADR-111).
+# Enabled by the agent (`apps/parliq`) and `xtask` (`cargo xtask model fetch`).
 download = ["dep:ureq"]
 
 [lints]

@@ -50,6 +50,24 @@ fn name_ok(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// Safe `/`-separated repo-relative path: no leading/trailing `/`, no empty segments,
+/// every segment passes [`name_ok`] (blocks `..`, backslashes, query/fragment injection).
+pub(crate) fn path_ok(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.ends_with('/')
+        && path.split('/').all(name_ok)
+}
+
+/// Safe `<org>/<name>` repository slug.
+#[cfg(feature = "download")]
+pub(crate) fn repo_ok(repo: &str) -> bool {
+    match repo.split_once('/') {
+        Some((org, name)) => !name.contains('/') && name_ok(org) && name_ok(name),
+        None => false,
+    }
+}
+
 pub fn parse_link(input: &str) -> Result<HfLink, LinkError> {
     let s = input.trim();
     if s.is_empty() {
@@ -156,7 +174,7 @@ pub fn parse_revision(json: &serde_json::Value) -> Option<(String, Option<String
 }
 
 /// Parses a tree or paths-info answer into its offered LFS files (others are skipped:
-/// without an LFS SHA-256 there is nothing to pin).
+/// without an LFS SHA-256 there is nothing to pin, and unsafe paths are refused).
 pub fn parse_files(json: &serde_json::Value) -> Vec<HfFile> {
     json.as_array()
         .map(|a| {
@@ -164,10 +182,13 @@ pub fn parse_files(json: &serde_json::Value) -> Vec<HfFile> {
                 .filter(|e| e["type"].as_str() == Some("file"))
                 .filter_map(|e| {
                     let path = e["path"].as_str()?;
+                    if !path_ok(path) || !offered(path) {
+                        return None;
+                    }
                     let lfs = &e["lfs"];
                     let sha = lfs["oid"].as_str()?.parse::<Sha256>().ok()?;
                     let bytes = lfs["size"].as_u64().or_else(|| e["size"].as_u64())?;
-                    offered(path).then(|| HfFile {
+                    Some(HfFile {
                         path: path.to_owned(),
                         bytes,
                         sha256: sha,
@@ -183,7 +204,10 @@ pub use client::HfClient;
 
 #[cfg(feature = "download")]
 mod client {
-    use super::{HfFile, HfLink, HfListing, parse_files, parse_revision};
+    use super::{
+        HfFile, HfLink, HfListing, is_commit, name_ok, parse_files, parse_revision, path_ok,
+        repo_ok,
+    };
     use crate::models::ModelError;
     use std::io::Read;
     use std::time::Duration;
@@ -243,7 +267,27 @@ mod client {
         /// Resolves the link's revision to a commit and lists its `.gguf` files (the
         /// linked file only, when it names one).
         pub fn resolve(&self, link: &HfLink) -> Result<HfListing, ModelError> {
+            if !repo_ok(&link.repo) {
+                return Err(ModelError::Http {
+                    url: link.repo.clone(),
+                    reason: "invalid repository name".into(),
+                });
+            }
             let rev = link.revision.as_deref().unwrap_or("main");
+            if !name_ok(rev) {
+                return Err(ModelError::Http {
+                    url: rev.to_owned(),
+                    reason: "invalid revision name".into(),
+                });
+            }
+            if let Some(f) = link.file.as_deref()
+                && !path_ok(f)
+            {
+                return Err(ModelError::Http {
+                    url: f.to_owned(),
+                    reason: "invalid file path".into(),
+                });
+            }
             let url = format!("{API}/{}/revision/{rev}", link.repo);
             let (commit, license) =
                 parse_revision(&self.json(&url)?).ok_or_else(|| ModelError::Http {
@@ -298,6 +342,12 @@ mod client {
             path: &str,
             max: u64,
         ) -> Result<Vec<u8>, ModelError> {
+            if !repo_ok(repo) || !is_commit(commit) || !path_ok(path) {
+                return Err(ModelError::Http {
+                    url: format!("https://huggingface.co/{repo}/resolve/{commit}/{path}"),
+                    reason: "invalid repository, commit or file path".into(),
+                });
+            }
             let url = format!("https://huggingface.co/{repo}/resolve/{commit}/{path}");
             let http = |reason: String| ModelError::Http {
                 url: url.clone(),
@@ -448,5 +498,41 @@ mod tests {
             files[0].sha256.to_string(),
             "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa"
         );
+    }
+
+    // review 2026-11-28 C17: parse_files must filter unsafe paths and HfClient::head must
+    // reject unvalidated repo/commit/path before interpolating them into a URL.
+    #[test]
+    fn hf_rejects_unsafe_paths_and_head_inputs() {
+        let oid = "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa";
+        let tree = serde_json::json!([
+            { "type": "file", "path": "../escape.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+            { "type": "file", "path": "/abs.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+            { "type": "file", "path": "a//b.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+            { "type": "file", "path": "a?x=1.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+            { "type": "file", "path": "a#frag.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+            { "type": "file", "path": "a\\b.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+            { "type": "file", "path": "sub/good-model.gguf", "size": 10, "lfs": { "oid": oid, "size": 10 } },
+        ]);
+        let files = parse_files(&tree);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "sub/good-model.gguf");
+
+        #[cfg(feature = "download")]
+        {
+            let client = HfClient::new();
+            let ok_commit = "53ce288f69326b415aeef030cfcb02a08a8096dd";
+            assert!(client.head("org/repo", ok_commit, "../x.gguf", 64).is_err());
+            assert!(
+                client
+                    .head("org/repo?x=1", ok_commit, "m.gguf", 64)
+                    .is_err()
+            );
+            assert!(
+                client
+                    .head("org/repo", "not-a-commit", "m.gguf", 64)
+                    .is_err()
+            );
+        }
     }
 }

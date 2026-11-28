@@ -550,6 +550,129 @@ fn user_pins_install_and_forget() {
     assert_eq!(reg.open(&m.id).unwrap().location, Location::Custom);
 }
 
+// review 2026-11-28 C10: importing a directory whose manifest matches a user-added HF pin
+// installs under custom/ (matching locate()), not catalog/ (where status() would report Missing).
+#[test]
+fn import_matching_user_hf_pin_installs_under_custom() {
+    use parliq_store::models::{MANIFEST_FILE, gguf};
+
+    let tmp = TempDir::new();
+    let reg = Registry::with_catalog(&tmp.0, vec![]);
+    let file = tmp.0.join("w.gguf");
+    gguf_file(&file, "whisper");
+    let bytes = fs::read(&file).unwrap();
+    let header = gguf::read_file_header(&file).unwrap();
+    let m = gguf::user_manifest(
+        &header,
+        &gguf::FileOrigin {
+            repo: Some("org/repo".into()),
+            commit: Some("9dd46e00ef0577e354e658c07b3ac5580e9cd211".into()),
+            path: "w.gguf".into(),
+            bytes: bytes.len() as u64,
+            sha256: Sha256(sha2::Sha256::digest(&bytes).into()),
+            card_license: None,
+        },
+    )
+    .unwrap();
+    reg.add_user(&m).unwrap();
+
+    let src = tmp.0.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("w.gguf"), &bytes).unwrap();
+    fs::write(
+        src.join(MANIFEST_FILE),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .unwrap();
+
+    let installed = reg.import(&src, None).unwrap();
+    assert_eq!(installed.location, Location::Custom);
+    assert_eq!(
+        reg.status(&m.id),
+        ModelStatus::Ready {
+            receipt_current: true
+        }
+    );
+    assert_eq!(reg.open(&m.id).unwrap().location, Location::Custom);
+}
+
+// review 2026-11-28 C12: concurrent verify() calls must not collide on a fixed .tmp filename.
+#[test]
+fn concurrent_verify_calls_do_not_race_on_receipt_tmp() {
+    let tmp = TempDir::new();
+    let files: &[(&str, &[u8])] = &[("a.bin", b"alpha"), ("b.bin", b"beta")];
+    let m = manifest_for("conc-model", files);
+    let src = tmp.0.join("src");
+    write_tree(&src, files);
+    let reg = Registry::with_catalog(&tmp.0, vec![m.clone()]);
+    reg.import(&src, None).unwrap();
+
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let r = reg.clone();
+            let id = m.id.clone();
+            std::thread::spawn(move || {
+                for _ in 0..5 {
+                    r.verify(&id).unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(
+        reg.status(&m.id),
+        ModelStatus::Ready {
+            receipt_current: true
+        }
+    );
+}
+
+// review 2026-11-28 C16: remove() deletes an Outdated model's installed files and a Missing
+// user-added model's pin file.
+#[test]
+fn remove_handles_outdated_and_missing_user_models() {
+    use parliq_store::models::gguf;
+
+    let tmp = TempDir::new();
+    let old_files: &[(&str, &[u8])] = &[("old.bin", b"old-weights")];
+    let new_files: &[(&str, &[u8])] = &[("new.bin", b"new-weights-longer")];
+    let v1 = manifest_for("outdated-m", old_files);
+    let src1 = tmp.0.join("src1");
+    write_tree(&src1, old_files);
+    let reg_v1 = Registry::with_catalog(&tmp.0, vec![v1]);
+    reg_v1.import(&src1, None).unwrap();
+
+    let v2 = manifest_for("outdated-m", new_files);
+    let reg_v2 = Registry::with_catalog(&tmp.0, vec![v2.clone()]);
+    assert_eq!(reg_v2.status(&v2.id), ModelStatus::Outdated);
+    let freed = reg_v2.remove(&v2.id).unwrap();
+    assert!(freed >= b"old-weights".len() as u64);
+    assert_eq!(reg_v2.status(&v2.id), ModelStatus::Missing);
+
+    let file = tmp.0.join("w.gguf");
+    gguf_file(&file, "whisper");
+    let bytes = fs::read(&file).unwrap();
+    let header = gguf::read_file_header(&file).unwrap();
+    let u = gguf::user_manifest(
+        &header,
+        &gguf::FileOrigin {
+            repo: Some("org/repo".into()),
+            commit: Some("9dd46e00ef0577e354e658c07b3ac5580e9cd211".into()),
+            path: "w.gguf".into(),
+            bytes: bytes.len() as u64,
+            sha256: Sha256(sha2::Sha256::digest(&bytes).into()),
+            card_license: None,
+        },
+    )
+    .unwrap();
+    reg_v2.add_user(&u).unwrap();
+    assert_eq!(reg_v2.status(&u.id), ModelStatus::Missing);
+    assert_eq!(reg_v2.remove(&u.id).unwrap(), 0);
+    assert!(reg_v2.user_entries().is_empty());
+}
+
 // ADR-111: the live Hugging Face contract the add flow relies on (revision → commit, LFS
 // SHA-256 in the listing, a Range read through the CDN redirect). Network: run by hand.
 #[cfg(feature = "download")]

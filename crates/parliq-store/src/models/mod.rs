@@ -558,17 +558,12 @@ impl Registry {
         let Some(pinned) = self.pinned(id).filter(|_| replaceable) else {
             return Err(err);
         };
+        let (location, _, _) = self.locate(id);
         for dir in legacy {
             let mut src = LocalDir::new(dir);
             if src.has_all(&pinned) {
                 tracing::info!(model = %id, from = %dir.display(), reason = %err, "migrating model into the registry");
-                return self.install(
-                    &pinned,
-                    Location::Catalog,
-                    id,
-                    &mut [&mut src],
-                    &mut |_, _| {},
-                );
+                return self.install(&pinned, location, id, &mut [&mut src], &mut |_, _| {});
             }
         }
         Err(ModelError::Unavailable {
@@ -599,7 +594,8 @@ impl Registry {
             match self.pinned(&m.id) {
                 Some(p) if same_files(&p, &m) => {
                     let id = p.id.clone();
-                    (p, Location::Catalog, id)
+                    let (loc, _, _) = self.locate(&id);
+                    (p, loc, id)
                 }
                 Some(_) => return Err(ModelError::PinMismatch(m.id)),
                 None => {
@@ -741,15 +737,21 @@ impl Registry {
     fn remove_files(&self, id: &ModelId) -> Result<u64, ModelError> {
         let (_, pinned, dir) = self.locate(id);
         let installed = read_manifest(&dir.join(MANIFEST_FILE)).ok();
-        let Some(m) = installed.clone().or(pinned) else {
+        if installed.is_none() && pinned.is_none() {
             return Err(ModelError::NotInstalled(id.clone()));
-        };
+        }
         let staging = partial_dir(&dir);
         let mut freed = 0u64;
         for root in [&dir, &staging] {
-            let mut files: Vec<PathBuf> = m.artifacts.iter().map(|a| root.join(&a.path)).collect();
+            let mut files: Vec<PathBuf> = installed
+                .iter()
+                .chain(pinned.iter())
+                .flat_map(|m| m.artifacts.iter().map(|a| root.join(&a.path)))
+                .collect();
             files.push(root.join(MANIFEST_FILE));
             files.push(root.join(RECEIPT_FILE));
+            files.sort();
+            files.dedup();
             for f in &files {
                 if let Ok(md) = fs::symlink_metadata(f)
                     && md.is_file()
@@ -918,21 +920,29 @@ fn check_file(path: &Path, a: &Artifact) -> Result<(), ModelError> {
 }
 
 fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), ModelError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}.{seq}.tmp", std::process::id()));
     let tmp = PathBuf::from(tmp);
     let text = serde_json::to_vec_pretty(value).unwrap_or_default();
     let write = || -> io::Result<()> {
-        let mut f = File::create(&tmp)?;
+        let mut f = File::options().write(true).create_new(true).open(&tmp)?;
         f.write_all(&text)?;
         f.write_all(b"\n")?;
         f.sync_all()?;
         fs::rename(&tmp, path)
     };
-    write().map_err(io_err(path))
+    let r = write();
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    r.map_err(io_err(path))
 }
 
 /// Renames `staging` to `dir`, moving an existing `dir` aside first and deleting it after.
+/// Rolls `old` back to `dir` if moving `staging` into place fails.
 fn swap_in(staging: &Path, dir: &Path) -> Result<(), ModelError> {
     if dir.exists() {
         let mut old = dir.as_os_str().to_os_string();
@@ -942,7 +952,10 @@ fn swap_in(staging: &Path, dir: &Path) -> Result<(), ModelError> {
             fs::remove_dir_all(&old).map_err(io_err(&old))?;
         }
         fs::rename(dir, &old).map_err(io_err(dir))?;
-        fs::rename(staging, dir).map_err(io_err(dir))?;
+        if let Err(e) = fs::rename(staging, dir) {
+            let _ = fs::rename(&old, dir);
+            return Err(io_err(dir)(e));
+        }
         let _ = fs::remove_dir_all(&old);
     } else {
         fs::rename(staging, dir).map_err(io_err(dir))?;
@@ -953,4 +966,28 @@ fn swap_in(staging: &Path, dir: &Path) -> Result<(), ModelError> {
         let _ = d.sync_all();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+
+    // review 2026-11-28 C21c: swap_in rolls back dir.old → dir when moving staging into place fails.
+    #[test]
+    fn swap_in_rolls_back_on_staging_rename_error() {
+        let base = std::env::temp_dir().join(format!("parliq-swap-{}", ulid::Ulid::generate()));
+        let dir = base.join("model");
+        let missing_staging = base.join("model.partial");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("keep.txt"), "original").unwrap();
+
+        let err = swap_in(&missing_staging, &dir).unwrap_err();
+        assert!(matches!(err, ModelError::Io { .. }));
+        assert_eq!(
+            fs::read_to_string(dir.join("keep.txt")).unwrap(),
+            "original",
+            "existing directory must be restored on swap failure"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
 }
