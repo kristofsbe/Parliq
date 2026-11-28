@@ -641,7 +641,8 @@ fn caret_preview(
         Span::new(t0, t1).color(ash),
         Span::new(t1, content.len()).color(ember),
     ];
-    el().key("preview")
+    col()
+        .key("preview")
         .role("status")
         .label("live preview")
         .pin(Some(x0), Some(y0), None, None)
@@ -649,7 +650,14 @@ fn caret_preview(
         .max_h((bottom - y0).max(h))
         .clip_rounded(0.0)
         .fill(bg)
-        .child(text(content).font(SANS_15).color(fg).spans(spans).wrap())
+        .child(
+            text(content)
+                .font(SANS_15)
+                .color(fg)
+                .spans(spans)
+                .wrap()
+                .w_full(),
+        )
 }
 
 /// The last `n` characters of `s`, whole characters only.

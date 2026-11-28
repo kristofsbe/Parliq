@@ -617,7 +617,10 @@ pub(super) fn editor_preview(
         format!("{saved_mid} saves during the take"),
     ));
     let doc = snapshot(s)?["text"].as_str().unwrap_or_default().to_owned();
-    let same = a["text"] == b["text"] && a["raw_text"] == b["raw_text"];
+    // B is cleaned against the editor's text before the caret, so S9 gives it its joining
+    // space; apart from that the words are the same bytes, and the engine's raw text too.
+    let trim = |t: &Value| t["text"].as_str().unwrap_or_default().trim().to_owned();
+    let same = trim(&a) == trim(&b) && a["raw_text"] == b["raw_text"];
     checks.push(check(
         "take_text_identical_rt_on_off",
         same && a["text"].as_str().is_some_and(|t| !t.is_empty()),
