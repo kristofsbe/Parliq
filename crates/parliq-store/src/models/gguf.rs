@@ -22,6 +22,9 @@ use std::collections::BTreeMap;
 /// backend; Labs uses the same one).
 pub const ADAPTER_ID: &str = "transcribe-cpp-gguf";
 pub const BACKEND: &str = "transcribe-cpp";
+/// The deterministic zero lead-in every GGUF model gets (03, AGENTS.md first-word rule):
+/// the transcribe.cpp engine's value, the same as the Core ML default's.
+pub const GGUF_LEAD_IN_MS: u32 = 160;
 /// The one artifact role of a GGUF manifest.
 pub const ROLE: &str = "gguf";
 /// `source.export_repo` of a file added from disk (no download URL).
@@ -336,7 +339,7 @@ pub fn user_manifest(h: &GgufHeader, origin: &FileOrigin) -> Result<Manifest, Gg
         }),
         audio: Audio {
             sample_rate: SAMPLE_RATE_HZ,
-            lead_in_ms: 0,
+            lead_in_ms: GGUF_LEAD_IN_MS,
             rest: Default::default(),
         },
         streaming_config: serde_json::Value::Null,

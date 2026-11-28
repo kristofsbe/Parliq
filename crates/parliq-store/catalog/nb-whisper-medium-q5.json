@@ -28,7 +28,7 @@
   },
   "audio": {
     "sample_rate": 16000,
-    "lead_in_ms": 0
+    "lead_in_ms": 160
   },
   "decoder_config": {
     "gguf": {
