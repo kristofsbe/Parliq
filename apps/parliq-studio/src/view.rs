@@ -426,7 +426,7 @@ fn take_detail(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
         c = c.child(field("KEPT AS SAID", kept(v, ink), ink));
     }
     c = c.child(field("AUDIO", audio(s, d, ink), ink));
-    c = c.child(field("META", meta(d, latest, ink), ink));
+    c = c.child(field("META", meta(d, latest, &s.settings.models, ink), ink));
     if s.notice.is_some() {
         c = c.child(field(
             "",
@@ -477,7 +477,7 @@ fn rerun_with(s: &Studio, ink: Ink) -> Option<El> {
         r = r.child(
             crate::settings_view::chip(
                 format!("rerun-{}", m.model.id),
-                m.model.id.as_str(),
+                crate::settings_view::model_name(m),
                 on,
                 ink,
             )
@@ -640,12 +640,27 @@ fn audio(s: &Studio, d: &TakeDetail, ink: Ink) -> El {
     row().gap(12.0).center_y().child(play).child(status)
 }
 
-fn meta(d: &TakeDetail, v: Option<&VersionDetail>, ink: Ink) -> El {
+fn meta(
+    d: &TakeDetail,
+    v: Option<&VersionDetail>,
+    models: &[parliq_ipc::ModelView],
+    ink: Ink,
+) -> El {
     let model = v
         .map(|v| (v.model_id.clone(), v.model_sha256))
         .or_else(|| d.model.clone());
+    // The model's display name when the list still holds it, then its id and digest.
     let model = match model {
-        Some((id, sha)) => format!("model {id} {}…", &sha.to_string()[..4]),
+        Some((id, sha)) => {
+            let sha = &sha.to_string()[..4];
+            match models.iter().find(|m| m.model.id.as_str() == id) {
+                Some(m) => format!(
+                    "model {} ({id} {sha}…)",
+                    crate::settings_view::model_name(m)
+                ),
+                None => format!("model {id} {sha}…"),
+            }
+        }
         None => "model —".into(),
     };
     let app = present::app_label(d.app_name.as_deref(), d.app_bundle_id.as_deref());

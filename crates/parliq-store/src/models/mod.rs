@@ -812,10 +812,12 @@ fn same_files(a: &Manifest, b: &Manifest) -> bool {
 
 fn read_manifest(path: &Path) -> Result<Manifest, ModelError> {
     let text = fs::read_to_string(path).map_err(io_err(path))?;
-    Manifest::parse(&text).map_err(|source| ModelError::Manifest {
+    let mut m = Manifest::parse(&text).map_err(|source| ModelError::Manifest {
         path: path.to_path_buf(),
         source,
-    })
+    })?;
+    gguf::tidy_display_name(&mut m);
+    Ok(m)
 }
 
 fn read_receipt(dir: &Path) -> Option<Receipt> {

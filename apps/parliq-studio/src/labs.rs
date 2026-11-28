@@ -785,17 +785,22 @@ fn make_active(s: &Studio, ink: Ink) -> El {
             },
             None => continue,
         };
+        let name = if m.display_name.trim().is_empty() {
+            m.id.as_str()
+        } else {
+            m.display_name.as_str()
+        };
         if daily.as_ref() == Some(&m.id) {
             r = r.child(
-                mono(format!("{} · in use", m.id), ink.fg).key(format!("labs-active-{}", m.id)),
+                mono(format!("{name} · in use"), ink.fg).key(format!("labs-active-{}", m.id)),
             );
         } else if let Some(why) = &m.needs {
-            r = r.child(mono(format!("{} · {why}", m.id), ink.muted));
+            r = r.child(mono(format!("{name} · {why}"), ink.muted));
         } else {
             r = r.child(
                 chip(
                     format!("labs-make-active-{}", m.id),
-                    format!("● {}", m.id),
+                    format!("● {name}"),
                     false,
                     ink,
                 )

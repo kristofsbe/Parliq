@@ -447,7 +447,15 @@ impl Studio {
         let Some(d) = self.detail() else { return };
         let model = self.rerun_with.clone();
         let what = match &model {
-            Some(m) => format!("re-run with {}", m.id),
+            Some(m) => {
+                let name = self
+                    .settings
+                    .models
+                    .iter()
+                    .find(|v| v.model == *m)
+                    .map_or(m.id.as_str(), crate::settings_view::model_name);
+                format!("re-run with {name}")
+            }
             None => "re-run".to_owned(),
         };
         let req = AgentRequest::Rerun {

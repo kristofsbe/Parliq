@@ -815,11 +815,22 @@ fn languages_word(m: &ModelView) -> String {
     }
 }
 
-/// The muted line under a model row: name, family, languages, streaming, license, the first
-/// published error rate; open, every figure with its source and the card's page.
+/// What a model is called everywhere in Studio: its manifest's display name (the registry
+/// id only when a manifest has none).
+pub(crate) fn model_name(m: &ModelView) -> &str {
+    if m.display_name.trim().is_empty() {
+        m.model.id.as_str()
+    } else {
+        &m.display_name
+    }
+}
+
+/// The muted line under a model row: id, family, languages, streaming, license, the first
+/// published error rate; open, every figure with its source and the card's page. The row
+/// itself carries the display name.
 fn model_details(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
     let mut parts = vec![
-        m.display_name.clone(),
+        m.model.id.to_string(),
         m.family.clone(),
         languages_word(m),
         if m.streams { "streams" } else { "batch" }.to_owned(),
@@ -940,7 +951,7 @@ fn model_row(s: &Studio, i: usize, m: &ModelView, ink: Ink) -> El {
             .items_start()
             .child(cell(
                 280.0,
-                text(format!("{}{tag}", m.model.id))
+                text(format!("{}{tag}", model_name(m)))
                     .font(UI)
                     .color(ink.fg)
                     .single_line()

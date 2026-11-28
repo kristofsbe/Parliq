@@ -291,10 +291,12 @@ pub fn user_manifest(h: &GgufHeader, origin: &FileOrigin) -> Result<Manifest, Gg
     let variant = quant_from_name(file_name)
         .or_else(|| h.file_type().map(str::to_owned))
         .unwrap_or_else(|| "unknown".into());
-    let display_name = h
-        .string("general.name")
-        .map(str::to_owned)
-        .unwrap_or_else(|| file_name.to_owned());
+    let display_name = user_display_name(
+        h.string("general.name"),
+        (variant != "unknown").then_some(variant.as_str()),
+        origin.repo.as_deref(),
+        &origin.path,
+    );
     let languages = h.languages();
     let download = match (&origin.repo, &origin.commit) {
         (Some(repo), Some(commit)) => Some(Download {
@@ -362,6 +364,51 @@ pub fn user_manifest(h: &GgufHeader, origin: &FileOrigin) -> Result<Manifest, Gg
     };
     validate(&m)?;
     Ok(m)
+}
+
+/// What a user-added model is called in Settings, Labs and History: the header's
+/// `general.name` with the quantization in the catalogue's style (`Whisper Tiny (English,
+/// Q8_0)`, `SenseVoice Small (Q4_K_M)`), else the repository and the file stem
+/// (`whisper-tiny.en-gguf/whisper-tiny.en-Q8_0`), else the file stem.
+pub fn user_display_name(
+    general_name: Option<&str>,
+    variant: Option<&str>,
+    repo: Option<&str>,
+    path: &str,
+) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.strip_suffix(".gguf").unwrap_or(file);
+    let Some(name) = general_name.map(str::trim).filter(|n| !n.is_empty()) else {
+        return match repo.filter(|r| *r != LOCAL_FILE) {
+            Some(r) => format!("{}/{stem}", r.rsplit('/').next().unwrap_or(r)),
+            None => stem.to_owned(),
+        };
+    };
+    let quant = variant
+        .map(str::to_ascii_uppercase)
+        .filter(|q| !name.to_ascii_uppercase().contains(q.as_str()));
+    match (quant, name.strip_suffix(')')) {
+        (None, _) => name.to_owned(),
+        (Some(q), Some(open)) if open.contains('(') => format!("{open}, {q})"),
+        (Some(q), _) => format!("{name} ({q})"),
+    }
+}
+
+/// A user-added manifest written before display names were derived (named by its file,
+/// or blank) gets the repository + file-stem name when read; catalogue names and
+/// header names are kept.
+pub fn tidy_display_name(m: &mut Manifest) {
+    let Some(repo) = m.source.export_repo.as_deref() else {
+        return;
+    };
+    let Some(a) = m.artifacts.first().filter(|_| m.adapter_id == ADAPTER_ID) else {
+        return;
+    };
+    let file = a.path.rsplit('/').next().unwrap_or(&a.path);
+    let name = m.display_name.trim();
+    if name.is_empty() || name == file || name == m.id.as_str() {
+        m.display_name = user_display_name(None, None, Some(repo), &a.path);
+    }
 }
 
 /// The GGUF contract on top of [`Manifest::validate`]: one `gguf` artifact, the adapter and
@@ -661,6 +708,68 @@ pub(crate) mod tests {
         }
     }
 
+    // Protects the bug "Settings › Model listed a user add as `custom-70b29bf5eeca1529`":
+    // every user add gets a readable name, and old file-named manifests are renamed on read.
+    #[test]
+    fn user_display_names() {
+        let repo = Some("handy-computer/whisper-tiny.en-gguf");
+        for (name, variant, repo, path, want) in [
+            (
+                Some("Whisper Tiny (English)"),
+                Some("q8_0"),
+                repo,
+                "whisper-tiny.en-Q8_0.gguf",
+                "Whisper Tiny (English, Q8_0)",
+            ),
+            (
+                Some("SenseVoice Small"),
+                Some("q4_k_m"),
+                None,
+                "s.gguf",
+                "SenseVoice Small (Q4_K_M)",
+            ),
+            (
+                Some("Model Q8_0"),
+                Some("q8_0"),
+                None,
+                "m.gguf",
+                "Model Q8_0",
+            ),
+            (
+                Some("  "),
+                None,
+                repo,
+                "sub/w-Q8_0.gguf",
+                "whisper-tiny.en-gguf/w-Q8_0",
+            ),
+            (
+                None,
+                Some("q8_0"),
+                Some(LOCAL_FILE),
+                "w-Q8_0.gguf",
+                "w-Q8_0",
+            ),
+            (None, None, None, "plain.gguf", "plain"),
+        ] {
+            assert_eq!(user_display_name(name, variant, repo, path), want, "{want}");
+        }
+        let h = parse_header(&whisper_tiny()).unwrap();
+        let origin = FileOrigin {
+            repo: repo.map(str::to_owned),
+            commit: Some("9dd46e00ef0577e354e658c07b3ac5580e9cd211".into()),
+            path: "whisper-tiny.en-Q8_0.gguf".into(),
+            bytes: 1,
+            sha256: Sha256(sha2::Sha256::digest(b"file").into()),
+            card_license: None,
+        };
+        let mut m = user_manifest(&h, &origin).unwrap();
+        tidy_display_name(&mut m);
+        assert_eq!(m.display_name, "Whisper Tiny (English, Q8_0)");
+        m.display_name = "whisper-tiny.en-Q8_0.gguf".into();
+        tidy_display_name(&mut m);
+        assert_eq!(m.display_name, "whisper-tiny.en-gguf/whisper-tiny.en-Q8_0");
+    }
+
     // ADR-111: a user-added file gets a valid GGUF manifest pinned to its commit, named by
     // its digest, with the header's languages and the family's hint rule.
     #[test]
@@ -677,6 +786,7 @@ pub(crate) mod tests {
         };
         let m = user_manifest(&h, &origin).unwrap();
         assert!(m.id.as_str().starts_with("custom-"));
+        assert_eq!(m.display_name, "Whisper Tiny (English, Q8_0)");
         assert_eq!(m.family, "whisper");
         assert_eq!(m.decoder_config["gguf"]["variant"], "q8_0");
         assert_eq!(
