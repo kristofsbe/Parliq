@@ -81,8 +81,11 @@ pub struct EditorState {
     note: Option<(Note, Instant)>,
     /// `⌘⌫` keeps the text for 5 s so `↶ undo` (or ⌘Z) brings it back.
     discarded: Option<(Doc, Instant)>,
-    /// A Send is in flight: the text stays until the coordinator answers.
-    sending: bool,
+    /// A Send is in flight for this document revision: the text stays until the coordinator
+    /// answers, and takes arriving meanwhile queue in `deferred_takes` instead of being wiped.
+    sending_revision: Option<u64>,
+    /// Takes that arrived while a Send was in flight; replayed once Send settles.
+    deferred_takes: Vec<EditorTake>,
     /// The destination picker's running apps while it's open, and the highlighted row.
     picker: Option<Vec<Destination>>,
     picker_sel: usize,
@@ -108,7 +111,8 @@ impl EditorState {
             dirty_since: None,
             note: None,
             discarded: None,
-            sending: false,
+            sending_revision: None,
+            deferred_takes: Vec::new(),
             picker: None,
             picker_sel: 0,
             picked: false,
@@ -222,11 +226,11 @@ impl EditorState {
             EditorCommand::OpenPicker => self.toggle_picker(),
             EditorCommand::Pick(bundle_id) => self.pick(&bundle_id),
             EditorCommand::Send => {
-                if self.doc.text().trim().is_empty() || self.sending {
+                if self.doc.text().trim().is_empty() || self.sending_revision.is_some() {
                     return;
                 }
                 self.save_now();
-                self.sending = true;
+                self.sending_revision = Some(self.doc.revision);
                 self.emit(EditorEvent::Send {
                     text: self.doc.text().to_owned(),
                     destination: self.destination.clone(),
@@ -287,6 +291,56 @@ impl EditorState {
                     .as_ref()
                     .map(|_| self.doc.caret_lead().to_owned()),
             }),
+        }
+    }
+
+    /// Applies a take to `self.doc` immediately (or queues it if a Send is in flight).
+    fn insert_take_now(&mut self, take: EditorTake) {
+        if self.sending_revision.is_some() {
+            self.deferred_takes.push(take);
+            return;
+        }
+        if take.destination.is_some() && !self.picked {
+            self.destination = take.destination.clone();
+        }
+        // A discarded draft whose undo window is still open goes for good: new text
+        // starts a new draft.
+        if self.discarded.take().is_some() {
+            self.emit(EditorEvent::Discarded);
+        }
+        self.preview = None;
+        self.doc.insert_take(&take);
+        self.publish_context();
+        self.save_now();
+        self.set_shown(true);
+    }
+
+    /// Settles an in-flight Send: resets only when nothing changed since Send started,
+    /// then replays any takes that arrived while Send was in flight.
+    fn finish_send(&mut self, delivered: bool) -> bool {
+        let sent_rev = self.sending_revision.take();
+        let deferred = std::mem::take(&mut self.deferred_takes);
+        if delivered {
+            // Only clear if the user didn't edit past the revision we sent.
+            if sent_rev == Some(self.doc.revision) {
+                self.doc.reset();
+                self.draft_ended();
+                self.publish_context();
+            }
+            for take in deferred {
+                self.insert_take_now(take);
+            }
+            false
+        } else {
+            for take in deferred {
+                self.insert_take_now(take);
+            }
+            // 13 §2.8 `⌘↩`: the draft stays and the destination picker opens.
+            self.set_shown(true);
+            if self.picker.is_none() {
+                self.toggle_picker();
+            }
+            true
         }
     }
 
@@ -776,19 +830,7 @@ impl EditorSurface for RuneEditor {
 
     fn insert_take(&self, take: EditorTake) {
         self.handle.update(move |s, tx| {
-            if take.destination.is_some() && !s.picked {
-                s.destination = take.destination.clone();
-            }
-            // A discarded draft whose undo window is still open goes for good: new text
-            // starts a new draft.
-            if s.discarded.take().is_some() {
-                s.emit(EditorEvent::Discarded);
-            }
-            s.preview = None;
-            s.doc.insert_take(&take);
-            s.publish_context();
-            s.save_now();
-            s.set_shown(true);
+            s.insert_take_now(take);
             tx.instant();
         });
     }
@@ -835,19 +877,8 @@ impl EditorSurface for RuneEditor {
 
     fn send_result(&self, delivered: bool) {
         self.handle.update(move |s, tx| {
-            s.sending = false;
-            if delivered {
-                // The coordinator closed the draft as sent; a new one starts here.
-                s.doc.reset();
-                s.draft_ended();
-                s.publish_context();
-            } else {
-                // 13 §2.8 `⌘↩`: the draft stays and the destination picker opens.
+            if s.finish_send(delivered) {
                 s.note(Note::SendFailed, tx);
-                s.set_shown(true);
-                if s.picker.is_none() {
-                    s.toggle_picker();
-                }
             }
         });
     }
@@ -862,5 +893,50 @@ impl EditorSurface for RuneEditor {
             Availability::Available => EditorAvailability::Available,
             Availability::Unavailable => EditorAvailability::Unavailable,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parliq_platform::EditorReason;
+
+    fn take(text: &str) -> EditorTake {
+        EditorTake {
+            text: text.into(),
+            reason: EditorReason::EditorMode,
+            destination: None,
+            context_epoch: None,
+        }
+    }
+
+    // review 2026-11-28 #10: a take inserted while Editor Send is in flight must not be
+    // wiped when Send succeeds, and must be kept alongside the original if Send fails.
+    #[test]
+    fn send_in_flight_preserves_new_take_on_success_and_failure() {
+        let mut s = EditorState::new(Arc::new(Mutex::new(EditorContext::default())));
+        s.insert_take_now(take("first take."));
+        assert_eq!(s.doc.text(), "first take.");
+        // Begin Send at current revision.
+        s.save_now();
+        s.sending_revision = Some(s.doc.revision);
+        s.set_shown(false);
+        // A new take arrives while Send is in flight.
+        s.insert_take_now(take("second take."));
+        assert_eq!(s.doc.text(), "first take.");
+        assert_eq!(s.deferred_takes.len(), 1);
+        // Send succeeds: first take clears, second take is preserved and shown.
+        assert!(!s.finish_send(true));
+        assert_eq!(s.doc.text(), "second take.");
+        assert!(s.shown);
+
+        // Now test Send failure while a third take is queued: both stay.
+        s.save_now();
+        s.sending_revision = Some(s.doc.revision);
+        s.set_shown(false);
+        s.insert_take_now(take("third take."));
+        assert!(s.finish_send(false));
+        assert_eq!(s.doc.text(), "second take. third take.");
+        assert!(s.shown);
     }
 }
