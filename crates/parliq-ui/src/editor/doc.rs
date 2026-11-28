@@ -90,16 +90,21 @@ impl Doc {
             Some(_) if fresh => ("", text),
             Some('\n') if !at_caret => ("", text.trim_start()),
             Some(_) if !at_caret => ("\n\n", text.trim_start()),
-            Some(c) if c.is_alphanumeric() || ".,;:!?)]”'\"".contains(c) => {
-                (" ", text.trim_start())
-            }
-            Some(_) => ("", text.trim_start()),
+            c => (join_lead(c), text.trim_start()),
         };
         let insert = format!("{lead}{body}");
         self.edit.undo_group(|e| {
             e.set_caret(at);
             e.insert(&insert);
         });
+    }
+
+    /// The separator the next editor-mode take gets before its first word at the caret
+    /// (the S9 join rule [`Doc::insert_take`] and cleanup use), so the live preview reads
+    /// as the inserted text will. Display only: the preview text never carries it.
+    pub fn caret_lead(&self) -> &'static str {
+        let (_, end) = self.edit.range();
+        join_lead(self.edit.text[..end].chars().next_back())
     }
 
     /// Whether the text changed since the last [`Doc::mark_saved`].
@@ -120,6 +125,15 @@ impl Doc {
     /// Empties the editor for a new draft (after Send or discard); history goes too.
     pub fn reset(&mut self) {
         *self = Self::new(String::new(), 0);
+    }
+}
+
+/// 07 §S9 leading space: one space after a word or closing punctuation; nothing at the
+/// start of the text, after whitespace or after an opener.
+fn join_lead(before: Option<char>) -> &'static str {
+    match before {
+        Some(c) if c.is_alphanumeric() || ".,;:!?)]”'\"".contains(c) => " ",
+        _ => "",
     }
 }
 
@@ -170,6 +184,30 @@ mod tests {
         assert_eq!(d.text(), "Ok so the plan.");
         d.edit.redo();
         assert_eq!(d.text(), "Ok so the plan. Second thing.");
+    }
+
+    // Protects the bug "the caret preview read `Thanks.Please` while the inserted text was
+    // `Thanks. Please`": the preview's lead is the separator the insertion adds.
+    #[test]
+    fn caret_lead_is_the_inserted_separator() {
+        for (before, lead) in [
+            ("", ""),
+            ("tomorrow. Thanks.", " "),
+            ("word", " "),
+            ("ends with space ", ""),
+            ("line\n", ""),
+            ("(", ""),
+            ("“quoted”", " "),
+        ] {
+            let mut d = Doc::new(before.into(), 0);
+            assert_eq!(d.caret_lead(), lead, "{before:?}");
+            d.insert_take(&take("Please send.", EditorReason::EditorMode, None));
+            assert_eq!(
+                d.text(),
+                format!("{before}{lead}Please send."),
+                "{before:?}"
+            );
+        }
     }
 
     // Protects 13 §2.7 step 1 (unposted text is appended at the end of the current draft)

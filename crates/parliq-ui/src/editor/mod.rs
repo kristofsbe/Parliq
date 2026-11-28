@@ -282,6 +282,10 @@ impl EditorState {
                     .as_ref()
                     .and(self.drawn_at.get())
                     .map(|[x, y]| [x.round() as i32, y.round() as i32]),
+                preview_lead: self
+                    .preview
+                    .as_ref()
+                    .map(|_| self.doc.caret_lead().to_owned()),
             }),
         }
     }
@@ -464,8 +468,9 @@ fn view(s: &EditorState, cx: &mut Cx<EditorState>) -> El {
         _ => None,
     };
     s.drawn_at.set(at_caret.map(|(_, c)| [c[0], c[1]]));
+    let lead = s.doc.caret_lead();
     let caret_preview =
-        at_caret.map(|(p, c)| caret_preview(p, c, fg, ash, bg, tokens::color(r.accent)));
+        at_caret.map(|(p, c)| caret_preview(p, lead, c, fg, ash, bg, tokens::color(r.accent)));
     let preview = s.preview.as_ref().filter(|_| at_caret.is_none()).map(|p| {
         row()
             .key("preview")
@@ -611,8 +616,12 @@ fn picker_view(
 /// The realtime preview at the caret rect (13 §3.2): stable in the text colour, tentative
 /// in ash, the ember `▌`, on the panel's background so nothing after the caret shows
 /// through. Right of the caret when there's room, else from the next line's start.
+/// `lead` is the separator the insertion will put before the take (`Doc::caret_lead`):
+/// drawn right of the caret, dropped at a line start (where the inserted text's space
+/// would sit at the end of the line above).
 fn caret_preview(
     p: &Preview,
+    lead: &str,
     caret: [f32; 4],
     fg: rune::Color,
     ash: rune::Color,
@@ -621,7 +630,8 @@ fn caret_preview(
 ) -> El {
     let [x, y, _, h] = caret;
     let right = SIZE.0 - TEXT_LEFT;
-    let (x0, y0) = if right - x >= PREVIEW_MIN_W {
+    let beside = right - x >= PREVIEW_MIN_W;
+    let (x0, y0) = if beside {
         (x + 3.0, y)
     } else {
         (TEXT_LEFT, y + h)
@@ -633,8 +643,13 @@ fn caret_preview(
     } else {
         " "
     };
-    let content = format!("{stable}{gap}{}▌", p.tentative);
-    let t0 = stable.len() + gap.len();
+    let lead = if beside && !(stable.is_empty() && p.tentative.is_empty()) {
+        lead
+    } else {
+        ""
+    };
+    let content = format!("{lead}{stable}{gap}{}▌", p.tentative);
+    let t0 = lead.len() + stable.len() + gap.len();
     let t1 = t0 + p.tentative.len();
     let spans = vec![
         Span::new(0, t0).color(fg),

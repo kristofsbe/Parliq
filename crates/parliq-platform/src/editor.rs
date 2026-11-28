@@ -97,6 +97,9 @@ pub enum EditorEvent {
         /// Where the preview was last drawn: at the caret rect `[x, y]` (13 §3.2), or
         /// `None` for the fallback line under the text.
         preview_at: Option<[i32; 2]>,
+        /// The separator the preview shows before its text (the insertion's join at the
+        /// caret: `" "` after a word or punctuation, else `""`); `None` with no preview.
+        preview_lead: Option<String>,
     },
 }
 

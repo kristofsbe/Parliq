@@ -665,6 +665,18 @@ pub(super) fn editor_preview(
         ),
         format!("{doc:?}"),
     ));
+    // The preview showed the separator the insertion added between take A's text and B
+    // (13 §3.2: the preview reads as the text will; it once read `Thanks.Please`).
+    let inserted = doc.strip_prefix(doc_a.as_str()).unwrap_or_default();
+    let inserted_lead = &inserted[..inserted.len() - inserted.trim_start().len()];
+    checks.push(check(
+        "preview_separator_matches_insert",
+        mid["preview_lead"].as_str() == Some(inserted_lead) && !doc_a.is_empty(),
+        format!(
+            "preview lead {:?}, inserted lead {inserted_lead:?}",
+            mid["preview_lead"]
+        ),
+    ));
     let (changes, _) = crate::perf::read_target(&log);
     checks.push(check(
         "nothing_posted",

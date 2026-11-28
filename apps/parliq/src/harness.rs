@@ -119,12 +119,14 @@ impl Observer for HarnessObserver {
                 destination,
                 picker,
                 preview_at,
+                preview_lead,
             } => json!({ "snapshot": {
                 "text": text, "visible": visible,
                 "preview": preview.as_ref().map(|p| json!({ "stable": p.stable, "tentative": p.tentative })),
                 "destination": destination.as_ref().map(|d| json!({ "bundle_id": d.bundle_id, "name": d.name })),
                 "picker": picker.as_ref().map(|l| l.iter().map(|d| d.bundle_id.clone()).collect::<Vec<_>>()),
                 "preview_at": preview_at,
+                "preview_lead": preview_lead,
             } }),
         };
         broadcast(
