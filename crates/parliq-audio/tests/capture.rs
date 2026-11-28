@@ -52,6 +52,8 @@ struct FakeDriver {
     epoch: u64,
     signal: Signal,
     bluetooth: bool,
+    /// Drop this block (a device gap the pre-roll fills with silence).
+    skip_block: Option<u64>,
 }
 
 impl FakeDriver {
@@ -63,6 +65,7 @@ impl FakeDriver {
             epoch: 0,
             signal,
             bluetooth: false,
+            skip_block: None,
         }
     }
 }
@@ -93,7 +96,12 @@ impl MicDriver for FakeDriver {
     }
     fn start(&mut self) -> Result<SourceEpoch, SourceError> {
         self.run.store(true, Ordering::SeqCst);
-        let (sink, run, signal) = (self.sink.clone(), self.run.clone(), self.signal);
+        let (sink, run, signal, skip) = (
+            self.sink.clone(),
+            self.run.clone(),
+            self.signal,
+            self.skip_block,
+        );
         self.worker = Some(thread::spawn(move || {
             // A realistic cold open: the first block arrives ~20 ms after start.
             thread::sleep(Duration::from_millis(20));
@@ -118,7 +126,9 @@ impl MicDriver for FakeDriver {
                     sample_time_valid: true,
                     discontinuity: false,
                 };
-                if let Some(s) = sink.lock().unwrap().as_mut() {
+                if skip != Some(n)
+                    && let Some(s) = sink.lock().unwrap().as_mut()
+                {
                     s.push(meta, &buf);
                 }
                 n += 1;
@@ -148,6 +158,7 @@ struct Log {
     failed: Vec<String>,
     mic: Vec<bool>,
     meter: Vec<(u16, u16)>,
+    gaps: Vec<GestureId>,
 }
 
 struct Out(Arc<Mutex<Log>>);
@@ -167,6 +178,9 @@ impl CaptureOutput for Out {
     }
     fn failed(&mut self, _: Option<GestureId>, e: String) {
         self.0.lock().unwrap().failed.push(e);
+    }
+    fn gap(&mut self, g: GestureId) {
+        self.0.lock().unwrap().gaps.push(g);
     }
     fn mic(&mut self, live: bool) {
         self.0.lock().unwrap().mic.push(live);
@@ -534,6 +548,72 @@ fn capture_spools_exactly_the_emitted_take() {
 
 // Protects 14 M4 "settings changes without a restart" for `audio.warm_window`: turning the
 // window off while it runs stops the mic now, and the next accepted take leaves it off.
+// review 2026-11-28 A4: switching channel on the same device drops the warm pre-roll (it
+// holds the old channel), so the next press starts cold instead of prepending 300 ms of it.
+#[test]
+fn channel_change_drops_warm_preroll() {
+    let (h, log) = spawn();
+    let take = |g: GestureId| {
+        arm(&h, g);
+        wait_for(&log, "ready", |l| l.ready.iter().any(|r| r.0 == g));
+        thread::sleep(Duration::from_millis(100));
+        h.send(CaptureCmd::Release {
+            gesture: g,
+            key_up_ns: clock(),
+        });
+        wait_for(&log, "fence", |l| l.fence.iter().any(|f| f.0 == g));
+    };
+    take(GestureId(1));
+    thread::sleep(Duration::from_millis(200));
+    h.send(CaptureCmd::SetInput {
+        device_uid: None,
+        prefer_non_bluetooth: true,
+        channel: 1,
+    });
+    wait_for(&log, "warm mic closed", |l| l.mic == [true, false]);
+    take(GestureId(2));
+    let starts: Vec<_> = log
+        .lock()
+        .unwrap()
+        .ready
+        .iter()
+        .map(|r| r.1.start)
+        .collect();
+    assert_eq!(starts, [CaptureStart::Cold, CaptureStart::Cold]);
+    h.send(CaptureCmd::Shutdown);
+}
+
+// review 2026-11-28 A2: a device gap inside a take is filled with silence and reported
+// once, so the coordinator keeps the take as a partial draft instead of auto-pasting it.
+#[test]
+fn device_gap_inside_take_is_reported_once() {
+    let log = Arc::new(Mutex::new(Log::default()));
+    let h = CaptureHandle::spawn(
+        move || FakeDriver {
+            skip_block: Some(30),
+            ..FakeDriver::new(talking)
+        },
+        CaptureConfig::new(clock),
+        Box::new(Out(log.clone())),
+    )
+    .unwrap();
+    let g = GestureId(40);
+    arm(&h, g);
+    wait_for(&log, "ready", |l| l.ready.iter().any(|r| r.0 == g));
+    thread::sleep(Duration::from_millis(500));
+    h.send(CaptureCmd::Release {
+        gesture: g,
+        key_up_ns: clock(),
+    });
+    wait_for(&log, "fence", |l| l.fence.iter().any(|f| f.0 == g));
+    let l = log.lock().unwrap();
+    assert_eq!(l.gaps, [g]);
+    let f = l.fence.iter().find(|f| f.0 == g).unwrap().1;
+    assert!(!take_audio(&l, g, &f).is_empty());
+    drop(l);
+    h.send(CaptureCmd::Shutdown);
+}
+
 #[test]
 fn warm_window_off_applies_live() {
     let (h, log) = spawn();

@@ -913,6 +913,12 @@ fn start_dictation(
     })) {
         tracing::warn!("engine preview observer already installed");
     }
+    let first_word_mailbox = coord.mailbox();
+    if !engine.observe_first_word(Box::new(move |take, at| {
+        first_word_mailbox.post(coordinator::Event::FirstWord { take, at });
+    })) {
+        tracing::warn!("engine first-word observer already installed");
+    }
     // "warming model" (13 edge states): the engine is loading at processing time.
     let probe = engine.clone();
     coord.set_model_loading(Box::new(move || {
@@ -1120,8 +1126,14 @@ fn start_dictation(
         // It only reads directories of earlier sessions: this session's takes get new ids.
         match (store.reader(), report) {
             (Ok(reader), Some(report)) => {
+                // Snapshot earlier sessions' take directories now, before capture can open
+                // this session's first take (review 2026-11-28 A1).
+                let dirs = parliq_audio::spool::take_dirs(&root).unwrap_or_else(|e| {
+                    tracing::error!(error = %e, "recovery: spool listing failed");
+                    Vec::new()
+                });
                 recovery_job = Some(recovery::RecoveryJob {
-                    spool_root: root.clone(),
+                    dirs,
                     report,
                     store: store.handle(),
                     reader,

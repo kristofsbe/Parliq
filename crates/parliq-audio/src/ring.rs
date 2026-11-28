@@ -255,6 +255,17 @@ impl RingConsumer {
         }
     }
 
+    /// Re-arms producer wakes before the owner parks on its own timer (03 coalescer order:
+    /// clear the flag, then recheck the ring). Returns whether the ring is empty, i.e.
+    /// whether parking now can't miss a block. Without this the flag stays set after the
+    /// first block and ingress falls back to polling (review 2026-11-28 A7).
+    pub fn arm_wake(&self) -> bool {
+        self.shared
+            .notification_pending
+            .store(false, Ordering::SeqCst);
+        self.is_empty()
+    }
+
     /// Turns producer wakes on or off. Off suits a timer-drained warm window,
     /// where the ring itself absorbs blocks between drains.
     pub fn set_notify(&self, enabled: bool) {
@@ -368,6 +379,19 @@ mod tests {
         c.wait(Duration::from_millis(0));
         c.drain(|_, _| {});
         p.push(meta(1, 5), &[0.0]);
+        assert_eq!(c.stats().wakes, 2);
+    }
+
+    // review 2026-11-28 A7: an owner that parks on its own timer re-arms wakes with
+    // `arm_wake`, so every block after the first still wakes it (no 20 ms polling).
+    #[test]
+    fn arm_wake_rearms_and_reports_pending_blocks() {
+        let (mut p, mut c) = raw_ring(cfg(8, 1), Some(std::thread::current()));
+        p.push(meta(1, 0), &[0.0]);
+        assert!(!c.arm_wake(), "an unread block means don't park");
+        c.drain(|_, _| {});
+        assert!(c.arm_wake());
+        p.push(meta(1, 1), &[0.0]);
         assert_eq!(c.stats().wakes, 2);
     }
 }

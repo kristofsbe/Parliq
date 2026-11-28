@@ -65,6 +65,10 @@ pub enum Event {
         gesture: GestureId,
         fence: ReleaseFence,
     },
+    /// Capture zero-filled a device gap inside this take (review 2026-11-28 A2).
+    CaptureGap {
+        gesture: GestureId,
+    },
     CaptureFailed {
         gesture: Option<GestureId>,
         error: String,
@@ -150,6 +154,11 @@ pub enum Event {
         realtime: Option<bool>,
     },
     /// A live take's display-only preview (05 §6.2), from the engine thread.
+    /// The engine placed a live take's first word (review 2026-11-28 A6).
+    FirstWord {
+        take: TakeId,
+        at: SampleIndex,
+    },
     Preview {
         take: TakeId,
         update: StreamUpdate,
@@ -418,6 +427,10 @@ impl CaptureOutput for CaptureBridge {
         self.mailbox.post(Event::CaptureFailed { gesture, error });
     }
 
+    fn gap(&mut self, gesture: GestureId) {
+        self.mailbox.post(Event::CaptureGap { gesture });
+    }
+
     fn onset_suspected(&mut self, gesture: GestureId, evidence: OnsetEvidence) {
         self.mailbox.post(Event::Onset { gesture, evidence });
     }
@@ -443,6 +456,9 @@ struct Take {
     accepted: bool,
     shown_listening: bool,
     draft_only: bool,
+    /// Capture filled a device gap with silence: the text may miss words, so it's kept as
+    /// a draft and marked partial (03 · partials never auto-paste).
+    capture_gap: bool,
     released: bool,
     /// When `processing` should show if the transcript isn't back yet.
     processing_at: Option<u64>,
@@ -1140,7 +1156,12 @@ impl Coordinator {
                 t.report.fence_at_ns = Some((self.clock)());
                 let end = if t.draft_only {
                     TakeEnd::Partial {
-                        reason: "interrupted".into(),
+                        reason: if t.capture_gap {
+                            "capture_gap"
+                        } else {
+                            "interrupted"
+                        }
+                        .into(),
                     }
                 } else {
                     TakeEnd::Fenced
@@ -1196,6 +1217,16 @@ impl Coordinator {
             }
             Event::Settings { revision, settings } => self.live.offer(revision, settings),
             Event::Onset { gesture, evidence } => self.note_onset(gesture, evidence),
+            Event::CaptureGap { gesture } => {
+                if let Some(t) = self.takes.get_mut(&gesture) {
+                    tracing::warn!(
+                        gesture = gesture.0,
+                        "capture gap inside the take; kept as a draft"
+                    );
+                    t.capture_gap = true;
+                    t.draft_only = true;
+                }
+            }
             Event::Spool(n) => self.spool_notice(n),
             Event::Transcript { gesture, result } => self.on_transcript(gesture, result),
             Event::Observed {
@@ -1244,6 +1275,21 @@ impl Coordinator {
                 realtime,
             } => self.set_output(editor_mode, realtime),
             Event::Preview { take, update } => self.preview(take, update),
+            Event::FirstWord { take, at } => {
+                // 03's engine-side onset rule, applied as soon as the engine knows, so the
+                // warning can still prompt a redo during the hold.
+                let hit = self.takes.iter().find_map(|(g, t)| {
+                    let start = t
+                        .report
+                        .start
+                        .filter(|_| t.id == take && t.report.onset.is_none())?;
+                    parliq_audio::onset::early_first_word(start.start, SampleIndex(0), at)
+                        .map(|ev| (*g, ev))
+                });
+                if let Some((g, ev)) = hit {
+                    self.note_onset(g, ev);
+                }
+            }
             Event::SendActivated {
                 ok,
                 text,
@@ -1464,6 +1510,7 @@ impl Coordinator {
                         accepted: false,
                         shown_listening: false,
                         draft_only: false,
+                        capture_gap: false,
                         released: false,
                         processing_at: None,
                         cleanup: None,
@@ -1766,10 +1813,10 @@ impl Coordinator {
         }
         t.hud_shown = true;
         let snapshot_text = t.report.text.clone();
-        let snapshot_partial = t
-            .report
-            .start
-            .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
+        let snapshot_partial = t.capture_gap
+            || t.report
+                .start
+                .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
         let snapshot_onset = t.report.onset.is_some();
         let snapshot_held = match (&t.report.clean, &t.cleanup) {
             (Some(c), Some(s)) if s.show_held_badge => c.held.len().min(99) as u8,
@@ -1958,10 +2005,10 @@ impl Coordinator {
             && (self.reducer.active().is_none() || self.reducer.active() == Some(gesture))
         {
             let words = t.report.text.split_whitespace().count() as u32;
-            let partial = t
-                .report
-                .start
-                .is_some_and(|s| matches!(s.coverage, parliq_core::StartCoverage::Partial { .. }));
+            let partial = t.capture_gap
+                || t.report.start.is_some_and(|s| {
+                    matches!(s.coverage, parliq_core::StartCoverage::Partial { .. })
+                });
             let onset = t.report.onset.is_some();
             // 13 §2.6 `done_held`; the record keeps held edits even with the badge off.
             let held = match (&t.report.clean, &t.cleanup) {

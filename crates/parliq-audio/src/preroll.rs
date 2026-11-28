@@ -79,6 +79,9 @@ pub struct PreRoll {
     zero_run_since: Option<u64>,
     /// The bounded signal wait ran out: the next block is trusted as it is.
     signal_wait_over: bool,
+    /// First index no earlier take owns: a take's audio ends at its fence, and the next
+    /// take's pre-roll starts at or after it (03 step 5, review 2026-11-28 A3).
+    owned_until: u64,
 }
 
 impl PreRoll {
@@ -97,6 +100,7 @@ impl PreRoll {
             require_signal: false,
             zero_run_since: None,
             signal_wait_over: false,
+            owned_until: 0,
         }
     }
 
@@ -133,6 +137,13 @@ impl PreRoll {
         self.uncovered_cause = cause;
         self.zero_run_since = None;
         self.signal_wait_over = false;
+        self.owned_until = 0;
+    }
+
+    /// An earlier take owns every sample before `index` (its fence, in this epoch's
+    /// indices); later takes never start before it.
+    pub fn set_owned_until(&mut self, index: u64) {
+        self.owned_until = self.owned_until.max(index);
     }
 
     /// Appends channel `channel` of an interleaved block.
@@ -268,16 +279,29 @@ impl PreRoll {
         let press_idx = i128::from(anchor.index)
             + ((i128::from(press_ns) - i128::from(anchor.host_ns)) * rate).div_euclid(NS_PER_S);
         let retained = i128::from(self.retained_from());
+        // Audio an earlier take owns is never reused: the boundary acts like the start of
+        // the contiguous run.
+        let owned = i128::from(self.owned_until);
         let contiguous = i128::from(self.contiguous_from);
 
         let (start, coverage, capture_start) = if press_idx < i128::from(first.index) {
             // The epoch began after the press: a cold or stale start.
-            let start = retained.max(contiguous);
+            let start = retained.max(contiguous).max(owned);
             let cause = self.uncovered_cause;
             (start, StartCoverage::Partial { cause }, CaptureStart::Cold)
         } else if press_idx < retained {
             (
-                retained.max(contiguous),
+                retained.max(contiguous).max(owned),
+                StartCoverage::Partial {
+                    cause: CoverageCause::DelayedArm,
+                },
+                CaptureStart::Warm,
+            )
+        } else if owned > press_idx && owned >= contiguous {
+            // The press came before the previous take's fence (its arm arrived after that
+            // take had already closed): start where its audio ends.
+            (
+                owned,
                 StartCoverage::Partial {
                     cause: CoverageCause::DelayedArm,
                 },
@@ -285,7 +309,7 @@ impl PreRoll {
             )
         } else if contiguous > press_idx {
             (
-                contiguous,
+                contiguous.max(owned),
                 StartCoverage::Partial {
                     cause: CoverageCause::RingGap,
                 },
@@ -294,7 +318,8 @@ impl PreRoll {
         } else {
             let start = (press_idx - i128::from(max_lookback))
                 .max(retained)
-                .max(contiguous);
+                .max(contiguous)
+                .max(owned);
             (start, StartCoverage::Full, CaptureStart::Warm)
         };
         let start_index = start.max(0) as u64;
@@ -365,6 +390,39 @@ mod tests {
         assert_eq!(d.coverage, StartCoverage::Full);
         assert_eq!(d.start, CaptureStart::Warm);
         assert_eq!(d.start_uncovered_us, 0);
+        assert_eq!(d.start_rel_us, -300_000);
+    }
+
+    // review 2026-11-28 A3: a press 100 ms after the previous take's fence takes pre-roll
+    // only from that fence on, never the previous take's last word; a press before the fence
+    // (its arm arrived after the take closed) starts at the fence, partial/DelayedArm.
+    #[test]
+    fn preroll_never_reaches_into_the_previous_take() {
+        let mut p = warm(100); // 1 s running
+        let fence_idx = 43_200; // previous take owns everything before 900 ms
+        p.set_owned_until(fence_idx);
+        let d = ready(p.coverage(T0 + 1_000_000_000 - 1, LOOKBACK));
+        assert_eq!(d.coverage, StartCoverage::Full);
+        assert_eq!(d.start_index, fence_idx);
+        assert_eq!(d.start_rel_us, -100_000);
+
+        let d = ready(p.coverage(T0 + 850_000_000, LOOKBACK));
+        assert_eq!(
+            d.coverage,
+            StartCoverage::Partial {
+                cause: CoverageCause::DelayedArm
+            }
+        );
+        assert_eq!(d.start_index, fence_idx);
+        assert_eq!(d.start_uncovered_us, 50_000);
+
+        // A new epoch forgets the boundary.
+        p.start_epoch(CoverageCause::StaleEpoch);
+        let s = [0.0f32; BLOCK as usize];
+        for i in 0..100 {
+            p.write_block(&block(i), &s, 0);
+        }
+        let d = ready(p.coverage(T0 + 995_000_000, LOOKBACK));
         assert_eq!(d.start_rel_us, -300_000);
     }
 

@@ -121,15 +121,18 @@ impl FenceTracker {
     fn fence(&self, end: i64, extended: bool, emitted: u64) -> ReleaseFence {
         let end = end.max(0) as u64;
         if end < emitted {
+            // The fence stays where the release puts it: audio already sent past it is the
+            // engine's FenceOvershoot (it replays exactly [0, fence) from its own copy) and the
+            // spool trims to the fence (03 step 5, review 2026-11-28 A8).
             tracing::warn!(
                 end,
                 emitted,
-                "release arrived after audio past the fence was emitted"
+                "release arrived after audio past the fence was emitted; engine replays"
             );
         }
         ReleaseFence {
             key_up_sample: SampleIndex(self.k.max(0) as u64),
-            fence_sample: SampleIndex(end.max(emitted)),
+            fence_sample: SampleIndex(end),
             key_up_host_ns: self.key_up_host_ns,
             extended_for_speech: extended,
         }
@@ -255,8 +258,7 @@ impl FenceTracker {
             Stage::Extend { edge, .. } => (self.k + W * edge, true),
             Stage::Done(f) => (f.fence_sample.0 as i64, f.extended_for_speech),
         };
-        let mut f = self.fence(end.min(bound as i64), extended, emitted);
-        f.fence_sample = SampleIndex(f.fence_sample.0.max(emitted));
+        let f = self.fence(end.min(bound as i64), extended, emitted);
         self.stage = Stage::Done(f);
         f
     }
@@ -403,8 +405,9 @@ mod tests {
         }
     }
 
-    // Protects 03 step 5: a fresh press during the tail caps the fence at the press edge,
-    // but never below audio already emitted and never above what the policy guaranteed.
+    // Protects 03 step 5: a fresh press during the tail caps the fence at the press edge and
+    // never above what the policy guaranteed. Audio already emitted past the cap doesn't move
+    // the fence (review 2026-11-28 A8: the engine replays exactly [0, fence) instead).
     #[test]
     fn fresh_press_bounds_pending_fence() {
         let mut t = FenceTracker::new(FencePolicy::default(), 16_000, 0, true);
@@ -413,7 +416,7 @@ mod tests {
         let mut t = FenceTracker::new(FencePolicy::default(), 16_000, 0, true);
         assert_eq!(t.bound(40_000, 0).fence_sample, SampleIndex(17_920));
         let mut t = FenceTracker::new(FencePolicy::default(), 16_000, 0, true);
-        assert_eq!(t.bound(16_100, 16_200).fence_sample, SampleIndex(16_200));
+        assert_eq!(t.bound(16_100, 16_200).fence_sample, SampleIndex(16_100));
     }
 
     // Protects 03 step 4 clamping: a key-up before the origin adds the tail to the signed

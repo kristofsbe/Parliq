@@ -168,6 +168,9 @@ pub trait CaptureOutput: Send {
     /// detector), reported once, as soon as it is known (usually during the take).
     fn onset_suspected(&mut self, gesture: GestureId, evidence: OnsetEvidence);
     fn failed(&mut self, gesture: Option<GestureId>, error: String);
+    /// A device gap inside the take was filled with silence (once per take). The take's
+    /// audio is complete in length but not in content: it must not auto-paste (03).
+    fn gap(&mut self, _gesture: GestureId) {}
     /// The device went live or stopped (the warm indicator).
     fn mic(&mut self, live: bool);
     /// The live meter (`CaptureCmd::Meter`): peak and RMS of the selected channel since
@@ -281,6 +284,8 @@ enum Mic {
 
 /// A take whose canonical stream is running.
 struct Live {
+    /// Pre-roll index of the take's canonical sample 0.
+    start_native: u64,
     next_native: u64,
     origin_ns: u64,
     rs: Resampler,
@@ -288,6 +293,8 @@ struct Live {
     /// Quantized samples produced but not yet emitted; `held[0]` is sample `emitted`.
     held: Vec<i16>,
     nonfinite: u64,
+    /// `CaptureOutput::gap` was sent for this take.
+    gap_reported: bool,
     onset: OnsetDetector,
     /// Canonical samples already sent to the output and the spool.
     emitted: u64,
@@ -415,9 +422,14 @@ impl<D: MicDriver> Owner<D> {
             self.out.failed(None, e.to_string());
         }
         loop {
-            match self.wait_timeout() {
-                Some(t) => thread::park_timeout(t),
-                None => thread::park(),
+            // Producer wakes are one-shot until re-armed; a block that landed meanwhile is
+            // drained now instead of after the timer.
+            let ring_empty = self.prepared.as_ref().is_none_or(|p| p.ring.arm_wake());
+            if ring_empty {
+                match self.wait_timeout() {
+                    Some(t) => thread::park_timeout(t),
+                    None => thread::park(),
+                }
             }
             while let Ok(cmd) = self.rx.try_recv() {
                 if cmd == CaptureCmd::Shutdown {
@@ -644,14 +656,19 @@ impl<D: MicDriver> Owner<D> {
         let Some((uid, prefer_non_bluetooth, channel)) = self.pending_input.take() else {
             return;
         };
+        // The pre-roll holds only the selected channel, so a channel change drops it like a
+        // device change does: the next press starts cold and says so (review 2026-11-28 A4).
+        let channel_changed = self.cfg.channel != channel;
         self.cfg.channel = channel;
         if self.cfg.capture.device_uid != uid
             || self.cfg.capture.prefer_non_bluetooth != prefer_non_bluetooth
+            || channel_changed
         {
             tracing::info!(
                 explicit = uid.is_some(),
                 prefer_non_bluetooth,
-                "input device changed"
+                channel,
+                "input device or channel changed"
             );
             self.cfg.capture.device_uid = uid;
             self.cfg.capture.prefer_non_bluetooth = prefer_non_bluetooth;
@@ -749,7 +766,7 @@ impl<D: MicDriver> Owner<D> {
                 let f = match (live.fence, live.tracker.as_mut()) {
                     (Some(mut f), _) => {
                         if f.fence_sample.0 > bound {
-                            f.fence_sample = SampleIndex(bound.max(live.emitted));
+                            f.fence_sample = SampleIndex(bound);
                         }
                         f
                     }
@@ -758,13 +775,17 @@ impl<D: MicDriver> Owner<D> {
                         prev.key_up_ns = Some(press_ns);
                         ReleaseFence {
                             key_up_sample: SampleIndex(bound),
-                            fence_sample: SampleIndex(bound.max(live.emitted)),
+                            fence_sample: SampleIndex(bound),
                             key_up_host_ns: press_ns,
                             extended_for_speech: false,
                         }
                     }
                 };
                 live.fence = Some(f);
+                if let Some(p) = self.prepared.as_mut() {
+                    p.preroll
+                        .set_owned_until(fence_native(live, f.fence_sample.0, p.rate));
+                }
                 let ids = (prev.gesture, prev.take);
                 let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
                 advance_and_emit(&mut self.work, live, &mut sinks);
@@ -903,18 +924,31 @@ impl<D: MicDriver> Owner<D> {
                 self.work.canon.clear();
                 rs.process(&self.scratch, &mut self.work.canon);
                 let mut live = Box::new(Live {
+                    start_native: dec.start_index,
                     next_native: to,
                     origin_ns,
                     rs,
                     gate: SpeechGate::new(),
                     held: Vec::with_capacity(8192),
                     nonfinite: 0,
+                    gap_reported: false,
                     onset: OnsetDetector::new(dec.start, n_ref),
                     emitted: 0,
                     tracker: None,
                     fence: None,
                     gaps_at_start: p.preroll.gaps(),
                 });
+                // Released while still pending (a cold open slower than the intent
+                // threshold): fence the pre-roll's first emission too, so it can't carry
+                // post-release audio (review 2026-11-28 A8).
+                if let Some(key_up_ns) = t.key_up_ns {
+                    live.tracker = Some(FenceTracker::new(
+                        FencePolicy::with_base_tail_ms(self.cfg.base_tail_ms),
+                        project_signed(key_up_ns, origin_ns),
+                        key_up_ns,
+                        true,
+                    ));
+                }
                 let ids = (t.gesture, t.take);
                 let mut sinks = Self::sinks(&mut self.out, &mut self.spool, ids);
                 process(&mut self.work, &mut live, &mut sinks, None);
@@ -1023,6 +1057,10 @@ impl<D: MicDriver> Owner<D> {
 
     fn complete_fenced(&mut self, t: Take, update_mic: bool) {
         if let Phase::Live(mut live) = t.phase {
+            if let (Some(f), Some(p)) = (live.fence, self.prepared.as_mut()) {
+                p.preroll
+                    .set_owned_until(fence_native(&live, f.fence_sample.0, p.rate));
+            }
             if let Some(f) = live.fence {
                 self.out.fence(t.gesture, f);
                 if let Some(s) = self.spool.as_ref() {
@@ -1125,6 +1163,16 @@ pub fn pcm16_to_f32(q: i16) -> f32 {
     f32::from(q) / 32_768.0
 }
 
+/// Pre-roll index just past canonical sample `fence` of `live` (ceil, so the boundary never
+/// falls inside audio the take owns).
+fn fence_native(live: &Live, fence: u64, native_rate: u32) -> u64 {
+    let rate = u128::from(native_rate);
+    let canon = u128::from(CANONICAL_RATE_HZ);
+    let offset = (u128::from(fence) * rate).div_ceil(canon);
+    live.start_native
+        .saturating_add(u64::try_from(offset).unwrap_or(u64::MAX))
+}
+
 /// Feeds newly arrived pre-roll samples into one live take.
 fn feed_live(
     preroll: &PreRoll,
@@ -1144,6 +1192,10 @@ fn feed_live(
     work.canon.clear();
     live.rs.process(scratch, &mut work.canon);
     let gap = (silent > 0).then(|| live.gate.next() + work.canon.len() as u64 + GAP_SMEAR);
+    if silent > 0 && !live.gap_reported {
+        live.gap_reported = true;
+        out.gap(t.gesture);
+    }
     let mut sinks = Sinks {
         out: out.as_mut(),
         spool: spool.as_mut(),
