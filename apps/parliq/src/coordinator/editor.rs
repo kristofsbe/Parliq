@@ -493,6 +493,7 @@ impl Coordinator {
         };
         let text = t.report.text.trim();
         if !self.flow.realtime
+            || !self.hud.shows_preview()
             || text.is_empty()
             || text.split_whitespace().eq(shown.split_whitespace())
         {

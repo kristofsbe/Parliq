@@ -204,6 +204,11 @@ pub trait HudSurface: Send + Sync {
     fn final_text(&self, preview: crate::Preview) {
         self.preview(Some(preview));
     }
+    /// Whether this bubble draws realtime text at all. Only then is there live text the
+    /// final text can differ from, so only then does the beat run.
+    fn shows_preview(&self) -> bool {
+        false
+    }
 }
 
 /// What the transport verified about an accepted peer (02b: the current UID).

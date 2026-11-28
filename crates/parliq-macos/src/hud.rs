@@ -189,6 +189,10 @@ impl HudSurface for CaHud {
         });
     }
 
+    fn shows_preview(&self) -> bool {
+        true
+    }
+
     /// 13 §2.9 step 4: the final text for the beat, never dropped by the 160 ms limit and
     /// drawn without the live caret.
     fn final_text(&self, preview: Preview) {
