@@ -1636,6 +1636,117 @@ impl Session<'_> {
     }
 }
 
+impl Context {
+    /// Menu bar `Style ▸` (13 §3.4): persists a new default cleanup style off the main thread.
+    #[cfg(target_os = "macos")]
+    pub fn set_default_style(self: &Arc<Self>, style: parliq_core::settings::OutputStyle) {
+        let ctx = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("parliq-menu-style".into())
+            .spawn(move || {
+                let Ok(_guard) = ctx.settings_lock.lock() else {
+                    return;
+                };
+                let Ok(reader) = (ctx.open_reader)() else {
+                    return;
+                };
+                let Ok(cur) = reader.current_settings() else {
+                    return;
+                };
+                let mut next = cur.settings;
+                next.cleanup.default_style = style;
+                if let Ok(saved) =
+                    ctx.store
+                        .save_settings_blocking(cur.revision, next.clone(), None)
+                {
+                    tracing::info!(
+                        ?style,
+                        revision = saved.revision.get(),
+                        "style set from menu"
+                    );
+                    (ctx.apply_settings)(saved.revision, Arc::new(next));
+                    ctx.status.apply(StatusDelta {
+                        settings_revision: Some(saved.revision),
+                        ..StatusDelta::default()
+                    });
+                }
+            });
+    }
+
+    /// Menu bar `Model ▸` (13 §3.4): persists a new daily model off the main thread.
+    #[cfg(target_os = "macos")]
+    pub fn select_daily_by_id(self: &Arc<Self>, id: String) {
+        let ctx = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("parliq-menu-model".into())
+            .spawn(move || {
+                let Some(models) = ctx.setup.models.clone() else {
+                    return;
+                };
+                let Some(view) = models.list().into_iter().find(|m| m.model.id.as_str() == id)
+                else {
+                    return;
+                };
+                let Ok(manifest) = models.check_daily(&view.model) else {
+                    return;
+                };
+                let Ok(_guard) = ctx.settings_lock.lock() else {
+                    return;
+                };
+                let Ok(reader) = (ctx.open_reader)() else {
+                    return;
+                };
+                let Ok(cur) = reader.current_settings() else {
+                    return;
+                };
+                let mut next = cur.settings;
+                next.engine.daily_model = Some(parliq_core::settings::ModelChoice {
+                    id: view.model.id.clone(),
+                    sha256: view.model.sha256,
+                });
+                next.engine.language = manifest
+                    .caps()
+                    .language_for(next.engine.language.as_deref());
+                if let Ok(saved) = ctx
+                    .store
+                    .save_settings_blocking(cur.revision, next.clone(), None)
+                {
+                    tracing::info!(model = %view.model.id, revision = saved.revision.get(), "daily model set from menu");
+                    models.touch();
+                    (ctx.apply_settings)(saved.revision, Arc::new(next));
+                    ctx.status.apply(StatusDelta {
+                        settings_revision: Some(saved.revision),
+                        ..StatusDelta::default()
+                    });
+                }
+            });
+    }
+
+    /// Menu bar `Model ▸` entries: installed runnable models, read when the menu opens.
+    #[cfg(target_os = "macos")]
+    pub fn menu_models(&self) -> Vec<(String, String, bool)> {
+        let Some(models) = self.setup.models.as_ref() else {
+            return Vec::new();
+        };
+        models
+            .list()
+            .into_iter()
+            .filter(|m| {
+                matches!(m.availability, parliq_ipc::ModelAvailability::Ready { .. })
+                    && m.needs.is_none()
+            })
+            .map(|m| {
+                let name = if m.display_name.trim().is_empty() {
+                    m.model.id.to_string()
+                } else {
+                    m.display_name
+                };
+                (m.model.id.to_string(), name, m.daily)
+            })
+            .collect()
+    }
+}
+
 /// 02b `ListInputDevices`, with `selected` from the current `audio.device`. Runs on its
 /// own thread (see `serve`), with a reader of its own.
 fn list_devices(ctx: &Arc<Context>) -> IpcResponse {

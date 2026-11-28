@@ -215,7 +215,8 @@ fn run(args: &[String]) -> anyhow::Result<()> {
 }
 
 /// The status item, on the loop's first turn. With a dictation agent, Quit drains it (06)
-/// and the recovered-take item sends Paste Last.
+/// and the menu wires Paste Last, Mode toggles, Style ▸, Model ▸, and per-tab Studio items
+/// (13 §3.4, AC-19.3).
 #[cfg(target_os = "macos")]
 fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
     let quit: Box<dyn Fn() + Send> = match agent {
@@ -225,7 +226,7 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
         }
         None => Box::new(parliq_macos::agent::terminate),
     };
-    let paste_recovered: Box<dyn Fn() + Send> = match agent {
+    let paste_last: Box<dyn Fn() + Send> = match agent {
         Some(a) => {
             let mailbox = a.mailbox.clone();
             Box::new(move || {
@@ -253,24 +254,94 @@ fn install_menu_bar<S: 'static>(app: &rune::App<S>, agent: Option<&Agent>) {
     app.handle().update(move |_, _| {
         let actions = parliq_macos::agent::MenuActions {
             quit,
-            paste_recovered,
-            open_studio: Box::new(open_studio),
+            paste_last,
+            open_studio_tab: Box::new(|tab| open_studio_with(&["--tab".into(), tab.into()])),
             toggle_editor,
             toggle_realtime,
             recover_cancelled,
-            // 13 §2.10: `⚠ permissions` while a probe sees a possibly stale grant.
-            status_line: Box::new(|| {
-                labs::menu_line().or_else(|| {
-                    setup::STALE_GRANT
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                        .then(|| "⚠ permissions".to_owned())
-                })
+            select_style: Box::new(|style| {
+                if let Some(ctx) = IPC.get() {
+                    ctx.set_default_style(style);
+                }
             }),
+            select_model: Box::new(|id| {
+                if let Some(ctx) = IPC.get() {
+                    ctx.select_daily_by_id(id);
+                }
+            }),
+            snapshot: Box::new(menu_snapshot),
         };
         if let Err(error) = parliq_macos::agent::install_menu_bar(BUILD_ID, actions) {
             tracing::error!(%error, "could not install the status item");
         }
     });
+}
+
+/// Live menu state mirrored from the coordinator/settings without touching SQLite on main.
+#[cfg(target_os = "macos")]
+static MENU_EDITOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(target_os = "macos")]
+static MENU_REALTIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 0 = Light, 1 = AsIType, 2 = Verbatim.
+#[cfg(target_os = "macos")]
+static MENU_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(target_os = "macos")]
+fn style_to_u8(s: parliq_core::settings::OutputStyle) -> u8 {
+    match s {
+        parliq_core::settings::OutputStyle::Light => 0,
+        parliq_core::settings::OutputStyle::AsIType => 1,
+        parliq_core::settings::OutputStyle::Verbatim => 2,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn style_from_u8(v: u8) -> parliq_core::settings::OutputStyle {
+    match v {
+        1 => parliq_core::settings::OutputStyle::AsIType,
+        2 => parliq_core::settings::OutputStyle::Verbatim,
+        _ => parliq_core::settings::OutputStyle::Light,
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct MenuStateObserver;
+
+#[cfg(target_os = "macos")]
+impl coordinator::Observer for MenuStateObserver {
+    fn output(&mut self, editor_mode: bool, realtime: bool) {
+        MENU_EDITOR.store(editor_mode, std::sync::atomic::Ordering::Relaxed);
+        MENU_REALTIME.store(realtime, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Live state read when the menu opens (`menuNeedsUpdate:`, 13 §3.4).
+#[cfg(target_os = "macos")]
+fn menu_snapshot() -> parliq_macos::agent::MenuSnapshot {
+    let status_line = labs::menu_line().or_else(|| {
+        setup::STALE_GRANT
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .then(|| "⚠ permissions".to_owned())
+    });
+    let editor_mode = MENU_EDITOR.load(std::sync::atomic::Ordering::Relaxed);
+    let realtime = MENU_REALTIME.load(std::sync::atomic::Ordering::Relaxed);
+    let style = style_from_u8(MENU_STYLE.load(std::sync::atomic::Ordering::Relaxed));
+    let models = IPC
+        .get()
+        .map(|ctx| {
+            ctx.menu_models()
+                .into_iter()
+                .map(|(id, name, active)| parliq_macos::agent::MenuModelEntry { id, name, active })
+                .collect()
+        })
+        .unwrap_or_default();
+    parliq_macos::agent::MenuSnapshot {
+        status_line,
+        editor_mode,
+        realtime,
+        style,
+        models,
+    }
 }
 
 /// A menu item as a global-shortcut edge (its twin key, 13 §4.1). Not a key event, so it
@@ -285,27 +356,22 @@ fn menu_edge(edge: parliq_platform::Edge) -> parliq_platform::KeyEdge {
     }
 }
 
-/// Menu › Open Studio… (and the harness's `{"studio":"open"}`): Studio on History, reading
-/// this profile's store. The agent keeps nothing of Studio (13 §3.3.1, AGENTS.md · Agent
-/// stays light). **Thread:** any.
-#[cfg(target_os = "macos")]
-fn open_studio() {
-    open_studio_with(&[]);
-}
-
-/// [`open_studio`] with extra arguments for a fresh Studio (the harness's script).
+/// [`open_studio_with`] with extra arguments for a fresh Studio (the menu tabs & harness).
 #[cfg(target_os = "macos")]
 fn open_studio_with(extra: &[String]) {
     let profile = parliq_macos::agent::running_profile();
     // A running Studio switches tab over IPC (02b `Navigate`); LaunchServices below only
     // brings it to the front, and passes the arguments to a fresh launch.
-    let tab = if extra
+    let tab_arg = extra
         .windows(2)
-        .any(|w| w[0] == "--tab" && w[1] == "onboarding")
-    {
-        parliq_ipc::StudioTab::Onboarding
-    } else {
-        parliq_ipc::StudioTab::History
+        .find(|w| w[0] == "--tab")
+        .map(|w| w[1].as_str());
+    let tab = match tab_arg {
+        Some("onboarding") => parliq_ipc::StudioTab::Onboarding,
+        Some("vocabulary") => parliq_ipc::StudioTab::Vocabulary,
+        Some("labs") => parliq_ipc::StudioTab::Labs,
+        Some("settings") => parliq_ipc::StudioTab::Settings,
+        _ => parliq_ipc::StudioTab::History,
     };
     if let Some(ctx) = IPC.get()
         && ctx.navigate(tab)
@@ -933,8 +999,10 @@ fn start_dictation(
         parliq_core::SettingsRevision::new(1)?,
     ));
     #[allow(unused_mut)]
-    let mut observer: Box<dyn coordinator::Observer> =
-        Box::new(ipc::StatusObserver(status.clone()));
+    let mut observer: Box<dyn coordinator::Observer> = Box::new(ipc::Tee(
+        Box::new(MenuStateObserver),
+        Box::new(ipc::StatusObserver(status.clone())),
+    ));
     // The Labs bench thread (09 §1): pre-empted by every gesture through the busy edge.
     // A missed pause grace freezes the worker (SIGSTOP) rather than killing it.
     let bench = Arc::new(bench::BenchHost::new(Some(Arc::new(
@@ -1018,6 +1086,18 @@ fn start_dictation(
     let talk_key = tap.talk_key();
     let dwell_engine = engine.clone();
     coord.set_settings_hook(Box::new(move |s| {
+        MENU_STYLE.store(
+            style_to_u8(s.cleanup.default_style),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        MENU_EDITOR.store(
+            s.output.destination == parliq_core::settings::Destination::Editor,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        MENU_REALTIME.store(
+            s.output.realtime_visible,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         talk_key.set(s.input.talk_key.key);
         if dwell_override.is_none()
             && let Err(e) = dwell_engine.set_dwell(dwell_of(s.engine.warm_dwell))

@@ -8,11 +8,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSBundle, NSObjectProtocol, NSString};
+use objc2_foundation::{NSBundle, NSInteger, NSObjectProtocol, NSString};
 use parliq_core::Profile;
+use parliq_core::settings::OutputStyle;
 use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
@@ -30,25 +31,65 @@ pub fn running_profile() -> Profile {
         .unwrap_or(Profile::Dev)
 }
 
+/// One model row in the menu bar's `Model ▸` submenu (13 §3.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuModelEntry {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// Live state read when the menu opens (`menuNeedsUpdate:`, 13 §3.4).
+#[derive(Clone, Debug)]
+pub struct MenuSnapshot {
+    pub status_line: Option<String>,
+    pub editor_mode: bool,
+    pub realtime: bool,
+    pub style: OutputStyle,
+    pub models: Vec<MenuModelEntry>,
+}
+
+impl Default for MenuSnapshot {
+    fn default() -> Self {
+        Self {
+            status_line: None,
+            editor_mode: false,
+            realtime: false,
+            style: OutputStyle::Light,
+            models: Vec::new(),
+        }
+    }
+}
+
 /// What the menu's own items do. Called on main; keep them short (post and return).
 pub struct MenuActions {
     /// Quit Parliq: drain the in-flight take, seal the spool, close the store, then
     /// [`terminate`] (06 Quit). Must not block main.
     pub quit: Box<dyn Fn()>,
-    /// The recovered-take item: Paste Last (⌃⌥V) delivers the recovered draft.
-    pub paste_recovered: Box<dyn Fn()>,
-    /// Open Studio on History (13 §3.3.1): launches the embedded Studio bundle.
-    pub open_studio: Box<dyn Fn()>,
+    /// Paste Last (⌃⌥V) and the recovered-take item.
+    pub paste_last: Box<dyn Fn()>,
+    /// Open Studio on a tab (`"history"`, `"vocabulary"`, `"labs"`, `"settings"`, 13 §3.4).
+    pub open_studio_tab: Box<dyn Fn(&'static str)>,
     /// Editor mode on/off (13 §2.8 step 1, the menu twin of ⌃⌥E).
     pub toggle_editor: Box<dyn Fn()>,
     /// Realtime text on/off (13 §2.9, the menu twin of ⌃⌥R).
     pub toggle_realtime: Box<dyn Fn()>,
     /// Recover the cancelled take into the editor (13 §2.5, the menu twin of ⌃⌥Z).
     pub recover_cancelled: Box<dyn Fn()>,
-    /// The status line while a bench runs (13 §3.4 `bench 33/50`), read when the menu
-    /// opens (`menuNeedsUpdate:`); `None` hides it. Must be quick: no I/O, short locks.
-    pub status_line: Box<dyn Fn() -> Option<String>>,
+    /// Change the default cleanup style (`Style ▸`, 13 §3.4).
+    pub select_style: Box<dyn Fn(OutputStyle)>,
+    /// Switch the daily model by registry id (`Model ▸`, 13 §3.4).
+    pub select_model: Box<dyn Fn(String)>,
+    /// Live state read when the menu opens (`menuNeedsUpdate:`). Must be quick.
+    pub snapshot: Box<dyn Fn() -> MenuSnapshot>,
 }
+
+const STUDIO_TABS: [&str; 4] = ["history", "vocabulary", "labs", "settings"];
+const STYLES: [(OutputStyle, &str); 3] = [
+    (OutputStyle::Light, "Light"),
+    (OutputStyle::AsIType, "As I type"),
+    (OutputStyle::Verbatim, "Verbatim"),
+];
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements; the class adds no Drop-sensitive
@@ -62,10 +103,10 @@ define_class!(
     unsafe impl NSObjectProtocol for MenuTarget {}
 
     unsafe impl NSMenuDelegate for MenuTarget {
-        /// 13 §3.4: the status line updates only when the menu opens.
+        /// 13 §3.4: the status line, checkmarks and Model submenu update only on open.
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, _menu: &NSMenu) {
-            refresh_status_line(self.ivars());
+            refresh_menu(self.ivars());
         }
     }
 
@@ -75,14 +116,19 @@ define_class!(
             (self.ivars().quit)();
         }
 
-        #[unsafe(method(pqPasteRecovered:))]
-        fn pq_paste_recovered(&self, _sender: Option<&AnyObject>) {
-            (self.ivars().paste_recovered)();
+        #[unsafe(method(pqPasteLast:))]
+        fn pq_paste_last(&self, _sender: Option<&AnyObject>) {
+            (self.ivars().paste_last)();
         }
 
-        #[unsafe(method(pqOpenStudio:))]
-        fn pq_open_studio(&self, _sender: Option<&AnyObject>) {
-            (self.ivars().open_studio)();
+        #[unsafe(method(pqOpenStudioTab:))]
+        fn pq_open_studio_tab(&self, sender: Option<&AnyObject>) {
+            let tab = sender
+                .and_then(|s| s.downcast_ref::<NSMenuItem>())
+                .and_then(|i| usize::try_from(i.tag()).ok())
+                .and_then(|t| STUDIO_TABS.get(t).copied())
+                .unwrap_or("history");
+            (self.ivars().open_studio_tab)(tab);
         }
 
         #[unsafe(method(pqToggleEditor:))]
@@ -98,6 +144,30 @@ define_class!(
         #[unsafe(method(pqRecoverCancelled:))]
         fn pq_recover_cancelled(&self, _sender: Option<&AnyObject>) {
             (self.ivars().recover_cancelled)();
+        }
+
+        #[unsafe(method(pqSelectStyle:))]
+        fn pq_select_style(&self, sender: Option<&AnyObject>) {
+            let Some(style) = sender
+                .and_then(|s| s.downcast_ref::<NSMenuItem>())
+                .and_then(|i| usize::try_from(i.tag()).ok())
+                .and_then(|t| STYLES.get(t).map(|(s, _)| *s))
+            else {
+                return;
+            };
+            (self.ivars().select_style)(style);
+        }
+
+        #[unsafe(method(pqSelectModel:))]
+        fn pq_select_model(&self, sender: Option<&AnyObject>) {
+            let Some(id) = sender
+                .and_then(|s| s.downcast_ref::<NSMenuItem>())
+                .and_then(|i| i.representedObject())
+                .and_then(|o| o.downcast_ref::<NSString>().map(|s| s.to_string()))
+            else {
+                return;
+            };
+            (self.ivars().select_model)(id);
         }
     }
 );
@@ -116,12 +186,16 @@ pub struct MenuBar {
     menu: Retained<NSMenu>,
     recovered: Retained<NSMenuItem>,
     status: Retained<NSMenuItem>,
-    _target: Retained<MenuTarget>,
+    editor_item: Retained<NSMenuItem>,
+    realtime_item: Retained<NSMenuItem>,
+    style_items: Vec<(OutputStyle, Retained<NSMenuItem>)>,
+    model_menu: Retained<NSMenu>,
+    target: Retained<MenuTarget>,
     glyph: &'static str,
 }
 
 impl MenuBar {
-    /// Builds the status item. **Thread:** main only (enforced by `MainThreadMarker`).
+    /// Builds the status item (13 §3.4, AC-19.3). **Thread:** main only.
     pub fn new(
         mtm: MainThreadMarker,
         profile: Profile,
@@ -143,40 +217,98 @@ impl MenuBar {
         let header = format!("{} {}", profile.app_name(), env!("CARGO_PKG_VERSION"));
         menu.addItem(&menu_item(mtm, &header, None, ""));
         menu.addItem(&menu_item(mtm, &format!("build {build_id}"), None, ""));
-        // The status line (13 §3.4): shown only while a bench runs, set on open.
+        // The status line (13 §3.4): bench progress, stale permissions, or active model.
         let status = menu_item(mtm, "", None, "");
         status.setHidden(true);
         menu.addItem(&status);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        // Hidden until startup recovery offers a draft (ADR: recovered takes are shown in
-        // the menu bar, not the HUD).
+
+        // Mode toggles & Style submenu (13 §3.4, AC-19.3).
+        let editor_item = menu_item(mtm, "Editor mode   ⌃⌥E", Some(sel!(pqToggleEditor:)), "");
+        // SAFETY: `target` is retained by `MenuBar` for as long as the menu exists.
+        unsafe { editor_item.setTarget(Some(&target)) };
+        menu.addItem(&editor_item);
+
+        let realtime_item = menu_item(
+            mtm,
+            "Realtime text   ⌃⌥R",
+            Some(sel!(pqToggleRealtime:)),
+            "",
+        );
+        // SAFETY: as above.
+        unsafe { realtime_item.setTarget(Some(&target)) };
+        menu.addItem(&realtime_item);
+
+        let style_parent = menu_item(mtm, "Style", None, "");
+        style_parent.setEnabled(true);
+        let style_menu = NSMenu::new(mtm);
+        let mut style_items = Vec::with_capacity(STYLES.len());
+        for (tag, &(style, label)) in STYLES.iter().enumerate() {
+            let si = menu_item(mtm, label, Some(sel!(pqSelectStyle:)), "");
+            si.setTag(tag as NSInteger);
+            // SAFETY: as above.
+            unsafe { si.setTarget(Some(&target)) };
+            style_menu.addItem(&si);
+            style_items.push((style, si));
+        }
+        style_parent.setSubmenu(Some(&style_menu));
+        menu.addItem(&style_parent);
+
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+
+        // Paste last, recovered take (when present), and recover cancelled (13 §3.4).
+        let paste_last = menu_item(mtm, "Paste last   ⌃⌥V", Some(sel!(pqPasteLast:)), "");
+        // SAFETY: as above.
+        unsafe { paste_last.setTarget(Some(&target)) };
+        menu.addItem(&paste_last);
+
         let recovered = menu_item(
             mtm,
             "⌁ Paste recovered take   ⌃⌥V",
-            Some(sel!(pqPasteRecovered:)),
+            Some(sel!(pqPasteLast:)),
             "",
         );
-        // SAFETY: the target is retained by `MenuBar` for as long as the menu exists.
+        // SAFETY: as above.
         unsafe { recovered.setTarget(Some(&target)) };
         recovered.setHidden(true);
         menu.addItem(&recovered);
-        let studio = menu_item(mtm, "Open Studio…", Some(sel!(pqOpenStudio:)), "1");
+
+        let recover_cancelled = menu_item(
+            mtm,
+            "Recover cancelled take   ⌃⌥Z",
+            Some(sel!(pqRecoverCancelled:)),
+            "",
+        );
         // SAFETY: as above.
-        unsafe { studio.setTarget(Some(&target)) };
-        menu.addItem(&studio);
+        unsafe { recover_cancelled.setTarget(Some(&target)) };
+        menu.addItem(&recover_cancelled);
+
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        // AC-19.3 quick toggles and Recover (13 §2.5, §2.8, §2.9); the keys are global
-        // shortcuts through the tap, so the menu shows them without key equivalents.
-        for (title, action) in [
-            ("Editor mode   ⌃⌥E", sel!(pqToggleEditor:)),
-            ("Realtime text   ⌃⌥R", sel!(pqToggleRealtime:)),
-            ("Recover cancelled take   ⌃⌥Z", sel!(pqRecoverCancelled:)),
-        ] {
-            let item = menu_item(mtm, title, Some(action), "");
+
+        // Per-tab Studio items (13 §3.4: History ⌘1, Vocabulary ⌘2, Labs ⌘3, Settings ⌘,).
+        for (tag, (title, key)) in [
+            ("History…", "1"),
+            ("Vocabulary…", "2"),
+            ("Labs…", "3"),
+            ("Settings…", ","),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ti = menu_item(mtm, title, Some(sel!(pqOpenStudioTab:)), key);
+            ti.setTag(tag as NSInteger);
             // SAFETY: as above.
-            unsafe { item.setTarget(Some(&target)) };
-            menu.addItem(&item);
+            unsafe { ti.setTarget(Some(&target)) };
+            menu.addItem(&ti);
         }
+
+        // Model submenu (rebuilt on open from installed runnable models, 13 §3.4).
+        let model_parent = menu_item(mtm, "Model", None, "");
+        model_parent.setEnabled(true);
+        let model_menu = NSMenu::new(mtm);
+        model_parent.setSubmenu(Some(&model_menu));
+        menu.addItem(&model_parent);
+
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         let quit = menu_item(mtm, "Quit Parliq", Some(sel!(pqQuit:)), "q");
         // SAFETY: as above.
@@ -189,7 +321,11 @@ impl MenuBar {
             menu,
             recovered,
             status,
-            _target: target,
+            editor_item,
+            realtime_item,
+            style_items,
+            model_menu,
+            target,
             glyph,
         }
     }
@@ -209,16 +345,50 @@ impl MenuBar {
     }
 }
 
-/// Sets the status line from [`MenuActions::status_line`]. **Thread:** main only.
-fn refresh_status_line(actions: &MenuActions) {
-    let line = (actions.status_line)();
+/// Refreshes status line, checkmarks and the `Model ▸` submenu on menu open. **Thread:** main.
+fn refresh_menu(actions: &MenuActions) {
+    let snap = (actions.snapshot)();
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
     MENU_BAR.with(|slot| {
         if let Ok(slot) = slot.try_borrow()
             && let Some(bar) = slot.as_ref()
         {
-            bar.status.setHidden(line.is_none());
-            bar.status
-                .setTitle(&NSString::from_str(line.as_deref().unwrap_or("")));
+            bar.status.setHidden(snap.status_line.is_none());
+            bar.status.setTitle(&NSString::from_str(
+                snap.status_line.as_deref().unwrap_or(""),
+            ));
+            let state = |on: bool| {
+                if on {
+                    NSControlStateValueOn
+                } else {
+                    NSControlStateValueOff
+                }
+            };
+            bar.editor_item.setState(state(snap.editor_mode));
+            bar.realtime_item.setState(state(snap.realtime));
+            for (style, item) in &bar.style_items {
+                item.setState(state(*style == snap.style));
+            }
+            bar.model_menu.removeAllItems();
+            if snap.models.is_empty() {
+                bar.model_menu
+                    .addItem(&menu_item(mtm, "No installed models", None, ""));
+            } else {
+                for m in &snap.models {
+                    let mi = menu_item(mtm, &m.name, Some(sel!(pqSelectModel:)), "");
+                    mi.setState(state(m.active));
+                    let id_obj = NSString::from_str(&m.id);
+                    let any: &AnyObject = &id_obj;
+                    // SAFETY: `NSMenuItem` retains `representedObject` (`NSString`).
+                    unsafe {
+                        mi.setTarget(Some(&bar.target));
+                        mi.setRepresentedObject(Some(any));
+                    }
+                    bar.model_menu.addItem(&mi);
+                }
+            }
         }
     });
 }
