@@ -785,3 +785,36 @@ fn writer_stall_records_hard_partial() {
     w.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// review 2026-11-28 A1: startup recovery scans only the directories that existed before
+// capture started, so a take opened at launch is never deleted or truncated, and a take
+// whose sidecar can't be parsed is kept (it may be accepted) instead of deleted.
+#[test]
+fn recovery_scan_skips_new_takes_and_keeps_unreadable_sidecars() {
+    let root = tmp_root("snapshot");
+    let torn = root.join(TakeId::new().to_string());
+    std::fs::create_dir_all(&torn).unwrap();
+    std::fs::write(torn.join(spool::META_FILE), b"{\"accepted\": tr").unwrap();
+    let bare = root.join(TakeId::new().to_string());
+    std::fs::create_dir_all(&bare).unwrap();
+    let before = spool::take_dirs(&root).unwrap();
+    // This session's first take appears after the snapshot.
+    let live = root.join(TakeId::new().to_string());
+    std::fs::create_dir_all(&live).unwrap();
+    let entries = spool::scan_dirs(&before).unwrap();
+    assert!(
+        live.exists(),
+        "a take opened after the snapshot is never touched"
+    );
+    assert!(torn.exists(), "an unparsable sidecar is kept");
+    assert!(
+        !bare.exists(),
+        "a directory without a sidecar is provisional"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(e, ScanEntry::Unreadable { dir, .. } if *dir == torn))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

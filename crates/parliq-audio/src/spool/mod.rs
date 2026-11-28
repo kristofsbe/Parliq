@@ -21,8 +21,8 @@ mod writer;
 
 pub use format::{INDEX_FILE, META_FILE, PCM_FILE, Record, crc32};
 pub use recover::{
-    Prefix, Recovered, RecoveredState, ScanEntry, SpoolReader, scan, seal_recovered,
-    validate_prefix,
+    Prefix, Recovered, RecoveredState, ScanEntry, SpoolReader, scan, scan_dirs, seal_recovered,
+    take_dirs, validate_prefix,
 };
 pub use sha256::{Hasher as Sha256Hasher, digest as sha256};
 pub use writer::{SpoolConfig, SpoolFeed, SpoolHandle, SpoolWriter};

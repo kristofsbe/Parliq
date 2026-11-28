@@ -191,9 +191,16 @@ fn recover_take(dir: &Path, meta: CaptureMeta) -> Result<Recovered, SpoolError> 
 }
 
 /// Startup scan of the `takes/` root: recovers accepted takes and deletes provisional ones
-/// (a missing, torn or unaccepted sidecar means acceptance was never durable). Only
-/// directories named as a `TakeId` are touched.
+/// (a missing or unaccepted sidecar means acceptance was never durable; an unreadable one is
+/// kept and reported). Only directories named as a `TakeId` are touched.
 pub fn scan(root: &Path) -> io::Result<Vec<ScanEntry>> {
+    scan_dirs(&take_dirs(root)?)
+}
+
+/// The take directories under `root` right now. Startup recovery snapshots these before
+/// capture can open a new take, so it never touches this session's takes (review
+/// 2026-11-28 A1: a first press at launch raced the scan, which deleted or truncated it).
+pub fn take_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let entries = match fs::read_dir(root) {
         Ok(e) => e,
@@ -202,23 +209,43 @@ pub fn scan(root: &Path) -> io::Result<Vec<ScanEntry>> {
     };
     for e in entries {
         let e = e?;
-        let dir = e.path();
-        let named = e.file_name().to_str().is_some_and(is_take_id);
-        if !e.file_type()?.is_dir() || !named {
+        if e.file_type()?.is_dir() && e.file_name().to_str().is_some_and(is_take_id) {
+            out.push(e.path());
+        }
+    }
+    Ok(out)
+}
+
+/// [`scan`] over a snapshot from [`take_dirs`]. A directory without a sidecar is
+/// provisional (or half-removed: [`super::remove_take`] drops the sidecar first) and is
+/// deleted; one whose sidecar can't be read or parsed is kept and reported, never deleted,
+/// since it may hold an accepted take.
+pub fn scan_dirs(dirs: &[PathBuf]) -> io::Result<Vec<ScanEntry>> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        if !dir.is_dir() {
             continue;
         }
-        match read_meta(&dir) {
-            Ok(meta) if meta.accepted => match recover_take(&dir, meta) {
+        match read_meta(dir) {
+            Ok(meta) if meta.accepted => match recover_take(dir, meta) {
                 Ok(r) => out.push(ScanEntry::Recovered(Box::new(r))),
                 Err(err) => out.push(ScanEntry::Unreadable {
-                    dir,
+                    dir: dir.clone(),
                     error: err.to_string(),
                 }),
             },
-            _ => {
-                fs::remove_dir_all(&dir)?;
-                out.push(ScanEntry::RemovedProvisional { dir });
+            Ok(_) => {
+                fs::remove_dir_all(dir)?;
+                out.push(ScanEntry::RemovedProvisional { dir: dir.clone() });
             }
+            Err(SpoolError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+                fs::remove_dir_all(dir)?;
+                out.push(ScanEntry::RemovedProvisional { dir: dir.clone() });
+            }
+            Err(err) => out.push(ScanEntry::Unreadable {
+                dir: dir.clone(),
+                error: err.to_string(),
+            }),
         }
     }
     Ok(out)

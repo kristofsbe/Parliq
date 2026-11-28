@@ -756,7 +756,7 @@ fn killed_take_is_recovered_as_an_offered_draft() {
     )
     .unwrap();
     let job = |report| recovery::RecoveryJob {
-        spool_root: spool_root.clone(),
+        dirs: parliq_audio::spool::take_dirs(&spool_root).unwrap(),
         report,
         store: store.handle(),
         reader: store.reader().unwrap(),
@@ -826,7 +826,7 @@ fn killed_take_is_recovered_as_an_offered_draft() {
     let (store2, report2) = Store::open(&root, StoreOptions::default()).unwrap();
     assert!(report2.takes.is_empty());
     let again = recovery::RecoveryJob {
-        spool_root: spool_root.clone(),
+        dirs: parliq_audio::spool::take_dirs(&spool_root).unwrap(),
         report: report2,
         store: store2.handle(),
         reader: store2.reader().unwrap(),

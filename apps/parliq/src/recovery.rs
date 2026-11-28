@@ -39,7 +39,9 @@ const CHUNK: u64 = 16_000;
 pub const DRAFT_REASON: &str = "recovered";
 
 pub struct RecoveryJob {
-    pub spool_root: PathBuf,
+    /// The spool's take directories when the job was built, before capture started: the
+    /// only ones recovery may touch (review 2026-11-28 A1).
+    pub dirs: Vec<PathBuf>,
     pub report: RecoveryReport,
     pub store: StoreHandle,
     pub reader: StoreReader,
@@ -64,7 +66,7 @@ pub fn spawn(job: RecoveryJob, mailbox: Mailbox) -> std::io::Result<std::thread:
 impl RecoveryJob {
     /// Returns every draft it saved: the take and its text.
     pub fn run(&self) -> Vec<(TakeId, String)> {
-        let entries = match spool::scan(&self.spool_root) {
+        let entries = match spool::scan_dirs(&self.dirs) {
             Ok(e) => e,
             Err(e) => {
                 tracing::error!(error = %e, "recovery: spool scan failed");
