@@ -212,7 +212,23 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     if p.models.is_empty() {
         c = c.child(note("no catalogue yet", ink));
     }
-    for (i, m) in p.models.iter().enumerate() {
+    // The model in use, then what's on disk (installed, partial, working) and the user's
+    // adds, then the rest of the catalogue: an add or a download stays in view at the top
+    // of a long list (ADR-0XX). Agent order within each group.
+    let rank = |m: &ModelView| {
+        let on_disk = !matches!(m.availability, ModelAvailability::Missing)
+            || s.settings.progress.contains_key(&m.model.id);
+        if m.daily {
+            0
+        } else if on_disk || m.added.is_some() {
+            1
+        } else {
+            2
+        }
+    };
+    let mut order: Vec<&ModelView> = p.models.iter().collect();
+    order.sort_by_key(|m| rank(m));
+    for (i, m) in order.into_iter().enumerate() {
         c = c.child(model_row(s, i, m, ink));
     }
     let dwell: Option<u32> = match cur.engine.warm_dwell {

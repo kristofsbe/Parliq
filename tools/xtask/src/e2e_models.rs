@@ -280,7 +280,7 @@ pub(super) fn studio_model_hf(
     let ask = format!("model ask-delete {id}");
     for (step, shot) in [
         ("wait add-refused 1", "hf-refused-host.png"),
-        ("wait ms 2000", "hf-listing.png"),
+        ("wait listing", "hf-listing.png"),
         ("wait ms 2500", "hf-installed.png"),
         ("wait ms 2100", "hf-use-refused.png"),
         (ask.as_str(), "hf-confirm-delete.png"),
