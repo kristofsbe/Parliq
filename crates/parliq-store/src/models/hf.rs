@@ -207,8 +207,14 @@ mod client {
         pub fn new() -> Self {
             let agent = ureq::Agent::config_builder()
                 .https_only(true)
-                .timeout_connect(Some(Duration::from_secs(20)))
-                .timeout_recv_response(Some(Duration::from_secs(30)))
+                .timeout_global(Some(Duration::from_secs(30)))
+                .timeout_resolve(Some(Duration::from_secs(15)))
+                .timeout_connect(Some(Duration::from_secs(15)))
+                .timeout_send_request(Some(Duration::from_secs(15)))
+                .timeout_recv_response(Some(Duration::from_secs(20)))
+                .timeout_recv_body(Some(Duration::from_secs(20)))
+                .timeout_per_read(Some(Duration::from_secs(15)))
+                .timeout_per_write(Some(Duration::from_secs(15)))
                 .user_agent(concat!("parliq-model-add/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .into();
