@@ -313,11 +313,32 @@ pub(super) fn realtime_parity(
         format!("off {pa}, on {pb} (take says {}), off {pc}", b["previews"]),
     ));
     let same = |x: &Value, y: &Value| x["text"] == y["text"] && x["raw_text"] == y["raw_text"];
+    // Each play is captured afresh (take lengths differ by thousands of samples), and a
+    // pause-segmented model's cuts follow the take's own samples, so its punctuation at a
+    // cut can differ between plays whatever RT does. For those models the three plays must
+    // agree word for word; byte identity for the same samples is `segmented.rs`'s
+    // live/batch parity test and the worker's re-run path (ADR-0XX "pause segmentation").
+    let lengths = format!(
+        "{} / {} / {} samples",
+        a["audio_samples"], b["audio_samples"], c["audio_samples"]
+    );
+    let (name, ok) = if segmented {
+        let w = |t: &Value| words(t["text"].as_str().unwrap_or_default());
+        (
+            "delivered_words_identical",
+            w(&a) == w(&b) && w(&b) == w(&c),
+        )
+    } else {
+        (
+            "delivered_text_byte_identical",
+            same(&a, &b) && same(&b, &c),
+        )
+    };
     checks.push(check(
-        "delivered_text_byte_identical",
-        same(&a, &b) && same(&b, &c) && a["text"].as_str().is_some_and(|t| !t.is_empty()),
+        name,
+        ok && a["text"].as_str().is_some_and(|t| !t.is_empty()),
         format!(
-            "off {:?} | on {:?} | off {:?} (wav sha256 {sha})",
+            "off {:?} | on {:?} | off {:?} ({lengths}; wav sha256 {sha})",
             a["text"], b["text"], c["text"]
         ),
     ));
