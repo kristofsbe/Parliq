@@ -105,3 +105,37 @@ fn session_pushes_match_batch() {
     assert_eq!(live.text, whole.text);
     assert_eq!(live.words, whole.words);
 }
+
+// review 2026-11-28 A9: audio pushed past the fence ends the session with FenceOvershoot,
+// so the scheduler replays exactly [0, fence) instead of keeping post-release words.
+#[test]
+fn audio_past_the_fence_asks_for_a_replay() {
+    let Some(e) = engine() else { return };
+    let pcm = fixture("hello.wav");
+    let mut s = e
+        .clone()
+        .begin_session(BiasContext::default(), InferencePriority::LabsBench)
+        .unwrap();
+    s.push_lead_in().unwrap();
+    s.push(AudioFrame {
+        start: SampleIndex(0),
+        samples: &pcm,
+    })
+    .unwrap();
+    let fence = SampleIndex(pcm.len() as u64 / 2);
+    let r = s.finalize(ReleaseFence {
+        key_up_sample: fence,
+        fence_sample: fence,
+        key_up_host_ns: 0,
+        extended_for_speech: false,
+    });
+    assert!(
+        matches!(
+            r,
+            Err(parliq_engine::EngineError::Replay(
+                parliq_core::FallbackReason::FenceOvershoot
+            ))
+        ),
+        "{r:?}"
+    );
+}

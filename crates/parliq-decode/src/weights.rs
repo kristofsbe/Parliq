@@ -159,7 +159,9 @@ fn tensor(
         .iter()
         .find(|t| t.0 == name)
         .ok_or_else(|| err(format!("missing tensor `{name}`")))?;
-    if (*r, *c) != (rows, cols) || *len != rows * cols * 4 {
+    // Checked: the dimensions come from the file (review 2026-11-28 A10).
+    let want = rows.checked_mul(cols).and_then(|n| n.checked_mul(4));
+    if (*r, *c) != (rows, cols) || want != Some(*len) {
         return Err(err(format!(
             "`{name}` is [{r}, {c}] ({len} bytes), expected [{rows}, {cols}]"
         )));
@@ -373,5 +375,16 @@ pub(crate) mod tests {
                 "{what} was accepted"
             );
         }
+    }
+
+    // review 2026-11-28 A10: tensor dimensions from a damaged pack whose byte size
+    // overflows are rejected, never wrapped into a passing length check.
+    #[test]
+    fn overflowing_tensor_dims_are_rejected() {
+        let big = u32::MAX as usize;
+        let table: Table = vec![("x".into(), big, big, 0, 16)];
+        let bytes = [0u8; 64];
+        let mut src: &[u8] = &bytes;
+        assert!(tensor(&mut src, &table, "x", big, big).is_err());
     }
 }

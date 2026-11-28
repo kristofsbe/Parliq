@@ -187,6 +187,8 @@ impl OrtNemotronEngine {
             && shapes.pre_cache == m.audio.pre_encode_cache_frames
             && shapes.subsampling > 0
             && chunk_mel.is_multiple_of(shapes.subsampling)
+            // The mel cache is the chunk's last `pre_cache` frames (review 2026-11-28 A10).
+            && chunk_mel >= shapes.pre_cache
             && shapes.cache_channel[3] as usize == d.encoder_dim
             && meta(&enc, "vocab_size")? == d.vocab_size
             && meta(&enc, "pred_hidden")? == d.decoder_hidden
@@ -541,12 +543,24 @@ impl OrtNemotronSession {
     /// Appends the trailing silence, pads with silence to the next chunk boundary and
     /// encodes the rest. Returns the take's audio end.
     fn flush(&mut self, fence_sample: SampleIndex) -> Result<SampleIndex, EngineError> {
+        // Audio past the fence already reached the front end and its words would stay in
+        // the text (the frame map clamps only timestamps): the scheduler replays exactly
+        // [0, fence) instead, as for Core ML (review 2026-11-28 A9).
+        if self.pushed > fence_sample.0 {
+            return Err(EngineError::Replay(
+                parliq_core::FallbackReason::FenceOvershoot,
+            ));
+        }
         let silence = self.trailing_ms as usize * parliq_core::CANONICAL_RATE_HZ as usize / 1000;
         let (hop, chunk) = (self.shapes.hop, self.shapes.chunk_mel);
         let frames = (self.mel.samples() as usize + silence)
             .div_ceil(hop)
             .div_ceil(chunk)
             * chunk;
+        // Nothing pushed and no trailing silence: nothing to encode (review A10).
+        if frames == 0 {
+            return Ok(SampleIndex(self.pushed));
+        }
         let need = self.mel.samples_for_frame(frames as u64 - 1);
         let zeros = need.saturating_sub(self.mel.samples()) as usize;
         let t0 = Instant::now();
@@ -554,9 +568,7 @@ impl OrtNemotronSession {
         add(&mut self.stats.frontend_us, t0.elapsed());
         self.encode_ready_chunks()?;
         self.pending.clear();
-        // Audio past the fence already reached the front end; its words are clamped away
-        // by the frame map. (A replay fallback for overshoot is the streaming branch's.)
-        Ok(SampleIndex(self.pushed.min(fence_sample.0)))
+        Ok(SampleIndex(self.pushed))
     }
 
     fn frame_map(&self, audio_end: SampleIndex) -> FrameMap {

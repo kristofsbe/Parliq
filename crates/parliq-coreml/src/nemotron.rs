@@ -210,6 +210,8 @@ impl NemotronEngine {
         };
         if !shapes.chunk_mel.is_multiple_of(SUBSAMPLING)
             || shapes.total_mel != shapes.chunk_mel + shapes.pre_cache
+            // The mel cache is the chunk's last `pre_cache` frames (review 2026-11-28 A10).
+            || shapes.chunk_mel < shapes.pre_cache
         {
             return Err(EngineError::Load(format!(
                 "unexpected chunk geometry {shapes:?}"
@@ -608,8 +610,12 @@ impl NemotronSession {
             .div_ceil(HOP)
             .div_ceil(chunk)
             * chunk;
+        // Nothing pushed and no trailing silence: nothing to encode (review 2026-11-28 A10).
+        if frames == 0 {
+            return Ok(SampleIndex(self.pushed));
+        }
         let need = self.mel.samples_for_frame(frames as u64 - 1);
-        let zeros = (need - self.mel.samples()) as usize;
+        let zeros = need.saturating_sub(self.mel.samples()) as usize;
         let t0 = Instant::now();
         let mel = SignpostSpan::traced(Name::EngineMel);
         self.mel.push_zeros(zeros, &mut self.pending);
