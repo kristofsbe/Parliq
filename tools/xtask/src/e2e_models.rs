@@ -148,10 +148,13 @@ pub(super) fn studio_model_switch(
     let path = script(dir, &steps)?;
     let from = crate::studio::log_len();
     open_studio(s, &path, checks)?;
+    // Each shot follows the step before a `wait ms` hold (a step logs when it ends, so the
+    // hold's own line would shoot the step after it).
+    let (before, in_use) = (format!("wait daily {DAILY}"), format!("details {second}"));
     for (step, shot) in [
-        ("wait ms 2000", "switch-before.png"),
-        ("wait ms 2500", "switch-in-use.png"),
-        ("wait ms 1500", "switch-delete-refused.png"),
+        (before.as_str(), "switch-before.png"),
+        (in_use.as_str(), "switch-in-use.png"),
+        ("wait refused 1", "switch-delete-refused.png"),
     ] {
         if super::setup::wait_step(from, step, Duration::from_secs(60)) {
             std::thread::sleep(Duration::from_millis(300));
@@ -278,11 +281,13 @@ pub(super) fn studio_model_hf(
     open_studio(s, &path, checks)?;
     let mut installed_seen = false;
     let mut pinned_name = None;
+    // Shots follow the step before each `wait ms` hold (see `studio_model_switch`).
+    let details = format!("details {id}");
     for (step, shot) in [
         ("wait add-refused 1", "hf-refused-host.png"),
         ("wait listing", "hf-listing.png"),
-        ("wait ms 2500", "hf-installed.png"),
-        ("wait ms 2100", "hf-in-use.png"),
+        (details.as_str(), "hf-installed.png"),
+        ("wait language en", "hf-in-use.png"),
     ] {
         if super::setup::wait_step(from, step, Duration::from_secs(300)) {
             std::thread::sleep(Duration::from_millis(400));
@@ -347,10 +352,11 @@ pub(super) fn studio_model_hf(
     open_studio(s, &path, checks)?;
     let ask = format!("model ask-delete {id}");
     let no_model = format!("wait no-model {id}");
+    let rerun_with = format!("rerun-with {id}");
     for (step, shot) in [
-        ("wait ms 1500", "hf-delete-refused.png"),
-        ("wait ms 1400", "hf-rerun-with.png"),
-        ("wait ms 1300", "hf-rerun-done.png"),
+        ("wait refused 1", "hf-delete-refused.png"),
+        (rerun_with.as_str(), "hf-rerun-with.png"),
+        ("wait versions 2", "hf-rerun-done.png"),
         (ask.as_str(), "hf-confirm-delete.png"),
         (no_model.as_str(), "hf-deleted.png"),
     ] {
