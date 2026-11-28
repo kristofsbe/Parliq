@@ -1077,6 +1077,7 @@ fn start_dictation(
                     engine: coord.engine(),
                     // The startup revision may have switched it (`DailyEngine::switch`).
                     model: daily_cell.get().or_else(|| Some(model.clone())),
+                    language: coord.language(),
                     busy: coord.busy_flag(),
                 });
             }

@@ -62,6 +62,9 @@ pub struct RerunJob {
     pub cleanup: TakeCleanup,
     /// A chosen model other than the daily one, verified at admission, and its worker.
     pub other: Option<(parliq_store::models::InstalledModel, PathBuf)>,
+    /// The language hint a speech re-run replays with: the take's own frozen one, else
+    /// the current `engine.language` ([`crate::live_settings::take_language`]).
+    pub language: Option<String>,
 }
 
 /// What a re-run produced: the version, the resolved settings it used, and the model to
@@ -167,12 +170,17 @@ impl HistoryOps {
                 Some(lease)
             }
         };
+        let language = crate::live_settings::take_language(
+            &inputs.resolved,
+            settings.engine.language.as_deref(),
+        );
         Ok(RerunJob {
             inputs,
             spec,
             lease,
             cleanup,
             other,
+            language,
         })
     }
 
@@ -201,12 +209,18 @@ impl HistoryOps {
                 let t = parliq_labs::bench::transcribe_take(
                     worker,
                     parliq_labs::run::candidate(im).model,
+                    job.language.clone(),
                     &pcm,
                     &mut wait,
                     std::time::Duration::from_secs(600),
                 )
                 .map_err(|e| OpError::new(ErrorCode::ModelUnavailable, e.to_string()))?;
-                tracing::info!(take = %job.inputs.take, model = %im.id, "history: re-run with a chosen model");
+                tracing::info!(
+                    take = %job.inputs.take,
+                    model = %im.id,
+                    language = %job.language.as_deref().unwrap_or("default"),
+                    "history: re-run with a chosen model"
+                );
                 register = Some((im.model_ref(), im.manifest_json()));
                 (t, TranscriptPurpose::Rerun, im.model_ref())
             }
@@ -217,7 +231,13 @@ impl HistoryOps {
                     job.inputs.take,
                     &dir,
                     lease.end,
+                    job.language.clone(),
                     Some(&self.busy),
+                );
+                tracing::info!(
+                    take = %job.inputs.take,
+                    language = %job.language.as_deref().unwrap_or("default"),
+                    "history: re-run with the daily model"
                 );
                 self.leases.release(lease.id);
                 let t = replayed.map_err(|e| OpError::new(ErrorCode::Io, e.to_string()))?;

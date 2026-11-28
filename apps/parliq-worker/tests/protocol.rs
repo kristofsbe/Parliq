@@ -50,6 +50,7 @@ fn config() -> WorkerConfig {
         timing_mode: TimingMode::Background,
         engine_threads: None,
         prewarm: true,
+        language: None,
     }
 }
 

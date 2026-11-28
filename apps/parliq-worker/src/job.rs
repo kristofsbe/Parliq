@@ -30,6 +30,8 @@ struct Prepared {
     job: JobId,
     engine: Rc<dyn SpeechEngine>,
     qos: &'static str,
+    /// `WorkerConfig.language`: every unit's hint (daily takes carry their own).
+    language: Option<String>,
 }
 
 struct Active {
@@ -391,7 +393,12 @@ impl Worker {
         }
         let load_us = t0.elapsed().as_micros() as u64;
         tracing::info!(adapter = model.adapter_id, load_us, qos, "prepared");
-        self.job = Some(Prepared { job, engine, qos });
+        self.job = Some(Prepared {
+            job,
+            engine,
+            qos,
+            language: config.language.clone().filter(|l| !l.is_empty()),
+        });
         self.out.send(&WorkerResp::Prepared {
             job,
             load_us,
@@ -410,10 +417,14 @@ impl Worker {
             return Err(protocol("Start while a unit is active"));
         }
         let t0 = Instant::now();
+        let bias = BiasContext {
+            language: job.language.clone(),
+            ..BiasContext::default()
+        };
         let mut session = job
             .engine
             .clone()
-            .begin_session(BiasContext::default(), InferencePriority::LabsBench)?;
+            .begin_session(bias, InferencePriority::LabsBench)?;
         session.push_lead_in()?;
         let audio_samples = input.audio_samples;
         self.active = Some(Active {

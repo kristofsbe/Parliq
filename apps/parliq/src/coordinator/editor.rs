@@ -428,6 +428,8 @@ impl Coordinator {
         self.publish_tap_flags();
         let (engine, mailbox, busy) =
             (self.engine.clone(), self.mailbox.clone(), self.busy.clone());
+        // Settings apply only between takes, so this is the language the take ran with.
+        let language = self.language.clone();
         let spawned = std::thread::Builder::new()
             .name("parliq-recover-cancel".into())
             .spawn(move || {
@@ -440,6 +442,7 @@ impl Coordinator {
                         take,
                         &dir,
                         parliq_core::SampleIndex(u64::MAX),
+                        language.clone(),
                         Some(&busy),
                     ) {
                         Ok(t) => {

@@ -86,7 +86,20 @@ impl LiveSettings {
             "style": style,
             "lists": s.cleanup.lists_for(style),
             "output": s.output,
+            // The take's language hint (02b `engine.language`; null = the model's default),
+            // so re-runs and recovery replay with what the live take had.
+            "language": s.engine.language,
         })
+    }
+}
+
+/// The language a replay of a stored take uses (re-run, recovery): the take's own frozen
+/// `language` when it recorded one (null included: it ran on the model's default), else
+/// `current` (takes stored before the field existed).
+pub fn take_language(resolved: &serde_json::Value, current: Option<&str>) -> Option<String> {
+    match resolved.get("language") {
+        Some(l) => l.as_str().filter(|l| !l.is_empty()).map(str::to_owned),
+        None => current.map(str::to_owned),
     }
 }
 
@@ -146,5 +159,34 @@ mod tests {
         assert_eq!(l.hold_config().intent_ns, 500 * NS_PER_MS);
         l.offer(rev(3), Arc::new(SettingsV1::default()));
         assert!(l.take_pending().is_none());
+    }
+
+    // Protects ADR-110's open item "re-run and recovery replay without the language": a take
+    // replays with the language it froze (auto included), and only a take stored before the
+    // field existed falls back to the current setting.
+    #[test]
+    fn replays_use_the_takes_language() {
+        let mut l = LiveSettings::default();
+        let mut s = SettingsV1::default();
+        s.engine.language = Some("nl".into());
+        l.offer(SettingsRevision::new(2).unwrap(), Arc::new(s));
+        l.take_pending();
+        let frozen = l.resolved_json();
+        for (resolved, current, want) in [
+            (frozen, Some("en"), Some("nl")),
+            (
+                serde_json::json!({ "v": 1, "language": null }),
+                Some("en"),
+                None,
+            ),
+            (serde_json::json!({ "v": 1 }), Some("en"), Some("en")),
+            (serde_json::Value::Null, None, None),
+        ] {
+            assert_eq!(
+                take_language(&resolved, current).as_deref(),
+                want,
+                "{resolved}"
+            );
+        }
     }
 }

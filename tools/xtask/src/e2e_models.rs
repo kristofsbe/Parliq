@@ -265,6 +265,10 @@ pub(super) fn studio_model_hf(
         "wait ms 2500".into(),
         format!("model use {id}"),
         format!("wait daily {id}"),
+        // An explicit language (not auto): the take freezes it, and the re-run below
+        // must replay with it after the switch back resets the setting.
+        "language en".into(),
+        "wait language en".into(),
         "wait ms 2100".into(),
         "close".into(),
     ]
@@ -273,6 +277,7 @@ pub(super) fn studio_model_hf(
     let from = crate::studio::log_len();
     open_studio(s, &path, checks)?;
     let mut installed_seen = false;
+    let mut pinned_name = None;
     for (step, shot) in [
         ("wait add-refused 1", "hf-refused-host.png"),
         ("wait listing", "hf-listing.png"),
@@ -285,10 +290,12 @@ pub(super) fn studio_model_hf(
             if shot == "hf-installed.png" {
                 // While installed: the pins and the verified file are in the run registry.
                 let c = home.join("models/custom").join(&id);
-                installed_seen = home
-                    .join("models/user-catalog")
-                    .join(format!("{id}.json"))
-                    .is_file()
+                let pins = home.join("models/user-catalog").join(format!("{id}.json"));
+                pinned_name = std::fs::read_to_string(&pins)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .and_then(|m| m["display_name"].as_str().map(str::to_owned));
+                installed_seen = pins.is_file()
                     && std::fs::metadata(c.join(HF_FILE)).is_ok_and(|m| m.len() == HF_BYTES)
                     && c.join("receipt.verified.json").is_file();
             }
@@ -316,6 +323,16 @@ pub(super) fn studio_model_hf(
         "wait ms 1500".into(),
         format!("model use {DAILY}"),
         format!("wait daily {DAILY}"),
+        // History › RE-RUN WITH the added GGUF (no longer daily: a fresh bench worker,
+        // `transcribe_take`), on the take it dictated with `en`.
+        "tab history".into(),
+        "select 0".into(),
+        format!("rerun-with {id}"),
+        "wait ms 1400".into(),
+        "rerun".into(),
+        "wait versions 2".into(),
+        "wait ms 1300".into(),
+        "tab settings".into(),
         format!("model ask-delete {id}"),
         "wait ms 1700".into(),
         format!("model delete {id}"),
@@ -332,6 +349,8 @@ pub(super) fn studio_model_hf(
     let no_model = format!("wait no-model {id}");
     for (step, shot) in [
         ("wait ms 1500", "hf-delete-refused.png"),
+        ("wait ms 1400", "hf-rerun-with.png"),
+        ("wait ms 1300", "hf-rerun-done.png"),
         (ask.as_str(), "hf-confirm-delete.png"),
         (no_model.as_str(), "hf-deleted.png"),
     ] {
@@ -400,6 +419,50 @@ pub(super) fn studio_model_hf(
         "history_names_each_take_model",
         models == [Some(id.as_str()), Some(DAILY)],
         format!("{models:?}"),
+    ));
+    // The add got a readable name (the header's `general.name`), not its registry id.
+    checks.push(check(
+        "added_model_has_display_name",
+        pinned_name
+            .as_deref()
+            .is_some_and(|n| !n.starts_with("custom-") && n != HF_FILE && !n.is_empty()),
+        format!("{pinned_name:?}"),
+    ));
+    // History › RE-RUN WITH the GGUF (bench worker) replayed the take with its own `en`,
+    // though the setting was reset by the switch back, and reproduced the live text.
+    let versions: Vec<(String, String, String)> = {
+        let c = rusqlite::Connection::open_with_flags(
+            super::run_db(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let mut stmt = c.prepare(
+            "SELECT purpose, model_id, raw_text FROM transcript_versions
+             WHERE take_id = ?1 ORDER BY ordinal",
+        )?;
+        let t1 = rows.first().map(|r| r.0.clone()).unwrap_or_default();
+        stmt.query_map([t1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let live = versions.iter().find(|v| v.0 == "original");
+    let rerun = versions.iter().find(|v| v.0 == "rerun");
+    checks.push(check(
+        "rerun_with_gguf_reproduces_live_text",
+        matches!((live, rerun), (Some(l), Some(r))
+            if r.1 == id && words(&r.2) == words(&l.2) && words(&r.2) == ["hello", "world"]),
+        format!("{versions:?}"),
+    ));
+    checks.push(check(
+        "rerun_used_the_takes_language",
+        alog.lines().any(|l| {
+            l.contains("history: re-run with a chosen model")
+                && l.contains(&id)
+                && l.contains("language=en")
+        }),
+        alog.lines()
+            .filter(|l| l.contains("history: re-run"))
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | "),
     ));
     checks.push(check(
         "in_use_delete_refused",

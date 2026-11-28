@@ -105,6 +105,11 @@ pub struct WorkerConfig {
     pub engine_threads: Option<u16>,
     /// Run one silent chunk through the engine after load (never scored).
     pub prewarm: bool,
+    /// The language every unit's session gets as its hint (BCP 47), as a live take's
+    /// `TakeBegin.language`: a History re-run passes the take's own (02b). `None` = the
+    /// model's default. Additive (minor 1): older clients omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

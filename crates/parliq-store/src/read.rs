@@ -303,6 +303,23 @@ impl StoreReader {
         }))
     }
 
+    /// The take's frozen `ResolvedTakeSettings` (02b `takes.resolved_settings_json`), for
+    /// recovery's replay; `None` = no row.
+    pub fn take_resolved_settings(
+        &self,
+        take: TakeId,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        let text: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT resolved_settings_json FROM takes WHERE id = ?1",
+                [take.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
+    }
+
     /// The take's audio metadata for a lease check (02b rule 2); `None` = no row.
     pub fn audio(&self, take: TakeId) -> Result<Option<AudioMeta>, StoreError> {
         type Row = (String, String, Option<i64>, Option<Vec<u8>>);

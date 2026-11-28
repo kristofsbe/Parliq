@@ -45,6 +45,8 @@ pub struct RecoveryJob {
     pub reader: StoreReader,
     pub engine: EngineHandle,
     pub model: Option<ModelRef>,
+    /// `engine.language` at startup: the hint for takes that recorded none of their own.
+    pub language: Option<String>,
     /// Set while a live take is active or in flight.
     pub busy: Arc<AtomicBool>,
 }
@@ -180,11 +182,21 @@ impl RecoveryJob {
         if !recovered || sealed.through.0 == 0 {
             return Ok(None);
         }
+        // The take's own frozen language (its row, else its sidecar), as it ran live.
+        let resolved = match &row {
+            Some(_) => self.reader.take_resolved_settings(r.take).ok().flatten(),
+            None => r.meta.settings.clone(),
+        };
+        let language = crate::live_settings::take_language(
+            &resolved.unwrap_or_default(),
+            self.language.as_deref(),
+        );
         let transcript = replay(
             &self.engine,
             r.take,
             &r.dir,
             sealed.through,
+            language,
             Some(&self.busy),
         )
         .map_err(|e| e.to_string())?;
@@ -229,13 +241,15 @@ impl RecoveryJob {
 
 /// Replays a sealed take `[0, through)` through the engine exactly as live capture fed it:
 /// the engine thread's `push_lead_in` (the manifest's `lead_in_ms` of zeros), then the
-/// canonical PCM16 converted by [`pcm16_to_f32`], then `finalize` at `through`. With
-/// `busy`, waits between chunks while live dictation needs the engine.
+/// canonical PCM16 converted by [`pcm16_to_f32`], then `finalize` at `through`, with the
+/// take's `language` as the hint its live take had ([`crate::live_settings::take_language`]).
+/// With `busy`, waits between chunks while live dictation needs the engine.
 pub fn replay(
     engine: &EngineHandle,
     take: TakeId,
     dir: &Path,
     through: SampleIndex,
+    language: Option<String>,
     busy: Option<&AtomicBool>,
 ) -> Result<Transcript, EngineError> {
     let mut reader =
@@ -247,7 +261,11 @@ pub fn replay(
         }
     };
     yield_to_live();
-    engine.begin(take, BiasContext::default(), InferencePriority::BatchFile)?;
+    let bias = BiasContext {
+        language,
+        ..BiasContext::default()
+    };
+    engine.begin(take, bias, InferencePriority::BatchFile)?;
     let mut at = 0;
     while at < end {
         yield_to_live();

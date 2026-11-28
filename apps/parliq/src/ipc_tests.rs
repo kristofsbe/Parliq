@@ -755,6 +755,7 @@ fn history_requests_over_ipc() {
         &agent.dir.join("takes").join(a.to_string()),
         parliq_core::SampleIndex(16_000),
         None,
+        None,
     )
     .unwrap();
     assert_eq!(v.raw_text, replayed.text);

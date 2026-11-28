@@ -467,7 +467,7 @@ fn live_then_replay(engine: EngineHandle, feeds: &Feeds, root: &Path) -> (Fed, F
     });
     rig.stop();
 
-    let replayed = recovery::replay(&engine, TakeId::new(), &dir, through, None).unwrap();
+    let replayed = recovery::replay(&engine, TakeId::new(), &dir, through, None, None).unwrap();
     let replay = feeds.lock().unwrap()[1].clone();
     assert_eq!(replay.transcript.text, replayed.text);
     (live, replay)
@@ -762,6 +762,7 @@ fn killed_take_is_recovered_as_an_offered_draft() {
         reader: store.reader().unwrap(),
         engine: engine.clone(),
         model: Some(model.clone()),
+        language: None,
         busy: Arc::default(),
     };
     let texts: Vec<String> = job(report).run().into_iter().map(|(_, t)| t).collect();
@@ -831,6 +832,7 @@ fn killed_take_is_recovered_as_an_offered_draft() {
         reader: store2.reader().unwrap(),
         engine: engine.clone(),
         model: Some(model.clone()),
+        language: None,
         busy: Arc::default(),
     }
     .run();

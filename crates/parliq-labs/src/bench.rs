@@ -1009,6 +1009,8 @@ fn attempt_in(
             timing_mode: opts.timing_mode,
             engine_threads: opts.engine_threads,
             prewarm: true,
+            // Bench passes compare models on the same takes with each model's default.
+            language: None,
         },
         opts.prepare_timeout,
     )?;
@@ -1353,13 +1355,15 @@ impl BenchReport {
 }
 
 /// One take through a fresh worker (History › re-run with a chosen model, 13 §2.12 step 5,
-/// ADR-110): load `model`, stream `pcm` once at background QoS, return the transcript, and
-/// let the worker exit. `wait` runs before every frame and while the worker computes; it
+/// ADR-110): load `model`, stream `pcm` once at background QoS with `language` as the
+/// session's hint (the take's own, as its live take had), return the transcript, and let
+/// the worker exit. The worker adds the manifest's lead-in and segments as live (ADR-109). `wait` runs before every frame and while the worker computes; it
 /// blocks while dictation is busy and returns true when it waited (the unit's timeout
 /// restarts). Nothing is scored or stored here.
 pub fn transcribe_take(
     worker_exe: &Path,
     model: VerifiedModelInput,
+    language: Option<String>,
     pcm: &[i16],
     wait: &mut dyn FnMut() -> bool,
     timeout: Duration,
@@ -1374,6 +1378,7 @@ pub fn transcribe_take(
             timing_mode: TimingMode::Background,
             engine_threads: None,
             prewarm: false,
+            language,
         },
         Duration::from_secs(180),
     )?;

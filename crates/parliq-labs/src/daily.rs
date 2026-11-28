@@ -91,6 +91,8 @@ impl Conn {
                     timing_mode: TimingMode::Interactive,
                     engine_threads: spec.threads,
                     prewarm: true,
+                    // Each take carries its own (`TakeBegin.language`).
+                    language: None,
                 },
                 LOAD_TIMEOUT,
             )

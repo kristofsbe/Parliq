@@ -6,7 +6,8 @@
 //! script goes on, so the verdict names the step that failed.
 //!
 //! `--harness-script <file>`: a JSON array of steps:
-//! `select N` (Nth row, newest first), `pin`, `apply`, `rerun`, `delete`, `close`,
+//! `select N` (Nth row, newest first), `pin`, `apply`, `rerun`, `rerun-with <id|daily>`
+//! (History's RE-RUN WITH choice for the next `rerun`), `delete`, `close`,
 //! `wait pinned`, `wait copied`, `wait versions N`, `wait gone`, `wait navigate`,
 //! `wait ms N`. Labs (13 §3.3.5, `e2e studio-labs`): `tab labs`, `labs corpus <id>`,
 //! `labs models all`, `labs cleanup <off|verbatim|light|as_i_type>`, `labs run` (accepted),
@@ -103,6 +104,18 @@ impl Script {
             (Some("pin"), _) => s.toggle_pin(),
             (Some("apply"), _) => s.apply_held(),
             (Some("rerun"), _) => s.rerun(),
+            // History's RE-RUN WITH chooser (13 §2.12 step 5): `daily` or an installed id.
+            (Some("rerun-with"), Some(id)) => {
+                s.rerun_with = s
+                    .settings
+                    .models
+                    .iter()
+                    .find(|m| m.model.id.as_str() == id && !m.daily)
+                    .map(|m| m.model.clone());
+                if id != "daily" && s.rerun_with.is_none() {
+                    tracing::error!(step, "harness: no such installed model to re-run with");
+                }
+            }
             (Some("delete"), _) => {
                 self.deleted = s.selected;
                 // ⌫ asks, the second ⌫ deletes (13 §3.3.2).

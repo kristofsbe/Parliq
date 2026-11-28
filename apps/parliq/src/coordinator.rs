@@ -570,6 +570,11 @@ impl Coordinator {
         self.busy.clone()
     }
 
+    /// The applied `engine.language` (startup recovery's hint for takes without their own).
+    pub fn language(&self) -> Option<String> {
+        self.language.clone()
+    }
+
     /// `hook(true)` when a gesture starts (the key-down turn) and `hook(false)` once no
     /// gesture, take or delivery is in flight. It runs on the coordinator thread at the end
     /// of the turn, so it must be constant-time and non-blocking (the bench guard's

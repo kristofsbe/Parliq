@@ -81,6 +81,7 @@ fn pause_ack_latency_against_a_real_model() {
                 timing_mode: TimingMode::Background,
                 engine_threads: None,
                 prewarm: true,
+                language: None,
             },
             Duration::from_secs(300),
         )
