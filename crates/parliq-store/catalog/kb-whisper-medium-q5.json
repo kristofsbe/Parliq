@@ -53,12 +53,12 @@
         "percent": 6.6,
         "language": "sv",
         "dataset": "FLEURS test",
-        "source": "KBLab's model card (default checkpoint), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "KBLab's model card (default checkpoint)"
       }
     ],
     "speed": {
       "realtime": "~17x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); NB-Whisper Medium's figure (same graph and quantization)"
+      "source": "Hex project catalog (MIT); NB-Whisper Medium's figure (same graph and quantization)"
     },
     "source_url": "https://huggingface.co/KBLab/kb-whisper-medium/tree/0abe10b9d7f75d0902656e5c06c5c4d549604dc5"
   }

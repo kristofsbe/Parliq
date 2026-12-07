@@ -1,6 +1,5 @@
-//! The GGUF models of Hex's general-purpose list (anomalyco/hex@4c07a74,
-//! `src/transcription/definitions.rs` and `artifacts.rs`), pinned to the same Hugging Face
-//! commits, files, sizes and SHA-256s (checked against the Hugging Face API on 2026-11-27).
+//! The general-purpose GGUF catalog, pinned to Hugging Face commits, files, sizes and
+//! SHA-256s (checked against the Hugging Face API on 2026-11-27).
 //! All run through the transcribe.cpp adapter ([`super::gguf::ADAPTER_ID`]); Apple Speech is
 //! left out. Each manifest's `card` records its license and published figures with their
 //! source. Order: the order Settings › Model lists them in.

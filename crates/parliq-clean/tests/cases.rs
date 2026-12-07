@@ -1,5 +1,5 @@
 //! Table-driven runner for the cleanup-full suite (07 §6.9.3, `tests/cases.toml`).
-//! Ported vectors credit their source (Hex `filler_words.rs`, Inlay `correction.ts`) in 07 §6.1.
+//! Some vectors are ported from Hex and Inlay (MIT); see THIRD-PARTY.md.
 #![allow(clippy::expect_used, clippy::unwrap_used)] // test harness
 
 mod common;

@@ -88,9 +88,9 @@ const SPICE: &[&str] = &[
     "my",
     "only",
     "oh marky",
-    "super whisper",
+    "quiet pad",
     "glido",
-    "Hex",
+    "Kite",
     "nora vance",
     "sorry",
     "new line",
@@ -375,7 +375,7 @@ proptest! {
     // Property 9: no list without a trigger; enumerations, ordinals, counting, single labels.
     #[test]
     fn p09_no_list_without_trigger(
-        items in prop::collection::vec(select(&["the fence", "the spool", "the hotkey", "sol", "gemini", "opus", "the bench"][..]), 2..7),
+        items in prop::collection::vec(select(&["the fence", "the spool", "the hotkey", "rho", "nova", "atlas", "the bench"][..]), 2..7),
         joiner in select(&[", ", " and ", " ", ", and "][..]),
         lead in select(&["", "first ", "one, two, ", "number one ", "bullet ", "the three things are "][..]),
         st in style(),
@@ -433,7 +433,7 @@ proptest! {
     // Property 11: the first content word survives, normal path and forced fallback rungs.
     #[test]
     fn p11_first_word_survives(
-        prefix in select(&["", "um, ", "uh uh ", "the the ", "new paragraph ", "numbered list: ", "Hex, sorry, ", "Tuesday, sorry, "][..]),
+        prefix in select(&["", "um, ", "uh uh ", "the the ", "new paragraph ", "numbered list: ", "Kite, sorry, ", "Tuesday, sorry, "][..]),
         text in take(),
         rule_word in select(&["okay", "we", "the", "ship", "um"][..]),
         rule_to in select(&["", "qqq"][..]),

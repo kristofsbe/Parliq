@@ -1,5 +1,7 @@
 //! Guards G0–G8 on one rendered candidate (07 §6.4 step 3–4, §6.5).
 //!
+//! Adapted from Hex and Inlay (MIT); see THIRD-PARTY.md.
+//!
 //! `verify` renders the candidate once, re-tokenizes those bytes with the S0 tokenizer and
 //! judges exactly them. Each failure carries source and/or output evidence; the hold-back
 //! loop maps evidence to culprit patches.

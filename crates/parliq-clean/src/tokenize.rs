@@ -708,7 +708,7 @@ mod tests {
     fn classify_table() {
         use TokKind::*;
         let cases: &[(&str, TokKind)] = &[
-            ("https://github.com/anomalyco/hex", Code),
+            ("https://github.com/example/kite", Code),
             ("www.example.com", Code),
             ("me@parliq.app", Code),
             ("@kristof", Code),

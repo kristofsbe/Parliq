@@ -377,7 +377,7 @@ fn post_key(key: u16, down: bool, flags: Option<CGEventFlags>) {
         }
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(ev));
     }
-    // Back-to-back posts can be coalesced; keep a keyboard-like gap (as Hex does).
+    // Back-to-back posts can be coalesced; keep a keyboard-like gap.
     std::thread::sleep(Duration::from_millis(15));
 }
 

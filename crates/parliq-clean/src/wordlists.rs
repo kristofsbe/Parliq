@@ -20,7 +20,7 @@ pub(crate) fn has(set: &[&str], w: &str) -> bool {
     })
 }
 
-/// S3 closed filler set (Hex `filler_words.rs`).
+/// S3 closed filler set: hesitations only, never words that also carry meaning (`like`).
 pub(crate) const FILLERS: &[&str] = &["ah", "er", "erm", "uh", "uhh", "um", "umm"];
 
 /// S3(b) function-word stutter set: only words that can't repeat side by side in fluent
@@ -30,7 +30,7 @@ pub(crate) const DUP_SET: &[&str] = &["a", "an", "and", "i", "the", "we"];
 
 /// S3(a) words before a `, filler,` whose leading comma goes with the filler: closed-class
 /// words that can't end a clause (articles, determiners, prepositions, be/auxiliaries,
-/// modals), so "to be, uh, really cheap" reads "to be really cheap" (Hex d9d0f26).
+/// modals), so "to be, uh, really cheap" reads "to be really cheap".
 pub(crate) const FILLER_GLUE: &[&str] = &[
     "a", "about", "am", "an", "any", "are", "at", "be", "been", "being", "between", "by", "can",
     "could", "did", "do", "does", "each", "every", "for", "from", "had", "has", "have", "her",

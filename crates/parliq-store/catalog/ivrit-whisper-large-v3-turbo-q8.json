@@ -53,12 +53,12 @@
         "percent": 18.45,
         "language": "he",
         "dataset": "FLEURS test",
-        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), measured by the Hex project (MIT)"
       }
     ],
     "speed": {
       "realtime": "~19x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+      "source": "Hex project catalog (MIT); measured on a Vulkan GPU"
     },
     "source_url": "https://huggingface.co/adolan/ivrit-whisper-large-v3-turbo-gguf/tree/a12befaff80add995ac6a8fe10cbb7f38438c7b5"
   }

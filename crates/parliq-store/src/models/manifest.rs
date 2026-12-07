@@ -46,7 +46,7 @@ pub struct Manifest {
     pub card: Option<Card>,
 }
 
-/// Published figures about a model, as its publisher (or Hex's catalog) states them.
+/// Published figures about a model, as its publisher (or the cited source) states them.
 /// Nothing here is a Parliq measurement: `xtask perf` and Labs make those.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Card {

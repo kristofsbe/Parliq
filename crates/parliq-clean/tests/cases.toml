@@ -99,8 +99,8 @@ applied = ["dict.sounds_like"]
 [[case]]
 id = "C13"
 fast = true
-input = "Compare super whisper, Glido and in lay for the HUD."
-expect = "Compare Superwhisper, Glaido and Inlay for the HUD."
+input = "Compare quiet pad, Glido and in set for the HUD."
+expect = "Compare Quietpad, Gladeo and Inset for the HUD."
 applied = ["dict.sounds_like", "dict.sounds_like", "dict.sounds_like"]
 
 [[case]]
@@ -113,8 +113,8 @@ applied = ["dict.sounds_like"]
 [[case]]
 id = "C15"
 fast = true
-input = "Ask sole six point two high to review it, and opus five point five high too."
-expect = "Ask Sol 6.2 high to review it, and Opus 5.5 high too."
+input = "Ask row six point two high to review it, and atlas five point five high too."
+expect = "Ask Rho 6.2 high to review it, and Atlas 5.5 high too."
 applied = ["dict.sounds_like", "dict.sounds_like"]
 
 [[case]]
@@ -162,8 +162,8 @@ suggestions = ["SnapBelowGate"]
 [[case]]
 id = "C21"
 fast = true
-input = "I talked to nora vance about the inlay thing."
-expect = "I talked to Nora Vance about the inlay thing."
+input = "I talked to nora vance about the inset thing."
+expect = "I talked to Nora Vance about the inset thing."
 applied = ["dict.recase"]
 
 [[case]]
@@ -223,8 +223,8 @@ expect = "can you make the HUD smaller? its huge on the mbp-m1"
 id = "C29"
 fast = true
 style = "ait"
-input = "Ask Sol 6.2 high and Gemini neo high to review the plan."
-expect = "ask sol 6.2 high and gemini neon high to review the plan"
+input = "Ask Rho 6.2 high and Nova neo high to review the plan."
+expect = "ask rho 6.2 high and nova neon high to review the plan"
 
 [[case]]
 id = "C30"
@@ -295,8 +295,8 @@ path = "identity"
 [[case]]
 id = "C39"
 fast = true
-input = "Since twenty twenty four I've used Superwhisper daily."
-expect = "Since 2024 I've used Superwhisper daily."
+input = "Since twenty twenty four I've used Quietpad daily."
+expect = "Since 2024 I've used Quietpad daily."
 applied = ["itn.year"]
 
 [[case]]
@@ -332,8 +332,8 @@ applied = ["itn.cardinal"]
 
 [[case]]
 id = "C45"
-input = "Twenty twenty four was the year of hex."
-expect = "Twenty twenty four was the year of hex."
+input = "Twenty twenty four was the year of kite."
+expect = "Twenty twenty four was the year of kite."
 path = "identity"
 
 # ── Repairs ─────────────────────────────────────────────────────────────────────────
@@ -367,8 +367,8 @@ applied = ["repair.typed"]
 
 [[case]]
 id = "C50"
-input = "Use Glaido, I mean, Superwhisper for that."
-expect = "Use Superwhisper for that."
+input = "Use Gladeo, I mean, Quietpad for that."
+expect = "Use Quietpad for that."
 applied = ["repair.typed"]
 
 [[case]]
@@ -407,8 +407,8 @@ applied = ["style.sentence_case", "style.final_period"]
 
 [[case]]
 id = "C57"
-input = "the repo is https://github.com/anomalyco/hex"
-expect = "The repo is https://github.com/anomalyco/hex"
+input = "the repo is https://github.com/example/kite"
+expect = "The repo is https://github.com/example/kite"
 applied = ["style.sentence_case"]
 
 [[case]]
@@ -450,7 +450,7 @@ applied = ["join.case"]
 [[case]]
 id = "C62"
 input = "Omarchy too."
-target = { before = "…like hex", after = "" }
+target = { before = "…like kite", after = "" }
 expect = " Omarchy too."
 applied = ["join.space"]
 
@@ -464,9 +464,9 @@ applied = ["join.space"]
 [[case]]
 id = "C64"
 style = "verbatim"
-input = "Um, so I think hex is fine."
+input = "Um, so I think kite is fine."
 target = { before = "…ok", after = "" }
-expect = " Um, so I think hex is fine."
+expect = " Um, so I think kite is fine."
 applied = ["join.space"]
 
 # ── Silence ─────────────────────────────────────────────────────────────────────────
@@ -528,9 +528,9 @@ held = [["test.inject", "G1"]]
 
 [[case]]
 id = "C72"
-input = "It's not only Hex but Inlay."
-inject = [{ stage = "S5", find = "not only Hex but Inlay", replace = "only Hex but not Inlay", bypass_local = true }]
-expect = "It's not only Hex but Inlay."
+input = "It's not only Kite but Inset."
+inject = [{ stage = "S5", find = "not only Kite but Inset", replace = "only Kite but not Inset", bypass_local = true }]
+expect = "It's not only Kite but Inset."
 held = [["test.inject", "G2"]]
 
 [[case]]
@@ -544,7 +544,7 @@ applied = ["style.sentence_case", "style.sentence_case", "style.final_period"]
 [[case]]
 id = "C74"
 input = "I talked to Nora Vance yesterday."
-inject = [{ stage = "S8", find = "Ben ", replace = "", class = "deletion", bypass_local = true }]
+inject = [{ stage = "S8", find = "Nora ", replace = "", class = "deletion", bypass_local = true }]
 expect = "I talked to Nora Vance yesterday."
 held = [["test.inject", "G3"]]
 
@@ -641,9 +641,9 @@ applied = ["style.lowercase", "style.apostrophe_strip", "style.apostrophe_strip"
 [[case]]
 id = "C87"
 style = "ait"
-input = "- hex\n- inlay"
+input = "- kite\n- inset"
 inject = [{ stage = "S8", find = "\n", replace = " ", class = "whitespace" }]
-expect = "- hex\n- inlay"
+expect = "- kite\n- inset"
 path = "patched"
 held = [["test.inject", "G5"]]
 
@@ -715,8 +715,8 @@ lists_out = 0
 
 [[case]]
 id = "C97"
-input = "use sol, gemini and opus as subagents"
-expect = "Use sol, gemini and opus as subagents."
+input = "use rho, nova and atlas as subagents"
+expect = "Use rho, nova and atlas as subagents."
 lists_out = 0
 
 [[case]]
@@ -810,8 +810,8 @@ lists_out = 0
 [[case]]
 id = "C111"
 style = "ait"
-input = "make a list, then sort it by priority, and send it to sol"
-expect = "make a list, then sort it by priority, and send it to sol"
+input = "make a list, then sort it by priority, and send it to rho"
+expect = "make a list, then sort it by priority, and send it to rho"
 path = "identity"
 
 [[case]]
@@ -923,10 +923,10 @@ applied = ["filler.um"]
 
 [[case]]
 id = "C128"
-input = "Hex, sorry, Inlay should handle this."
-expect = "Hex, sorry, Inlay should handle this."
+input = "Kite, sorry, Inset should handle this."
+expect = "Kite, sorry, Inset should handle this."
 held = [["repair.typed", "Refusal"]]
-render_with = "Inlay should handle this."
+render_with = "Inset should handle this."
 
 [[case]]
 id = "C129"
@@ -982,8 +982,8 @@ applied = ["dup.i"]
 
 [[case]]
 id = "C137"
-input = "bullet points: sol, gemini, or opus"
-expect = "Bullet points: sol, gemini, or opus"
+input = "bullet points: rho, nova, or atlas"
+expect = "Bullet points: rho, nova, or atlas"
 held = [["list.explicit.bullets", "Refusal"]]
 lists_out = 0
 
@@ -1016,11 +1016,11 @@ path = "identity"
 
 [[case]]
 id = "C141"
-input = "We should ship hex and inlay today."
-rules = [{ from = "hex and inlay", to = "stuff" }]
-expect = "We should ship hex and inlay today."
+input = "We should ship kite and inset today."
+rules = [{ from = "kite and inset", to = "stuff" }]
+expect = "We should ship kite and inset today."
 held = [["dict.user_rule", "G3"]]
-held_detail = "would lose the name Hex"
+held_detail = "would lose the name Kite"
 
 # ── review 2026-11-28 findings ────────────────────────────────────────────────────────
 
@@ -1028,7 +1028,7 @@ held_detail = "would lose the name Hex"
 [[case]]
 id = "C142"
 input = "Check Glado’s new release today"
-expect = "Check Glaido’s new release today."
+expect = "Check Gladeo’s new release today."
 applied = ["snap.phonetic", "style.final_period"]
 
 # review 2026-11-28 #2: Light style take ending in a non-ASCII char split a UTF-8 char on final period
@@ -1038,9 +1038,9 @@ input = "meet me at the café"
 expect = "Meet me at the café."
 applied = ["style.sentence_case", "style.final_period"]
 
-# ── 2026-12-07: lessons from Hex/Inlay since the 2026-11-25 pin ───────────────────────
+# ── Real repeats, ordinals, negated repairs, mentioned fillers, abbreviations ────────
 
-# Hex d5ba195: prepositions, `is`, `it`, `my` and `you` repeat legitimately; they aren't stutters.
+# prepositions, `is`, `it`, `my` and `you` repeat legitimately; they aren't stutters.
 [[case]]
 id = "C144"
 input = "The repo I pushed to to test it is private."
@@ -1066,7 +1066,7 @@ input = "We we should check the, the metrics and and ship it."
 expect = "We should check the metrics and ship it."
 applied = ["dup.we", "dup.the", "dup.and"]
 
-# Hex 67507b8: a tens word before an ordinal stays words, never "20 first"
+# a tens word before an ordinal stays words, never "20 first"
 [[case]]
 id = "C148"
 input = "Move it to the twenty first of March."
@@ -1085,7 +1085,7 @@ id = "C150"
 input = "twenty seconds later it crashed"
 expect = "20 seconds later it crashed."
 
-# Hex b155394: a negation right before the corrected item would land on the correction
+# a negation right before the corrected item would land on the correction
 [[case]]
 id = "C151"
 input = "Ship it not Tuesday, sorry, Wednesday."
@@ -1099,7 +1099,7 @@ input = "The meeting is not on Tuesday, sorry, Wednesday."
 expect = "The meeting is not on Wednesday."
 applied = ["repair.typed"]
 
-# Inlay cf3e207: `uh oh` / `uh huh` and a mentioned filler are words, not hesitations
+# `uh oh` / `uh huh` and a mentioned filler are words, not hesitations
 [[case]]
 id = "C153"
 input = "Uh oh, the build is red and he said uh huh."
@@ -1112,14 +1112,14 @@ input = "Type the word um here."
 expect = "Type the word um here."
 path = "identity"
 
-# Hex 104a9f1: `a.m.` / `p.m.` / `U.S.` don't end a sentence
+# `a.m.` / `p.m.` / `U.S.` don't end a sentence
 [[case]]
 id = "C155"
 input = "Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday."
 expect = "Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday."
 path = "identity"
 
-# Hex d9d0f26: the comma before a `, filler,` goes too after a word that can't end a clause
+# the comma before a `, filler,` goes too after a word that can't end a clause
 [[case]]
 id = "C156"
 input = "We can, uh, ship today from the, um, third floor."

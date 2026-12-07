@@ -536,7 +536,7 @@ mod tests {
         }
     }
 
-    // Protects 13 §3.1.2 marker priority (R2c) and §2.6 `done_held`: one `◆` item,
+    // Protects 13 §3.1.2 marker priority and §2.6 `done_held`: one `◆` item,
     // `start may be cut` › `◆ N kept as said`, held only after done or sent, shown 4 s.
     #[test]
     fn held_badge_priority() {

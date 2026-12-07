@@ -53,12 +53,12 @@
         "percent": 5.37,
         "language": "ru",
         "dataset": "FLEURS test",
-        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), measured by the Hex project (MIT)"
       }
     ],
     "speed": {
       "realtime": "~40x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+      "source": "Hex project catalog (MIT); measured on a Vulkan GPU"
     },
     "source_url": "https://huggingface.co/handy-computer/gigaam-v3-e2e-rnnt-gguf/tree/3efd5b39882ceadca5570a8fb9fa1a2c801d6d6d"
   }

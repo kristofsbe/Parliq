@@ -1,4 +1,6 @@
-//! S3 · fillers (Hex semantics) and function-word stutters (07 §S3).
+//! S3 · fillers and function-word stutters (07 §S3).
+//!
+//! Adapted from Hex (MIT); see THIRD-PARTY.md.
 
 use parliq_core::text::{Authority, PatchClass, Reason, RuleId, Stage};
 use std::borrow::Cow;
@@ -201,7 +203,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             None,
         ));
     }
-    // (a) Fillers (Hex semantics).
+    // (a) Fillers: whole word, lowercase or first-letter capital only (`ER`, `UM` survive).
     for f in 0..doc.toks.len() {
         let t = &doc.toks[f];
         if t.kind != TokKind::Word

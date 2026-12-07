@@ -298,7 +298,8 @@ impl OrtNemotronEngine {
         self.shapes.chunk_samples()
     }
 
-    /// A session; `bias` is `None` on warm-up probes (04 §8.3, Hex #1568).
+    /// A session; `bias` is `None` on warm-up probes, so a warm-up never primes the decoder
+    /// with vocabulary (04 §8.3).
     fn session(&self, bias: Option<&BiasContext>) -> Result<OrtNemotronSession, EngineError> {
         let s = &self.shapes;
         let mut runner: Box<dyn DecoderRunner> = Box::new(self.runner()?);

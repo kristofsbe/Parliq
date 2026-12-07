@@ -116,7 +116,7 @@ pub(crate) fn recover(conn: &mut Connection, now_ms: i64) -> Result<RecoveryRepo
 }
 
 /// Marks one unresolved accepted take recovered: capture never closed → `partial` with
-/// whatever prefix the spool holds; coverage never written → `partial` + `unknown` (R2c),
+/// whatever prefix the spool holds; coverage never written → `partial` + `unknown`,
 /// never `full`; output `pending` → `unconfirmed` with a `recovery` attempt
 /// (`crash_uncertain`; step 2 may already have settled a dangling attempt to `unconfirmed`).
 /// Returns false if the take's output had settled otherwise.

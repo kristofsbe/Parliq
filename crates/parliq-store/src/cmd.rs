@@ -41,7 +41,7 @@ pub enum StoreCmd {
     OnsetReported { take: TakeId, onset: OnsetReport },
     /// The capture axis closed. Coverage becomes mandatory here: a take that
     /// reaches pending/partial with no stored coverage is written as
-    /// `partial` + `unknown` (R2c), never `full`.
+    /// `partial` + `unknown`, never `full`.
     TakeClosed {
         take: TakeId,
         end: TakeEnd,

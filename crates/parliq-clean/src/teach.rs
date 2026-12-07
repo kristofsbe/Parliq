@@ -553,7 +553,7 @@ mod tests {
     fn heard_gate_lines() {
         let common = CommonWords::shipped();
         let cases = [
-            ("glido", "Glaido", HeardGate::Safe),
+            ("glido", "Gladeo", HeardGate::Safe),
             ("ruin", "Rune", HeardGate::Common),
             ("GPU", "GPUI", HeardGate::Acronym),
             ("omarchy", "Omarchy", HeardGate::Name),
@@ -565,7 +565,7 @@ mod tests {
             assert_eq!(got, want, "{heard} → {canonical}");
         }
         assert_eq!(
-            check_heard("glido", "Glaido", None, true, &common),
+            check_heard("glido", "Gladeo", None, true, &common),
             HeardGate::ForcedRisky
         );
         assert_eq!(

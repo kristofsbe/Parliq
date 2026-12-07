@@ -31,9 +31,8 @@ pub const ROLE: &str = "gguf";
 pub const LOCAL_FILE: &str = "local-file";
 
 /// `general.architecture` values the transcribe.cpp backend runs, with display names.
-/// Keep in step with transcribe-cpp 0.4.1 (the version the worker backend pins) and Hex's
-/// `custom_models::ARCHITECTURES` (anomalyco/hex@4c07a74, which lists the first six; its
-/// catalog also runs `granite_speech5_ctc`). A new family needs an adapter first.
+/// Keep in step with transcribe-cpp 0.4.1 (the version the worker backend pins). A new
+/// family needs an adapter first.
 pub const SUPPORTED_ARCHITECTURES: &[(&str, &str)] = &[
     ("parakeet", "Parakeet"),
     ("whisper", "Whisper"),
@@ -45,7 +44,7 @@ pub const SUPPORTED_ARCHITECTURES: &[(&str, &str)] = &[
 ];
 
 /// Families with no language input (their heads hear the language themselves); the others
-/// take a hint (Hex `takes_language_hint`).
+/// take a hint.
 const NO_HINT: &[&str] = &["parakeet", "gigaam", "granite_speech5_ctc"];
 
 /// How much of a file the header reader looks at: a speech model's header is mostly its
@@ -333,7 +332,7 @@ pub fn user_manifest(h: &GgufHeader, origin: &FileOrigin) -> Result<Manifest, Gg
         },
         download,
         capabilities: serde_json::json!({
-            // A user file streams only once an adapter qualifies it (Hex does the same).
+            // A user file streams only once an adapter qualifies it.
             "streaming": "none",
             "languages": languages,
             "auto_language_detect": h.lang_detect(),

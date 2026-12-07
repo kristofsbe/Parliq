@@ -1,4 +1,6 @@
 //! Compiled vocabulary and user replacement rules (07 §6.2.3).
+//!
+//! Adapted from Hex and Inlay (MIT); see THIRD-PARTY.md.
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use parliq_core::text::{TermId, UserRuleId};
@@ -445,8 +447,8 @@ mod tests {
         }
     }
 
-    // Protects the 07 §6.2.3 compile checks (Hex `vocabulary.rs` parity: < 2 alnum ignored,
-    // conflicts block Inlay-style chaining).
+    // Protects the 07 §6.2.3 compile checks (spellings under 2 alphanumerics are rejected; a
+    // spelling that is another term's name is an error, so replacements never chain).
     #[test]
     fn compile_checks() {
         let ok = Rules::compile(&[term(1, "Rune", &["ruin"])], &[]);
@@ -465,7 +467,7 @@ mod tests {
             [RulesError::TooShort { .. }]
         ));
         assert!(matches!(
-            errs(&[term(1, "Hex", &[]), term(2, "Inlay", &["hex"])], &[])[..],
+            errs(&[term(1, "Kite", &[]), term(2, "Inset", &["kite"])], &[])[..],
             [RulesError::SpellingIsAnotherTerm { .. }]
         ));
         let rule = |id, from: &str, to: &str| UserRuleSpec {

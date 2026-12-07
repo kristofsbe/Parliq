@@ -678,7 +678,7 @@ fn run_tap(
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, timeout, false);
         shared.flush_pending();
         // macOS normally sends a "tap disabled" event, but a tap can also end up disabled
-        // with no event at all (Hex 7737701), which left the talk key dead until a
+        // with no event at all, which left the talk key dead until a
         // restart. A cheap poll on the thread that already wakes every 0.5 s catches it.
         if checked.elapsed() >= TAP_HEALTH_EVERY {
             checked = std::time::Instant::now();

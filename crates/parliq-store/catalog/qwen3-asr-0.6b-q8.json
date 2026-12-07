@@ -89,12 +89,12 @@
         "percent": 7.57,
         "language": "zh",
         "dataset": "FLEURS test",
-        "source": "transcribe.cpp benchmark record (7045d1c, legacy-published), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "transcribe.cpp benchmark record (7045d1c, legacy-published)"
       }
     ],
     "speed": {
       "realtime": "~16x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+      "source": "Hex project catalog (MIT); upstream figure, hardware and method not recorded"
     },
     "source_url": "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/tree/e4e16599b900eb0cb36e524514756bb92eb092b7"
   }

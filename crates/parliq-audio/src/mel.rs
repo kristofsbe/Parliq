@@ -11,7 +11,7 @@
 //! matches an `f64` reference to `< 1e-4` (the 05 parity rule); the bundled Core ML
 //! preprocessor computes the same graph in FP16 and is only a loose cross-check.
 //!
-//! Portable pure Rust (R2c): no allocation per frame after construction.
+//! Portable pure Rust: no allocation per frame after construction.
 
 use std::f64::consts::PI;
 

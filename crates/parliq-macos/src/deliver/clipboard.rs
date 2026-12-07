@@ -1,6 +1,7 @@
 //! The clipboard owner (06 · Clipboard transaction): snapshot on the snapshot worker,
-//! stage and restore on main. Adapted from Hex's staged paste and guarded restore
-//! (https://github.com/anomalyco/hex/blob/4c07a743dabbf999fad02ff882b428378067753e/src/paste/macos.rs#L342).
+//! stage and restore on main.
+//!
+//! Adapted from Hex (MIT); see THIRD-PARTY.md.
 
 use super::ffi::{self, Cf};
 use objc2::rc::Retained;
@@ -54,7 +55,7 @@ fn generation(pb: &NSPasteboard) -> ClipboardGeneration {
 
 /// File promises (Photos, Mail attachments, Finder drags): asking for one makes the
 /// source app write the file, possibly past the read deadline (a Draft), and a restored
-/// copy can't be fulfilled anyway, since Parliq owned the board in between (Hex e45e2a3).
+/// copy can't be fulfilled anyway, since Parliq owned the board in between.
 const FILE_PROMISE_FLAVORS: &[&str] = &[
     "com.apple.NSFilePromiseItemMetaData",
     "com.apple.pasteboard.promised-file-content-type",

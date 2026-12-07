@@ -52,12 +52,12 @@
         "metric": "wer",
         "percent": 1.6,
         "language": "en",
-        "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); dataset and conditions not recorded"
+        "source": "Hex project catalog (MIT); dataset and conditions not recorded"
       }
     ],
     "speed": {
       "realtime": "~163x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); upstream figure, hardware and method not recorded"
+      "source": "Hex project catalog (MIT); upstream figure, hardware and method not recorded"
     },
     "source_url": "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/tree/7e948f21b7bdbac698d3318db9d350f1096f3b6c"
   }

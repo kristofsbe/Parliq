@@ -7,8 +7,8 @@
 //! manifest's lead-in of zeros in front of each segment. Native transcribe.cpp streaming
 //! (Parakeet Unified, Nemotron 3.5) is not used yet: those models run segmented too.
 //!
-//! Per decode: the buffer is padded with zeros to at least [`MIN_DECODE_MS`] (Hex pads every
-//! Parakeet clip the same way; short clips otherwise lose words), the language hint is the
+//! Per decode: the buffer is padded with zeros to at least [`MIN_DECODE_MS`] (short Parakeet
+//! clips otherwise lose words), the language hint is the
 //! take's language when the manifest says the model accepts one (mapped through
 //! `decoder_config.gguf.language_map`), else the model's default language when it can't
 //! detect one, else none. A decode stopped for repetition or at its output cap keeps its
@@ -28,7 +28,7 @@ use transcribe_cpp as tc;
 pub const ADAPTER_ID: &str = "transcribe-cpp-gguf";
 pub const BACKEND: &str = "transcribe-cpp";
 
-/// Shortest buffer a decode gets (zeros appended), as Hex's `MINIMUM_PARAKEET_DURATION`.
+/// Shortest buffer a decode gets (zeros appended); shorter Parakeet clips drop words.
 pub const MIN_DECODE_MS: u32 = 1_500;
 const RATE: u64 = parliq_core::CANONICAL_RATE_HZ as u64;
 

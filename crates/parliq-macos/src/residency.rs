@@ -139,7 +139,7 @@ fn darwin_process_priority() -> i32 {
 }
 
 /// Inspects the inherited Darwin background policy and clears it if set, so the engine
-/// thread's user-interactive QoS isn't clamped to E-cores (Hex's finding, 04 §7.3).
+/// thread's user-interactive QoS isn't clamped to E-cores (04 §7.3).
 pub fn clear_background_policy() -> ProcessPolicy {
     let before = darwin_process_priority();
     if before == 0 {

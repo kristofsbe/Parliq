@@ -77,12 +77,12 @@
         "percent": 1.8,
         "language": "en",
         "dataset": "LibriSpeech test-clean",
-        "source": "transcribe.cpp's published conversion benchmark (021aa17d, CUDA, batch 8), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "transcribe.cpp's published conversion benchmark (021aa17d, CUDA, batch 8)"
       }
     ],
     "speed": {
       "realtime": "~33x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); Parakeet v3's figure (same speed on Hex's Vulkan GPU)"
+      "source": "Hex project catalog (MIT); Parakeet v3's figure (same speed on a Vulkan GPU)"
     },
     "source_url": "https://huggingface.co/handy-computer/parakeet-ultra-gguf/tree/a1539be1b849ea7463b88343e5277b373d0c4ea9"
   }

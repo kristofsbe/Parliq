@@ -1,8 +1,9 @@
 //! The AX worker (02 · threads; 06 steps 2 and 5, Verification): every AX call runs
 //! on this one thread with a 40 ms messaging timeout, never on main. Focused
 //! elements stay here in a generation-keyed table; other threads hold `AxFocusId`s.
-//! Bounded field checks adapt Inlay's `TextInserter.swift`
-//! (https://github.com/davis7dotsh/inlay/blob/738312067838b723ae89dfcceca4528ba7406e76/Sources/Inlay/System/TextInserter.swift#L239).
+//! Field checks are bounded.
+//!
+//! Adapted from Inlay (MIT); see THIRD-PARTY.md.
 
 use super::ffi::{self, Cf, cfstr, raw};
 use parliq_deliver::{AxFocusId, Observation};

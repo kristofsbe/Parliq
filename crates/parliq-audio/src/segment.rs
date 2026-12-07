@@ -24,8 +24,9 @@
 //! decided: a take whose fence is `F` uses exactly the cuts decided at `p ≤ F`, because a
 //! decode of `[0, F)` sees nothing after `F` (the release-time tail is `[last cut, F)`).
 //!
-//! The constants follow Hex's dictation pause segmenter (`src/transcription/pause_segmenter.rs`
-//! at 4c07a74: 3 s pieces, 600 ms pauses, 300 ms after 8 s), on Parliq's own speech gate.
+//! The constants (3 s minimum, 600 ms pauses, 300 ms once a segment passes 8 s) give each
+//! decode a few seconds of context while still cutting often enough in long holds that the
+//! release-time tail stays short.
 
 use crate::gate::{FRAME, SpeechGate, threshold};
 

@@ -73,7 +73,7 @@
   "card": {
     "speed": {
       "realtime": "~33x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); Parakeet v3's figure (same model plus one block)"
+      "source": "Hex project catalog (MIT); Parakeet v3's figure (same model plus one block)"
     },
     "source_url": "https://huggingface.co/TalkMate/fluid-speech-pro-gguf/tree/d59dc79f7e04715c5b0ba07f01106f71ebea97dc"
   }

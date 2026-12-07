@@ -8,21 +8,21 @@ sounds_like = ["oh marky", "o marchy"]
 
 [[term]]
 id = 2
-canonical = "Glaido"
-typed = "glaido"
+canonical = "Gladeo"
+typed = "gladeo"
 sounds_like = ["glido", "glade o"]
 
 [[term]]
 id = 3
-canonical = "Superwhisper"
-typed = "superwhisper"
-sounds_like = ["super whisper"]
+canonical = "Quietpad"
+typed = "quietpad"
+sounds_like = ["quiet pad"]
 
 [[term]]
 id = 4
-canonical = "Inlay"
-typed = "inlay"
-sounds_like = ["in lay"]
+canonical = "Inset"
+typed = "inset"
+sounds_like = ["in set"]
 
 [[term]]
 id = 5
@@ -44,21 +44,21 @@ sounds_like = ["ruin"]
 
 [[term]]
 id = 8
-canonical = "Sol 6.2 high"
-typed = "sol 6.2 high"
-sounds_like = ["sole six point two high", "soul six point two high"]
+canonical = "Rho 6.2 high"
+typed = "rho 6.2 high"
+sounds_like = ["row six point two high", "roe six point two high"]
 
 [[term]]
 id = 9
-canonical = "Opus 5.5 high"
-typed = "opus 5.5 high"
-sounds_like = ["opus five point five high"]
+canonical = "Atlas 5.5 high"
+typed = "atlas 5.5 high"
+sounds_like = ["atlas five point five high"]
 
 [[term]]
 id = 10
-canonical = "Gemini Neon high"
-typed = "gemini neon high"
-sounds_like = ["gemini neo high"]
+canonical = "Nova Neon high"
+typed = "nova neon high"
+sounds_like = ["nova neo high"]
 
 [[term]]
 id = 11
@@ -79,8 +79,8 @@ typed = "granola"
 
 [[term]]
 id = 14
-canonical = "Hex"
-typed = "hex"
+canonical = "Kite"
+typed = "kite"
 
 [[term]]
 id = 15

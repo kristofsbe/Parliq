@@ -53,12 +53,12 @@
         "percent": 19.85,
         "language": "ar",
         "dataset": "Author's Egyptian Arabic test (3,699 utterances)",
-        "source": "The model author's own evaluation, via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "The model author's own evaluation"
       }
     ],
     "speed": {
       "realtime": "~9x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); half Qwen3-ASR 0.6B on Hex's Vulkan GPU"
+      "source": "Hex project catalog (MIT); half Qwen3-ASR 0.6B on a Vulkan GPU"
     },
     "source_url": "https://huggingface.co/reomar15/QwenCleo-ASR-transcribe-cpp-GGUF/tree/08c66976a0496e1e3f1a88965eea123631e634fa"
   }

@@ -356,7 +356,8 @@ impl NemotronEngine {
         })
     }
 
-    /// A session; `bias` is `None` on warm-up probes (04 §8.3, Hex #1568).
+    /// A session; `bias` is `None` on warm-up probes, so a warm-up never primes the decoder
+    /// with vocabulary (04 §8.3).
     fn session(&self, bias: Option<&BiasContext>) -> Result<NemotronSession, EngineError> {
         let s = &self.shapes;
         let mut runner = self.runner()?;

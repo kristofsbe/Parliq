@@ -347,7 +347,7 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
                     },
                     None,
                 );
-                // 3. First content word (R2b): a repair at take start is emitted held.
+                // 3. First content word: a repair at take start is emitted held.
                 if first == Some(x[0]) {
                     c.push_held(
                         p,

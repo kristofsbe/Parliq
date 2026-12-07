@@ -223,12 +223,12 @@ mod tests {
     #[test]
     fn worked_example() {
         assert_eq!(key("glado"), "KLT");
-        assert_eq!(key("glaido"), "KLT");
+        assert_eq!(key("gladeo"), "KLT");
         assert_eq!(key("glide"), "KLT");
         let score = |span: &str, term: &str| {
             0.6 * similarity(&key(span), &key(term)) + 0.4 * similarity(span, term)
         };
-        assert!((score("glado", "glaido") - 0.933).abs() < 0.001);
-        assert!((score("glide", "glaido") - 0.867).abs() < 0.001);
+        assert!((score("glado", "gladeo") - 0.933).abs() < 0.001);
+        assert!((score("glide", "gladeo") - 0.867).abs() < 0.001);
     }
 }

@@ -102,7 +102,7 @@ fn measure(name: &str, iters: usize, mut f: impl FnMut()) {
 
 fn main() {
     let common = CommonWords::shipped()
-        .with(&["inlay", "hex", "granola", "rune", "ruin", "glide"])
+        .with(&["inset", "kite", "granola", "rune", "ruin", "glide"])
         .without(&["glado", "glido", "marky", "omarchy"]);
     let terms = lexicon();
     let (rules, _) = Rules::compile_with(&terms, &[], &common).unwrap();

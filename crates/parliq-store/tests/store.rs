@@ -510,7 +510,7 @@ fn writer_never_blocks_and_keeps_order_under_burst() -> R {
 
 // Protects 02b §Recovery rule 1 / 06 "Restart finds an unfinished accepted attempt":
 // after a crash, unresolved takes become Unconfirmed/CrashUncertain, are never offered
-// for automatic output or Paste Last, and missing coverage is `partial`+`unknown` (R2c).
+// for automatic output or Paste Last, and missing coverage is `partial`+`unknown`.
 #[test]
 fn recovery_after_crash_marks_unresolved_takes() -> R {
     use Step::*;

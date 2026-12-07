@@ -59,12 +59,12 @@
         "percent": 4.77,
         "language": "en",
         "dataset": "FLEURS test",
-        "source": "Hex's run of the transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), via anomalyco/hex@4c07a74 src/transcription/model_benchmarks.rs"
+        "source": "transcribe.cpp WER harness (7045d1c, Radeon 8060S Vulkan), measured by the Hex project (MIT)"
       }
     ],
     "speed": {
       "realtime": "~25x",
-      "source": "Hex catalog (anomalyco/hex@4c07a74, src/transcription/definitions.rs); measured on Hex's Vulkan GPU"
+      "source": "Hex project catalog (MIT); measured on a Vulkan GPU"
     },
     "source_url": "https://huggingface.co/17slever17/granite-speech-5.0-470m-turboctc-multilingual-GGUF/tree/62f64d9d5ad35989b06caf199cafe7155944a22b"
   }

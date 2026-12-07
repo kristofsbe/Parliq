@@ -51,11 +51,11 @@ pub fn lexicon() -> Vec<TermSpec> {
         .collect()
 }
 
-/// The shipped list plus `inlay hex granola rune ruin glide`, minus `glado glido marky
+/// The shipped list plus `inset kite granola rune ruin glide`, minus `glado glido marky
 /// omarchy` (07 §6.9.1 pinned commonness).
 pub fn pinned_common() -> CommonWords {
     CommonWords::shipped()
-        .with(&["inlay", "hex", "granola", "rune", "ruin", "glide"])
+        .with(&["inset", "kite", "granola", "rune", "ruin", "glide"])
         .without(&["glado", "glido", "marky", "omarchy"])
 }
 

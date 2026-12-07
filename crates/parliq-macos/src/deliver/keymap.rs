@@ -1,6 +1,7 @@
 //! The layout-correct paste key (06 step 3): the active layout's Command-layer key
-//! for `v`, via TIS and `UCKeyTranslate`, adapted from Hex `src/keyboard.rs`
-//! (https://github.com/anomalyco/hex/blob/4c07a743dabbf999fad02ff882b428378067753e/src/keyboard.rs#L94).
+//! for `v`, via TIS and `UCKeyTranslate`.
+//!
+//! Adapted from Hex (MIT); see THIRD-PARTY.md.
 //!
 //! **Thread:** main only (TIS/TSM); every function takes a `MainThreadMarker`.
 
