@@ -12,6 +12,8 @@ pub const AX_VALUE_CFRANGE: u32 = 4;
 pub const AX_OK: i32 = 0;
 /// `kPasteboardFlavorSystemTranslated`.
 pub const FLAVOR_SYSTEM_TRANSLATED: u32 = 1 << 8;
+/// `kPasteboardFlavorPromised`: the owner provides the data only when asked.
+pub const FLAVOR_PROMISED: u32 = 1 << 9;
 /// `badPasteboardFlavorErr`.
 pub const BAD_PASTEBOARD_FLAVOR: i32 = -25133;
 /// Carbon `cmdKey >> 8`: the UCKeyTranslate modifier state for the Command layer.

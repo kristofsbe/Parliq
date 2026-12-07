@@ -362,6 +362,21 @@ fn refresh_shortcuts_on_main(shared: Arc<Shared>) {
     });
 }
 
+/// Re-enables a disabled tap and tells the coordinator: the gesture can't trust its edges
+/// now. Runs on the tap thread (from the callback, or the health check in [`run_tap`]).
+fn reenable(s: &Shared, tap: &CFMachPort) {
+    CGEvent::tap_enable(tap, true);
+    s.pending_paste_last.store(false, Ordering::Release);
+    let now = crate::audio::ffi::now_ns();
+    s.offer(Edge::Invalidated, now);
+    // Reconcile physical key state so a key released while disabled doesn't leave
+    // HoldReducer stuck in WaitUp (review 2026-11-28 B7).
+    s.reconcile_key_state(now);
+}
+
+/// How often the tap thread checks that macOS hasn't disabled the tap without telling it.
+const TAP_HEALTH_EVERY: Duration = Duration::from_secs(2);
+
 unsafe extern "C-unwind" fn callback(
     _proxy: CGEventTapProxy,
     ty: CGEventType,
@@ -374,18 +389,11 @@ unsafe extern "C-unwind" fn callback(
     s.flush_pending();
     let pass = event.as_ptr();
     if ty.0 == TAP_DISABLED_BY_TIMEOUT || ty.0 == TAP_DISABLED_BY_USER_INPUT {
-        // Re-enable once and tell the coordinator: the gesture can't trust its edges now.
         let tap = s.tap.load(Ordering::Acquire);
         if let Some(tap) = NonNull::new(tap) {
             // SAFETY: the tap outlives its callbacks.
-            CGEvent::tap_enable(unsafe { tap.as_ref() }, true);
+            reenable(s, unsafe { tap.as_ref() });
         }
-        s.pending_paste_last.store(false, Ordering::Release);
-        let now = crate::audio::ffi::now_ns();
-        s.offer(Edge::Invalidated, now);
-        // Reconcile physical key state so a key released while disabled doesn't leave
-        // HoldReducer stuck in WaitUp (review 2026-11-28 B7).
-        s.reconcile_key_state(now);
         return pass;
     }
     // SAFETY: the event is valid for the duration of the callback.
@@ -662,11 +670,30 @@ fn run_tap(
     rl.add_source(Some(&src), unsafe { kCFRunLoopCommonModes });
     CGEvent::tap_enable(&tap, true);
     let _ = ready.send(Ok(()));
+    let mut checked = std::time::Instant::now();
+    let mut found_disabled = false;
     while !stop.load(Ordering::SeqCst) {
         let timeout = if shared.has_pending() { 0.01 } else { 0.5 };
         // SAFETY: CoreFoundation mode constant.
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, timeout, false);
         shared.flush_pending();
+        // macOS normally sends a "tap disabled" event, but a tap can also end up disabled
+        // with no event at all (Hex 7737701), which left the talk key dead until a
+        // restart. A cheap poll on the thread that already wakes every 0.5 s catches it.
+        if checked.elapsed() >= TAP_HEALTH_EVERY {
+            checked = std::time::Instant::now();
+            if CGEvent::tap_is_enabled(&tap) {
+                found_disabled = false;
+            } else if !found_disabled {
+                found_disabled = true;
+                tracing::warn!("hotkey tap found disabled without an event; re-enabling");
+                reenable(shared, &tap);
+            } else {
+                // Still disabled (e.g. a revoked grant): keep trying, quietly, without
+                // interrupting the coordinator again every check.
+                CGEvent::tap_enable(&tap, true);
+            }
+        }
     }
     // Teardown order matters (S9): a tap left enabled while its loop stops sits in the
     // event path and WindowServer drops what it routes there. Disable, remove, invalidate.
