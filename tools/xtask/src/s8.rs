@@ -273,7 +273,7 @@ mod tests {
     fn redacts_owner_name_and_bluetooth_address() {
         let mut r = json!({
             "device_name": "Alex\u{2019}s AirPods Pro",
-            "devices": [{ "name": "Sam's AirPods", "uid": "2C-32-6A-C5-22-71:input" },
+            "devices": [{ "name": "Sam's AirPods", "uid": "AA-BB-CC-00-00-01:input" },
                         { "name": "MacBook Pro Microphone", "uid": "BuiltInMicrophoneDevice" }],
             "note": "route 00:1A:2B:3C:4D:5E changed",
         });

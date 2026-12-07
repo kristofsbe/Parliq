@@ -1,7 +1,5 @@
 # AGENTS.md: Parliq
 
-This is the starter for the new repo. Copy it to the repo root (the whole planning folder goes to `docs/plan/`) and keep it current.
-
 ## What this is
 Parliq is a local voice dictation app written in Rust. v1 targets macOS (milestones M0–M6); the code is portable from M0 so Windows (M7) and Linux (M8) ports follow:
 - hold a key, wait for the bubble to say **listening** (instant when the mic is warm), speak, release, and the text is pasted into the focused app;
@@ -53,6 +51,7 @@ If the code and the spec disagree, fix one of them in the same change. Record ne
 - **Privacy.**
   - No cloud anything: no network calls except explicit model downloads from pinned URLs with SHA-256 checks (the compiled-in catalog, and Hugging Face files the user added, pinned to a commit when added), plus the Hugging Face metadata calls an add makes (revision lookup, file listing, one header range read). Only Hugging Face links can be added; other models come in as files from disk (ADR-111 "models from Hugging Face").
   - No telemetry.
+  - The repo is public: no tokens, keys, passwords or IP addresses in files or commit messages.
   - No LLM rewriting.
 - **Never lose the first word** (accepted gestures).
   - The HUD shows `listening` only when real samples from the selected mic are flowing and the pre-roll ring covers them. Every sample from then on is in the take.

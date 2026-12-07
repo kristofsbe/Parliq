@@ -53,7 +53,7 @@ Hand the whole folder to a new thread or project and start at milestone M0.
 | What to do first | [12 Spikes](12-spikes.md), [14 Milestones](14-milestones.md) |
 | Look and feel | [13 UI & design](13-ui-design.md) |
 | Later | Windows and Linux ports ([14 M7/M8](14-milestones.md)), then [11 v2 extensions](11-v2-extensions.md) |
-| Working agreement for the coding agent | [AGENTS.md](../AGENTS.md) |
+| Working agreement for the coding agent | [AGENTS.md](../../../AGENTS.md) |
 
 ## Status of the numbers
 - **Measured on this M1 Pro:** the UI spike numbers only (fixture apps, not the real agent) ([S-ui-spike](../_reviews/S-ui-spike.md)).
