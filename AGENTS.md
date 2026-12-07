@@ -7,7 +7,7 @@ Parliq is a local voice dictation app written in Rust. v1 targets macOS (milesto
 - English first, Belgian Dutch optional;
 - local models only.
 
-It's a personal side and portfolio project:
+Project terms:
 - MIT licence, public source;
 - no releases, no notarization, no outside contributors.
 

@@ -42,7 +42,7 @@ Fast local voice dictation for macOS, written in Rust. Hold a key, wait for the 
 
 ## Status and platforms
 
-Parliq is a personal side and portfolio project under the MIT licence: public source, no prebuilt releases, and no notarised binaries.
+Parliq is MIT-licensed source you build yourself: no prebuilt releases and no notarised binaries.
 
 - **Built (macOS, Apple silicon):** Milestones M0–M5 and M6b are implemented—hold-to-talk and latched dictation, Core ML streaming on the Neural Engine, resident `parliq-worker` support for GGUF models (`transcribe.cpp`) with pause-segmented decoding, model switching and Hugging Face/disk imports, guarded cleanup (`parliq-clean`) with custom vocabulary and teach-from-history, Studio (`History`, `Vocabulary`, `Labs`, `Settings`, onboarding, stale-grant repair), the Labs model bench and Cleanup A/B, the floating editor (`⌃⌥E`), optional display-only realtime preview (`⌃⌥R`), open-at-login (`SMAppService`), and idle-safe local install/update (`cargo xtask update`).
 - **Still open (M6a proof and owner checks):** The full baseline speed, footprint, and energy (`powermetrics`) gates still need to be run and recorded on a MacBook Pro M1 Pro (the performance baseline); the Numbers table below currently comes from a Mac mini M4 build host and is marked preliminary. Manual IME, VoiceOver, login-item, and update checks remain on the checklist, and post-v1 items (Belgian Dutch cleanup and model selection, `whisper.cpp` worker backend, suggestions inbox, re-run version history) are deferred.

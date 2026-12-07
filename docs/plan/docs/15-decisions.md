@@ -20,11 +20,11 @@ When a spike settles something during the build, add a new record instead of rew
 - **Decision:** v1 is hold-to-talk dictation on Apple Silicon macOS, with local models only.
 - **Not doing:** no cloud ASR or LLMs, no iOS, no Windows or Linux, and no editor, terminal or remote-session integrations.
 - **v2:** meetings and local file transcription, with their seams designed in from M1 ([11](11-v2-extensions.md)).
-- **Why:** it's a focused portfolio project, and the user doesn't want the support burden.
+- **Why:** a focused scope, and no support burden.
 
 ### ADR-002 · No releases, no notarization, no contributors (User)
 - **Decision:** public MIT source that you build yourself. Signing uses a stable self-signed identity, with the free Personal Team as fallback ([08](08-platform-build.md)). No paid Apple Developer account.
-- **Why:** it's a side project for demos; others can fork it.
+- **Why:** no distribution or support burden; others can fork it.
 
 ### ADR-003 · Brain dumps are the main input; correct words beat polish (User + HIVE study)
 - **Decision:** the target text is vague English prompts and brain dumps to agents and people.
@@ -51,13 +51,13 @@ When a spike settles something during the build, add a new record instead of rew
 
 ### ADR-007 · Cargo workspace of small crates (Accepted)
 - **Decision:** a workspace instead of one package. Use a crate only where it enforces a real boundary: platform-free core and cleanup, optional backends, the Studio-only UI toolkit ([02](02-architecture.md#workspace-and-public-api)).
-- **Why:** dependency isolation (Rune only in Studio, backends only in the worker), clarity for a portfolio repo, and fast tests for pure crates.
+- **Why:** dependency isolation (Rune only in Studio, backends only in the worker), a readable layout, and fast tests for pure crates.
 - **Positions:** A1 (Sol) first suggested a single package. All three agreed on a workspace in round C.
 
 ### ADR-008 · Pragmatic dependencies, our own core pipeline (User)
 - **Decision:** use good crates where they save time: the objc2 family, rusqlite, serde, aho-corasick, Unicode crates, Rune.
 - **What we write ourselves:** the hotkey reducer, audio timeline and release fence, spool, mel front end, tokenizer, TDT decoder, streaming orchestration, cleanup and guards, delivery transaction, history model and Labs scoring.
-- **Why:** the user chose "pragmatic like Hex" over near-zero dependencies. The core pipeline is where Parliq's identity and portfolio value live.
+- **Why:** the user chose "pragmatic like Hex" over near-zero dependencies. The core pipeline is where Parliq's identity lives.
 
 ### ADR-009 · Event tap on its own CFRunLoop thread (Accepted)
 - **Decision:** a dedicated user-interactive thread. The callback only does constant-time bookkeeping. Pasteboard, TIS and UI stay on main ([06](06-delivery.md)).

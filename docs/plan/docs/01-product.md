@@ -37,8 +37,8 @@ The readers are mostly coding agents, which understand rough text fine.
 
 **The job.** Brain dump → correct words in the focused Mac app, fast. "Correct" ranks above "polished".
 
-**Also a portfolio piece.** A reader of the public repo (MIT, built from source, no releases) should come away with three facts:
-1. This person can do real-time Rust plus objc2/Core ML interop.
+**What the repo shows.** A reader of the public repo (MIT, built from source, no releases) should come away with three facts:
+1. Real-time Rust with objc2 and Core ML interop works here.
 2. Every claim has a number next to it.
 3. The text pipeline is a typed, tested, explainable system, not a pile of regexes.
 
