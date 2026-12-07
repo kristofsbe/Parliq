@@ -476,7 +476,7 @@ Every stage reads the **current view** and emits patches **in source coordinates
      - `COMMON`: folded word in the common-20k list (§6.10).
      - `LOW_CONF`: the aligned word confidence is `< cfg.low_conf`.
      - `FILLER_FORM`: one of the filler words in lowercase or first-letter-capital form.
-6. **Sentence ends.** A sentence ends at `.`, `!`, `?` or `…` followed by whitespace or end of text, or at `\n`. A run of closers (`...`, `?!`) is one end. Exceptions: a `.` after the abbreviations `e.g. i.e. etc. vs. mr. mrs. ms. dr. st. approx. incl.` (case-insensitive), a `.` inside a `Code` token, and the `.`/`)` of a line-leading list marker (`1. ship it` is one sentence). **Sentence count** (G7c) is the number of non-empty segments between ends; a trailing fragment without a terminal mark counts as one.
+6. **Sentence ends.** A sentence ends at `.`, `!`, `?` or `…` followed by whitespace or end of text, or at `\n`. A run of closers (`...`, `?!`) is one end. Exceptions: a `.` after the abbreviations `e.g. i.e. etc. vs. mr. mrs. ms. dr. st. approx. incl. a.m. p.m. u.s.` (case-insensitive; so `10 a.m., then lunch` is one sentence, and a sentence that really ends on `a.m.` simply runs on, as with `etc.`), a `.` inside a `Code` token, and the `.`/`)` of a line-leading list marker (`1. ship it` is one sentence). **Sentence count** (G7c) is the number of non-empty segments between ends; a trailing fragment without a terminal mark counts as one.
 7. **Protection map.** Build it per §6.2.4.
 
 ### S1 · Reserved (removed in R2)
@@ -504,15 +504,17 @@ Span and replacement:
 - At text or line start: the filler, its trailing `,` / `…` / `...`, and the following whitespace.
 - Elsewhere: the whitespace before the filler, the filler, and its trailing `,` / `…` / `...`. The following whitespace stays.
 - If the next non-space char after the span is a closer (`. , ; : ! ? ) ] ” …`), **or the span reaches the end of the text**, the span also covers a `,` immediately before the filler. This is Hex's `trim_end(out, [','])`, so "work, um." becomes "work." and "Well, um" becomes "Well".
+- **Comma pair after a glue word** (Hex d9d0f26). If the filler has its own `,`, the `,` before it directly follows a closed-class word that can't end a clause (`FILLER_GLUE`: articles, determiners, prepositions, be/auxiliaries, modals), and the word after the span starts lowercase and isn't a clause starter (`CLAUSE_START`: subject pronouns, `and but or so yet then`, wh-words, `if because although though unless while`), the span also covers that leading `,`. So "to be, uh, really cheap" → "to be really cheap" and "on the, uh, third floor" → "on the third floor", while "If we need to, um, we can ship" keeps its comma.
+- **Meant, not hesitated** (Inlay cf3e207). A filler-form word is left alone when it's `uh` before `oh`/`huh` ("uh oh", "uh huh"), when it directly follows `word`, `spell` or `literal` ("the word um"), or when it follows `say`/`type` and ends the sentence ("people pause and say uh."). The same test is part of `filler.<w>` validation.
 
 A filler span never includes whitespace or a `,` that an earlier patch (an S2 command, an earlier filler or stutter) already owns; that part is simply left out of the span, and a filler whose preceding whitespace is owned takes the text-start form.
 
 The sentence-start capital passes on automatically, because S8 capitalises sentence starts in Light. "Like", "you know", "I mean", "kind of", "so", "well", "basically" and "actually" are **never** fillers.
 
-**(b) Function-word stutter.** An immediate repeat of the same token (case-insensitive) from the set `the a an i to of and we you my it in on is`, separated by nothing but whitespace, one `,` directly after the first copy, or closed-set fillers with their own `,`/`…`. The stage reads the current view, so `the um the bubble` is a stutter; (b) is evaluated before (a), and its deletion covers the filler. Rule `dup.<word>`, `Deletion`, `authority = Rule`.
+**(b) Function-word stutter.** An immediate repeat of the same token (case-insensitive) from the set `the a an i and we`, separated by nothing but whitespace, one `,` directly after the first copy, or closed-set fillers with their own `,`/`…`. The stage reads the current view, so `the um the bubble` is a stutter; (b) is evaluated before (a), and its deletion covers the filler. Rule `dup.<word>`, `Deletion`, `authority = Rule`.
 - The span is the **later** occurrence plus the separator before it (R2c), so the **first origin survives**. "The the bubble" → "The bubble" keeps the first `The`; "I I I think" keeps the first `I`. Fixtures assert the surviving token's source offset for doubles and triples.
 - Triples apply twice (each later copy is deleted).
-- Never content words ("really really"), never `that that`, `had had`, `no no`.
+- Never content words ("really really"), never `that that`, `had had`, `no no`. Prepositions, `is`, `it`, `my` and `you` were dropped from the set (Hex d5ba195) because they repeat in fluent speech: "pushed to to test", "turn it on on Monday", "what it is is", "I told you you were right", "my my" (C144–C146).
 - Never if either token is protected.
 
 ### S4 · Self-repair
@@ -539,6 +541,7 @@ Outcomes, checked **in this order** (first match wins):
 2. **Negation difference** (Inlay `isLocalizedRepair`, third case). For n = 1, 2, 3: let Xₙ be the n tokens before SEP_L and Yₙ the n tokens after SEP_R (no class requirement). If Xₙ and Yₙ are word-equal after canonicalisation (§6.5) and removing `NOT`, and differ by a negation, emit the patch (span Xₙ start up to Yₙ start) **already held**, as `HeldBack { by: Refusal(repair.negation_diff) }`. Example: "can, sorry, can't" (n = 1). The source stays, and the user can apply it from the popover. Its `Reason::Repair` carries `class = NegationDiff`.
 3. **First content word** (R2b). If step 4 would emit (same class, no pronoun in X) and X would start at the take's first content origin (§6.5 G0), emit the patch **already held** as `HeldBack { by: Refusal(repair.first_word) }`. Example: `Sol, sorry, Opus should review this.` at take start stays as said (C128); the user can apply it from the popover.
 4. **Same class** (table above), and X contains no pronoun: emit one `Deletion` patch.
+   - **Negation before X** (Hex b155394): if the token right before X is a word containing a negation, the patch is emitted **already held** as in step 2 (`Refusal(repair.negation_diff)`), because the `not` would land on Y: "Not Tuesday, sorry, Wednesday" must not become "Not Wednesday" (C151). G2 can't catch it since the negation survives. "is not on Tuesday, sorry, Wednesday" still applies (C152).
    - Span: X start up to Y start (it removes `X SEP CUE SEP`).
    - Fields: `rule = repair.typed`, `authority = Verified`, `reason = Repair { abandoned: X span, cue, class }`.
 5. Otherwise (X or Y outside the table, classes differ, or X contains a pronoun): refuse silently.
@@ -693,6 +696,7 @@ A **number run** is a maximal run of words from the grammar's lexicon, with `and
 **Rules:**
 1. **One value or nothing.** A run is converted only if it parses as **exactly one** value of one kind. A run that would split into ≥ 2 numbers stays words. Examples: `three thirty`, `one two three four`, `twenty twenty four` without a year cue.
 2. **Ranges and approximations stay words.** A run directly followed by `or`, `to`, `through` or `-` plus another number word stays words. So does a run directly preceded by `<number word> (or|to|through)`. Examples: `one or two`, `five to ten`, `a hundred and twenty one or two`.
+2b. **Spoken ordinals stay words** (Hex 67507b8). A run whose last word is a tens word directly followed by a unit ordinal `first … ninth`, or a run whose trimmed trailing `and` is followed by one, stays words: "the twenty first of March", "our thirty fifth release", "two hundred and first" would otherwise come out as `20 first` (C148–C149). "a twenty second timeout" stays words too; "twenty seconds" still converts (C150).
 3. **Small cardinals stay words** (value < 10), except inside decimals and percents. This also covers pronoun `one` ("no one", "the one", "one of").
 4. **Bare magnitudes stay words.** `a hundred`, `one thousand`, `a million`, i.e. a magnitude word with only `a`/`one` before it and nothing after it in the run.
 5. **Skipped spans.** Ordinals (`first`), fractions (`half`), times, negative numbers (`minus five`), anything inside `Quote`, `Code` or `Term`, and anything an S5 match covers.
@@ -1144,7 +1148,7 @@ Notation:
 |---|---|---|---|---|---|
 | C01 | L | `Use the smaller model for the bubble.` | — | *unchanged* | identity path, 0 patches, `Cow::Borrowed` |
 | C02 | L | `Um, so I think Whisper is way too big for what I need.` | — | `So I think Whisper is way too big for what I need.` | `filler.um`, `style.sentence_case` |
-| C03 | L | `I want the bubble to be, uh, really cheap when its idle.` | — | `I want the bubble to be, really cheap when its idle.` | `filler.uh` (one comma survives, Hex parity); ASR's `its` kept |
+| C03 | L | `I want the bubble to be, uh, really cheap when its idle.` | — | `I want the bubble to be really cheap when its idle.` | `filler.uh`; `be` is a glue word, so the comma pair goes with the filler (Hex d9d0f26); ASR's `its` kept |
 | C04 | L | `So, uh... the thing is, um, it should just work.` | — | `So, the thing is, it should just work.` | `filler.uh`, `filler.um` |
 | C05 | L | `Er, ER visits are not the use case.` | — | `ER visits are not the use case.` | `filler.er`; all-caps `ER` survives; G2 ✓ |
 | C06 | L | `The umbrella term here is cleanup, not rewriting.` | — | *unchanged* | `umbrella` isn't a filler; identity |
@@ -1335,6 +1339,20 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 | C139 | L | `Ghostty renders the terminal on the GPU.` (term `GPUI`) | — | *unchanged* | `GPU` is an ASR acronym, which the S6 gate treats like a common word (S2c finding: it snapped to `GPUI`); identity path |
 | C140 | L | `Our ghost story kept the kids awake.` (term `Ghostty`) | — | *unchanged* | `ghost` is common (SCOWL level 20 in the shipped list), so the S6 gate never proposes `Ghostty` (S2c finding on the term-free set); identity path |
 | C141 | L | `We should ship hex and inlay today.` | rule `hex and inlay → stuff` | *unchanged* + `◆1` | the user rule would lose two names; G3(a) reports them in ledger order, so the held `[dict.user_rule, G3]` always reads `would lose the name Hex` (bug: G3 grouped the ledger in a hash map, so the detail alternated between `Hex` and `Inlay` from run to run) |
+| C144 | L | `The repo I pushed to to test it is private.` | — | *unchanged* | `to` isn't in the dup set (Hex d5ba195) |
+| C145 | L | `Turn it on on Monday, what it is is a plain state machine.` | — | *unchanged* | `on`, `is` aren't in the dup set |
+| C146 | L | `I told you you were right.` | — | *unchanged* | `you` isn't in the dup set |
+| C147 | L | `We we should check the, the metrics and and ship it.` | — | `We should check the metrics and ship it.` | `dup.we`, `dup.the`, `dup.and` (control for C144–C146) |
+| C148 | L | `Move it to the twenty first of March.` | — | *unchanged* | S7 2b: tens word before an ordinal (Hex 67507b8) |
+| C149 | L | `It is our thirty fifth release, we are two hundred and first in line.` | — | *unchanged* | S7 2b, both forms |
+| C150 | L | `twenty seconds later it crashed` | — | `20 seconds later it crashed.` | plural unit still converts (control for C148) |
+| C151 | L | `Ship it not Tuesday, sorry, Wednesday.` | — | *unchanged* + `◆1` | S4 negation before X: held `[repair.typed, Refusal]` (Hex b155394) |
+| C152 | L | `The meeting is not on Tuesday, sorry, Wednesday.` | — | `The meeting is not on Wednesday.` | `repair.typed`; the negation isn't directly before X (control for C151) |
+| C153 | L | `Uh oh, the build is red and he said uh huh.` | — | *unchanged* | S3(a) meant fillers (Inlay cf3e207) |
+| C154 | L | `Type the word um here.` | — | *unchanged* | S3(a) mentioned filler |
+| C155 | L | `Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday.` | — | *unchanged* | S0 abbreviations `a.m. p.m. u.s.` (Hex 104a9f1) |
+| C156 | L | `We can, uh, ship today from the, um, third floor.` | — | `We can ship today from the third floor.` | S3(a) comma pair after a glue word (Hex d9d0f26) |
+| C157 | L | `If we need to, um, we can ship, uh, and then rest.` | — | `If we need to, we can ship, and then rest.` | clause starters keep the comma (control for C156) |
 
 **Re-verification record (round E).** Every case C01–C77 was re-run by hand against the corrected rules in §6.3–§6.5. Corrections: C20 (records its near-miss suggestion), C25 (fires list), C55 (target name, G5 checks), C70, C72, C74, C75 (held entry and `◆1` made explicit), C73 (injection class, so the G5(b) policy is what catches it), C76 (three injections, culprits found from unaligned words), C77 (fixture sentence length, so G5(c) holds). Rule fixes that changed a case's *reasoning* but not its expected text: C04 (current-view sentence starts), C22 and C26 (G3 ledger), C37 (QUANT `percent` consumed by S7), C48 (S4 outcome order), C53 and C55 (validated command spans leave `src′`), C66 (`dont` is NEG on both sides). No case's expected text contradicts its own guards any more.
 
@@ -1344,7 +1362,7 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 
 **R2c record.** C90 drops the comma-mode joiner `and` (a final `or` holds the list); C123's note records that the command's `.` is consumed. C129–C136 are new (punctuated ≥ 3-label span, a firing `LeadIn`, `end list` and `new paragraph` terminators, labels followed by `.`, the pinned `bullet points. a, b, c.` case, and stutter survivor offsets).
 
-**Live totals (the one place they're stated; other docs refer here):** 138 live cases (C01–C141 minus C52, C86, C88), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
+**Live totals (the one place they're stated; other docs refer here):** 152 live cases in this table (C01–C141 and C144–C157, minus C52, C86, C88; the suite also carries the review cases C142–C143, so `tests/cases.rs` counts 154), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
 - **`cleanup-full`**: every live case. It runs in `cargo test -p parliq-clean` and gates every change to the crate.
 - **`cleanup-fast`**: C01–C40 plus C46, C48, C53, C67, C69, C78, C81, C82, C90, C96, C105, C110, C121, C127 and C135, so the quick Labs A/B gate also covers repair, commands, a user-rule hold, G7, the hold-back ladder, one list, one non-list enumeration, an agent instruction that must stay prose, a list followed by prose, the first-word guard and the stutter first-origin rule. (This replaces the round-C name `cleanup-40`.)
 
@@ -1353,7 +1371,7 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 1. **Idempotence.** `clean(clean(x).text) == clean(x).text` for Light and AIT (with `Standalone`). Join is excluded because a second pass would see different context.
 2. **Identity.** A Verbatim take with a `Standalone` target returns `Cow::Borrowed`.
 3. **No chaining.** For any rules `a → b` and `b → c`, input `a` gives `b`, never `c`.
-4. **Filler fuzz.** Insert ` um` / ` uh`, optionally followed by the filler's own `,` (never a preceding comma, which Parliq keeps by design, C03), at random word boundaries of clean sentences (no stutter already in them), then run Light. The result equals the Light output of the original sentence.
+4. **Filler fuzz.** Insert ` um` / ` uh`, optionally followed by the filler's own `,` (never a preceding comma, and never right after a word's own `,`: S3(a) takes a leading comma with the filler after a glue word, C03, C156), at random word boundaries of clean sentences (no stutter already in them), then run Light. The result equals the Light output of the original sentence.
 5. **Negation invariance.** For any input and any config, the canonical negation sequence of `text` equals that of `src′`.
 6. **Number invariance.** For any input, `numbers(text) == numbers(src′)`, outside term masks.
 7. **Render integrity.** Re-tokenizing `text` always yields origins for every byte (G0 never reports a render bug on generated inputs).

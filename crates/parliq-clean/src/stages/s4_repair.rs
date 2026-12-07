@@ -272,6 +272,19 @@ pub(crate) fn outcome(doc: &Doc, rules: &Rules, s: &Shape) -> Outcome {
     if has_pronoun(doc, &xr) {
         return Outcome::None;
     }
+    // A negation right before X would land on Y: "Not Tuesday, sorry, Wednesday" must not
+    // become "Not Wednesday". G2 can't see it (the `not` stays), so it's refused here, held.
+    if doc.prev_content(xr[0]).is_some_and(|p| {
+        doc.toks[p].kind == TokKind::Word
+            && canon::words(doc.text(p), None)
+                .iter()
+                .any(|w| canon::is_negation(w))
+    }) {
+        return Outcome::NegationDiff {
+            x: xr,
+            y_start: s.y_start,
+        };
+    }
     Outcome::Repair {
         x: xr,
         y: yr,

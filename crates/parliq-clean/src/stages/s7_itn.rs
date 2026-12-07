@@ -12,6 +12,21 @@ fn gwords(s: &str) -> Vec<String> {
     fold_word(s).split('-').map(str::to_string).collect()
 }
 
+fn is_unit_ordinal(w: &str) -> bool {
+    matches!(
+        w,
+        "first"
+            | "second"
+            | "third"
+            | "fourth"
+            | "fifth"
+            | "sixth"
+            | "seventh"
+            | "eighth"
+            | "ninth"
+    )
+}
+
 pub(super) fn run(cx: &Ctx, c: &mut Content) {
     let doc = cx.doc;
     let n = doc.toks.len();
@@ -99,6 +114,19 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
             && (matches!(w(x), "or" | "to" | "through") || doc.text(x) == "-")
             && is_num_word(after_next)
         {
+            continue;
+        }
+        // 2b. Spoken ordinals stay words: a tens word before `first`…`ninth` ("the twenty
+        // first of March", "our thirty fifth release"), and a trimmed `and` before one ("two
+        // hundred and first"), would otherwise come out half digits ("20 first").
+        let ordinal = |k: Option<usize>| k.is_some_and(|k| is_unit_ordinal(w(k)));
+        let tens = refs.last().is_some_and(|l| {
+            matches!(
+                *l,
+                "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety"
+            )
+        });
+        if (tens && ordinal(next)) || (next.is_some_and(|x| w(x) == "and") && ordinal(after_next)) {
             continue;
         }
         let prev = doc.prev_content(first);

@@ -23,10 +23,32 @@ pub(crate) fn has(set: &[&str], w: &str) -> bool {
 /// S3 closed filler set (Hex `filler_words.rs`).
 pub(crate) const FILLERS: &[&str] = &["ah", "er", "erm", "uh", "uhh", "um", "umm"];
 
-/// S3(b) function-word stutter set.
-pub(crate) const DUP_SET: &[&str] = &[
-    "a", "an", "and", "i", "in", "is", "it", "my", "of", "on", "the", "to", "we", "you",
+/// S3(b) function-word stutter set: only words that can't repeat side by side in fluent
+/// speech. Prepositions, `is`, `it`, `my` and `you` stay out ("pushed to to test", "turn
+/// it on on Monday", "what it is is", "I told you you were right", "my my").
+pub(crate) const DUP_SET: &[&str] = &["a", "an", "and", "i", "the", "we"];
+
+/// S3(a) words before a `, filler,` whose leading comma goes with the filler: closed-class
+/// words that can't end a clause (articles, determiners, prepositions, be/auxiliaries,
+/// modals), so "to be, uh, really cheap" reads "to be really cheap" (Hex d9d0f26).
+pub(crate) const FILLER_GLUE: &[&str] = &[
+    "a", "about", "am", "an", "any", "are", "at", "be", "been", "being", "between", "by", "can",
+    "could", "did", "do", "does", "each", "every", "for", "from", "had", "has", "have", "her",
+    "his", "in", "into", "is", "it's", "its", "may", "might", "must", "my", "of", "on", "onto",
+    "our", "over", "shall", "should", "some", "the", "their", "these", "this", "those", "through",
+    "to", "under", "was", "were", "will", "with", "would", "your",
 ];
+
+/// S3(a) words that start a clause: a `, filler,` before one keeps its leading comma ("If we
+/// need to, um, we can ship").
+pub(crate) const CLAUSE_START: &[&str] = &[
+    "although", "and", "because", "but", "he", "how", "i", "if", "it", "or", "she", "so", "then",
+    "they", "though", "unless", "we", "what", "when", "where", "which", "while", "who", "why",
+    "yet", "you",
+];
+
+/// S3(a) words after which a filler is the word being talked about ("the word um").
+pub(crate) const FILLER_MENTION: &[&str] = &["literal", "spell", "word"];
 
 /// S2 determiner block.
 pub(crate) const DETERMINERS: &[&str] = &[
@@ -73,7 +95,7 @@ pub(crate) const QUANT: &[&str] = &[
 
 /// S0 abbreviations whose `.` doesn't end a sentence (without the final dot, lowercase).
 pub(crate) const ABBREVIATIONS: &[&str] = &[
-    "approx", "dr", "e.g", "etc", "i.e", "incl", "mr", "mrs", "ms", "st", "vs",
+    "a.m", "approx", "dr", "e.g", "etc", "i.e", "incl", "mr", "mrs", "ms", "p.m", "st", "u.s", "vs",
 ];
 
 pub(crate) const WEEKDAYS: &[&str] = &[
@@ -267,6 +289,9 @@ mod tests {
         let sets: &[(&str, &[&str])] = &[
             ("FILLERS", FILLERS),
             ("DUP_SET", DUP_SET),
+            ("FILLER_GLUE", FILLER_GLUE),
+            ("CLAUSE_START", CLAUSE_START),
+            ("FILLER_MENTION", FILLER_MENTION),
             ("DETERMINERS", DETERMINERS),
             ("NEG", NEG),
             ("QUANTIFIERS", QUANTIFIERS),

@@ -28,7 +28,7 @@ applied = ["filler.um", "style.sentence_case"]
 id = "C03"
 fast = true
 input = "I want the bubble to be, uh, really cheap when its idle."
-expect = "I want the bubble to be, really cheap when its idle."
+expect = "I want the bubble to be really cheap when its idle."
 applied = ["filler.uh"]
 
 [[case]]
@@ -1037,3 +1037,98 @@ id = "C143"
 input = "meet me at the café"
 expect = "Meet me at the café."
 applied = ["style.sentence_case", "style.final_period"]
+
+# ── 2026-12-07: lessons from Hex/Inlay since the 2026-11-25 pin ───────────────────────
+
+# Hex d5ba195: prepositions, `is`, `it`, `my` and `you` repeat legitimately; they aren't stutters.
+[[case]]
+id = "C144"
+input = "The repo I pushed to to test it is private."
+expect = "The repo I pushed to to test it is private."
+path = "identity"
+
+[[case]]
+id = "C145"
+input = "Turn it on on Monday, what it is is a plain state machine."
+expect = "Turn it on on Monday, what it is is a plain state machine."
+path = "identity"
+
+[[case]]
+id = "C146"
+input = "I told you you were right."
+expect = "I told you you were right."
+path = "identity"
+
+# the narrowed dup set still collapses real stutters (control for C144–C146)
+[[case]]
+id = "C147"
+input = "We we should check the, the metrics and and ship it."
+expect = "We should check the metrics and ship it."
+applied = ["dup.we", "dup.the", "dup.and"]
+
+# Hex 67507b8: a tens word before an ordinal stays words, never "20 first"
+[[case]]
+id = "C148"
+input = "Move it to the twenty first of March."
+expect = "Move it to the twenty first of March."
+path = "identity"
+
+[[case]]
+id = "C149"
+input = "It is our thirty fifth release, we are two hundred and first in line."
+expect = "It is our thirty fifth release, we are two hundred and first in line."
+path = "identity"
+
+# control for C148: plural units still convert
+[[case]]
+id = "C150"
+input = "twenty seconds later it crashed"
+expect = "20 seconds later it crashed."
+
+# Hex b155394: a negation right before the corrected item would land on the correction
+[[case]]
+id = "C151"
+input = "Ship it not Tuesday, sorry, Wednesday."
+expect = "Ship it not Tuesday, sorry, Wednesday."
+held = [["repair.typed", "Refusal"]]
+
+# control for C151: the negation isn't directly before X, so the repair applies
+[[case]]
+id = "C152"
+input = "The meeting is not on Tuesday, sorry, Wednesday."
+expect = "The meeting is not on Wednesday."
+applied = ["repair.typed"]
+
+# Inlay cf3e207: `uh oh` / `uh huh` and a mentioned filler are words, not hesitations
+[[case]]
+id = "C153"
+input = "Uh oh, the build is red and he said uh huh."
+expect = "Uh oh, the build is red and he said uh huh."
+path = "identity"
+
+[[case]]
+id = "C154"
+input = "Type the word um here."
+expect = "Type the word um here."
+path = "identity"
+
+# Hex 104a9f1: `a.m.` / `p.m.` / `U.S.` don't end a sentence
+[[case]]
+id = "C155"
+input = "Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday."
+expect = "Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday."
+path = "identity"
+
+# Hex d9d0f26: the comma before a `, filler,` goes too after a word that can't end a clause
+[[case]]
+id = "C156"
+input = "We can, uh, ship today from the, um, third floor."
+expect = "We can ship today from the third floor."
+applied = ["filler.uh", "filler.um"]
+
+# control for C156: a clause starter after the filler keeps the comma
+[[case]]
+id = "C157"
+input = "If we need to, um, we can ship, uh, and then rest."
+expect = "If we need to, we can ship, and then rest."
+applied = ["filler.um", "filler.uh"]

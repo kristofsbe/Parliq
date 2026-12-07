@@ -399,8 +399,8 @@ fn cleanup_full() {
     if only.is_none() {
         assert_eq!(
             base.len(),
-            140,
-            "live case count (07 §6.9.3 + review 2026-11-28)"
+            154,
+            "live case count (07 §6.9.3 + review 2026-11-28 + upstream lessons 2026-12-07)"
         );
         assert_eq!(fast, 55, "cleanup-fast size (07 §6.9.3)");
     }

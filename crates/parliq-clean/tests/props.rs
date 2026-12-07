@@ -297,7 +297,13 @@ proptest! {
         };
         // Clean sentences: no stutter already in the base.
         prop_assume!(words.windows(2).all(|w| w[0].0 != w[1].0));
-        let extra: Vec<(usize, &str)> = ins.iter().map(|(ix, f)| (ix.index(n), *f)).collect();
+        // Never after a word's own `,`: that is a preceding comma, which S3(a) may take with
+        // the filler after a glue word (C03, C156).
+        let extra: Vec<(usize, &str)> = ins
+            .iter()
+            .map(|(ix, f)| (ix.index(n), *f))
+            .filter(|(k, _)| words[*k].1.is_empty())
+            .collect();
         let base = build(&[]);
         let fuzzed = build(&extra);
         let t0 = tr(&base);
