@@ -1,18 +1,18 @@
 # 07 · Cleanup and meaning guards (`parliq-clean`)
 
-Author: design sub-agent (Claude Opus 5.5), round E (fix round), 25 November 2026. Build-ready spec for the `parliq-clean` crate.
+Build-ready spec for the `parliq-clean` crate.
 
-**Related docs:** [01-product.md](01-product.md) (F11, F12, F14; review responses for this doc are in 01 "Review responses") · [02-architecture.md](02-architecture.md) §"Core types" (`Transcript`, `WordToken`, `SampleIndex`; crate boundaries) · [02b-data-ipc.md](02b-data-ipc.md) (SQLite columns that persist `CleanRecord`, `held_overrides`, terms and rules) · [04-models-runtime.md](04-models-runtime.md) (confidences, `byte_range`, decoder biasing) · [05-streaming.md](05-streaming.md) §6.2 and §8 (stable preview text, confidence calibration) · [06-delivery.md](06-delivery.md) (`CaretContext`) · [09-labs.md](09-labs.md) (Cleanup A/B, `cleanup-fast` / `cleanup-full`) · [10-performance.md](10-performance.md) (owns the `clean.pipeline` budget) · [13-ui-design.md](13-ui-design.md) (how held-back edits are shown).
+**Related docs:** [01-product.md](01-product.md) (F11, F12, F14) · [02-architecture.md](02-architecture.md) §"Core types" (`Transcript`, `WordToken`, `SampleIndex`; crate boundaries) · [02b-data-ipc.md](02b-data-ipc.md) (SQLite columns that persist `CleanRecord`, `held_overrides`, terms and rules) · [04-models-runtime.md](04-models-runtime.md) (confidences, `byte_range`, decoder biasing) · [05-streaming.md](05-streaming.md) §6.2 and §8 (stable preview text, confidence calibration) · [06-delivery.md](06-delivery.md) (`CaretContext`) · [09-labs.md](09-labs.md) (Cleanup A/B, `cleanup-fast` / `cleanup-full`) · [10-performance.md](10-performance.md) (owns the `clean.pipeline` budget) · [13-ui-design.md](13-ui-design.md) (how held-back edits are shown).
 
 **Ownership.** This doc owns `Patch`, `HeldBack`, `CleanRecord` and the guard contract. Those value types live in `parliq-core::text`; 02 lists them and doesn't redefine them. Shared types (`Transcript`, `WordToken`, `SampleIndex`, `WordFlags`, `TermId`, `UserRuleId`) are owned by 02 §"Core types" and only *used* here; `parliq-core::text` re-exports them.
 
-**Numbering.** Sections keep the A3 numbering (§6.0–§6.10) so existing cross-references such as "07 §6.2 protection map" and "07 §6.5 guards" in [09-labs.md](09-labs.md) still resolve.
+**Numbering.** Sections are numbered §6.0–§6.10 so cross-references such as "07 §6.2 protection map" and "07 §6.5 guards" in [09-labs.md](09-labs.md) still resolve.
 
 **Status of numbers.** Thresholds marked **initial** are starting values; Labs › Cleanup A/B tunes them. Timing budgets are owned by [10-performance.md](10-performance.md); crate-local microbench targets in §6.9.5 are marked `[unverified]`.
 
 ---
 
-## 6.0 Contract, thesis and changes from A3
+## 6.0 Contract, thesis and design choices
 
 ### Contract
 
@@ -25,73 +25,39 @@ It may make text *look* nicer. It may never change *what was said*. When a propo
 
 **The output invariant.** The text `clean` returns is always the exact bytes of a candidate that passed every guard (§6.4), including the safe set (§6.4). Only on a renderer bug is it the source itself, with `report.verified = false` and the fact recorded. A held patch's bytes can never reach the returned text. Property test 8 (§6.9.4) checks this under random fault injection.
 
-### Thesis (what Parliq does that Hex and Inlay don't)
+### Design thesis
 
 1. **Guards check rule output, not only model output.** User rules (`for → 4`) and sounds-like spellings (`ruin → Rune`) can change meaning just as an LLM can. The guards protect users from their own rules.
-2. **Edits are typed patches over source spans.** A guard failure holds back *the one offending patch* and keeps the rest. Hex and Inlay can only reject a whole rewrite.
+2. **Edits are typed patches over source spans.** A guard failure holds back *the one offending patch* and keeps the rest, instead of rejecting a whole rewrite.
 3. **Provenance comes first, overlap heuristics second.** Every output token traces to a source token or to an applied patch whose rule may emit it. Survival and overlap ratios stay as a second line.
 4. **Self-repair is narrow by default.** Typed-class repairs ("fourteen, sorry, thirty") are allowed. General phrase repair is a Lab. Hedges ("i mean", "like", "you know") are content.
 
-### Changes from A3 §6 (this document wins)
+### Design choices
 
-| Area | A3 said | Now | Why |
-|---|---|---|---|
-| Crate API | `CleanResult` with a `patches: SmallVec<(Patch, PatchOutcome)>` | `CleanResult { applied: Vec<Patch>, held_back: Vec<HeldBack> }`, compiled `Rules`, free function `clean(input, rules, scratch)` | Shared vocabulary (draft §4) and the `Rules::compile` / `clean` boundary in [02-architecture.md](02-architecture.md) |
-| Type home | Everything in `parliq-clean` | Persisted value types (`Patch`, `HeldBack`, `Stage`, ids) live in `parliq-core::text`. `parliq-clean` holds the pipeline. | 02 puts patch/guard metadata in core, so store, studio and Labs read history without linking the pipeline |
-| Timing | Pauses in ms, timings "when the runtime gives them" | All timing in `SampleIndex` (16 kHz). Pause thresholds are given in samples, with ms in brackets. | Draft §4 vocabulary. 1 ms = 16 samples. |
-| Steno | S1 computes the fence from audio energy | *Removed in R2:* no steno, no `DropFence`; S1 is reserved | User decision R2-2 |
-| Caret | "2 chars before, 1 after" ad hoc | `parliq_core::CaretContext { before, after, single_line, .. }` from 06. A missing context means standalone text. | Matches 06 |
-| Authority | `Rule / User / Verified` | `Rule / UserRule / Verified` (R2 removed `UserAct`, whose only producer was the steno tap) | A3 conflated user-authored rules (guarded) with live user acts. See §6.2. |
-| Composition | Later stages "compose" with earlier patches through a `chain` field | No composition. S5 is style-aware and emits the final term form. S8/S9 never touch bytes an earlier patch covers. S8/S9 are recomputed after every hold-back round. | Removes a whole class of bugs. Holding back a filler re-derives capitalisation correctly. |
-| Filler commas | `be, uh, really` → `be really` | `be, uh, really` → `be, really` (exact Hex behaviour) | Parliq never decides which comma was meaningful. Port Hex's tests verbatim. |
-| ITN versions | Converts `Qwen three` after a name-like token | Only decimals (`three point five`) convert. A lone small integer after a name stays a word unless it's a vocabulary term. | "I told Ben one thing" must not become "Ben 1 thing" |
-| ITN splits | "Unique parse" hand-waved | Exact rules: a number-word run that doesn't parse as **one** cardinal or year stays words. Ranges and approximations ("five to ten", "one or two") stay words. | Fixes `three thirty` → `three 30` |
-| Risky spellings | Any spelling that is a common word | Only **single-word** spellings that are common words, plus user-marked ones | `super whisper` (two common words) must still fire |
-| AIT acronyms | Lowercase everything | All-caps tokens of 2+ letters (`HUD`, `US`, `AX`) and PascalCase compounds (`AppKit`) keep their case | `US` → `us` changes meaning |
-| AIT paragraphs | Spoken or ≥ 2.5 s pause | Spoken commands only | AIT targets are terminals and agent composers, where surprise newlines are risky |
-| G4 exemptions | User rules exempt | `UserRule` authority exempt, in both directions (covers spellings such as `gpu i → GPUI`) | Consistent and explainable |
-| G7 failure | Identity for the chunk | Safe set for the chunk, verified like any candidate, plus `pipeline_bug` | Same safety, nicer output |
-| Test table | 40 cases | brain-dump style cases plus property tests; live totals in §6.9.3 (R2: steno cases removed, C90–C109 added; R2b: C110–C128 and property test 9b added) | Draft §5; round E added C78–C89 |
-
-### Changes in round E (review fixes; this section wins over round C text)
-
-| Area | Round C | Now | Review item |
-|---|---|---|---|
-| Hold-back loop | Could break and return the candidate computed before the last holds | One verified render per candidate. Only a candidate that passed is returned. The safe set is itself verified (§6.4). | R-sol #5, D17 |
-| Authorised deletions | Trusted by rule id (`filler.*`, `dup.*`) | Re-validated from source tokens before they leave the guard baseline `src′` (§6.5) | R-sol #6 |
-| Spoken commands in the baseline | Command words counted as content | Validated S2 command spans leave `src′` (§6.5) | R-sol #6 ("new paragraph") |
-| G3(a) | Exact matches + S5/S6 patches, double-counting recased terms | Origin ledger, one entry per consumed source span | R-sol #6, D17 |
-| G5(b) | Counted Structural patches | Per-patch newline deltas; only S2, S8 paragraph and authorised deletions may change newlines | R-sol #6, D17 |
-| G5(c) | Checked command words; dup deletion trusted | Uses the corrected `src′`; unvalidated deletions stay in it | R-sol #6, D17 |
-| G6 | All source quotes/code byte-for-byte | `src′` spans, with a per-span S5 whole-span exception | R-sol #6 |
-| G8 equivalence | Any Lexical/Numeric patch | Only user-authored vocabulary/rules, same-term recase/typed form, S6 with phonetic evidence, S7 with number proof | R-sol #6 |
-| `RuleId` | `&'static str` (can't deserialize) | `RuleId(Cow<'static, str>)`, validated | R-sol #5, R-gemini B3, D17 |
-| Inputs | No language, no `cfg` in `render_with` | `Transcript.language` drives the stage set; `render_with` takes `cfg` | R-gemini B3, D17 |
-| Canonicalisation | Missing 8 AIT contractions; "aligned" ambiguity | Full list; ambiguous stripped forms resolved by provenance (§6.5) | R-gemini B3, D17 |
-| Core types | Restated `WordToken`/`Transcript` with `type SampleIndex = u64` | Read from 02 §"Core types"; `byte_range` mapped through S0's offset map, search only as fallback (§6.2.2) | R-opus B4, R-gemini B2, D1 |
-| Shared ids (round F) | 07 also defined `TermId`, `UserRuleId` (and `DropFence`, removed in R2) | Defined once in 02 §"Core types"; `parliq-core::text` re-exports them (§6.2.5) | 02 ownership table |
-| S0 special tokens | Stripped `<\|…\|>` anywhere | Adapters remove backend special tokens (04). S0 leaves literal text alone. | R-sol #6 |
-| Steno result | HUD claimed "dropped" before final | *Removed in R2* with the steno tap | R-sol #12, D18, R2-2 |
-| Fixtures | 77 cases | Every case re-verified; C20, C25, C55, C70, C72–C77 corrected; C78–C89 added | D17 |
+| Area | Choice | Why |
+|---|---|---|
+| Crate API | `CleanResult { applied: Vec<Patch>, held_back: Vec<HeldBack> }`, compiled `Rules`, free function `clean(input, rules, scratch)` | The `Rules::compile` / `clean` boundary in [02-architecture.md](02-architecture.md) |
+| Type home | Persisted value types (`Patch`, `HeldBack`, `Stage`, ids) live in `parliq-core::text`. `parliq-clean` holds the pipeline. | 02 puts patch/guard metadata in core, so store, studio and Labs read history without linking the pipeline |
+| Timing | All timing in `SampleIndex` (16 kHz). Pause thresholds are given in samples, with ms in brackets. | One timeline unit everywhere. 1 ms = 16 samples. |
+| Steno | *Removed:* no steno, no `DropFence`; S1 is reserved | Owner decision |
+| Caret | `parliq_core::CaretContext { before, after, single_line, .. }` from 06. A missing context means standalone text. | Matches 06 |
+| Authority | `Rule / UserRule / Verified` (no `UserAct`: its only producer was the removed steno tap) | User-authored rules are guarded like any rule; there are no live user acts. See §6.2. |
+| Composition | No composition. S5 is style-aware and emits the final term form. S8/S9 never touch bytes an earlier patch covers. S8/S9 are recomputed after every hold-back round. | Removes a whole class of bugs. Holding back a filler re-derives capitalisation correctly. |
+| Filler commas | `be, uh, really` → `be, really` | Parliq never decides which comma was meaningful. |
+| ITN versions | Only decimals (`three point five`) convert. A lone small integer after a name stays a word unless it's a vocabulary term. | "I told Nora one thing" must not become "Nora 1 thing" |
+| ITN splits | Exact rules: a number-word run that doesn't parse as **one** cardinal or year stays words. Ranges and approximations ("five to ten", "one or two") stay words. | Fixes `three thirty` → `three 30` |
+| Risky spellings | Only **single-word** spellings that are common words, plus user-marked ones | `quiet pad` (two common words) must still fire |
+| AIT acronyms | All-caps tokens of 2+ letters (`HUD`, `US`, `AX`) and PascalCase compounds (`AppKit`) keep their case | `US` → `us` changes meaning |
+| AIT paragraphs | Spoken commands only | AIT targets are terminals and agent composers, where surprise newlines are risky |
+| G4 exemptions | `UserRule` authority exempt, in both directions (covers spellings such as `gpu i → GPUI`) | Consistent and explainable |
+| G7 failure | Safe set for the chunk, verified like any candidate, plus `pipeline_bug` | Same safety, nicer output |
+| Test table | brain-dump style cases plus property tests; live totals in §6.9.3 | Covers brain-dump inputs and random ones |
 
 ---
 
-## 6.1 What we adopted from Hex and Inlay
+## 6.1 Prior art
 
-Both are MIT. Ported test vectors carry a header comment crediting the source file.
-
-| Source | Behaviour | Parliq use |
-|---|---|---|
-| Hex `src/dictation/filler_words.rs` | English fillers `um umm uh uhh erm er ah`. Whole word, lowercase or first-letter-capitalised only (`ER`, `UM` survive). The filler's own trailing `,`/`…` goes with it; a sentence-start capital passes to the next word; line breaks are kept. | **S3 fillers, exact semantics.** Port Hex's unit tests. |
-| Hex `src/dictation/spoken_formatting.rs` | "new line" / "new paragraph" matched anywhere on word boundaries | **S2, plus a clause-boundary and determiner block** (Hex fires on "add a new line to the file") |
-| Hex `src/dictation/text_replacements.rs` | Longest match, then earliest, then rule order. Protection rules write back the original (`protecting()`). | **S5** selection order and self-protection of terms |
-| Hex `src/dictation/vocabulary.rs` | Every term protects itself; spellings under 2 alphanumeric characters are ignored | **S5** and the compile-time checks in `Rules::compile` |
-| Hex `src/dictation/style.rs`, `spacing.rs` | Polished and casual styles: spacing, sentence case, `i → I` | **S8** Light and As-I-type, **minus** contraction expansion |
-| Hex `src/continuation.rs` | Join with a space and sentence-aware case while the input revision is unchanged | **S9** fallback context |
-| Hex `src/dictation/apple_cleanup.rs` `rejection()`, `neutral_voice.rs` | Digits, negation counts, `PEOPLE` pronouns, reply openers, preamble, length window, protected quote/code/digit tokens | **G1, G2, G4, G6, G7** |
-| Inlay `Server/src/domain/cleaner.ts` | Strip `<\|…\|>` tokens; silence-marker-only transcript → empty | **S0** |
-| Inlay `Server/src/domain/dictionary.ts` `applyDictionary` | Case-folded, NFC, one alternation, longest first, grapheme offset map, no chaining | **S5** (via `aho-corasick` on folded text plus a byte offset map) |
-| Inlay `Server/src/domain/correction.ts` | `negatives` (incl. "without"), `quantities`, contraction expansion; `preservationReason` (negation sequence **and position**, unsupported term, answer units); `isLocalizedRepair`; `verifyRepairs` cues and separators | **G2, G3, G5**, the S4 negation-variant refusal, and the S4 cue list |
+Parts of this pipeline were adapted from two MIT-licensed dictation apps, Hex and Inlay: the closed filler set and its comma handling, spoken line and paragraph commands, replacement order and term self-protection, sentence case and spacing, continuation joins, case-folded dictionary matching with an offset map, and the negation, unsupported-term, list-marker and answer-unit checks behind G2–G5. Copyright and licence notices, including for ported test vectors, are in [THIRD-PARTY.md](../../../THIRD-PARTY.md).
 
 ---
 
@@ -105,7 +71,7 @@ crates/parliq-clean/
   src/lib.rs          # pub fn clean, Rules, Scratch, CleanInput, CleanConfig
   src/tokenize.rs     # S0 tokenizer, code/link detection, sentence segmentation
   src/protect.rs      # protection map
-  src/stages/{s2_command,s3_filler,s4_repair,s5_dict,s5l_list,s6_snap,s7_itn,s8_style,s9_join}.rs   # S1 reserved (R2)
+  src/stages/{s2_command,s3_filler,s4_repair,s5_dict,s5l_list,s6_snap,s7_itn,s8_style,s9_join}.rs   # S1 reserved
   src/itn/{grammar,render,verbalise}.rs
   src/phonetic.rs     # Double Metaphone (own implementation, public algorithm)
   src/guards/{g0..g8}.rs, src/holdback.rs, src/align.rs
@@ -120,7 +86,7 @@ Dependencies: `parliq-core`, `aho-corasick`, `unicode-normalization`, `unicode-s
 
 ### 6.2.2 Input
 
-**Shared types are not redefined here.** `parliq_core::{Transcript, WordToken, SampleIndex, WordFlags}` are owned by [02-architecture.md](02-architecture.md) §"Core types" (shape per D-resolutions item 1). `parliq_core::CaretContext` is owned by [06-delivery.md](06-delivery.md). `parliq-clean` reads only these fields:
+**Shared types are not redefined here.** `parliq_core::{Transcript, WordToken, SampleIndex, WordFlags}` are owned by [02-architecture.md](02-architecture.md) §"Core types". `parliq_core::CaretContext` is owned by [06-delivery.md](06-delivery.md). `parliq-clean` reads only these fields:
 
 | Field | Use in cleanup |
 |---|---|
@@ -152,7 +118,7 @@ pub enum Target<'a> {
     /// Borrowed view of 06's `CaretContext` (before, after, single_line), so `parliq-clean`
     /// doesn't depend on delivery types.
     Caret(CaretView<'a>),
-    /// Verified continuation: the previous Parliq insertion, same input revision (Hex continuation).
+    /// Verified continuation: the previous Parliq insertion, same input revision.
     Continuation { previous: &'a str, single_line: bool },
     /// No safe context: standalone text, no guessed leading space, no mid-sentence case.
     Standalone { single_line: bool },
@@ -205,7 +171,7 @@ impl Rules {
 
 pub enum RulesError {
     EmptyKey { owner: Owner },
-    TooShort { owner: Owner, key: String },                   // < 2 alphanumeric chars (Hex)
+    TooShort { owner: Owner, key: String },                   // < 2 alphanumeric chars
     DuplicateKey { key: String, a: Owner, b: Owner },         // same folded key, different output
     SpellingIsAnotherTerm { key: String, spelling_of: TermId, term: TermId },
     TooMany { terms: usize },                                 // > 2 000 terms or > 8 spellings per term
@@ -222,7 +188,7 @@ pub enum RulesWarning {
 Compile rules:
 - **Keys.** Each `sounds_like` spelling maps to its term. Each `canonical` and `typed` form maps to its own term as a **protection entry**. Each user rule's `from` maps to `to`.
 - **Folding.** A key is folded with NFC, `to_lowercase`, `’ → '`, and runs of whitespace collapsed to one space. Punctuation stays, so `oh, marky` never matches `oh marky`.
-- **Conflicts.** Two entries with the same folded key and different outputs are a `DuplicateKey` error, which also blocks Inlay-style chaining. A spelling whose key equals another term's canonical or typed key is `SpellingIsAnotherTerm`.
+- **Conflicts.** Two entries with the same folded key and different outputs are a `DuplicateKey` error, which also blocks chaining. A spelling whose key equals another term's canonical or typed key is `SpellingIsAnotherTerm`.
 - **Runtime cost.** The automaton is built once per vocabulary revision, off the main thread. The agent swaps `Arc<Rules>` at take admission.
 
 ### 6.2.4 Tokens and the protection map (internal, computed in S0)
@@ -240,7 +206,7 @@ pub enum ProtectedKind { Negation, Quantifier, Number, Term, Quote, Code, AsrPro
 pub(crate) struct Protected { span: Range<u32>, kind: ProtectedKind, term: Option<TermId> }
 ```
 
-**Ownership table.** A patch whose span intersects a protected span is allowed only if its stage and class appear in the row. Otherwise the local check (§6.4 step 1) holds it back with `HeldBy::Protect(kind)`. No stage may delete protected tokens on its own authority (R2 removed the steno tap, the only ground-truth deletion). S5L deletes only its own command, label, joiner and `end list` words. The one protected exception is the numeric word of a revalidated structural label (`number **two**` as the second label), listed in the `Number` row; numbers and every other protected span inside a list item are untouched.
+**Ownership table.** A patch whose span intersects a protected span is allowed only if its stage and class appear in the row. Otherwise the local check (§6.4 step 1) holds it back with `HeldBy::Protect(kind)`. No stage may delete protected tokens on its own authority (the steno tap, the only ground-truth deletion, was removed). S5L deletes only its own command, label, joiner and `end list` words. The one protected exception is the numeric word of a revalidated structural label (`number **two**` as the second label), listed in the `Number` row; numbers and every other protected span inside a list item are untouched.
 
 | Protected kind | Detection (S0) | May be edited by |
 |---|---|---|
@@ -248,7 +214,7 @@ pub(crate) struct Protected { span: Range<u32>, kind: ProtectedKind, term: Optio
 | `Quantifier` | `only all every none some most few twice half quarter double` | S8 `Orthographic` (case) |
 | `Number` | Digit token, or a number-word run the S7 grammar parses (any value, incl. < 10) | S7; S5 when its match **fully contains** the number span; S4 `Verified` deletion of the abandoned X; S5L `Verified` deletion of the numeric word inside a revalidated structural label whose value equals its ordinal position (never a number inside an item); S8/S9 `Orthographic` case-only edits (`one, two` → `One, two`, C117) |
 | `Term` | Exact folded match of a canonical or typed form (protection entry) | S5 (recase, typed form); S4 `Verified` deletion of X; S8/S9 `Orthographic` case-only edits (sentence case on a lowercase common term) |
-| `Quote` | Matched `"…"`, `“…”`, `` `…` `` opening at a word start and closing at a word end (Hex `quoted_spans`) | nobody |
+| `Quote` | Matched `"…"`, `“…”`, `` `…` `` opening at a word start and closing at a word end | nobody |
 | `Code` | `TokKind::Code` (§6.3 S0 rules) | S5 when its match **fully contains** the code token (`MBP M1` → `mbp-m1`, `T3 code` → `T3 Code`); S5 may also *emit* code-like output; S4 `Verified` deletion of X in the `Version` class (`Qwen3, sorry, Qwen4`, C89) |
 | `AsrProperNoun` | `ASR_CAPITAL` and not `SENTENCE_START`, not `ACRONYM`, not a Term, not a `FILLER_FORM` (`So, Um, …`), not the pronoun `I` / `I'm` / `I've` / `I'll` / `I'd` | S5, S6 (to a term form); S8 AIT lowercase; S8/S9 `Orthographic` case-only edits; S4 `Verified` deletion of X |
 
@@ -266,7 +232,7 @@ pub use parliq_core::{TermId, UserRuleId};
 #[serde(transparent)] pub struct PatchId(pub u16);   // index in emission order within one take
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
-// Pipeline order. S1 is reserved (removed in R2); S5L runs between S5 and S6.
+// Pipeline order. S1 is reserved (removed); S5L runs between S5 and S6.
 pub enum Stage { S2Command, S3Filler, S4Repair, S5Dictionary, S5List, S6Snap, S7Number, S8Style, S9Join }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -479,9 +445,9 @@ Every stage reads the **current view** and emits patches **in source coordinates
 6. **Sentence ends.** A sentence ends at `.`, `!`, `?` or `…` followed by whitespace or end of text, or at `\n`. A run of closers (`...`, `?!`) is one end. Exceptions: a `.` after the abbreviations `e.g. i.e. etc. vs. mr. mrs. ms. dr. st. approx. incl. a.m. p.m. u.s.` (case-insensitive; so `10 a.m., then lunch` is one sentence, and a sentence that really ends on `a.m.` simply runs on, as with `etc.`), a `.` inside a `Code` token, and the `.`/`)` of a line-leading list marker (`1. ship it` is one sentence). **Sentence count** (G7c) is the number of non-empty segments between ends; a trailing fragment without a terminal mark counts as one.
 7. **Protection map.** Build it per §6.2.4.
 
-### S1 · Reserved (removed in R2)
+### S1 · Reserved (removed)
 
-S1 was the steno-tap drop. The user dropped that feature (R2-2), so there's no S1 stage, no `DropFence` input and no `StenoOutcome`. The number stays reserved so S2–S9 and existing references keep their meaning. The Lab `stop phrase` ("scratch that") lives on as part of S4 R3 phrase repair (Lab, off), with `authority = Rule`, so it's guarded.
+S1 was the steno-tap drop. The owner dropped that feature, so there's no S1 stage, no `DropFence` input and no `StenoOutcome`. The number stays reserved so S2–S9 and existing references keep their meaning. The Lab `stop phrase` ("scratch that") lives on as part of S4 R3 phrase repair (Lab, off), with `authority = Rule`, so it's guarded.
 
 ### S2 · Spoken commands
 
@@ -500,26 +466,26 @@ Span and replacement:
 
 ### S3 · Fillers and stutters
 
-**(a) Fillers** (Hex semantics). These seven words: `um umm uh uhh erm er ah`. Each is matched as a whole `Word` token, lowercase or first-letter-capitalised only, so `ER`, `UM`, `umbrella`, `ahead`, `error`, `uh-huh` and `Uhura` are untouched. Rule `filler.<word>`, `Deletion`, `authority = Rule`. The deletion span:
+**(a) Fillers.** These seven words: `um umm uh uhh erm er ah`. Each is matched as a whole `Word` token, lowercase or first-letter-capitalised only, so `ER`, `UM`, `umbrella`, `ahead`, `error`, `uh-huh` and `Uhura` are untouched. Rule `filler.<word>`, `Deletion`, `authority = Rule`. The deletion span:
 - At text or line start: the filler, its trailing `,` / `…` / `...`, and the following whitespace.
 - Elsewhere: the whitespace before the filler, the filler, and its trailing `,` / `…` / `...`. The following whitespace stays.
-- If the next non-space char after the span is a closer (`. , ; : ! ? ) ] ” …`), **or the span reaches the end of the text**, the span also covers a `,` immediately before the filler. This is Hex's `trim_end(out, [','])`, so "work, um." becomes "work." and "Well, um" becomes "Well".
-- **Comma pair after a glue word** (Hex d9d0f26). If the filler has its own `,`, the `,` before it directly follows a closed-class word that can't end a clause (`FILLER_GLUE`: articles, determiners, prepositions, be/auxiliaries, modals), and the word after the span starts lowercase and isn't a clause starter (`CLAUSE_START`: subject pronouns, `and but or so yet then`, wh-words, `if because although though unless while`), the span also covers that leading `,`. So "to be, uh, really cheap" → "to be really cheap" and "on the, uh, third floor" → "on the third floor", while "If we need to, um, we can ship" keeps its comma.
-- **Meant, not hesitated** (Inlay cf3e207). A filler-form word is left alone when it's `uh` before `oh`/`huh` ("uh oh", "uh huh"), when it directly follows `word`, `spell` or `literal` ("the word um"), or when it follows `say`/`type` and ends the sentence ("people pause and say uh."). The same test is part of `filler.<w>` validation.
+- If the next non-space char after the span is a closer (`. , ; : ! ? ) ] ” …`), **or the span reaches the end of the text**, the span also covers a `,` immediately before the filler. So "work, um." becomes "work." and "Well, um" becomes "Well".
+- **Comma pair after a glue word.** If the filler has its own `,`, the `,` before it directly follows a closed-class word that can't end a clause (`FILLER_GLUE`: articles, determiners, prepositions, be/auxiliaries, modals), and the word after the span starts lowercase and isn't a clause starter (`CLAUSE_START`: subject pronouns, `and but or so yet then`, wh-words, `if because although though unless while`), the span also covers that leading `,`. So "to be, uh, really cheap" → "to be really cheap" and "on the, uh, third floor" → "on the third floor", while "If we need to, um, we can ship" keeps its comma.
+- **Meant, not hesitated.** A filler-form word is left alone when it's `uh` before `oh`/`huh` ("uh oh", "uh huh"), when it directly follows `word`, `spell` or `literal` ("the word um"), or when it follows `say`/`type` and ends the sentence ("people pause and say uh."). The same test is part of `filler.<w>` validation.
 
 A filler span never includes whitespace or a `,` that an earlier patch (an S2 command, an earlier filler or stutter) already owns; that part is simply left out of the span, and a filler whose preceding whitespace is owned takes the text-start form.
 
 The sentence-start capital passes on automatically, because S8 capitalises sentence starts in Light. "Like", "you know", "I mean", "kind of", "so", "well", "basically" and "actually" are **never** fillers.
 
 **(b) Function-word stutter.** An immediate repeat of the same token (case-insensitive) from the set `the a an i and we`, separated by nothing but whitespace, one `,` directly after the first copy, or closed-set fillers with their own `,`/`…`. The stage reads the current view, so `the um the bubble` is a stutter; (b) is evaluated before (a), and its deletion covers the filler. Rule `dup.<word>`, `Deletion`, `authority = Rule`.
-- The span is the **later** occurrence plus the separator before it (R2c), so the **first origin survives**. "The the bubble" → "The bubble" keeps the first `The`; "I I I think" keeps the first `I`. Fixtures assert the surviving token's source offset for doubles and triples.
+- The span is the **later** occurrence plus the separator before it, so the **first origin survives**. "The the bubble" → "The bubble" keeps the first `The`; "I I I think" keeps the first `I`. Fixtures assert the surviving token's source offset for doubles and triples.
 - Triples apply twice (each later copy is deleted).
-- Never content words ("really really"), never `that that`, `had had`, `no no`. Prepositions, `is`, `it`, `my` and `you` were dropped from the set (Hex d5ba195) because they repeat in fluent speech: "pushed to to test", "turn it on on Monday", "what it is is", "I told you you were right", "my my" (C144–C146).
+- Never content words ("really really"), never `that that`, `had had`, `no no`. Prepositions, `is`, `it`, `my` and `you` were dropped from the set because they repeat in fluent speech: "pushed to to test", "turn it on on Monday", "what it is is", "I told you you were right", "my my" (C144–C146).
 - Never if either token is protected.
 
 ### S4 · Self-repair
 
-**R1** (steno) was removed in R2.
+**R1** (steno) was removed.
 
 **R2 typed-class repair.** Matches the shape `X SEP_L CUE SEP_R? Y`.
 - **CUE** (case-insensitive word sequence): one of `sorry`, `i mean`, `i meant`, `no wait`, `correction`, `or rather`.
@@ -538,10 +504,10 @@ The sentence-start capital passes on automatically, because S8 capitalises sente
 
 Outcomes, checked **in this order** (first match wins):
 1. **Refuse silently** (no patch) when CUE is inside a `Quote`, or the tokens on both sides of CUE belong to different sentences.
-2. **Negation difference** (Inlay `isLocalizedRepair`, third case). For n = 1, 2, 3: let Xₙ be the n tokens before SEP_L and Yₙ the n tokens after SEP_R (no class requirement). If Xₙ and Yₙ are word-equal after canonicalisation (§6.5) and removing `NOT`, and differ by a negation, emit the patch (span Xₙ start up to Yₙ start) **already held**, as `HeldBack { by: Refusal(repair.negation_diff) }`. Example: "can, sorry, can't" (n = 1). The source stays, and the user can apply it from the popover. Its `Reason::Repair` carries `class = NegationDiff`.
-3. **First content word** (R2b). If step 4 would emit (same class, no pronoun in X) and X would start at the take's first content origin (§6.5 G0), emit the patch **already held** as `HeldBack { by: Refusal(repair.first_word) }`. Example: `Sol, sorry, Opus should review this.` at take start stays as said (C128); the user can apply it from the popover.
+2. **Negation difference.** For n = 1, 2, 3: let Xₙ be the n tokens before SEP_L and Yₙ the n tokens after SEP_R (no class requirement). If Xₙ and Yₙ are word-equal after canonicalisation (§6.5) and removing `NOT`, and differ by a negation, emit the patch (span Xₙ start up to Yₙ start) **already held**, as `HeldBack { by: Refusal(repair.negation_diff) }`. Example: "can, sorry, can't" (n = 1). The source stays, and the user can apply it from the popover. Its `Reason::Repair` carries `class = NegationDiff`.
+3. **First content word.** If step 4 would emit (same class, no pronoun in X) and X would start at the take's first content origin (§6.5 G0), emit the patch **already held** as `HeldBack { by: Refusal(repair.first_word) }`. Example: `Kite, sorry, Inset should handle this.` at take start stays as said (C128); the user can apply it from the popover.
 4. **Same class** (table above), and X contains no pronoun: emit one `Deletion` patch.
-   - **Negation before X** (Hex b155394): if the token right before X is a word containing a negation, the patch is emitted **already held** as in step 2 (`Refusal(repair.negation_diff)`), because the `not` would land on Y: "Not Tuesday, sorry, Wednesday" must not become "Not Wednesday" (C151). G2 can't catch it since the negation survives. "is not on Tuesday, sorry, Wednesday" still applies (C152).
+   - **Negation before X:** if the token right before X is a word containing a negation, the patch is emitted **already held** as in step 2 (`Refusal(repair.negation_diff)`), because the `not` would land on Y: "Not Tuesday, sorry, Wednesday" must not become "Not Wednesday" (C151). G2 can't catch it since the negation survives. "is not on Tuesday, sorry, Wednesday" still applies (C152).
    - Span: X start up to Y start (it removes `X SEP CUE SEP`).
    - Fields: `rule = repair.typed`, `authority = Verified`, `reason = Repair { abandoned: X span, cue, class }`.
 5. Otherwise (X or Y outside the table, classes differ, or X contains a pronoun): refuse silently.
@@ -558,7 +524,7 @@ Outcomes, checked **in this order** (first match wins):
    - don't overlap a patch from S2–S4. This is what stops S5 from bridging across a deleted filler: "oh, um, marky" stays "oh, marky";
    - aren't inside a `Quote` span and don't *partially* overlap a `Code` token. A match that fully contains a `Code` token is fine (`MBP M1`), and so is a `Term` span, since S5 owns it.
 3. **Selection.** Greedily take the leftmost candidate, then the longest, without overlaps. Compile-time conflict checks guarantee there are no other ties.
-4. **Possessives.** The boundary check makes `'s` carry over naturally: `glido's` → `Glaido's`. A plural `s` doesn't match in v1.
+4. **Possessives.** The boundary check makes `'s` carry over naturally: `glido's` → `Gladeo's`. A plural `s` doesn't match in v1.
 5. **Emission, by entry type and style:**
 
 | Entry | Light | As I type | Verbatim |
@@ -574,7 +540,7 @@ Outcomes, checked **in this order** (first match wins):
 
 ### S5L · Explicit lists (`list.explicit.bullets`, `list.explicit.numbered`)
 
-**Default: no lists.** Brain dumps enumerate things all the time ("watch out for the fence, the spool and the hotkey", "use sol, gemini and opus as subagents"). Those stay one sentence, with whatever commas the model put in. S5L formats a list **only when you clearly ask for one**, and when anything about the request is unclear it does nothing. It never inserts commas into prose. Commas in casual enumerations are only as good as the daily model's punctuation, which is why model selection has a punctuation floor ([04-models-runtime.md](04-models-runtime.md) manifest `punctuation`, [12-spikes.md](12-spikes.md) S2a/S2b). A pause-comma rule for unpunctuated enumerations is a Labs › Cleanup A/B candidate only ([09-labs.md](09-labs.md)); it isn't in the v1 pipeline.
+**Default: no lists.** Brain dumps enumerate things all the time ("watch out for the fence, the spool and the hotkey", "use rho, nova and atlas as subagents"). Those stay one sentence, with whatever commas the model put in. S5L formats a list **only when you clearly ask for one**, and when anything about the request is unclear it does nothing. It never inserts commas into prose. Commas in casual enumerations are only as good as the daily model's punctuation, which is why model selection has a punctuation floor ([04-models-runtime.md](04-models-runtime.md) manifest `punctuation`, [12-spikes.md](12-spikes.md) S2a/S2b). A pause-comma rule for unpunctuated enumerations is a Labs › Cleanup A/B candidate only ([09-labs.md](09-labs.md)); it isn't in the v1 pipeline.
 
 The user's main targets are AI agents, and prompts often contain list words meant **for the agent** ("summarize the diff. bullet points, no fluff"). So triggers are narrow, and the agent-facing style defaults to labels only (see `cleanup.lists` below).
 
@@ -606,7 +572,7 @@ The phrase must be followed **immediately** by `:` or a sentence end (`.` `?` `!
 - **Sentence mode.** Otherwise (the command ends with a sentence end, or the next sentence has no inner `,`/`;`), items are whole sentences, and commas stay inside an item (C123). The list runs until a spoken `end list` (the only terminator spelling) at a clause start directly after an item, an S2 `new paragraph`, or the end of the take.
 - **Unpunctuated transcript.** Only when the transcript has no punctuation at all, items split at pauses of ≥ 9 600 samples (C91). In a punctuated transcript a pause never splits an item (C124).
 
-A bare `and` never splits. A joiner `and` is dropped **only directly before the final label** in trigger B (`… and number three …`). In comma mode, a single `and` that opens the **final** comma item (`…, and ship it`) is also a joiner and is dropped (orchestrator, R2c). A final item that opens with `or` (or any other conjunction: `nor but yet`) means the items aren't a plain list, so the whole list is emitted held as `Refusal(list.alternatives)` and the text stays as said. Anywhere else `and` is an ordinary item word.
+A bare `and` never splits. A joiner `and` is dropped **only directly before the final label** in trigger B (`… and number three …`). In comma mode, a single `and` that opens the **final** comma item (`…, and ship it`) is also a joiner and is dropped. A final item that opens with `or` (or any other conjunction: `nor but yet`) means the items aren't a plain list, so the whole list is emitted held as `Refusal(list.alternatives)` and the text stays as said. Anywhere else `and` is an ordinary item word.
 
 **Trigger B · in-order item labels** (when `cleanup.lists` is `labels` or `labels+commands`). At least **two** consecutive labels of one family, in strict order, longest match first:
 
@@ -617,7 +583,7 @@ A bare `and` never splits. A joiner `and` is dropped **only directly before the 
 | Bullet | `bullet point`, `bullet point`, … or `bullet`, `bullet`, … (one form per list) | bullets |
 
 Label constraints:
-- **Every label sits at a clause start**: the start of the take, or after `.` `,` `;` `:` `?` `!` or `\n`, optionally followed by `and`. Exception: with **≥ 3** in-order labels only the **first** needs a clause start, **and only when no punctuation occurs between the first label and the end of the last item** (R2c), which keeps unpunctuated `number one … number two … number three …` working (C119) without catching punctuated prose (C129). In a fully unpunctuated transcript a ≥ 600 ms pause also counts.
+- **Every label sits at a clause start**: the start of the take, or after `.` `,` `;` `:` `?` `!` or `\n`, optionally followed by `and`. Exception: with **≥ 3** in-order labels only the **first** needs a clause start, **and only when no punctuation occurs between the first label and the end of the last item**, which keeps unpunctuated `number one … number two … number three …` working (C119) without catching punctuated prose (C129). In a fully unpunctuated transcript a ≥ 600 ms pause also counts.
 - **A label is followed** by `,` `:` `.`, or by a pause of ≥ 3 200 samples (200 ms), or by a word **outside** the stop set `is are was were priority issue thing reason problem question option point points list lists`. So `number one priority is speed` (C99, C113), `point one is that …` (C114) and `bullet points are fine …` (C115) are never labels.
 - Numbering starts at one and increases by exactly one. A gap, a repeat, a restart (C118) or a mixed family means no list. Each later label must follow at least one item word.
 - Items run from one label to the next. The **last item ends at its first sentence end** (or at the end of the take). Text after it is prose and is separated by `ListEnd` (C122).
@@ -637,7 +603,7 @@ Label constraints:
 **Item content follows prose.** S5L changes **structure only**. Inside an item, every other stage acts exactly as it would on the same words in prose (S3 fillers, S4 typed repairs within the item, S5 terms, S6 snaps, S7 numbers, S8 case), and its own guards apply. G5(d) proves this by comparing each item with the prose rendering of the same span (§6.5 G5). Optional edits that would conflict with the list structure (an S2 `new line` inside a list, an S8 paragraph break inside a list, an S4 repair whose span crosses an item boundary) are suppressed inside a successful list. A repair crossing an item boundary means no list.
 
 **Patches.** All patches of one list share `reason = List { list, kind, role }` with the same `list` index, carry `rule = list.explicit.bullets | list.explicit.numbered`, `authority = Verified` and `evidence = ListProof { trigger, mode, items }`:
-- `Deletion` (`role = Command | Label | EndList`): the command phrase, each label, or the terminating `end list`, **each including the single boundary mark directly after it** (`:` `,` `.` `?` `!`, if present) and the adjoining horizontal whitespace (R2c);
+- `Deletion` (`role = Command | Label | EndList`): the command phrase, each label, or the terminating `end list`, **each including the single boundary mark directly after it** (`:` `,` `.` `?` `!`, if present) and the adjoining horizontal whitespace;
 - `Deletion` (`role = Joiner`): the joiner `and` directly before the final label (trigger B) or opening the final comma item (comma mode), **including the `,` directly before it** if present, and the adjoining whitespace;
 - `Deletion` (`role = ItemEnd`): one trailing `,` or `;` or a single `.` at the end of an item that is followed by another item (a `?` or `!` stays). The last item's `.` is removed only when the take ends there (S8 then adds no final period), when `ListEnd` follows, or when an S2 `new paragraph` ends the list (C132);
 - `Structural` (`role = LeadIn`): the lead-in's colon (see Lead-in);
@@ -674,10 +640,10 @@ S6 proposes `Lexical` patches (`snap.phonetic`, `authority = Rule`) for spans of
 4. **Accept** if `score ≥ 0.85` (**initial**), at most 3 snaps per 100 words (extra candidates are dropped lowest-score first), and the best term beats the second-best by ≥ 0.05. Evidence is `Phonetic { score, phon, orth }`.
 5. **Near misses.** A candidate that scores ≥ 0.85 but fails only the gate's "and at least one" clause becomes a `Suggestion { why: SnapBelowGate }`. It's never applied.
 
-Worked example: `Glado's` with confidence 0.41 against `Glaido`.
-- `K("glado") = KLT`, `K("glaido") = KLT`, so P = 1.0.
+Worked example: `Glado's` with confidence 0.41 against `Gladeo`.
+- `K("glado") = KLT`, `K("gladeo") = KLT`, so P = 1.0.
 - `O = 1 − 1/6 = 0.833`.
-- score = 0.933 → snap → `Glaido's`.
+- score = 0.933 → snap → `Gladeo's`.
 
 ### S7 · Numbers (ITN with proof)
 
@@ -696,7 +662,7 @@ A **number run** is a maximal run of words from the grammar's lexicon, with `and
 **Rules:**
 1. **One value or nothing.** A run is converted only if it parses as **exactly one** value of one kind. A run that would split into ≥ 2 numbers stays words. Examples: `three thirty`, `one two three four`, `twenty twenty four` without a year cue.
 2. **Ranges and approximations stay words.** A run directly followed by `or`, `to`, `through` or `-` plus another number word stays words. So does a run directly preceded by `<number word> (or|to|through)`. Examples: `one or two`, `five to ten`, `a hundred and twenty one or two`.
-2b. **Spoken ordinals stay words** (Hex 67507b8). A run whose last word is a tens word directly followed by a unit ordinal `first … ninth`, or a run whose trimmed trailing `and` is followed by one, stays words: "the twenty first of March", "our thirty fifth release", "two hundred and first" would otherwise come out as `20 first` (C148–C149). "a twenty second timeout" stays words too; "twenty seconds" still converts (C150).
+2b. **Spoken ordinals stay words.** A run whose last word is a tens word directly followed by a unit ordinal `first … ninth`, or a run whose trimmed trailing `and` is followed by one, stays words: "the twenty first of March", "our thirty fifth release", "two hundred and first" would otherwise come out as `20 first` (C148–C149). "a twenty second timeout" stays words too; "twenty seconds" still converts (C150).
 3. **Small cardinals stay words** (value < 10), except inside decimals and percents. This also covers pronoun `one` ("no one", "the one", "one of").
 4. **Bare magnitudes stay words.** `a hundred`, `one thousand`, `a million`, i.e. a magnitude word with only `a`/`one` before it and nothing after it in the run.
 5. **Skipped spans.** Ordinals (`first`), fractions (`half`), times, negative numbers (`minus five`), anything inside `Quote`, `Code` or `Term`, and anything an S5 match covers.
@@ -803,14 +769,14 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
 ```
 
 1. **Local check** (inside `build_candidate`). Hold back any content patch whose span intersects a protected span that doesn't list its stage and class (§6.2.4), and veto any decorator that would. This catches most problems for free. Examples: a spelling containing `no`, a user rule rewriting `only`, S8 recasing `AGENTS.md`.
-2. **Chunks.** Takes longer than `cfg.chunk_graphemes` (1 200) are split at a **legal** sentence end nearest to each multiple of 1 200. A boundary is legal only if no protected span, no emitted patch (content or decorator), no S2 command span and no S5L list (from its first patch to its last) crosses it. If the nearest end is illegal, try the next sentence end in either direction, up to ±600 graphemes. If none is legal, don't split there: the chunk grows, and if it then exceeds the alignment budget the chunk takes the fallback ladder. A chunk owns the trailing whitespace before the next chunk. The take's text is the **byte concatenation of the verified chunk outputs**. Chunks are independent: a boundary is always a sentence end, the final period lives in the last chunk, and S9 join only in the first. Each chunk is guarded on its own, so one bad span doesn't cost the whole take (Inlay I12). C80 checks a quote that straddles the 1 200-grapheme point.
+2. **Chunks.** Takes longer than `cfg.chunk_graphemes` (1 200) are split at a **legal** sentence end nearest to each multiple of 1 200. A boundary is legal only if no protected span, no emitted patch (content or decorator), no S2 command span and no S5L list (from its first patch to its last) crosses it. If the nearest end is illegal, try the next sentence end in either direction, up to ±600 graphemes. If none is legal, don't split there: the chunk grows, and if it then exceeds the alignment budget the chunk takes the fallback ladder. A chunk owns the trailing whitespace before the next chunk. The take's text is the **byte concatenation of the verified chunk outputs**. Chunks are independent: a boundary is always a sentence end, the final period lives in the last chunk, and S9 join only in the first. Each chunk is guarded on its own, so one bad span doesn't cost the whole take. C80 checks a quote that straddles the 1 200-grapheme point.
 3. **The comparison pair.**
    - `src′` = the chunk's source tokens minus the tokens inside **validated** authorised deletions and **validated** S2 command spans in the candidate (§6.5 "Validated evidence").
    - `out` = the rendered candidate, **re-tokenized with the S0 tokenizer**, so render bugs can't hide behind provenance.
    - Each output token carries an `Origin`:
      - `Copied(src_token)`;
      - `Emitted(patch)`;
-     - `Mixed(patch)`, when a patch replaced part of a token, e.g. `glido's` → `Glaido's`.
+     - `Mixed(patch)`, when a patch replaced part of a token, e.g. `glido's` → `Gladeo's`.
 4. **Guards.** Run G0–G8 (§6.5), or G0 and G5 only on the whitespace fast path (§6.3 "Identity path"). Each failure carries `src_evidence` (token ranges in `src′`) and/or `out_evidence` (token ranges in `out`). G8 and G5(c) report the unaligned `src′` words as `src_evidence`.
 5. **Culprits.** The culprits are the applied patches whose span touches `src_evidence` or that emitted bytes in `out_evidence`.
    - **Risk order** is the escalation when no new culprit is found: S6 snaps → S4 repairs → S5L lists (whole lists) → S2 commands → S5 user rules → S5 sounds-like → S8 paragraphs → S7 numbers → S3 dups. Hold the whole next class present in the candidate per round. Test-only injected patches (`test.inject`) sort first.
@@ -862,10 +828,10 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
   | Patch | Validated when |
   |---|---|
   | S3 `filler.<w>` | the span holds exactly one `FILLER_FORM` word token plus the punctuation/whitespace the S3 span rule allows |
-  | S3 `dup.<w>` | the deleted token is in the dup set, the **previous** token is the same word (case-insensitive) in the **same sentence**, separated only by whitespace, one `,` after the first copy, or closed-set fillers with their own `,`/`…`, neither is protected, and the first copy survives (R2c) |
+  | S3 `dup.<w>` | the deleted token is in the dup set, the **previous** token is the same word (case-insensitive) in the **same sentence**, separated only by whitespace, one `,` after the first copy, or closed-set fillers with their own `,`/`…`, neither is protected, and the first copy survives |
   | S4 `repair.typed` (`Verified`) | X and Y re-classify to the same class per the S4 table, lie in one sentence, X has no pronoun, and CUE is in the cue list |
   | S2 `cmd.*` | the S2 boundary, determiner and protection conditions re-check on the source; only the command span leaves `src′` |
-  | S5L `list.explicit.*` (`Verified`) | the trigger re-derives from source tokens and timings per §6.3 S5L under the take's `cleanup.lists` value (a noun command at a clause start followed by `:`, a sentence end or `\n`; or ≥ 2 in-order labels of one family, each at a clause start except as allowed for ≥ 3 labels in an unpunctuated span, each followed by punctuation, a ≥ 200 ms pause or a non-stop-set word); the split mode re-derives identically; each deleted span holds exactly a command phrase, one label (its numeric word equal to its ordinal), or one terminating `end list`, each plus **at most one boundary mark directly after it** (`:` `,` `.` `?` `!`); or one joiner `and` directly before the final label plus **at most one `,` directly before it**; or one item-end `,`/`;`/`.`; always plus adjoining whitespace (R2c); there are ≥ 2 items, each with ≥ 1 word; the target isn't single-line. Only the deleted command/label/joiner/`end list`/item-end tokens leave `src′` |
+  | S5L `list.explicit.*` (`Verified`) | the trigger re-derives from source tokens and timings per §6.3 S5L under the take's `cleanup.lists` value (a noun command at a clause start followed by `:`, a sentence end or `\n`; or ≥ 2 in-order labels of one family, each at a clause start except as allowed for ≥ 3 labels in an unpunctuated span, each followed by punctuation, a ≥ 200 ms pause or a non-stop-set word); the split mode re-derives identically; each deleted span holds exactly a command phrase, one label (its numeric word equal to its ordinal), or one terminating `end list`, each plus **at most one boundary mark directly after it** (`:` `,` `.` `?` `!`); or one joiner `and` directly before the final label plus **at most one `,` directly before it**; or one item-end `,`/`;`/`.`; always plus adjoining whitespace; there are ≥ 2 items, each with ≥ 1 word; the target isn't single-line. Only the deleted command/label/joiner/`end list`/item-end tokens leave `src′` |
 
   A patch that fails validation stays in the candidate as an ordinary patch: its source tokens stay in `src′`, so G1–G8 judge it like any other edit (C78).
 - **Equivalence (G5c, G8).** An applied patch whose source run and output run count as the same words. Granted only for:
@@ -897,7 +863,7 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
   - S5, S6 and S7 are judged on the patch's whole replacement: exactly its entry's configured output (a user rule's `to` may carry sentence case on its first letter), the term's form, or the proof's rendered number. Injected content patches at S5–S7 simulate wrong entry outputs and are judged by G1–G8 only (C71, C72).
   - A `Whitespace`-class patch must have whitespace on both sides: its source span and its replacement. Otherwise it fails G0, because the whitespace fast path would skip G1–G8 for what is really a word edit.
   - Patch bytes glued onto a source token the patch doesn't touch (`not` + an inserted `I` → `notI`) fail G0 with that patch as the culprit; two source tokens merged without any patch bytes are a render bug.
-- **First content word survives (R2 hard rule, R2b definition).** The protected token is the take's **first content origin**, in chunk 0 only. Find it in the source by skipping, in order and repeatedly:
+- **First content word survives (hard rule).** The protected token is the take's **first content origin**, in chunk 0 only. Find it in the source by skipping, in order and repeatedly:
   - leading closed-set fillers (`um umm uh uhh erm er ah`) that a validated S3 `filler.*` patch deletes;
   - a stutter: S3 `dup.*` deletes the **later** copies, so the protected origin is the **first** copy of a leading duplicate (its source offset is asserted in C135);
   - a validated structural instruction: an S2 command span, or S5L command and label words (including `numbered list` at take start, C106).
@@ -913,7 +879,7 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
 - **Evidence:** the first differing element on each side.
 - ✓ `twenty five takes` → `25 takes`
 - ✓ `fourteen, sorry, thirty days` → `30 days` (`fourteen` is inside a `Verified` deletion, so it's not in `src′`)
-- ✓ `sole six point two high` → `Sol 6.2 high` (masked on both sides as a term)
+- ✓ `row six point two high` → `Rho 6.2 high` (masked on both sides as a term)
 - ✗ User rule `for → 4`: `wait for the model` → `wait 4 the model` adds a number, so the rule's patch is held.
 - ✗ Injected `fifteen` → `50`: value changed, held. (S7's proof can't produce this; the injection simulates a bug.)
 - ✗ `42, not 24` → `24`: no verified repair, so 42 disappears from `out`. Held.
@@ -922,15 +888,15 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
 
 - **Rule.**
   - (a) The ordered sequence of canonical negations in `src′` equals the one in `out`.
-  - (b) **Position** (Inlay `preservationReason`). Align the non-negation canonical words of `src′` and `out` (LCS). For each negation in `src′`, find its nearest aligned non-negation neighbours on the left and right. The corresponding output negation must lie strictly between their images in `out`.
-  - (c) No negation token may lie inside a `Deletion` patch (R2 removed the only exception, the steno tap).
+  - (b) **Position.** Align the non-negation canonical words of `src′` and `out` (LCS). For each negation in `src′`, find its nearest aligned non-negation neighbours on the left and right. The corresponding output negation must lie strictly between their images in `out`.
+  - (c) No negation token may lie inside a `Deletion` patch (the only exception, the steno tap, was removed).
   - No "no wait" exemption: Parliq doesn't delete it by default, so it's just a kept `no`.
 - No exemptions for `UserRule`.
 - ✓ AIT `I don't want Metal.` → `i dont want metal` (`do NOT` = `do NOT`, same position)
 - ✓ `Um, not yet.` → `Not yet.`
 - ✗ Spelling `no decks → Nodex`: `Don't use no decks for this.` would drop a `no`. The local check (Negation protected) holds it first; G2 would catch it otherwise.
 - ✗ Lab R3 turns `we can, sorry, can't ship` into `we can ship`. The sequence changed, so it's held.
-- ✗ Injected reorder `not only Hex but Inlay` → `only Hex but not Inlay`. The count is equal but (b) fails, so it's held.
+- ✗ Injected reorder `not only Kite but Inset` → `only Kite but not Inset`. The count is equal but (b) fails, so it's held.
 
 ### G3 · Names and vocabulary
 
@@ -941,16 +907,16 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
   So a recase or typed-form patch over an existing term (`T3 code` → `T3 Code`, `T3 Code` → `t3code`) replaces that occurrence's entry instead of adding a second one. `required[term]` is the number of ledger entries for the term.
 - **Rule.**
   - (a) **No term lost.** For every term, `count(out, term) ≥ required[term]`, where `count(out, term)` counts `out` occurrences of the term's canonical or typed form (folded, per the S5 key folding).
-  - (b) **No unsupported term** (Inlay). Every term occurrence in `out` has origin `Copied` from a term span, or `Emitted`/`Mixed` by an applied S5/S6 patch for that term.
+  - (b) **No unsupported term.** Every term occurrence in `out` has origin `Copied` from a term span, or `Emitted`/`Mixed` by an applied S5/S6 patch for that term.
   - (c) **ASR proper nouns survive** with the same letters. Exceptions: an `AsrProperNoun` span consumed by an applied S5/S6 term patch (then (a), (b) and (d) govern it), and lowercase in AIT.
   - (d) Every applied S6 patch carries `Phonetic` evidence that passes the gate and threshold.
 - ✓ `oh marky` → `Omarchy` (ledger 1, out 1)
 - ✓ `T3 code needs a GPU i backend.` → `T3 Code needs a GPUI backend.` (C22: ledger T3 Code 1 after the recase replaces the source entry, GPUI 1)
 - ✓ `Omarchy is fine but oh marky crashed again.` → `… but Omarchy crashed again.` (C79: ledger 2, out 2)
-- ✓ `Glado's{.41}` → `Glaido's` (S6, score 0.933)
+- ✓ `Glado's{.41}` → `Gladeo's` (S6, score 0.933)
 - ✓ AIT `T3 Code settings` → `t3code settings` (C26: typed form, same term, ledger 1)
 - ✗ S6 on `the glide{.96} path`: `glide` is common and confident, so the gate never proposes it. If it slipped through, (d) holds it.
-- ✗ Injected spacing bug drops `Ben` from `Nora Vance`. Ledger 1, out 0: (a) fails, so it's held (C74).
+- ✗ Injected spacing bug drops `Nora` from `Nora Vance`. Ledger 1, out 0: (a) fails, so it's held (C74).
 
 ### G4 · Pronouns ("who is speaking")
 
@@ -964,15 +930,15 @@ fn guard_chunk(chunk) -> (bytes, applied, path):
 ### G5 · Lists and structure
 
 - **Rule.**
-  - (a) Line-leading list markers `^\s*(\d+[.)]|[-*•])\s+` (Inlay `markerPattern`) form equal ordered sequences in `src′` and `out`, **after removing from `out` the markers emitted by validated S5L `Marker` patches**. Markers the model wrote are never added, removed or renumbered.
+  - (a) Line-leading list markers `^\s*(\d+[.)]|[-*•])\s+` form equal ordered sequences in `src′` and `out`, **after removing from `out` the markers emitted by validated S5L `Marker` patches**. Markers the model wrote are never added, removed or renumbered.
   - (b) **Newline policy.** For each applied patch p, let `Δp = nl(p.replacement) − nl(source[p.span])`. Only five kinds of patch may have `Δp ≠ 0`: an S2 command patch (`cmd.*`), an S8 `style.paragraph` patch, a validated S5L `Marker` patch (exactly +1, or 0 for an item at the start of the take), a validated S5L `ListEnd` patch (exactly +2 over a separator without newlines, never more than `\n\n` in total), and a validated authorised deletion (which may remove newlines between the words it deletes). Any other patch with `Δp ≠ 0` fails. Then the rendered `out` must satisfy `nl(out) = nl(source) + Σ Δp`; a mismatch is a render bug. Both checks run on the whitespace fast path too.
-  - (c) **Answer units** (Inlay `answerUnits`, stricter). Split `src′` into units at sentence ends and `\n`. A unit of ≤ 4 canonical words keeps all of them in `out`; a longer unit keeps ≥ 90 %. "Keeps" means aligned in the same LCS as G8, with §6.5 equivalences. Validated command spans and validated deletions are already outside `src′`; unvalidated deletions are not.
+  - (c) **Answer units.** Split `src′` into units at sentence ends and `\n`. A unit of ≤ 4 canonical words keeps all of them in `out`; a longer unit keeps ≥ 90 %. "Keeps" means aligned in the same LCS as G8, with §6.5 equivalences. Validated command spans and validated deletions are already outside `src′`; unvalidated deletions are not.
   - (d) **Explicit lists (S5L).** For each applied S5L list: its markers appear in `out` in order (`1.`…`n.` or all `-`), one per item, each at a line start; the token sequence of item k in `out` equals the **prose rendering** of source item k, i.e. what the same candidate renders for that span with the S5L patches removed, minus the validated consumed tokens and with case ignored at the item start. So no list-specific word edit can exist, and any S3/S5/S6/S7 patch inside an item is judged by its own guards exactly as in prose. No `out` word of item k has an origin outside source item k; at most one `ListEnd` follows the last item and only when text follows; the lead-in in `out` equals the lead-in in `src′` apart from an added or replacing `:`; and every source token outside the list (before the lead-in, after `ListEnd`) is unchanged by S5L. A failure holds the whole list (§6.4 step 5).
 - ✓ `numbered list: fix the hotkey, bench parakeet, and ship it` → `1. Fix the hotkey⏎2. Bench parakeet⏎3. Ship it` (C90: three items match their source runs; `numbered list`, `:`, the item-end commas and the joiner `and` left `src′` as validated S5L deletions)
 - ✗ An injected deletion that claims `list.explicit.numbered` and removes `don't` from item 2 fails validation, so `don't` stays in `src′` and G2(a) fails. The injection joins list 0, so the whole list is held (C100).
 - ✓ `That's the first part. New paragraph. Second, the bench.` → two paragraphs (C53: `Δ = +2` for the one S2 patch; `New paragraph.` isn't an answer unit because the validated command left `src′`)
 - ✓ `First thing. New line. Second thing.` on a single-line target → `First thing. Second thing.` (C55: S2 replacement `" "`, `Δ = 0`)
-- ✓ Light `- hex⏎- inlay` → `- Hex⏎- Inlay` (markers unchanged; sentence case after markers; 2 words, so no final period)
+- ✓ Light `- kite⏎- inset` → `- Kite⏎- Inset` (markers unchanged; sentence case after markers; 2 words, so no final period)
 - ✗ An injected "dup" deletion of `Two. ` in `Two. Two options.` fails validation (`two` isn't in the dup set, and the repeat crosses a sentence end), so `Two.` stays in `src′` and its 1-word unit loses its word. (c) fails and the patch is held (C78).
 - ✗ An injected `Whitespace` patch that turns `⏎` into a space fails (b) even on the whitespace fast path (C73, C87).
 
@@ -1018,7 +984,7 @@ This is a tripwire for rule bugs today and the gate for any future model (v2 tin
 ## 6.6 What the user sees when a guard says no
 
 - The **source span is kept**, so the output reads as you said it.
-- **HUD:** `◆ N kept as said` in ember for 4 s, and Piq raises its flag. The outcome line shows one `◆` item only, by priority `start may be cut` › `cold start` › `◆ N kept as said` (R2b; [13-ui-design.md](13-ui-design.md) owns the display). When a capture marker wins, the held edits are still recorded and reachable from History and the popover. Clicking the badge or pressing `⌃⌥H` opens the held-back popover ([13-ui-design.md](13-ui-design.md) §3.1.4). Each held edit shows the source span, a one-line reason from `HeldBack.detail`, the proposed text (from `CleanResult::render_with`), and `[apply]` / `[×]`. User rules also get `[edit rule]`.
+- **HUD:** `◆ N kept as said` in ember for 4 s, and Piq raises its flag. The outcome line shows one `◆` item only, by priority `start may be cut` › `cold start` › `◆ N kept as said` ([13-ui-design.md](13-ui-design.md) owns the display). When a capture marker wins, the held edits are still recorded and reachable from History and the popover. Clicking the badge or pressing `⌃⌥H` opens the held-back popover ([13-ui-design.md](13-ui-design.md) §3.1.4). Each held edit shows the source span, a one-line reason from `HeldBack.detail`, the proposed text (from `CleanResult::render_with`), and `[apply]` / `[×]`. User rules also get `[edit rule]`.
 - `[apply]` is an explicit user override. Outside the editor it puts the take's text, with that edit applied, on the clipboard: a user-directed clipboard write, outside 06's paste lease. In editor mode it replaces the take's run in place as one undo step, but only if the editor's document revision still matches the one the take was inserted at; otherwise it opens the edited text as a fresh draft. Nothing is re-pasted into another app.
 - Each apply is logged as an **override**: a `held_overrides` row ([02b-data-ipc.md](02b-data-ipc.md)) with the rule, guard, take and document revision. Labs treats overrides as *candidate* false positives for tuning, not as confirmed ones.
 - History shows held edits on the entry. Labs › Cleanup A/B reports two hold-back metrics with different denominators: `held_takes_pct` (takes with ≥ 1 held patch ÷ takes; the 01 quality bar) and `held_patch_rate` (held patches ÷ proposed patches; per rule and per guard).
@@ -1071,7 +1037,7 @@ Detail strings (exact):
 - **S4 repair before the dictionary.** The abandoned span must not create term counts. S4 looks up spellings itself to classify `Term`.
 - **S5 dictionary before S6 snap.** Exact beats fuzzy, and snapping never touches spans S5 claimed.
 - **S5L lists after the dictionary, before snap and ITN.** Items carry their final term forms, and `number one` labels are consumed before S7 or S6 can turn them into `number 1` or a snap. Before S8, so sentence case lands after the markers.
-- **S7 ITN after the dictionary.** Terms like `Sol 6.2 high` claim their numbers first, so ITN doesn't render "six point two" separately.
+- **S7 ITN after the dictionary.** Terms like `Rho 6.2 high` claim their numbers first, so ITN doesn't render "six point two" separately.
 - **S8 style and S9 join last, recomputed per round.** They only decorate, and their decisions depend on which content edits survived.
 
 ---
@@ -1109,26 +1075,26 @@ lists   = 1                             # optional: report.lists
 
 **Fault injection.** The `inject` field (under `cfg(test)`, or the `fault-inject` feature) adds a patch at the given stage, with `authority = Rule`, `rule = "test.inject"` unless overridden, and class `Lexical` unless overridden. This simulates rule bugs that the guards must catch. Injected patches are emitted **before** the real stage's candidates, so a real patch that would overlap them never forms. An injection at S8 or S9 is a decorator: it is re-emitted every round until vetoed at its `(rule, span)`. `op = "delete_word", respawn = true` deletes the last word not yet vetoed, so it moves one word left each round. With `bypass_local = true`, an injected patch skips the §6.4 local protection check, so the global guard itself is exercised. Injected patches never receive §6.5 equivalence.
 
-**Pinned commonness.** Tests compile `Rules` with `Rules::compile_with` and a common-word list equal to the shipped list plus `inlay hex granola rune ruin glide`, minus `glado glido marky omarchy`. That keeps C16–C23, C30, C31, C45, C66 and C79 independent of the shipped list's exact contents.
+**Pinned commonness.** Tests compile `Rules` with `Rules::compile_with` and a common-word list equal to the shipped list plus `inset kite granola rune ruin glide`, minus `glado glido marky omarchy`. That keeps C16–C23, C30, C31, C45, C66 and C79 independent of the shipped list's exact contents.
 
 ### 6.9.2 Fixture vocabulary (`tests/lexicon.toml`)
 
 | Term | Typed form | Sounds-like spellings | Notes |
 |---|---|---|---|
 | Omarchy | omarchy | `oh marky`, `o marchy` | |
-| Glaido | glaido | `glido`, `glade o` | |
-| Superwhisper | superwhisper | `super whisper` | multi-word, so not risky |
-| Inlay | inlay | `in lay` | canonical is common → no recase |
+| Gladeo | gladeo | `glido`, `glade o` | |
+| Quietpad | quietpad | `quiet pad` | multi-word, so not risky |
+| Inset | inset | `in set` | canonical is common → no recase |
 | T3 Code | t3code | `t three code`, `tea three code` | |
 | GPUI | gpui | `gpu i` | contains pronoun `i` (warning) |
 | Rune | rune | `ruin` | **risky** (single common word) |
-| Sol 6.2 high | sol 6.2 high | `sole six point two high`, `soul six point two high` | |
-| Opus 5.5 high | opus 5.5 high | `opus five point five high` | |
-| Gemini Neon high | gemini neon high | `gemini neo high` | |
+| Rho 6.2 high | rho 6.2 high | `row six point two high`, `roe six point two high` | |
+| Atlas 5.5 high | atlas 5.5 high | `atlas five point five high` | |
+| Nova Neon high | nova neon high | `nova neo high` | |
 | mbp-m1 | mbp-m1 | `MBP M1`, `m b p m one` | keep_case |
 | Nora Vance | nora vance | — | multi-word → recase |
 | Granola | granola | — | common → no recase |
-| Hex | hex | — | common → no recase |
+| Kite | kite | — | common → no recase |
 | Nodex | nodex | `no decks` | used only by C68 (warning: contains negation) |
 
 ### 6.9.3 Case table
@@ -1148,7 +1114,7 @@ Notation:
 |---|---|---|---|---|---|
 | C01 | L | `Use the smaller model for the bubble.` | — | *unchanged* | identity path, 0 patches, `Cow::Borrowed` |
 | C02 | L | `Um, so I think Whisper is way too big for what I need.` | — | `So I think Whisper is way too big for what I need.` | `filler.um`, `style.sentence_case` |
-| C03 | L | `I want the bubble to be, uh, really cheap when its idle.` | — | `I want the bubble to be really cheap when its idle.` | `filler.uh`; `be` is a glue word, so the comma pair goes with the filler (Hex d9d0f26); ASR's `its` kept |
+| C03 | L | `I want the bubble to be, uh, really cheap when its idle.` | — | `I want the bubble to be really cheap when its idle.` | `filler.uh`; `be` is a glue word, so the comma pair goes with the filler; ASR's `its` kept |
 | C04 | L | `So, uh... the thing is, um, it should just work.` | — | `So, the thing is, it should just work.` | `filler.uh`, `filler.um` |
 | C05 | L | `Er, ER visits are not the use case.` | — | `ER visits are not the use case.` | `filler.er`; all-caps `ER` survives; G2 ✓ |
 | C06 | L | `The umbrella term here is cleanup, not rewriting.` | — | *unchanged* | `umbrella` isn't a filler; identity |
@@ -1163,17 +1129,17 @@ Notation:
 | # | St | Input | Context | Expected | Fires / checks |
 |---|---|---|---|---|---|
 | C12 | L | `Can you look at how oh marky handles the menu bar?` | — | `Can you look at how Omarchy handles the menu bar?` | `dict.sounds_like`; G3 ✓ |
-| C13 | L | `Compare super whisper, Glido and in lay for the HUD.` | — | `Compare Superwhisper, Glaido and Inlay for the HUD.` | `dict.sounds_like` ×3, one pass |
+| C13 | L | `Compare quiet pad, Glido and in set for the HUD.` | — | `Compare Quietpad, Gladeo and Inset for the HUD.` | `dict.sounds_like` ×3, one pass |
 | C14 | L | `Run it on the MBP M1, not the mini.` | — | `Run it on the mbp-m1, not the mini.` | `dict.sounds_like` (keep-case); G1 masked; G2 ✓ |
-| C15 | L | `Ask sole six point two high to review it, and opus five point five high too.` | — | `Ask Sol 6.2 high to review it, and Opus 5.5 high too.` | `dict.sounds_like` ×2; S7 skips claimed spans; G1 masked |
+| C15 | L | `Ask row six point two high to review it, and atlas five point five high too.` | — | `Ask Rho 6.2 high to review it, and Atlas 5.5 high too.` | `dict.sounds_like` ×2; S7 skips claimed spans; G1 masked |
 | C16 | L | `Port the HUD to ruin{.38} later.` | — | `Port the HUD to Rune later.` | risky spelling, `LOW_CONF` → `dict.sounds_like` |
 | C17 | L | `Don't ruin{.97} the layout.` | — | *unchanged* | risky, high confidence → skip |
 | C18 | L | `Port the HUD to ruin later.` | `conf = "none"` | *unchanged* | risky, no confidences → `Suggestion(RiskyNoConfidence)` |
-| C19 | L | `We should copy Glado's{.41} onboarding.` | — | `We should review Gladeo's onboarding.` | `snap.phonetic` (0.933), possessive re-attached |
-| C20 | L | `The glide{.96} path matters here.` | — | *unchanged* | snap gate: common and confident → no patch; scores 0.867 vs `Glaido`, so `Suggestion(SnapBelowGate)` |
-| C21 | L | `I talked to nora vance about the inlay thing.` | — | `I talked to Nora Vance about the inlay thing.` | `dict.recase` (multi-word); `inlay` is common → no recase |
+| C19 | L | `We should review Glado's{.41} onboarding.` | — | `We should review Gladeo's onboarding.` | `snap.phonetic` (0.933), possessive re-attached |
+| C20 | L | `The glide{.96} path matters here.` | — | *unchanged* | snap gate: common and confident → no patch; scores 0.867 vs `Gladeo`, so `Suggestion(SnapBelowGate)` |
+| C21 | L | `I talked to nora vance about the inset thing.` | — | `I talked to Nora Vance about the inset thing.` | `dict.recase` (multi-word); `inset` is common → no recase |
 | C22 | L | `T3 code needs a GPU i backend.` | — | `T3 Code needs a GPUI backend.` | `dict.recase`, `dict.sounds_like`; G4 exempt (`UserRule`) |
-| C23 | L | `I told Nora one thing about Kite.` | — | *unchanged* | small cardinal after a name stays a word; no recase of common `Hex` (already cased) |
+| C23 | L | `I told Nora one thing about Kite.` | — | *unchanged* | small cardinal after a name stays a word; no recase of common `Kite` (already cased) |
 
 **As I type**
 
@@ -1184,7 +1150,7 @@ Notation:
 | C26 | AIT | `Check AGENTS.md and the T3 Code settings.` | — | `check AGENTS.md and the t3code settings` | `Code` skipped; term typed form (`Lexical`); G6 ✓ |
 | C27 | AIT | `He literally said "Don't touch auth" in the review.` | — | `he literally said "Don't touch auth" in the review` | `Quote` protected; G6 ✓ |
 | C28 | AIT | `Can you make the HUD smaller? It's huge on the MBP M1.` | — | `can you make the HUD smaller? its huge on the mbp-m1` | `ACRONYM` kept; `?` kept; keep-case term |
-| C29 | AIT | `Ask Sol 6.2 high and Gemini neo high to review the plan.` | — | `ask sol 6.2 high and gemini neon high to review the plan` | protection entry → typed form; spelling → typed form |
+| C29 | AIT | `Ask Rho 6.2 high and Nova neo high to review the plan.` | — | `ask rho 6.2 high and nova neon high to review the plan` | protection entry → typed form; spelling → typed form |
 | C30 | AIT | `Use the Rune UI for the studio, not AppKit.` | — | `use the rune UI for the studio, not AppKit` | term typed form; `UI` acronym; PascalCase `Code` |
 | C31 | AIT | `ok so dont use rune for the bubble its too heavy` | — | *unchanged* | identity path in AIT |
 
@@ -1199,13 +1165,13 @@ Notation:
 | C36 | L | `No one uses the realtime toggle.` | — | *unchanged* | `no one` is NEG; small cardinal |
 | C37 | L | `Memory dropped by forty percent after the fix.` | — | `Memory dropped by 40% after the fix.` | `itn.percent` |
 | C38 | L | `We had about a hundred and twenty one or two failures.` | — | *unchanged* | approximation (`… or two`) → words |
-| C39 | L | `Since twenty twenty four I've used Superwhisper daily.` | — | `Since 2024 I've used Superwhisper daily.` | `itn.year` (cue `since`) |
+| C39 | L | `Since twenty twenty four I've used Quietpad daily.` | — | `Since 2024 I've used Quietpad daily.` | `itn.year` (cue `since`) |
 | C40 | L | `It takes five to ten seconds on the mini.` | — | *unchanged* | range → words |
 | C41 | L | `The model is like six hundred megs, maybe seven hundred.` | — | `The model is like 600 megs, maybe 700.` | `itn.cardinal` ×2; units stay words |
 | C42 | L | `One in a million takes fails.` | — | *unchanged* | bare magnitude + small cardinal |
 | C43 | L | `Set the timeout to two point five seconds.` | — | `Set the timeout to 2.5 seconds.` | `itn.decimal` |
 | C44 | L | `Thirty two gigs of RAM is plenty.` | — | `32 gigs of RAM is plenty.` | `itn.cardinal` at sentence start |
-| C45 | L | `Twenty twenty four was the year of hex.` | — | *unchanged* | no year cue → run splits → words |
+| C45 | L | `Twenty twenty four was the year of kite.` | — | *unchanged* | no year cue → run splits → words |
 
 **Repairs**
 
@@ -1215,7 +1181,7 @@ Notation:
 | C47 | L | `Set it to 42, not 24.` | — | *unchanged* | `not` isn't a cue; G1/G2 ✓ |
 | C48 | L | `We can, sorry, can't ship this week.` | — | *unchanged* + `◆1` | held: `repair.typed` by `Refusal(repair.negation_diff)`; proposed `We can't ship this week.` |
 | C49 | L | `Ship it Tuesday, sorry, Thursday.` | — | `Ship it Thursday.` | `repair.typed` (Weekday) |
-| C50 | L | `Use Glaido, I mean, Superwhisper for that.` | — | `Use Superwhisper for that.` | `repair.typed` (Term); G3(a) on `src′` ✓; G4 (`I` inside a Verified deletion) ✓ |
+| C50 | L | `Use Gladeo, I mean, Quietpad for that.` | — | `Use Quietpad for that.` | `repair.typed` (Term); G3(a) on `src′` ✓; G4 (`I` inside a Verified deletion) ✓ |
 | C51 | L | `Use the mini, no wait, the MBP M1 for the bench.` | — | `Use the mini, no wait, the mbp-m1 for the bench.` | no repair (classes differ); `dict.sounds_like`; G2 keeps `no` |
 | C52 | — | *(removed in R2: steno-tap drop)* | — | — | — |
 
@@ -1227,7 +1193,7 @@ Notation:
 | C54 | L | `Add a new line after the header in AGENTS.md.` | — | *unchanged* | determiner block; `AGENTS.md` is `Code`, the trailing `.` is punctuation |
 | C55 | L | `First thing. New line. Second thing.` | `standalone_single_line` | `First thing. Second thing.` | `cmd.new_line` → `" "`; G5(b) Δ = 0; G5(c) ✓ (validated command left `src′`) |
 | C56 | L | `so the bench should replay old takes` | — | `So the bench should replay old takes.` | `style.sentence_case`, `style.final_period` |
-| C57 | L | `the repo is https://github.com/anomalyco/hex` | — | `The repo is https://github.com/anomalyco/hex` | no final period after `Code` |
+| C57 | L | `the repo is https://github.com/example/kite` | — | `The repo is https://github.com/example/kite` | no final period after `Code` |
 | C58 | L | `‹50-word sentence block A› ‖1.8s‖ ‹40-word sentence block B›` (fixture `long_pause_90w`) | — | `A⏎⏎B` | `style.paragraph` (take ≥ 80, paragraph ≥ 45, pause ≥ 1.5 s); same input in AIT → no break |
 
 **Join**
@@ -1237,9 +1203,9 @@ Notation:
 | C59 | L | `Also check the bench.` | `…thanks for the review▌` | ` also check the bench.` | `join.space`, `join.case` |
 | C60 | L | `Next, the editor.` | `Done. ▌` | `Next, the editor.` | no space (prev is a space); sentence case kept |
 | C61 | L | `Mostly for long dumps.` | `the bench (▌` | `mostly for long dumps.` | no space after an opener; lowercase (looks past `(`) |
-| C62 | L | `Omarchy too.` | `…like hex▌` | ` Omarchy too.` | protected term keeps case |
+| C62 | L | `Omarchy too.` | `…like kite▌` | ` Omarchy too.` | protected term keeps case |
 | C63 | L | `really` | `the ▌big model` | `really ` | no leading space; trailing space (next is alnum); < 3 words → no period |
-| C64 | V | `Um, so I think hex is fine.` | `…ok▌` | ` Um, so I think hex is fine.` | Verbatim: `join.space` only; no case change; fillers kept |
+| C64 | V | `Um, so I think kite is fine.` | `…ok▌` | ` Um, so I think kite is fine.` | Verbatim: `join.space` only; no case change; fillers kept |
 
 **Silence**
 
@@ -1257,14 +1223,14 @@ Notation:
 | C69 | L | `Can you check if Granola does this?` | inject S8 whole-text → `Yes, I can check if Granola does this.`, `bypass_local` | *unchanged* | G7(a) + G4 → safe set; `path = safe_set`, `pipeline_bug`; held `[test.inject, G7]` |
 | C70 | AIT | `Check AGENTS.md now.` | inject S8 `AGENTS.md` → `agents.md` | `check AGENTS.md now` + `◆1` | local check vetoes the injection: held `[test.inject, Protect(Code)]` (G6 would also fail); `style.lowercase`, `style.drop_final_period` |
 | C71 | L | `Fifteen takes failed.` | inject S7 `Fifteen` → `50`, `bypass_local` | *unchanged* + `◆1` | injected patch held by G1; the real `itn.cardinal` never formed (overlap) |
-| C72 | L | `It's not only Hex but Inlay.` | inject S5 reorder → `It's only Hex but not Inlay.`, `bypass_local` | *unchanged* + `◆1` | G2(b) position (count equal, position moved); held `[test.inject, G2]` |
+| C72 | L | `It's not only Kite but Inset.` | inject S5 reorder → `It's only Kite but not Inset.`, `bypass_local` | *unchanged* + `◆1` | G2(b) position (count equal, position moved); held `[test.inject, G2]` |
 | C73 | L | `1. ship it⏎2. bench it` | inject S8 `⏎` → `" "`, class `whitespace` | `1. Ship it⏎2. Bench it.` + `◆1` | G5(b) policy vetoes the injection (G5a also fails); `style.sentence_case` ×2 (after list markers), `style.final_period` |
-| C74 | L | `I talked to Nora Vance yesterday.` | inject S8 delete `Ben `, `bypass_local` | *unchanged* + `◆1` | G3(a): ledger 1, out 0; held `[test.inject, G3]` |
+| C74 | L | `I talked to Nora Vance yesterday.` | inject S8 delete `Nora `, `bypass_local` | *unchanged* + `◆1` | G3(a): ledger 1, out 0; held `[test.inject, G3]` |
 | C75 | L | `Run the bench on the mini.` | inject S8 insert `the ` before `bench` → `the the bench` | *unchanged* + `◆1` | G0 (S8 can't emit words); held `[test.inject, G0]` |
 | C76 | L | `‹30-word dump with "i think", "kind of", "you know"›` (fixture `hedges_30w`) | inject three S5 deletions, one per hedge | *unchanged* + `◆3` | G8 survival 0.80, and G5(c) fails too (the dump is one 30-word unit that keeps 80 %); `i think` and `you know` each drop a pronoun, so they are held `[test.inject, G4]` ×2, and `kind of` `[test.inject, G5]` (first guard in G0–G8 order, §6.4 step 5); next candidate 1.00 |
 | C77 | L | `‹40-word dump containing "basically" once, inside a sentence of ≥ 10 words›` (fixture `basically_40w`) | rule `basically → ""` | dump without `basically` | `dict.user_rule` (deletion, no equivalence), `style.spacing`; G8 39/40 = 0.975 ✓; G5(c) ≥ 90 % of that sentence ✓ |
 
-**Round E additions (hold-back, ledger, evidence, canonicalisation)**
+**Hold-back, ledger, evidence, canonicalisation**
 
 | # | St | Input | Context | Expected | Fires / checks |
 |---|---|---|---|---|---|
@@ -1277,11 +1243,11 @@ Notation:
 | C84 | AIT | `You've seen it, they're sure there's nothing we've missed and what's left is small.` | — | `youve seen it, theyre sure theres nothing weve missed and whats left is small` | `style.apostrophe_strip` ×5 (`You've` merged with its lowercase), `style.drop_final_period`; G8 = 1.00 with the full canonicalisation list (round C's list left it below 0.97); G2 `nothing` ✓; G4 ✓ |
 | C85 | AIT | `I can't and won't ship it.` | — | `i cant and wont ship it` | `style.lowercase` (`I`), `style.apostrophe_strip` ×2, `style.drop_final_period`; G2: `cant` / `wont` are NEG by provenance (`can NOT`, `will NOT`) ✓ |
 | C86 | — | *(removed in R2: steno-tap drop)* | — | — | — |
-| C87 | AIT | `- hex⏎- inlay` | inject S8 `⏎` → `" "`, class `whitespace` | *unchanged* + `◆1` | whitespace fast path still runs G0 and G5; G5(b) vetoes the injection; `path = patched` (a patch was emitted and held) |
+| C87 | AIT | `- kite⏎- inset` | inject S8 `⏎` → `" "`, class `whitespace` | *unchanged* + `◆1` | whitespace fast path still runs G0 and G5; G5(b) vetoes the injection; `path = patched` (a patch was emitted and held) |
 | C88 | — | *(removed in R2: steno-tap drop)* | — | — | — |
 | C89 | L | `Use Qwen3, sorry, Qwen4 for the bench.` | — | `Use Qwen4 for the bench.` | `repair.typed` (Version); the `Code` row allows S4 `Verified` deletion of X; G6: `Qwen3` outside `src′`, `Qwen4` byte-identical ✓; G1: digits inside `Code` aren't numbers ✓ |
 
-**R2 additions: explicit lists and first words**
+**Explicit lists and first words**
 
 Inputs follow the user's own style: lowercase or lightly punctuated brain dumps. Unless a case says otherwise, list output has no final period (S8 skips it after a list item).
 
@@ -1289,12 +1255,12 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 |---|---|---|---|---|---|
 | C90 | L | `numbered list: fix the hotkey, bench parakeet, and ship it` | — | `1. Fix the hotkey⏎2. Bench parakeet⏎3. Ship it` | `list.explicit.numbered`, comma mode (command with its `:`, item-end ×2, joiner `and` with its `,`, marker ×3); a final item opening with `or` would hold the whole list; `style.sentence_case` ×3; no lead-in sentence, so no `LeadIn` patch; G5(d) ✓; `lists = 1` |
 | C91 | L | `bullet points ‖0.8s‖ check the release fence ‖0.8s‖ check the spool ‖0.8s‖ check the hotkey` | `timings` with no punctuation from the model | `- Check the release fence⏎- Check the spool⏎- Check the hotkey` | `list.explicit.bullets`; the transcript has **no punctuation at all**, so the ≥ 600 ms pause after the command qualifies and items split at pauses |
-| C92 | L | `Things to check. Number one, the release fence. Number two, the spool, and number three, the hotkey.` | — | `Things to check.⏎1. The release fence⏎2. The spool⏎3. The hotkey` | trigger B (labels 1-2-3 in order, each at a clause start: take start / `. ` / `, and`; each followed by `,`); lead-in `.` written by the model **stays** (R2b); labels (incl. their protected numeric words), joiner and item ends consumed; `style.sentence_case` ×3 |
+| C92 | L | `Things to check. Number one, the release fence. Number two, the spool, and number three, the hotkey.` | — | `Things to check.⏎1. The release fence⏎2. The spool⏎3. The hotkey` | trigger B (labels 1-2-3 in order, each at a clause start: take start / `. ` / `, and`; each followed by `,`); lead-in `.` written by the model **stays**; labels (incl. their protected numeric words), joiner and item ends consumed; `style.sentence_case` ×3 |
 | C93 | AIT | `bullet points: rune for studio, gpui as the fallback` | `lists = "labels+commands"` (override; AIT defaults to `labels`) | `- rune for studio⏎- gpui as the fallback` | `list.explicit.bullets`, comma mode; AIT keeps item starts lowercase; terms already in typed form, so no S5 patch. Without the override the AIT default `labels` gives *unchanged* |
 | C94 | L | `Point one, the hud has to be fast. Point two, it can't clip the first word.` | — | `1. The hud has to be fast⏎2. It can't clip the first word` | trigger B (`point` family); G2 `can't` kept in item 2 ✓; G5(d) ✓ |
-| C95 | L | `The plan. Numbered list: record twenty five clips, bench both models, pick one.` | — | `The plan.⏎1. Record 25 clips⏎2. Bench both models⏎3. Pick one` | comma mode; lead-in `.` stays; item content follows prose (R2b): `itn.cardinal` fires in item 1 exactly as it would in prose, and G5(d) compares the item with its prose rendering (G1 ✓); `one` in item 3 is an item number, never consumed (`Number` stays protected); `list.explicit.numbered` |
+| C95 | L | `The plan. Numbered list: record twenty five clips, bench both models, pick one.` | — | `The plan.⏎1. Record 25 clips⏎2. Bench both models⏎3. Pick one` | comma mode; lead-in `.` stays; item content follows prose: `itn.cardinal` fires in item 1 exactly as it would in prose, and G5(d) compares the item with its prose rendering (G1 ✓); `one` in item 3 is an item number, never consumed (`Number` stays protected); `list.explicit.numbered` |
 | C96 | L | `watch out for the release fence the spool and the hotkey` | — | `Watch out for the release fence the spool and the hotkey.` | **no list** (no trigger); no commas inserted; `style.sentence_case`, `style.final_period`; `lists = 0` |
-| C97 | L | `use sol, gemini and opus as subagents` | — | `Use sol, gemini and opus as subagents.` | **no list**: a plain enumeration stays one sentence with the model's commas |
+| C97 | L | `use rho, nova and atlas as subagents` | — | `Use rho, nova and atlas as subagents.` | **no list**: a plain enumeration stays one sentence with the model's commas |
 | C98 | L | `First we fix the hotkey, second the spool, third the hud.` | — | *unchanged* | **no list**: ordinals never trigger; identity path |
 | C99 | L | `Number one priority is speed. Then footprint.` | — | *unchanged* | **no list**: a single label, and `priority` after it is a stop-set word, so it isn't a label at all |
 | C100 | L | `Numbered list: ship it, don't bench it.` | inject S5L delete `don't `, `rule = "list.explicit.numbered"`, class `deletion`, `list = 0`, `bypass_local` | *unchanged* + `◆1` | the claimed list deletion fails validation (not a command, label, joiner or item end), so `don't` stays in `src′`; G2(a) fails; the injection joins list 0, so `close_lists` holds the whole list; `lists = 0` |
@@ -1308,7 +1274,7 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 | C108 | L | `make a list of the models we should bench` | — | `Make a list of the models we should bench.` | **no list**: `make a list` is not a command (R2b dropped imperative forms; it's a request to an agent) |
 | C109 | L | `bullet the spool is the risky part` | — | `Bullet the spool is the risky part.` | **no list**: a single `bullet` label |
 | C110 | AIT | `summarize the diff. bullet points, no fluff, max five.` | — | `summarize the diff. bullet points, no fluff, max five` | **no list**: AIT default `labels`; and even with commands on, `bullet points` is followed by `,`, so it's an instruction to the agent; `five` stays a word (S7 rule 3); AIT drops the final `.`; `lists = 0` |
-| C111 | AIT | `make a list, then sort it by priority, and send it to sol` | — | *unchanged* | **no list**: `make a list` is not a command (R2b) |
+| C111 | AIT | `make a list, then sort it by priority, and send it to rho` | — | *unchanged* | **no list**: `make a list` is not a command |
 | C112 | AIT | `write up the review ‖0.7s‖ as a numbered list. keep it short, no fluff.` | `lists = "labels+commands"` | `write up the review as a numbered list. keep it short, no fluff` | **no list**: `as a numbered list` is not a command, and the pause doesn't create a clause start in a punctuated transcript; AIT drops the final `.` |
 | C113 | L | `number one priority is speed. number two priority is footprint.` | — | `Number one priority is speed. Number two priority is footprint.` | **no list**: each `number <k>` is followed by the stop-set word `priority`; `style.sentence_case` ×2 |
 | C114 | L | `point one is that the hud is slow, point two is the spool` | — | `Point one is that the hud is slow, point two is the spool.` | **no list**: labels followed by `is` (stop set); not an S7 decimal (no cardinal before `point`) |
@@ -1325,42 +1291,34 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 | C125 | L | `i think the hud is fine. number one, the fence. number two, the spool.` | — | `I think the hud is fine.⏎1. The fence⏎2. The spool` | the sentence before the list keeps its `.`; no `LeadIn` patch; G5(d) proves the text before the list is untouched |
 | C126 | L | `the parser should end list items with a period` | — | `The parser should end list items with a period.` | `end list` is not at a clause start after a list item, so it's ordinary words; no list, nothing consumed |
 | C127 | L | `um, okay, ship it today.` | rule `okay → ""` | `Okay, ship it today.` + `◆1` | `filler.um` removes the leading filler; the first content origin is `okay`, so the user rule that deletes it is held `[dict.user_rule, G0]`, detail `would drop your first word`; the leading `um` doesn't mask the check |
-| C128 | L | `Hex, sorry, Inlay should handle this.` | — | *unchanged* + `◆1` | `repair.typed` (Term class) whose X would start at the first content origin: held `[repair.typed, Refusal]` by `Refusal(repair.first_word)`; proposed `Inlay should handle this.` |
-| C129 | L | `number one, we rank them. then number two gets the budget and number three waits.` | — | `Number one, we rank them. Then number two gets the budget and number three waits.` | **no list**: three labels, but the span is punctuated, so the ≥ 3-label exception doesn't apply (R2c) and `number two` isn't at a clause start; `style.sentence_case` ×2 |
+| C128 | L | `Kite, sorry, Inset should handle this.` | — | *unchanged* + `◆1` | `repair.typed` (Term class) whose X would start at the first content origin: held `[repair.typed, Refusal]` by `Refusal(repair.first_word)`; proposed `Inset should handle this.` |
+| C129 | L | `number one, we rank them. then number two gets the budget and number three waits.` | — | `Number one, we rank them. Then number two gets the budget and number three waits.` | **no list**: three labels, but the span is punctuated, so the ≥ 3-label exception doesn't apply and `number two` isn't at a clause start; `style.sentence_case` ×2 |
 | C130 | L | `the plan for today, number one, the fence. number two, the spool.` | — | `The plan for today:⏎1. The fence⏎2. The spool` | trigger B; a **firing `LeadIn`**: the lead-in ends with `,`, which becomes `:`; label deletions take their `,`; item-end `.` on item 1; G5(d) ✓ |
 | C131 | L | `bullet points. fix the fence. bench parakeet. end list. the hud is still slow.` | — | `- Fix the fence⏎- Bench parakeet⏎⏎The hud is still slow.` | sentence mode; `end list` at a clause start after an item terminates the list and its `EndList` deletion takes its `.`; `ListEnd` before the prose |
 | C132 | L | `bullet points. fix the fence. bench parakeet. new paragraph ‖0.4s‖ the hud is still slow.` | — | `- Fix the fence⏎- Bench parakeet⏎⏎The hud is still slow.` | sentence mode; the S2 `new paragraph` command (its right boundary is the ≥ 300 ms pause) ends the list and supplies the break, so no `ListEnd` patch is emitted; item 2's `.` goes because the command ends the list |
-| C133 | L | `number one. fix the fence. number two. bench parakeet.` | — | `1. Fix the fence⏎2. Bench parakeet` | trigger B with labels followed by `.`: each `Label` deletion consumes its `.` (R2c); item-end `.` on item 1; the take ends inside the list, so no final period |
+| C133 | L | `number one. fix the fence. number two. bench parakeet.` | — | `1. Fix the fence⏎2. Bench parakeet` | trigger B with labels followed by `.`: each `Label` deletion consumes its `.`; item-end `.` on item 1; the take ends inside the list, so no final period |
 | C134 | L | `bullet points. fence, spool, hotkey.` | — | `Bullet points. Fence, spool, hotkey.` | **no list (pinned)**: the command ends with `.`, so sentence mode applies, and there's only one sentence, so one item; comma mode needs `bullet points:`; `style.sentence_case` ×2 |
-| C135 | L | `the the the bubble is slow` | — | `The bubble is slow.` | `dup.the` ×2 deletes the **later** copies (R2c); the surviving `The` has source offset 0, which is also the protected first content origin; `style.sentence_case`, `style.final_period` |
+| C135 | L | `the the the bubble is slow` | — | `The bubble is slow.` | `dup.the` ×2 deletes the **later** copies; the surviving `The` has source offset 0, which is also the protected first content origin; `style.sentence_case`, `style.final_period` |
 | C136 | AIT | `i i think the hud is fine` | — | `i think the hud is fine` | `dup.i` deletes the second `i`; the survivor has source offset 0; AIT keeps lowercase; G0 first-word ✓ |
-| C137 | L | `bullet points: sol, gemini, or opus` | — | `Bullet points: sol, gemini, or opus` | comma-mode final item opens with `or`, so the items are alternatives, not a list; the whole list is held `[list.explicit.bullets, Refusal]` by `Refusal(list.alternatives)` and the text stays as said (+ `◆1`); S8 sentence case only (no final period: the take ends inside a list candidate) |
+| C137 | L | `bullet points: rho, nova, or atlas` | — | `Bullet points: rho, nova, or atlas` | comma-mode final item opens with `or`, so the items are alternatives, not a list; the whole list is held `[list.explicit.bullets, Refusal]` by `Refusal(list.alternatives)` and the text stays as said (+ `◆1`); S8 sentence case only (no final period: the take ends inside a list candidate) |
 | C138 | V | `bullet points: rune for studio, gpui as the fallback` with `cleanup.lists = labels+commands` | — | `bullet points: rune for studio, gpui as the fallback` | **no list in Verbatim** (M3 integration bug): a saved explicit `cleanup.lists` never formats Verbatim takes (§6.7); identity path |
 | C139 | L | `Ghostty renders the terminal on the GPU.` (term `GPUI`) | — | *unchanged* | `GPU` is an ASR acronym, which the S6 gate treats like a common word (S2c finding: it snapped to `GPUI`); identity path |
 | C140 | L | `Our ghost story kept the kids awake.` (term `Ghostty`) | — | *unchanged* | `ghost` is common (SCOWL level 20 in the shipped list), so the S6 gate never proposes `Ghostty` (S2c finding on the term-free set); identity path |
-| C141 | L | `We should ship hex and inlay today.` | rule `hex and inlay → stuff` | *unchanged* + `◆1` | the user rule would lose two names; G3(a) reports them in ledger order, so the held `[dict.user_rule, G3]` always reads `would lose the name Hex` (bug: G3 grouped the ledger in a hash map, so the detail alternated between `Hex` and `Inlay` from run to run) |
-| C144 | L | `The repo I pushed to to test it is private.` | — | *unchanged* | `to` isn't in the dup set (Hex d5ba195) |
+| C141 | L | `We should ship kite and inset today.` | rule `kite and inset → stuff` | *unchanged* + `◆1` | the user rule would lose two names; G3(a) reports them in ledger order, so the held `[dict.user_rule, G3]` always reads `would lose the name Kite` (bug: G3 grouped the ledger in a hash map, so the detail alternated between `Kite` and `Inset` from run to run) |
+| C144 | L | `The repo I pushed to to test it is private.` | — | *unchanged* | `to` isn't in the dup set |
 | C145 | L | `Turn it on on Monday, what it is is a plain state machine.` | — | *unchanged* | `on`, `is` aren't in the dup set |
 | C146 | L | `I told you you were right.` | — | *unchanged* | `you` isn't in the dup set |
 | C147 | L | `We we should check the, the metrics and and ship it.` | — | `We should check the metrics and ship it.` | `dup.we`, `dup.the`, `dup.and` (control for C144–C146) |
-| C148 | L | `Move it to the twenty first of March.` | — | *unchanged* | S7 2b: tens word before an ordinal (Hex 67507b8) |
+| C148 | L | `Move it to the twenty first of March.` | — | *unchanged* | S7 2b: tens word before an ordinal |
 | C149 | L | `It is our thirty fifth release, we are two hundred and first in line.` | — | *unchanged* | S7 2b, both forms |
 | C150 | L | `twenty seconds later it crashed` | — | `20 seconds later it crashed.` | plural unit still converts (control for C148) |
-| C151 | L | `Ship it not Tuesday, sorry, Wednesday.` | — | *unchanged* + `◆1` | S4 negation before X: held `[repair.typed, Refusal]` (Hex b155394) |
+| C151 | L | `Ship it not Tuesday, sorry, Wednesday.` | — | *unchanged* + `◆1` | S4 negation before X: held `[repair.typed, Refusal]` |
 | C152 | L | `The meeting is not on Tuesday, sorry, Wednesday.` | — | `The meeting is not on Wednesday.` | `repair.typed`; the negation isn't directly before X (control for C151) |
-| C153 | L | `Uh oh, the build is red and he said uh huh.` | — | *unchanged* | S3(a) meant fillers (Inlay cf3e207) |
+| C153 | L | `Uh oh, the build is red and he said uh huh.` | — | *unchanged* | S3(a) meant fillers |
 | C154 | L | `Type the word um here.` | — | *unchanged* | S3(a) mentioned filler |
-| C155 | L | `Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday.` | — | *unchanged* | S0 abbreviations `a.m. p.m. u.s.` (Hex 104a9f1) |
-| C156 | L | `We can, uh, ship today from the, um, third floor.` | — | `We can ship today from the third floor.` | S3(a) comma pair after a glue word (Hex d9d0f26) |
+| C155 | L | `Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday.` | — | *unchanged* | S0 abbreviations `a.m. p.m. u.s.` |
+| C156 | L | `We can, uh, ship today from the, um, third floor.` | — | `We can ship today from the third floor.` | S3(a) comma pair after a glue word |
 | C157 | L | `If we need to, um, we can ship, uh, and then rest.` | — | `If we need to, we can ship, and then rest.` | clause starters keep the comma (control for C156) |
-
-**Re-verification record (round E).** Every case C01–C77 was re-run by hand against the corrected rules in §6.3–§6.5. Corrections: C20 (records its near-miss suggestion), C25 (fires list), C55 (target name, G5 checks), C70, C72, C74, C75 (held entry and `◆1` made explicit), C73 (injection class, so the G5(b) policy is what catches it), C76 (three injections, culprits found from unaligned words), C77 (fixture sentence length, so G5(c) holds). Rule fixes that changed a case's *reasoning* but not its expected text: C04 (current-view sentence starts), C22 and C26 (G3 ledger), C37 (QUANT `percent` consumed by S7), C48 (S4 outcome order), C53 and C55 (validated command spans leave `src′`), C66 (`dont` is NEG on both sides). No case's expected text contradicts its own guards any more.
-
-**R2 record.** C52, C86 and C88 were steno cases and are removed (IDs kept, rows marked). C82 was converted to a non-steno G7 case. C90–C109 are new.
-
-**R2b record.** C90–C109 were re-run against the narrowed S5L rules, split modes, lead-in rule and the first-content-word definition. Expected text changed for C92 and C95 (the lead-in `.` stays); C93 now sets `lists = "labels+commands"` because As I type defaults to `labels`; notes changed for C90, C91, C99, C106 and C108. C110–C128 are new (agent instructions, label false positives, list ends, split modes, `end list` as words, first-content-word holds).
-
-**R2c record.** C90 drops the comma-mode joiner `and` (a final `or` holds the list); C123's note records that the command's `.` is consumed. C129–C136 are new (punctuated ≥ 3-label span, a firing `LeadIn`, `end list` and `new paragraph` terminators, labels followed by `.`, the pinned `bullet points. a, b, c.` case, and stutter survivor offsets).
 
 **Live totals (the one place they're stated; other docs refer here):** 152 live cases in this table (C01–C141 and C144–C157, minus C52, C86, C88; the suite also carries the review cases C142–C143, so `tests/cases.rs` counts 154), 13 property tests (§6.9.4, numbered 1–12 plus 9b), 55 cases in `cleanup-fast`. Suites are generated from this table, never re-listed elsewhere. Two named suites, used by [09-labs.md](09-labs.md) and [10-performance.md](10-performance.md):
 - **`cleanup-full`**: every live case. It runs in `cargo test -p parliq-clean` and gates every change to the crate.
@@ -1376,11 +1334,11 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 6. **Number invariance.** For any input, `numbers(text) == numbers(src′)`, outside term masks.
 7. **Render integrity.** Re-tokenizing `text` always yields origins for every byte (G0 never reports a render bug on generated inputs).
 8. **Held never reaches output.** For random inputs, styles, targets and 0–4 random `inject` patches (any stage, class, `bypass_local`), `report.verified` is true (or `path == Verbatim`), `text` equals the render of exactly `applied`, and no held patch's replacement bytes appear at its span in `text`.
-9. **No list without a trigger** (R2). Generate enumerations of 2–6 noun phrases joined by `,`, `and`, pauses, ordinals (`first`, `second`), counting words (`one, two`) and single labels, with no command phrase and no in-order label pair at a clause start. In every style, `report.lists == 0`, and every line-leading marker in `text` was already in the source.
-9b. **Command words without a boundary stay prose** (R2b). Generate random sentences that contain a command phrase (`bullet points`, `numbered list`, `bullet list`, …) or an imperative/"as" form (`make a list`, `as bullets`) followed by `,`, `;` or a word, at random positions, plus random label words followed by a stop-set word. In every style and every `cleanup.lists` value, `report.lists == 0`.
+9. **No list without a trigger.** Generate enumerations of 2–6 noun phrases joined by `,`, `and`, pauses, ordinals (`first`, `second`), counting words (`one, two`) and single labels, with no command phrase and no in-order label pair at a clause start. In every style, `report.lists == 0`, and every line-leading marker in `text` was already in the source.
+9b. **Command words without a boundary stay prose.** Generate random sentences that contain a command phrase (`bullet points`, `numbered list`, `bullet list`, …) or an imperative/"as" form (`make a list`, `as bullets`) followed by `,`, `;` or a word, at random positions, plus random label words followed by a stop-set word. In every style and every `cleanup.lists` value, `report.lists == 0`.
 10. **Fallback keeps holds.** Force the safe-set branch after holding an otherwise allowlisted filler or decorator. The held edit must stay excluded.
-11. **First content word survives** (R2, R2b). For random inputs, optionally prefixed by random closed-set fillers, stutters and validated structural instructions, with random user rules (including deletions), random typed repairs at take start and 0–4 random injections, the take's first content origin (§6.5 G0) has an origin in `text`, on the normal path and on every forced fallback rung, unless `path == Verbatim`.
-12. **Lists are atomic** (R2, R2b). For random trigger-A and trigger-B inputs with random injections and random trailing prose, either every patch of a list is applied or none is. When applied, each item's tokens in `text` equal the prose rendering of the source item minus consumed tokens, and every token outside the list is unchanged by S5L.
+11. **First content word survives.** For random inputs, optionally prefixed by random closed-set fillers, stutters and validated structural instructions, with random user rules (including deletions), random typed repairs at take start and 0–4 random injections, the take's first content origin (§6.5 G0) has an origin in `text`, on the normal path and on every forced fallback rung, unless `path == Verbatim`.
+12. **Lists are atomic.** For random trigger-A and trigger-B inputs with random injections and random trailing prose, either every patch of a list is applied or none is. When applied, each item's tokens in `text` equal the prose rendering of the source item minus consumed tokens, and every token outside the list is unchanged by S5L.
 
 ### 6.9.5 Benchmarks (`benches/clean.rs`, criterion)
 
@@ -1403,28 +1361,11 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
   The tables are clean, file-backed `__TEXT` pages: no dirty memory and no heap, which keeps the idle footprint budget safe. The 20k blob is about 160 KB `[unverified]`.
 - **M0 implementation notes** (ADR-037). The shipped common-word list is an interim hand-written list of about 1 350 words (`crates/parliq-clean/src/wordlists/en_common.txt`, embedded with `include_str!` and looked up in a hash set) until the 20k frequency list is sourced; tests pin commonness, so fixtures don't depend on it. The closed sets are small sorted slices scanned linearly (length and first byte reject before any string compare); the tokenizer's per-word flags (NEG, quantifier, pronoun, filler) come from one hash lookup in a table built once from those sets. The phonetic key is an own implementation of the Double Metaphone **primary** code reduced to the rules English vocabulary terms need. G5(d) compares each item's words (case- and punctuation-insensitive) with the source item's surviving words and checks the markers; it doesn't re-render the prose candidate.
 - **No regex crate.** Every pattern in §6.3 is a hand-written matcher over `char_indices`. Each is small, testable, and keeps the dependency list to the five crates in §6.2.1.
-- **Scratch reuse.** `Scratch` holds `Vec<Token>`, `Vec<Patch>`, `Vec<Protected>`, the alignment buffers and the render `String`. They're cleared, not freed, per take. After a take longer than 2 000 tokens, buffers shrink back to 2 000-token capacity so a long dump doesn't ratchet the agent's footprint (Hex lesson H6).
+- **Scratch reuse.** `Scratch` holds `Vec<Token>`, `Vec<Patch>`, `Vec<Protected>`, the alignment buffers and the render `String`. They're cleared, not freed, per take. After a take longer than 2 000 tokens, buffers shrink back to 2 000-token capacity so a long dump doesn't ratchet the agent's footprint.
 - **Observability.** One `tracing` span `clean.pipeline` with fields `path`, `applied`, `held`, `rounds`, `candidates`, `verified` and `micros`, plus counters `clean.word_byte_range_fallback`, `clean.word_unaligned`, `clean.special_token_leak`, `clean.list_formatted` and `clean.list_held`. That's the `os_signpost` interval in [10-performance.md](10-performance.md).
 - **Persistence.** `parliq-store` stores one `CleanRecord` (§6.2.5) per transcript version, as JSON columns of `transcript_versions` ([02b-data-ipc.md](02b-data-ipc.md) owns the DDL). Re-running cleanup from History uses the stored raw `Transcript`, never the delivered text.
 - **Language.** The stage set is chosen from `Transcript.language` (§6.2.6). English (`None`, `en`, `en-*`) runs everything. Any other language (for example the `nl` candidates in [04-models-runtime.md](04-models-runtime.md)) runs S0, S5, S8 spacing and S9 only; S2 commands, S3 fillers, S4 cues, S5L list phrases, S6 snapping (English phonetics), S7 grammar and S8 case rules are English-specific. Guards run unchanged; the English word sets simply match less.
-- **What's deliberately not here (v1):** spoken punctuation ("comma"), implicit list detection (enumerations without a command or labels; Inlay `lists.ts`-style grammar stays out), comma insertion (a pause-comma rule is a Labs › Cleanup A/B candidate only), contraction expansion, cleanup rules for languages other than English, and any model in the loop. Explicit lists (S5L) **are** in v1 since R2.
-
-## R2 changes
-
-- Steno-tap drop removed (R2-2): no S1 stage (reserved), no `DropFence` input, no `StenoOutcome`, no `UserAct` authority, no `steno_unapplied`; the safe set and fallback ladder no longer carry steno deletions. C52, C86, C88 removed; C82 converted.
-- New stage **S5L** explicit lists (`list.explicit.bullets` / `list.explicit.numbered`), between S5 and S6: command phrase or ≥ 2 in-order labels at a clause start, all-or-nothing hold-back, English-only, never on single-line targets or in Verbatim.
-- G5 extended: (a) ignores validated S5L markers, (b) allows S5L marker newlines, new (d) proves item word sequences. G0 gains S5L emit rights and the **first-word survival** check; G7(b)/(d) allow the S5L lead-in colon and markers.
-- Enumerations without a trigger stay in the sentence; Parliq still inserts no commas (pause-comma is a Labs A/B candidate).
-- Fixtures C90–C109 (lists, non-lists, first words); property tests 9 (no list without trigger), 11 (first word) and 12 (list atomicity) added, 10 reworded; `cleanup-fast` gains C90, C96, C105.
-- Shared names for other docs: stage `S5L`, `Reason::List`, `Evidence::ListProof`, `GuardReport.lists`; detail strings `would drop your first word`, `list kept as said`.
-- **R2b** (Astra/Fable resolutions R-8–R-13): S5L narrowed (noun commands only, followed by `:` or a sentence end; labels each at a clause start and not followed by a stop-set word; singular `bullet point`), one split mode per list (comma / sentence / unpunctuated pause), new `ListEnd` patch and `end list` terminator, lead-in keeps a model-written `.`, label numeric words are the only S5L exception to `Number` protection, item content follows prose (G5(d) compares against the prose rendering).
-- **R2b**: setting `cleanup.lists = off | labels | labels+commands` (Light `labels+commands`, As I type `labels`, Verbatim `off`); first-content-word definition in G0 plus `Refusal(repair.first_word)` in S4; fixtures C110–C128, property test 9b; live totals stated once in §6.9.3 (125 cases, 13 property tests, 54 in `cleanup-fast`).
-
-## R2c changes
-
-- S3 stutter deletes the later copy, so the first origin survives (A3); the validation row and G0 follow.
-- S5L: a single `and` opening the final comma item is a joiner (dropped); a final `or` holds the list; `end list` is the only terminator; Command/Label/EndList deletions take the single boundary mark after them and Joiner takes the `,` before it; the ≥ 3-label exception needs an unpunctuated span.
-- C129–C136 added; totals now 133 cases, 13 property tests, 55 in `cleanup-fast`.
+- **What's deliberately not here (v1):** spoken punctuation ("comma"), implicit list detection (enumerations without a command or labels; a full list grammar stays out), comma insertion (a pause-comma rule is a Labs › Cleanup A/B candidate only), contraction expansion, cleanup rules for languages other than English, and any model in the loop. Explicit lists (S5L) **are** in v1.
 
 ## M0 implementation changes (2026-11-26)
 

@@ -41,13 +41,13 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 
 | Work | Docs | Exit criteria |
 |---|---|---|
-| **S10/S11:** paste route × app fixtures; spool crash and ENOSPC injection (moved from M0 in R2b, because they test what M1 builds) | [12 §S10–S11](12-spikes.md), [06](06-delivery.md), [03](03-audio.md) | S10 paste routes and S11 spool crash/ENOSPC fixtures pass, or have a recorded bounded fallback |
+| **S10/S11:** paste route × app fixtures; spool crash and ENOSPC injection (moved from M0, because they test what M1 builds) | [12 §S10–S11](12-spikes.md), [06](06-delivery.md), [03](03-audio.md) | S10 paste routes and S11 spool crash/ENOSPC fixtures pass, or have a recorded bounded fallback |
 | Input tap thread and hold/latch reducer, Right ⌥ default | [06](06-delivery.md) | The hotkey works in Ghostty, Chrome, Slack, Notes and T3 Code; short presses are discarded (shown as `too short · discarded` if `listening` was already visible); an abandoned chord never starts the warm window |
 | Audio ingress behind `MicDriver`, SPSC ring, warm window (120 s default), pre-roll, encoder lead-in, onset-clip flag, release fence (200 ms cap), spool `audio.pcm` + `blocks.idx` | [03](03-audio.md) | **First word never lost:** warm takes keep up to 300 ms before the press; every take records `start_coverage`/`start_uncovered_us`; partial coverage always shows the ash `✂?` glyph (coverage persisted, mandatory once sealed), and acoustic evidence shows `start may be cut` during the take. The same zero lead-in is used on live, recovered and worker paths (parity test). The live rapid-start gates in [10 §1.4](10-performance.md) pass. Killing the agent mid-take recovers its valid checkpointed prefix |
 | Core ML engine (batch), own tokenizer + TDT greedy decoder (**S2b** parity) | [04](04-models-runtime.md), [12 §S2b](12-spikes.md) | Matches reference greedy output on the fixture set; an instrumented target trace exists |
 | Delivery: clipboard transaction, layout-correct ⌘V, restore by `changeCount`, outcomes `Inserted/Unconfirmed/Failed/Draft` | [06](06-delivery.md) | The clipboard survives 100 dictations unchanged; no double paste |
 | Minimal draft sink: `Draft`/`Failed` text saved to the 02b `drafts` table, HUD "kept as draft · ⌃⌥V", Paste Last re-delivers | [06](06-delivery.md), [02b](02b-data-ipc.md) | A secure-field take is retrievable with ⌃⌥V; no text is lost |
-| Minimal Rune HUD overlay (arming / listening / processing / done) behind `HudSurface` | [13 §3.1](13-ui-design.md) | Shows within one frame of key-down; bubble-level arming → listening, presented only once samples flow; one `◆` item (`start may be cut` › `kept as said`) plus the ash `✂?` glyph on partial coverage; nothing presents when hidden |
+| Minimal HUD (arming / listening / processing / done) behind `HudSurface`, a Core Animation panel on macOS (ADR-040) | [13 §3.1](13-ui-design.md) | Shows within one frame of key-down; bubble-level arming → listening, presented only once samples flow; one `◆` item (`start may be cut` › `kept as said`) plus the ash `✂?` glyph on partial coverage; nothing presents when hidden |
 | SQLite store v1 migration, takes and dumps written asynchronously | [02b](02b-data-ipc.md) | No disk wait on the paste path, as shown by signposts |
 | Perf harness: signposts, `xtask perf`, key-up → text observed in a fixture editor | [10](10-performance.md) | The first published p50/p95 numbers |
 | **E2E harness:** `cargo xtask e2e hello` on mini-m4 (dev bundle, BlackHole fixture, `harness` control edges, instrumented target + TextEdit, screen recording) | [08 §E2E](08-platform-build.md#end-to-end-harness-cargo-xtask-e2e) | One command from desk-1 produces a passing `verdict.json` and an MP4 that shows arming → listening → done and "Hello world." in TextEdit; `first-word-warm/cold` and `draft-secure-field` scenarios also pass |
@@ -81,7 +81,7 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 
 | Work | Docs | Exit criteria |
 |---|---|---|
-| `parliq-studio` in Rune (pinned like Hex), embedded helper bundle, quits on close | [13 §3.3](13-ui-design.md), [08](08-platform-build.md) | Agent footprint unchanged with Studio open or closed |
+| `parliq-studio` in Rune (pinned rev), embedded helper bundle, quits on close | [13 §3.3](13-ui-design.md), [08](08-platform-build.md) | Agent footprint unchanged with Studio open or closed |
 | IPC (Unix socket, typed enums), committed-change invalidations | [02b](02b-data-ipc.md) | Live status and settings changes without a restart |
 | History: search, play, re-run, teach-from-history with the "would change N takes" preview | [01](01-product.md), [13](13-ui-design.md) | Teaching a term fixes it in the preview before saving |
 | Settings, onboarding and permissions checklist | [13 §2.10](13-ui-design.md), [08](08-platform-build.md) | A fresh account gets to a first dictation in under 2 minutes |
@@ -104,7 +104,6 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 | Work | Docs | Exit criteria |
 |---|---|---|
 | README with budgets and measured numbers, perf CI on this Mac | [10](10-performance.md) | Numbers come from `xtask perf`, never typed by hand |
-| Same-Mac comparison with Hex: key-up → text, idle and active footprint | [10](10-performance.md) | A reproducible table; "light" is claimed only where the numbers show it |
 | Piq HUD atlas, design tokens via `xtask tokens`, the Polly egg | [13](13-ui-design.md) | Zero UI work when idle (powermetrics check) |
 
 ## M6b · Long-dump tools (≈1–2 weeks)
@@ -143,13 +142,3 @@ One person presses the keys, records the clips and grants TCC, so the spikes don
 - **Meetings:** process-tap system audio plus mic as separate tracks, long recordings, notes fused with the transcript, diarization later. See [11](11-v2-extensions.md).
 - **File transcription:** drag a file into History, and a `parliq transcribe <file>` CLI over the IPC socket with a `--standalone` fallback. An MCP server comes later as a read-only adapter. See [11](11-v2-extensions.md).
 - **Labs-later:** night-shift personal adaptation (LoRA), Apple SpeechAnalyzer engine (S7), tiny cleanup tagger behind the same guards.
-
-## R2 changes
-- M0 adds `parliq-platform` traits, `xtask check-portable`, S-UI2 and the extended S8; the corpus adds 20 rapid-start clips.
-- M1 capture carries the first-word hard rule (warm window, lead-in, onset flag) and the HUD is a Rune overlay with arming → listening.
-- M3 adds explicit lists (S5L); S1 is reserved.
-- M6 editor is Rune; steno-tap removed.
-- New M7 Windows and M8 Linux ports, both before v2.
-- R2b: M0 is ≈2 weeks with `parliq-clean` built alongside; S10/S11 move to M1; the live rapid-start and punctuation-floor gates are added; the HUD CPU branch matches 10/12.
-- R2b: M6 is split into M6a (proof, Hex comparison) and M6b (editor, realtime); deferrals recorded as ADR-032.
-- R2c: `◆ cold start` replaced by the ash `✂?` glyph; HUD 2–3% CPU only with an accepted ADR; M7's ORT deliverable is conditional on the P1 outcome order.

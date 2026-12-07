@@ -124,7 +124,7 @@ CREATE TABLE takes (
         (audio_sha256 IS NOT NULL AND canonical_sample_count IS NOT NULL)),
     CHECK ((start_coverage IS NULL) = (start_uncovered_us IS NULL)),
     CHECK (start_coverage IS NOT 'full' OR start_uncovered_us = 0),
-    -- R2c: coverage is mandatory once audio exists or the take is finished
+    -- coverage is mandatory once audio exists or the take is finished
     CHECK (state IN ('capturing','cancelled','silent') OR audio_state = 'open'
         OR start_coverage IS NOT NULL),
     CHECK (audio_state != 'sealed' OR start_coverage IS NOT NULL),
@@ -354,7 +354,7 @@ The onset columns persist the core `OnsetReport` (02) under 03's coverage test a
 - `start_coverage` and `start_uncovered_us` record coverage, never an inference. `partial` means a cold start, a warm ring gap, a stale epoch or a delayed Arm. `start_uncovered_us` is the gap from the press to the first trustworthy sample, and it's 0 exactly when the pre-roll covers the press.
 - `sample_ready_us` is when ingress saw the first trustworthy sample.
 - `ready_cue_us` is when the renderer presented the first `listening` frame. It's NULL if the take ended before `listening` was shown. Budgets and gates in 10 use this column, never `sample_ready_us`. The two columns are signed, because a covered warm press can have its sample time before the press.
-- `start_coverage_cause` persists the `CoverageCause` (02) of a `partial` take: `cold`, `ring_gap`, `stale_epoch`, `delayed_arm`, or `unknown` when recovery finds no coverage evidence (R2c). Recovery of a take whose coverage was never written stores `partial` + `unknown` with `start_uncovered_us` = 0 and shows `✂?`; it never stores `full` by default.
+- `start_coverage_cause` persists the `CoverageCause` (02) of a `partial` take: `cold`, `ring_gap`, `stale_epoch`, `delayed_arm`, or `unknown` when recovery finds no coverage evidence. Recovery of a take whose coverage was never written stores `partial` + `unknown` with `start_uncovered_us` = 0 and shows `✂?`; it never stores `full` by default.
 - Coverage is **mandatory** once audio is sealed or the take reaches `pending`, `complete` or `partial` (CHECKs above). A completed take with NULL coverage is rejected by the schema (contract check 9).
 - Every `partial` take shows the small ash `✂?` glyph on the HUD outcome line and the History badge `✂?`. A partial take is never unmarked. It is not a separate `◆` item.
 - `onset_clip_suspected = 1` with `onset_evidence` (`early_gate` | `early_first_word`, the core `OnsetEvidence`) is the stronger acoustic evidence, cold starts only. It drives the ember `◆ start may be cut` copy, both during the take and on the outcome line, where it outranks `◆ N kept as said` (13). Neither column ever changes the transcript.
@@ -367,7 +367,7 @@ Seed `rule_revisions.id=1` using the compiled empty vocabulary and add default r
 
 ## Bench schema
 
-The Labs SQL block below is copied verbatim from the round E handoff in 09. It is part of `0001_v1.sql`, executed after the core DDL in the same transaction. This block stores digests as hex text, and uses named built-in/custom corpus keys which resolve to immutable snapshot IDs for each admitted run. A frozen external item uses the packaged/local fixture registry and carries no History take reference. History-backed items are verified against the Take's artifact ID (resolved by Take ID), canonical extent and digest, and the exact reviewed transcript version.
+The Labs SQL block below is the same as in 09. It is part of `0001_v1.sql`, executed after the core DDL in the same transaction. This block stores digests as hex text, and uses named built-in/custom corpus keys which resolve to immutable snapshot IDs for each admitted run. A frozen external item uses the packaged/local fixture registry and carries no History take reference. History-backed items are verified against the Take's artifact ID (resolved by Take ID), canonical extent and digest, and the exact reviewed transcript version.
 
 ```sql
 CREATE TABLE bench_corpora (
@@ -902,27 +902,6 @@ Normal Labs jobs only admit work when dictation is idle and run at background Qo
 8. Settings round-trip: `audio.warm_window` and `cleanup.lists` serialize, deserialize and survive a revision CAS with their exact wire keys. A legacy `capture.warm_window` key is rejected, not silently mapped. A Bluetooth input reports an effective `off` without changing the stored value.
 9. Coverage persistence: inserting a take with `state = 'complete'` (or `audio_state = 'sealed'`) and NULL `start_coverage` fails; a `partial` take without `start_coverage_cause`, and `onset_clip_suspected = 1` without `onset_evidence`, both fail. Recovery of a take with no coverage evidence writes `partial` + `unknown`.
 10. A `Ctl` client's out-of-order, duplicate, stale-epoch and ambiguous `ControlEdge`s get the documented replies.
-
-## R2 changes
-
-- Steno removed: `takes.steno_json`, the `steno_key` setting, steno outcomes in `CleanRecord` storage and steno resolution in `TakeView` are gone.
-- `takes` gains `capture_start`, `ready_cue_us` and `onset_clip_suspected` for the first-word rule (02 `OnsetReport`, 03 policy).
-- `mic_linger_ms` replaced by `audio.warm_window` = `off` / `120s` (default) / `always`.
-- Retention defaults confirmed by the user: text forever, audio 30 days, pinned audio forever.
-- `talk_key` defaults to Right Ctrl on Windows/Linux; Studio IPC on Windows (M7) uses a per-user named pipe with an owner-only DACL in place of the Unix socket and `getpeereid`.
-- Bench tables unchanged in R2. R2b changed them, see below.
-
-## R2b changes
-
-- `takes` gains `start_coverage`, `start_uncovered_us` and `sample_ready_us`. `ready_cue_us` is now the renderer-presented `listening` time, signed i64 µs, and a `partial` take is always marked. `delivery_attempts.route` accepts every portable `PasteRoute` kind and persists the route actually used.
-- Settings: the group is Audio, with the sole wire key `audio.warm_window` (Bluetooth makes it effectively `off`). New `cleanup.lists` (`off` / `labels` / `labels+commands`) with per-style defaults. `IpcTransport` owns transport and peer authentication.
-- Bench: `sim_keyup_to_text_ms`, `encode_ms`, `decode_ms`, `rescore_ms` and `rtf` are nullable, and aggregates use measured values with cohort counts. Explicit `NOT NULL` on bench TEXT primary keys, with migration and settings round-trip fixtures. The 09 mirror must be re-synced verbatim.
-
-## R2c changes
-
-- `takes` gains `start_coverage_cause` (incl. `unknown` for recovery) and `onset_evidence`; coverage is mandatory once audio is sealed or the take is finished. `◆ cold start` becomes the ash `✂?` glyph.
-- Bench `cleanup_ms` is nullable (cleanup-off candidates).
-- `ClientKind::Ctl` and the `control_edge` request specify Linux control edges; the worker protocol gains a generation-tagged `FirstWordTiming` message.
 
 ## M5 changes (Studio Labs IPC)
 

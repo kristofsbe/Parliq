@@ -55,6 +55,6 @@
     "identity_sha1": "6FAD193A405E057F2EFC608A740E9ED698903991",
     "verdict": "pass",
     "summary": "Microphone was already authorized at the first request. Accessibility needed a second toggle in System Settings (the first did not take: AXIsProcessTrusted false). After that every probe passed, grants survived two binary-changing rebuilds with no new prompt (owner confirmed), and the physical run saw 24 non-synthetic Right Option edges in 15 s.",
-    "raw": "bench/spikes/mbp/s9/"
+    "raw": "not kept (summarised here)"
   }
 }

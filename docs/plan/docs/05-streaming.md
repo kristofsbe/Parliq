@@ -5,7 +5,7 @@
 **Related docs:** [02-architecture.md](02-architecture.md) · [03-audio.md](03-audio.md) · [04-models-runtime.md](04-models-runtime.md) · [06-delivery.md](06-delivery.md) · [07-cleanup-guards.md](07-cleanup-guards.md) · [10-performance.md](10-performance.md) · [12-spikes.md](12-spikes.md) · [13-ui-design.md](13-ui-design.md)
 
 > **Contract Ownership:**
-> - Core types (`SampleIndex`, `ReleaseFence`, `AudioFrame`, `WordToken`, `Alternate`, `WordFlags`, `Transcript`, `FallbackReason`, `InferenceStats`) are owned by [02-architecture.md](02-architecture.md) §"Core types". (`DropFence` was removed with steno-tap in R2.)
+> - Core types (`SampleIndex`, `ReleaseFence`, `AudioFrame`, `WordToken`, `Alternate`, `WordFlags`, `Transcript`, `FallbackReason`, `InferenceStats`) are owned by [02-architecture.md](02-architecture.md) §"Core types". (`DropFence` was removed with steno-tap.)
 > - Settings defaults (`realtime_visible = false`, display-only) and worker protocol are owned by [02b-data-ipc.md](02b-data-ipc.md).
 > - The encoder lead-in signal and the first-word rule are owned by [03-audio.md](03-audio.md) §"Ready cue, start coverage and onset check". Lead-in consumption by the engine is owned by [04-models-runtime.md](04-models-runtime.md) §2.2. This doc specifies how the session loop feeds it (§6.1).
 > - `ReleaseFence` policy (tail cap, active-speech extension rule, compensated coordinates, resampler group-delay wait, and no capture tones) is owned by [03-audio.md](03-audio.md) §"Clocks, release and resampling". This document specifies only the **engine side** after the fence is delivered.
@@ -29,7 +29,7 @@ Audio ─────┤ arming + first valid │ 1120ms chunk │ 320ms │ 0 A
            └──────────────────────┴──────────────┴───────┴───────────┴───────────┴───────────┴─────┴───────────────────▶
            ◀────────────────── 100% hidden inside user speech ──────────────────────────────▶       ◀─ I1 + I2 + I3 ─▶
 ```
-*(Per [03-audio.md](03-audio.md) (R2), the mic stays in `WarmIdle` for 120 s after a take by default (`audio.warm_window`). A warm press is ready at once and carries up to 300 ms of pre-`T0` pre-roll. A cold open captures from the first valid sample, and the HUD stays in **arming** until then. Either way the session first consumes the deterministic zero lead-in (§6.1) before the first Take sample. A start whose audio doesn't reach the press is recorded as `partial` coverage by 03.)*
+*(Per [03-audio.md](03-audio.md), the mic stays in `WarmIdle` for 120 s after a take by default (`audio.warm_window`). A warm press is ready at once and carries up to 300 ms of pre-`T0` pre-roll. A cold open captures from the first valid sample, and the HUD stays in **arming** until then. Either way the session first consumes the deterministic zero lead-in (§6.1) before the first Take sample. A start whose audio doesn't reach the press is recorded as `partial` coverage by 03.)*
 
 ---
 
@@ -37,7 +37,7 @@ Audio ─────┤ arming + first valid │ 1120ms chunk │ 320ms │ 0 A
 
 ### 2.1 Ownership & Mel Kernels
 
-The portable STFT/Mel front end is pure Rust in `parliq-audio` (it passes `check-portable`). An Accelerate/`vDSP` kernel, if S4 measures it faster, lives behind a `MelKernel` backend trait implemented in `parliq-coreml` (macOS only), never in the portable crate (R2c). **Each per-take `StatefulMelFrontend` instance is owned by `parliq-engine` on the engine thread** ([02-architecture.md](02-architecture.md)), consuming canonical PCM blocks (`i16 / 32768.0`) identically for live capture and Labs replay ([03-audio.md](03-audio.md)):
+The portable STFT/Mel front end is pure Rust in `parliq-audio` (it passes `check-portable`). An Accelerate/`vDSP` kernel, if S4 measures it faster, lives behind a `MelKernel` backend trait implemented in `parliq-coreml` (macOS only), never in the portable crate. **Each per-take `StatefulMelFrontend` instance is owned by `parliq-engine` on the engine thread** ([02-architecture.md](02-architecture.md)), consuming canonical PCM blocks (`i16 / 32768.0`) identically for live capture and Labs replay ([03-audio.md](03-audio.md)):
 1. **Exact sample-to-frame alignment:** Every Mel frame `m` within a contiguous speech segment maps deterministically to `segment_origin + SampleIndex(m * 160)` (10 ms hop at 16 kHz) with zero implicit padding drift across chunk boundaries.
 2. **Exact group-delay separation:** Resampler filter group delay is accounted for as input wait time in `parliq-audio` ([03-audio.md](03-audio.md)); `fence.fence_sample` is already in compensated canonical PCM coordinates.
 3. **Zero extra Core ML dispatch:** Computing 112 Mel frames (Rust kernel, or the `vDSP` kernel on macOS) runs in **< 0.4 ms** on one M1 Pro P-core `[unverified on M1 Pro]` without allocating a `Preprocessor.mlmodelc` wrapper per hop (FluidInference's `Preprocessor.mlmodelc` is used only as the Day-1 parity reference in Spike S1).
@@ -103,7 +103,7 @@ stateDiagram-v2
 
 If Spikes S2/S4 select **Parakeet Unified EN 0.6B**, streaming uses one fixed `[L, C, R]` tier (unchanged by `RT`):
 - S2 benchmarks **`70_2_2`** (320 ms lookahead, 10× RTFx), **`70_7_1`** (640 ms, 27×), **`70_7_7`** (1120 ms, 33×), and **`70_13_13`** (2080 ms, 65.9×) on paced short & long takes so the lowest-lookahead tier that satisfies latency + footprint + accuracy floors is chosen.
-- **Exact chunk-boundary flush rule (Hex `transcribe.cpp`):** On `finalize()`, fold any pending PCM plus retained right-context audio into one final buffered window even when total samples land on an exact chunk boundary; append `400 ms` synthetic trailing silence (`6,400` zero samples) separately from lookahead padding, and clamp public `WordToken.samples` to `fence.fence_sample`.
+- **Exact chunk-boundary flush rule (as in `transcribe.cpp`):** On `finalize()`, fold any pending PCM plus retained right-context audio into one final buffered window even when total samples land on an exact chunk boundary; append `400 ms` synthetic trailing silence (`6,400` zero samples) separately from lookahead padding, and clamp public `WordToken.samples` to `fence.fence_sample`.
 
 ---
 
@@ -120,7 +120,7 @@ Rambly brain dumps spend 15–40% of hold duration in silent pauses. **Contiguou
 
 Every sample in a Take has a unique monotonic `SampleIndex` on `[0, fence_sample)` identical to canonical `Spool` (`03-audio.md`). DTX must **never** drift word timestamps or re-encode samples that were already encoded before a pause:
 
-1. **Explicit frame-to-sample map (`frame_time_map: Vec<i64>`, signed internal timeline; R2c):**
+1. **Explicit frame-to-sample map (`frame_time_map: Vec<i64>`, signed internal timeline):**
    - Instead of computing `frame_index * 1280` (which breaks as soon as any silence is skipped), every encoded chunk of $T_{\text{enc}}$ encoder frames pushes $T_{\text{enc}}$ exact `SampleIndex` entries into `frame_time_map`:
      $$\text{frame\_time\_map}[e_0 + k] = \text{chunk\_start\_sample} + 1280 \cdot k \quad (0 \le k < T_{\text{enc}})$$
    - `WordToken.samples` always resolves a piece at `(start_frame, frame_span)` to:
@@ -206,11 +206,11 @@ pub struct NemotronStreamSession {
 
 **Note on `enc_frame_ring` memory:** At 12.5 encoder frames/s × 1,024 dims × 2 bytes (FP16), retaining encoder frames for staged post-decode rescoring costs **25.6 KiB/s** (~**3.0 MiB** for a 2-minute take, freed immediately on `finalize`), and is allocated *only* when staged rescoring is enabled and `bias.has_terms()`.
 
-**On `push_lead_in()` (once, before the first `push`; R2 first-word rule, deterministic since R2b):**
+**On `push_lead_in()` (once, before the first `push`; first-word rule, deterministic):**
 1. Generate `lead_in_samples = lead_in_ms × 16` digital zeros (**initial** 160 ms = 2,560 samples, from the frozen manifest; 04 §2.2) and feed them through `mel_fe` and the normal chunk path, at the current cadence. Real pre-roll is never used here: it's already inside the Take from `SampleIndex(0)`. Live, batch, recovery, re-run, worker and Labs sessions therefore see identical input (03 acceptance test 6c). Encoder caches and the pre-encode mel tail are primed, so the first Take sample is never the first frame the encoder sees.
 2. Set the timeline origin so that `frame_time_map` entries for lead-in frames are **negative offsets** relative to `SampleIndex(0)`. Internally that's the signed `i64` map of §4.2, converted to `SampleIndex` only once, on output. The `frame_time_map` formula above is unchanged, with `chunk_start_sample = -lead_in_samples` for the first chunk.
 3. On output (`finalize` step 4 and previews), drop a word only when its last frame's chunk saw nothing but lead-in zeros (`lead_in_words_dropped` trace counter); a straddling word starts at 0, and a word emitted wholly on lead-in frames of a chunk that holds take audio is kept with no sample range (04 §2.2: the encoder emits the first token before the onset). DTX never engages inside the lead-in.
-4. **First-word timing (R2b).** As soon as the first non-dropped word's start is stable on the Take timeline, `first_word_start()` returns it; the engine owner forwards it once as `FirstWordTiming` to the coordinator. 03's onset-clip rule uses it (first word ≤ 160 ms after the first valid sample on a cold start). It's usually known within the first chunk or two, so the HUD can show `start may be cut` during the take. Batch sessions report nothing separately: `finalize` consumes the session, so the coordinator derives the timing from the returned `Transcript`'s first non-dropped word. A daily worker sends it as the generation-tagged `FirstWordTiming` message (02b worker protocol), independent of any preview subscription.
+4. **First-word timing.** As soon as the first non-dropped word's start is stable on the Take timeline, `first_word_start()` returns it; the engine owner forwards it once as `FirstWordTiming` to the coordinator. 03's onset-clip rule uses it (first word ≤ 160 ms after the first valid sample on a cold start). It's usually known within the first chunk or two, so the HUD can show `start may be cut` during the take. Batch sessions report nothing separately: `finalize` consumes the session, so the coordinator derives the timing from the returned `Transcript`'s first non-dropped word. A daily worker sends it as the generation-tagged `FirstWordTiming` message (02b worker protocol), independent of any preview subscription.
 
 **On `push(frame: AudioFrame<'_>)`:**
 1. Update `dtx_gate` from ingress speech activity (if DTX is enabled and in `PausedDtx` after trailing flush, append `frame` to the tagged resume ring and return `Ok(None)` with 0 Mel/ANE work).
@@ -235,7 +235,7 @@ pub struct NemotronStreamSession {
 
 - **Stable preview (`stable_preview`, rendered in `paper`):** Completed words ending at least 1 word (or 160 ms) behind the current encoder cursor (cache-aware Nemotron), or inside the left+chunk slice before right lookahead (buffered Parakeet Unified). Called **stable preview** (not immutable) because finalization, vocabulary rescoring, or cleanup can revise trailing tokens.
 - **Tentative preview (`tentative_preview`, rendered in `ash`):** The trailing unfinished word / right-lookahead tail.
-- The encoder **never resets** mid-take, which avoids context loss. (Steno-tap and its `DropFence` preview were removed in R2.)
+- The encoder **never resets** mid-take, which avoids context loss. (Steno-tap and its `DropFence` preview were removed.)
 
 ---
 
@@ -283,10 +283,10 @@ When full token log-probabilities $l_v = \log p_v$ over $V$ tokens + blank are a
 
 ## 9. Pause-Segmented Decode for Batch Models (ADR-109 "pause segmentation")
 
-Batch-only models (Parakeet TDT v2/v3/Ultra and fine-tunes, Whisper, Cohere, Qwen3-ASR, SenseVoice, Granite, GigaAM) can't stream, so a whole-take decode after key-up would put the take's full length on the release path (Hex: ~450 ms release → text). Instead the take is cut at real pauses while the key is held, finished segments decode during the hold, and key-up decodes only the tail.
+Batch-only models (Parakeet TDT v2/v3/Ultra and fine-tunes, Whisper, Cohere, Qwen3-ASR, SenseVoice, Granite, GigaAM) can't stream, so a whole-take decode after key-up would put the take's full length on the release path. Instead the take is cut at real pauses while the key is held, finished segments decode during the hold, and key-up decodes only the tail.
 
 - **Owners.** The rule is `parliq_audio::segment::PauseSegmenter`; the engine wrapper is `parliq_engine::SegmentedEngine` around a `SegmentDecoder` (the GGUF adapter, 04 §6.2). It runs wherever the engine runs (the daily worker on macOS, Labs), so every path uses it.
-- **The cut rule** (a pure function of the take's canonical samples from `SampleIndex(0)`; identical for any push size). Frames are the 03 speech gate's causal 20 ms frames on the take's epoch. A frame is *speech* when valid and above `max(0.00050, 4 · min(N10, 0.003))` of the 2 s before it. A cut goes in the middle of a run of non-speech frames when, at the run's frame end `p`: the open segment heard speech, it is ≥ 3 s long, and the run is ≥ 600 ms (≥ 300 ms once the segment is ≥ 8 s). A segment reaching 24 s is cut at the start of its quietest frame in the last 4 s. Constants after Hex's dictation pause segmenter (4c07a74).
+- **The cut rule** (a pure function of the take's canonical samples from `SampleIndex(0)`; identical for any push size). Frames are the 03 speech gate's causal 20 ms frames on the take's epoch. A frame is *speech* when valid and above `max(0.00050, 4 · min(N10, 0.003))` of the 2 s before it. A cut goes in the middle of a run of non-speech frames when, at the run's frame end `p`: the open segment heard speech, it is ≥ 3 s long, and the run is ≥ 600 ms (≥ 300 ms once the segment is ≥ 8 s). A segment reaching 24 s is cut at the start of its quietest frame in the last 4 s.
 - **Fence rule.** Each cut records `p`, the frame end that decided it. A take fenced at `F` uses exactly the cuts with `p ≤ F`: that is what a decode of `[0, F)` finds, so a cut decided in post-release audio is dropped and its segment re-decoded as part of the tail.
 - **Per segment** `[s, e)`: the decoder gets the manifest's `lead_in_ms` of zeros, then the take's samples `[s, e)`. Words move to the take timeline (minus lead-in, plus `s`); a word wholly inside the lead-in is dropped. A segment is decoded when it is the take's only segment or holds a speech frame (a silent tail after a pause would make Whisper or Cohere invent text).
 - **Join.** The trimmed, non-empty segment texts in order, separated by one space; byte ranges move with their text. No re-casing: a segment starting mid-sentence keeps the model's capital (the accuracy cost, ADR-109). Cleanup (07) sees the joined text.
@@ -294,21 +294,8 @@ Batch-only models (Parakeet TDT v2/v3/Ultra and fine-tunes, Whisper, Cohere, Qwe
 - **Preview** (display only, §6.2): the joined finished segments as stable text, no tentative part; it changes once per segment.
 - **Not segmented:** streaming adapters (Core ML / ORT Nemotron), which already do almost nothing at release.
 
-## R2 changes
-- R2b: lead-in is `lead_in_ms` of digital zeros generated by the session on every path (never real pre-roll); `first_word_start()` → `FirstWordTiming` feeds 03's onset rule during the take; §6.3 follows 04's P1 outcome order.
-- Steno-tap removed: no `DropFence`, `StenoPreviewStatus` or `StenoOutcome` path, and §6.2 is now preview-only.
-- New `push_lead_in` step: 160 ms initial lead-in primes the encoder, uses a signed timeline offset, drops lead-in-only words and clamps a straddling first word.
-- The timeline diagram and notes now describe the 120 s warm window instead of opt-in linger.
-- §6.3: the ORT streaming path at M7/M8 shares `EngineSession`. Batch fallback until spike P1 passes.
-
 ## M2 changes (as built)
 - §2.1: the portable stateful mel replaces the FP16 Core ML preprocessor on every Nemotron path; no `vDSP` kernel unless the M1 Pro misses 0.4 ms.
 - §5.2: Day-1 terminal is at least 320 ms of digital silence padded with silence to the 14-frame chunk.
 - §6.1 step 3: the lead-in drop rule is chunk-aware; a first word emitted on a lead-in frame is kept.
 - §7: the one fenced replay runs on the engine thread from its `i16` copy of the take.
-
-## R2c changes
-
-- Internal timeline coordinates (`frame_time_map`, `pending_mel_origin`) are signed `i64`, clamped to `SampleIndex` once on output.
-- The portable mel is pure Rust; a `vDSP` kernel sits behind a `MelKernel` trait in `parliq-coreml`.
-- The session holds `Rc<CoreMlNemotronEngine>`, matching 04. Batch first-word timing comes from the returned transcript; the daily worker sends `FirstWordTiming`.

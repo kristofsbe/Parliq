@@ -33,10 +33,10 @@ A `Corpus` is a named set of takes whose membership is frozen into an immutable 
 |---|---|---|
 | **`pinned`** (default, last 50 pinned takes) | Real user takes pinned from History (`bench_pinned = 1`), tagged with `braindump`, `tech-names`, `negation-trap`, `numbers`, `nl-be`, `noisy` | Primary decision bar on the user's own voice, phrasing, and vocabulary |
 | **`golden`** | Hand-curated 20–40 take subset with explicitly audio-reviewed `reference_text` and `expected_terms` | Fast regression check & README publication |
-| **`rapid-start`** (R2, R2b) | The S8/S2a **live presses**: ≥ 50 cold (mic `Closed`) and ≥ 50 warm (`WarmIdle`) on the built-in mic, spoken the instant the key goes down (weak onsets, a missing whole word followed by silence), plus 20 waited-for controls. Each take keeps its audio-reviewed `reference_text` **from the synchronized continuous reference recording**, plus `capture_start`, `start_coverage`, `start_uncovered_us`, `onset_clip_suspected` and `ready_cue_us` ([03-audio.md](03-audio.md), [02b](02b-data-ipc.md)) | Engine, lead-in and cleanup first-word recall by replay (§3.6). Replays can't show what the mic missed, so the live cold gates stay in S8 / [10 §1.4](10-performance.md) |
-| **`punctuation`** (R2b) | 25 natural clips: 15 casual enumerations ("use sol gemini and opus as subagents") and 10 explicit spoken lists ("numbered list: …", "number one … number two …") with reviewed references | Punctuation floors (§3.7): enumeration comma recall, explicit-list hit rate, false lists; part of S2b model selection and M3 exit |
+| **`rapid-start`** | The S8/S2a **live presses**: ≥ 50 cold (mic `Closed`) and ≥ 50 warm (`WarmIdle`) on the built-in mic, spoken the instant the key goes down (weak onsets, a missing whole word followed by silence), plus 20 waited-for controls. Each take keeps its audio-reviewed `reference_text` **from the synchronized continuous reference recording**, plus `capture_start`, `start_coverage`, `start_uncovered_us`, `onset_clip_suspected` and `ready_cue_us` ([03-audio.md](03-audio.md), [02b](02b-data-ipc.md)) | Engine, lead-in and cleanup first-word recall by replay (§3.6). Replays can't show what the mic missed, so the live cold gates stay in S8 / [10 §1.4](10-performance.md) |
+| **`punctuation`** | 25 natural clips: 15 casual enumerations ("use rho nova and atlas as subagents") and 10 explicit spoken lists ("numbered list: …", "number one … number two …") with reviewed references | Punctuation floors (§3.7): enumeration comma recall, explicit-list hit rate, false lists; part of S2b model selection and M3 exit |
 | **`term-free-guard`** | 50–100 external clean LibriSpeech (or non-jargon) clips containing **zero** user vocabulary terms (`external_asset_id`) | Measures **false-positive vocabulary insertions** (must stay `0` for promotion) |
-| **`cleanup-full`** / **`cleanup-fast`** | Full text fixture suite (`cleanup-full`, every live case in [07-cleanup-guards.md](07-cleanup-guards.md) §6.9.3, including the R2 explicit-list and first-word cases) and the fast subset (`cleanup-fast`). **Both suites are generated from 07's fixture table** (membership flag per case, totals in 07 §6.9.3); 09 never re-lists case IDs. Cases marked `(removed in R2)` in 07 drop out of both automatically | Instant (`< 20 ms`) Cleanup A/B regression gate |
+| **`cleanup-full`** / **`cleanup-fast`** | Full text fixture suite (`cleanup-full`, every live case in [07-cleanup-guards.md](07-cleanup-guards.md) §6.9.3, including the explicit-list and first-word cases) and the fast subset (`cleanup-fast`). **Both suites are generated from 07's fixture table** (membership flag per case, totals in 07 §6.9.3); 09 never re-lists case IDs. Cases marked removed in 07 drop out of both automatically | Instant (`< 20 ms`) Cleanup A/B regression gate |
 
 **Replay & reference rules:**
 - **Canonical Spool only:** History takes are read on the agent side by artifact ID via leased **`SpoolReader::range`** over canonical `takes/<take_id>/audio.pcm` + `blocks.idx` + `capture.json` ([03-audio.md](03-audio.md)), verified by the sealed canonical PCM SHA-256, and streamed to `parliq-worker` in credit-controlled `WorkerCmd::Samples` frames ([02b-data-ipc.md](02b-data-ipc.md#worker-protocol)) — never by hardcoded `audio.wav` paths.
@@ -213,14 +213,14 @@ pub struct Scorecard {
     pub term_recall_pct: Option<f64>,       // None if total term_expected == 0
     pub false_term_insertions: u32,
 
-    // First-word rule (R2/R2b; computed on `rapid-start` takes, None elsewhere)
+    // First-word rule (computed on `rapid-start` takes, None elsewhere)
     pub first_word_recall_warm_pct: Option<f64>, // §3.6 (must be 100)
     pub first_word_recall_cold_pct: Option<f64>, // §3.6, published as a number
     pub partial_coverage_unmarked: Option<u32>,  // takes with start_coverage = partial and no marker (must be 0)
     pub first_word_recall_all_pct: Option<f64>,  // diagnostic over every referenced take, raw text (M5)
     pub cleanup_first_word_deletions: u32,       // protected first content origin deleted by cleanup (must be 0)
 
-    // Punctuation floors (R2b; computed on the `punctuation` corpus, None elsewhere)
+    // Punctuation floors (computed on the `punctuation` corpus, None elsewhere)
     pub enum_comma_recall_pct: Option<f64>,      // §3.7, floor >= 80
     pub explicit_list_hits: Option<(u32, u32)>,  // (hits, total), floor >= 8/10
     pub false_lists: Option<(u32, u32)>,         // (lists emitted, casual enumerations), floor 0/15
@@ -258,7 +258,7 @@ pub struct Scorecard {
 
 **As built (M5, ADR-068):** the struct lives in `parliq_labs::bench::Scorecard` with the fields above, plus `cleanup_p95_ms`. Still `None` until their inputs exist: `wer_term_norm` (needs the active vocabulary), `token_survival` (G8 survival isn't exposed by `parliq-clean`), the punctuation floors, `partial_coverage_unmarked`, `neural_footprint_peak_mib`, `aned_footprint_delta_mib`, `warm_reload_ms` and the `powermetrics` fields (S6). `cer` uses `unicode-segmentation` graphemes. CWER and NER score the delivered (`cleaned_text`) side; WER-raw scores `raw_text`.
 
-**Aggregation rule (R2b):** every aggregate is computed over **measured values only**. A per-take metric that doesn't apply (no key-up in an offline or text-only run, no encode or decode step in a cleanup-only run, no rescoring, no audio for RTF) is stored as `NULL` in `bench_take_results` ([02b](02b-data-ipc.md), mirrored in §2.2) and excluded, never written as `0`. Each aggregate reports its cohort count in `measured_counts`, and the scorecard UI and exports show `n/K` next to it. An aggregate with `n = 0` is `None`, shown as `—`.
+**Aggregation rule:** every aggregate is computed over **measured values only**. A per-take metric that doesn't apply (no key-up in an offline or text-only run, no encode or decode step in a cleanup-only run, no rescoring, no audio for RTF) is stored as `NULL` in `bench_take_results` ([02b](02b-data-ipc.md), mirrored in §2.2) and excluded, never written as `0`. Each aggregate reports its cohort count in `measured_counts`, and the scorecard UI and exports show `n/K` next to it. An aggregate with `n = 0` is `None`, shown as `—`.
 
 ---
 
@@ -270,7 +270,7 @@ All scoring runs deterministically in pure Rust inside `parliq-labs::metrics` wi
 
 To prevent lowercasing from destroying proper-noun and code signals:
 1. **Unicode NFC & quote folding:** Apply NFC, fold curly quotes/apostrophes (`’` → `'`, `“`/`”` → `"`), collapse whitespace.
-2. **Step A — Classify Class-A spans on cased text first:** Before lowercasing, run the exact same span classifiers as `parliq-clean`'s protection map ([07-cleanup-guards.md](07-cleanup-guards.md) §6.2 & §6.5) on `reference_text` and hypothesis text to tag mid-sentence proper nouns, acronyms, code identifiers (`mbp-m1`, `AGENTS.md`, `--flag`), multi-word vocabulary terms (`"T3 Code"`, `"sol 6.2 high"`), negations (incl. `"no one"` and contracted forms), numbers/quantities, and modals/quantifiers.
+2. **Step A — Classify Class-A spans on cased text first:** Before lowercasing, run the exact same span classifiers as `parliq-clean`'s protection map ([07-cleanup-guards.md](07-cleanup-guards.md) §6.2 & §6.5) on `reference_text` and hypothesis text to tag mid-sentence proper nouns, acronyms, code identifiers (`mbp-m1`, `AGENTS.md`, `--flag`), multi-word vocabulary terms (`"T3 Code"`, `"rust 2024 edition"`), negations (incl. `"no one"` and contracted forms), numbers/quantities, and modals/quantifiers.
 3. **Step B — Semantic unit grouping:** Collapse multi-word Class-A spans (`"T3 Code"`, `"no one"`, `"twenty five"`) into single alignment units and attach parsed numeric values to number spans so `"twenty five"` ↔ `"25"` align 1-to-1 as a single semantic unit rather than splitting into substitution + deletion.
 4. **Step C — Normalizers:**
    - **WER-raw:** Lowercase, strip standalone punctuation outside numbers/identifiers, split into tokens $W_{\text{ref}}, W_{\text{hyp}}$.
@@ -352,7 +352,7 @@ To cancel M1 Pro thermal ramp *and* isolate per-candidate memory/energy peaks:
 
 ### 5.1 Cleanup A/B (`Labs › Cleanup A/B`)
 
-Replays frozen `raw_transcript_json` (preserving exact `WordToken` byte ranges, timings, and confidences) from `pinned`, `golden`, `punctuation`, **`cleanup-fast`**, or **`cleanup-full`** (membership generated from 07's live cases; no hard-coded counts) through two `parliq-clean` configs (`< 20 ms` CPU-only). R2 adds two standard A/B pairs:
+Replays frozen `raw_transcript_json` (preserving exact `WordToken` byte ranges, timings, and confidences) from `pinned`, `golden`, `punctuation`, **`cleanup-fast`**, or **`cleanup-full`** (membership generated from 07's live cases; no hard-coded counts) through two `parliq-clean` configs (`< 20 ms` CPU-only). Two standard A/B pairs:
 - **Explicit lists on/off.** The 07 `list.explicit` step on vs off, and the `cleanup.lists` values `off` / `labels` / `labels+commands`. It reports how many takes became lists, G5 hold-backs, and any list emitted without an explicit trigger, which must be 0.
 - **Pause-comma candidate** (Labs only, never a v1 default). It inserts a comma at a pause of at least **initial** 300 ms between enumeration items the model left unpunctuated, guarded like any other punctuation patch. It reports insertions, hold-backs and CWER delta.
 
@@ -364,10 +364,10 @@ Each run reports `ner_cleanup_delta`, CWER delta, G8 survival, `held_takes_pct`,
 |---|---|---|---|
 | `words_on_screen` | Reads visible identifiers from the focused window via AX at key-down; injects up to 32 transient `BiasTerm`s (`weight_scale = 0.7`) into `BiasContext` and S6 snap | `+1 AX read / take (off critical path)` | Ephemeral per-take only; never persisted to Vocabulary |
 | `correction_watch` | Watches same-element AX text for 10 s after a verified paste; queues high-similarity 1–3 word edits to Vocabulary suggestions inbox | `Bounded 10 s AX poll after paste` | Never silently adds terms; explicit accept required |
-| `pause_comma` | Cleanup A/B candidate above: pause-based commas in unpunctuated enumerations ("use sol gemini and opus as subagents" → "use sol, gemini and opus as subagents") | `+<0.1 ms cleanup` `[unverified]` | Punctuation-only patch under G0/G5. Never inserts list markers or newlines |
+| `pause_comma` | Cleanup A/B candidate above: pause-based commas in unpunctuated enumerations ("use rho nova and atlas as subagents" → "use rho, nova and atlas as subagents") | `+<0.1 ms cleanup` `[unverified]` | Punctuation-only patch under G0/G5. Never inserts list markers or newlines |
 | `verbal_repair_r3` | Enables broader phrase-level self-repair (`"scratch that"`, general `"I mean"` clause replacement) in `parliq-clean` S4 | `+0.1 ms cleanup` | Guarded by G0–G8; negation flips still held back |
 
-### 3.6 First-Word Recall (R2, R2b)
+### 3.6 First-Word Recall
 
 For each `rapid-start` take $j$, let $w_j$ be the first word of the reviewed reference (transcribed from the synchronized continuous reference recording) after the §3.1 normalization. The take's first word is **recalled** when the hypothesis' first one or two words contain $w_j$ (an exact normalized match, or the term-normalized form for vocabulary terms).
 $$\text{first\_word\_recall\_pct} = 100 \times \frac{\sum_j \mathbb{1}(\text{recalled}_j)}{K_{\text{rapid}}}$$
@@ -377,7 +377,7 @@ Reported separately for `capture_start = warm` and `cold`, and for raw (`raw_tex
 - **Coverage:** `partial_coverage_unmarked == 0`: every take with `start_coverage = partial` carries a marker.
 - **Cleanup gate:** `cleanup_first_word_deletions == 0` on every corpus. It counts takes where raw keeps the protected first content origin (as defined in [07](07-cleanup-guards.md)) and cleaned doesn't.
 
-### 3.7 Punctuation Floors (R2b)
+### 3.7 Punctuation Floors
 
 On the `punctuation` corpus, with the candidate engine's raw output run through the active cleanup config:
 - **Enumeration comma recall:** over the 15 casual enumerations, the share of reference item boundaries (between consecutive items, excluding the final "and") where the output has a comma. Floor **≥ 80%** (initial).
@@ -408,20 +408,6 @@ All v1 developer commands run via **`cargo xtask`** or **Parliq Studio UI** (the
 1. Convert upstream checkpoint using `tools/convert/` (`MLComputePlan` preferred-placement check `≥ 95%` ANE + real M1 Pro timing + PyTorch parity + `manifest.json` pinned SHA-256s).
 2. Import via Studio or `cargo xtask model import ./out/new-model-ane/ --adapter <id>`, then run `cargo xtask bench --corpus golden --timing-mode interactive --powermetrics`.
 3. Verify qualifying floors (`NER ≥ 98.0%`, `false_term_insertions == 0`, budget compliance in [10-performance.md](10-performance.md)), then click **`[Make active]`** in Studio › Labs and **`[Export]`** (`cargo xtask bench --export`) to write `bench/<date>-<slug>.{md,csv,jsonl}` for the README.
-
-## R2 changes
-- New built-in corpus `rapid-start`: cold and warm live presses (sizes in §2 since R2b). Uses the 02b `capture_start` / `onset_clip_suspected` columns. No bench DDL change.
-- New metric §3.6, first-word recall, plus Scorecard fields `first_word_recall_pct`, `onset_silent_losses` and `cleanup_first_word_deletions`, with warm, cold and cleanup gates.
-- Cleanup A/B adds explicit-lists on/off and the Labs-only `pause_comma` candidate and card.
-- Cleanup fixture counts now follow 07 instead of a hard-coded 89. Removed-in-R2 case IDs drop out.
-- No steno references existed here, so nothing was removed.
-- R2b: `rapid-start` is the live-press corpus (≥ 50 cold + ≥ 50 warm + 20 controls, references from a synchronized recording); Labs replays measure engine/lead-in/cleanup recall only, and the live cold gates stay in S8/10. New `punctuation` corpus and §3.7 floors (comma recall ≥ 80%, list hits ≥ 8/10, false lists 0/15).
-- R2b: Scorecard speed, footprint and RTF fields are optional; aggregates use measured values only, with `measured_counts`. Cleanup suites are generated from 07 (no hard-coded counts). The bench DDL block is re-synced from 02b by the orchestrator.
-
-## R2c changes
-
-- `cleanup-full`/`cleanup-fast` are generated from 07; no re-listed case IDs.
-- The fast path uses `backend-ort` in M0–M6; `transcribe-cpp` GGUF arrives after M6b (ADR-032). Stale rapid-start count fixed.
 
 ## M5 changes (Studio Labs)
 

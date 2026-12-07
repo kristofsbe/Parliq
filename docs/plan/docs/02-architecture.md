@@ -6,7 +6,7 @@ Parliq is an Apple Silicon macOS accessory app in v1, structured so Windows (M7)
 
 | Owner | Responsibilities and lifetime |
 | --- | --- |
-| Agent main (Rune/winit loop) | Runs a **windowless Rune app**, as Hex does. It owns `NSApplication` on macOS. The HUD and editor overlay specs are registered with `App::overlay` before `try_run`: the HUD prewarmed, and the editor with `prewarm: false`, `release_gpu_when_hidden()` and `KeyPolicy::OnDemand`. State reaches them only as owned messages through their overlay handles. Hosts the objc2 main-thread work scheduled onto that loop: `NSStatusItem` and its retained targets, workspace notifications, Carbon TIS, pasteboard restoration and native posting. Never runs AX calls, and never does a blocking pasteboard read without a deadline. Presents nothing while the HUD is hidden. Reports the presented time of the first `listening` frame (`ready_cue_us`). |
+| Agent main (Rune/winit loop) | Runs a **windowless Rune app**. It owns `NSApplication` on macOS. The editor overlay spec is registered with `App::overlay` before `try_run`, with `prewarm: false`, `release_gpu_when_hidden()` and `KeyPolicy::OnDemand` (on Windows/Linux the prewarmed HUD overlay is registered the same way). State reaches overlays only as owned messages through their handles. On macOS the HUD is a prewarmed Core Animation panel (`parliq_macos::hud`, ADR-040) whose panel and layers live on main and are fed through the main dispatch queue. Hosts the objc2 main-thread work scheduled onto that loop: `NSStatusItem` and its retained targets, workspace notifications, Carbon TIS, pasteboard restoration and native posting. Never runs AX calls, and never does a blocking pasteboard read without a deadline. Presents nothing while the HUD is hidden. Reports the presented time of the first `listening` frame (`ready_cue_us`). |
 | Agent input tap | Dedicated `CFRunLoop` thread, user-interactive QoS. Owns tap/source, per-side physical key state, reducer and generation-stamped control. The callback copies the original event timestamp and needed scalar fields, performs constant-time bookkeeping and offers intents to bounded mailboxes. |
 | HAL callback | Renders into preallocated buffers and publishes timestamped raw Ring blocks under HAL scheduling. |
 | Audio ingress | Owns the `MicDriver` lifecycle (AUHAL on macOS, WASAPI/PipeWire in the ports), which writes into a preallocated raw-block sink handed over at `open`. Also owns the warm-window state, epoch clocks, resampling, the causal speech gate and exact fence. Marks readable loss explicitly. Emits a generation-tagged `AudioNotice::Ready { sample_ready_us }` at the first trustworthy sample, plus the coverage and onset report. User-initiated capture work. |
@@ -20,11 +20,11 @@ Parliq is an Apple Silicon macOS accessory app in v1, structured so Windows (M7)
 | `parliq-studio` | Rune window, onboarding, playback and views. Uses typed agent IPC. Exits on close. An accepted bench remains agent-owned. |
 | `parliq-worker` | Labs and optional inference. Launched with inherited private pipes. Background QoS for normal Labs runs. Owns temporary backend state and zero agent TCC or store-write responsibilities. [Worker protocol](02b-data-ipc.md#worker-protocol) |
 
-### D3 surface decisions (R2)
+### D3 surface decisions
 
-Rune draws every Parliq surface: Studio, the HUD and the floating editor. There is no Swift. The old AppKit HUD and editor were Rust via objc2 and didn't port, so R2 replaced them ([R2 brief](../_brief/02-revision-r2.md), ADR-026 in [15](15-decisions.md)).
+Rune draws Studio and the floating editor, and the HUD on Windows/Linux. On macOS the HUD is a Core Animation panel (ADR-040, below). There is no Swift; native macOS code is Rust via objc2 (ADR-026 in [15](15-decisions.md)).
 
-- **Studio.** Separate on-demand Rune process that quits on close, so window memory returns to the system. The M1 Pro spike measured 233 ms median WindowServer ordering, 36.5 MiB and <0.01% CPU at 30 s, plus a 612 ms first trial and a 24 MiB binary with default features. GPUI is the fallback for every Rune surface. [UI spike](../_reviews/S-ui-spike.md) · [Build and signing](08-platform-build.md)
+- **Studio.** Separate on-demand Rune process that quits on close, so window memory returns to the system. The M1 Pro spike measured 233 ms median WindowServer ordering, 36.5 MiB and <0.01% CPU at 30 s, plus a 612 ms first trial and a 24 MiB binary with default features. GPUI is the fallback for every Rune surface. [UI spike](../../../bench/spikes/s-ui-spike.md) · [Build and signing](08-platform-build.md)
 - **HUD.** A prewarmed Rune overlay in the agent: non-activating, click-through except its toggle chips. The fixture measured an 18.6 ms reveal, 14.8 MiB hidden, 18.5 MiB and 5.7% CPU while presenting continuously at 30 Hz. The agent presents only when the meter changes, at ≤ 20 Hz, targeting ≤ 2% CPU `[unverified, S-UI2]`. If Rune misses ≤ 3% CPU or a ≤ 24 ms reveal on macOS, an AppKit/CALayer HUD goes behind the same `HudSurface` trait. Windows and Linux always use Rune. **S-UI2 tripped it on the M1 Pro (6.6% metering CPU), so the macOS HUD is the Core Animation panel (ADR-040);** Windows and Linux keep the Rune overlay. The HUD logic (copy, timers, meter ticker) is shared in `parliq_platform::hud`; only drawing differs.
 - **Floating editor.** A Rune overlay in the agent with `rune-kit` `TextArea`. Its spec is registered before `try_run` with `prewarm: false`, `release_gpu_when_hidden()` and `KeyPolicy::OnDemand`, so no GPU resources exist until first use. It becomes key on intent. IME and VoiceOver get a manual check.
 - **Menu bar.** `NSStatusItem` through objc2 in `parliq-macos`, because Rune's `Tray` doesn't support macOS yet. The ports use Rune `Tray`.
@@ -109,7 +109,7 @@ pub enum CaptureStart { Warm, Cold }
 
 pub enum StartCoverage { Full, Partial { cause: CoverageCause } }
 pub enum CoverageCause { Cold, RingGap, StaleEpoch, DelayedArm, Unknown } // Unknown: recovery found no evidence
-// Declared here (R2c) so core never depends on audio; 03 defines when each fires.
+// Declared here so core never depends on audio; 03 defines when each fires.
 pub enum OnsetEvidence { EarlyGate, EarlyFirstWord }
 // RawBlockSink / RawBlockSinkHandle are declared in parliq-platform (see the crate table);
 // 05 owns FirstWordTiming; 04 owns EngineCmd.
@@ -282,47 +282,3 @@ Default workspace uses tagged settings and explicit dependency features, with no
 4. Press talk during a blocked worker invocation and apply memory pressure. Capture starts independently. Check suspend/kill and retry behavior against committed work units and measure device contention and residue.
 5. Trace physical key-up, fence ready, ASR final, clean ready, slot consumed, post, exact target observation, checkpoint/seal, History commit and restore with the same monotonic clock. Compare warm, Parked reload, overlap, slow store and visible Studio cohorts. [Performance](10-performance.md)
 6. Run the engine thread with a backend holding a non-`Send` native model. The coordinator, Studio IPC and worker paths reach it only through `EngineHandle`. Stall a pasteboard provider during a new press: the tap, HUD and capture are unaffected, and the take whose snapshot missed its deadline ends as Draft.
-
-## Review responses
-
-| Review item | Disposition |
-| --- | --- |
-| Sol #1, Gemini B7, Opus B3/B6 | Fixed in 03. One canonical PCM fence, continuing-speech cap, original clock, late-control replay and separate readiness/seal. Optional stop and cancel sounds default off and wait for capture closure. |
-| Sol #2/#4 | Fixed at this boundary in 02/03/06. RT is display-only. Audio owns fence/gate, engine owns frontend and timeline mapping, scheduler owns one fenced replay and deadline, and unavailable timing/confidence stay optional. Adapter algorithm work belongs to 04/05. |
-| Sol #7, Gemini B1, Opus N3 | Fixed in 02, 02b, 03 and 06. Asynchronous spool/store, WAL NORMAL, process-local one-shot dispatch, separately traced intervals and 10-owned budgets. |
-| Sol #8, Gemini worker contradiction, Opus B5/N7 | Fixed in 02/02b/08/11. One separately linked worker executable, inherited pipe protocol, background admission, measurable cooperative pause and hard-stop fallback. Pipes are the selected transport. |
-| Sol #9/#14, Gemini B6, Opus B10 | Fixed in 02/02b/03/06. Added typed coordinator and audio controls, full store/migrations/settings/IPC, a concrete delivery plan and one worked trace across 02/03/06. Labs ownership and purge use stable take references. |
-| Sol #12, Gemini shortcut/receipt contradictions and suggestion 3, Opus B8/N4–N6 | Fixed in 06. Dedicated tap with generation handoff, full shortcuts, explicit Send activation, qualified paste routes, timed steno (removed in R2) and editor revision rules. Round D item 9 supersedes either review’s suggestion of a success checkmark for Unconfirmed. |
-| Sol #13, Gemini B4/B5/B8, Opus B8/B9 | Fixed in 02/06/08. Measured Rune/AppKit split (superseded by R2: Rune everywhere), dedicated input run loop, stable app IDs, separate TCC probes and repair, inside-out signing, font staging and complete xtask list. |
-| Gemini B2, Opus B4/N12 | Fixed in Core types and 11. Round D item 1 adds optional speaker and embedded inference stats. `TrackId` is defined here. 07 defined the shared half-open `DropFence` (removed in R2 with steno). Descriptor passing stays a v2 extension. |
-| Gemini non-blocking 1–2, Opus N13 | Fixed in 03 and Initial tunables. Coalesced precreated semaphore, explicit causal gate and validation owners for initial bounds. |
-| Residency, retention, critical pressure, activity and CLI contradictions | Fixed in 02/02b/08/11. Three-minute initial dwell, pressure override, separately measured daemon memory, text forever/audio 30 days, private v1 tool surface and v2 CLI. |
-| Sol non-blocking review/retry, long take and UI activity | Fixed in 02b/03/06/08. Overrides record explicit action, editor application checks revision, Paste Last discloses uncertainty where actionable, long fixture separates the 15 min bound, and UI ordering and presentation remain independently measured. |
-| Round F requests from 01 and 04 | Listed 06/07-owned types under Core types. Verified the verbatim Labs DDL, Pause/Paused, frozen raw coordinates, retention, and dwell. Aligned 02b to typed patch IDs and stop/cancel settings, 03 to a capture-closed cue, and 06 to evidence-specific HUD copy and shortcut admission. 08 lists developer model import and the idle-only timing override. 11 links to the shared pause and hard-stop policy. |
-
-### Requests to other docs
-
-- 01 and 13 should link to 06 for draft, unconfirmed, continuation, shortcuts and focus/activation copy. Use 02b for settings defaults, revisioned History, editor mutations and TakeCommitted. 13 remains the owner of shared design tokens.
-- 04 and 05 should cite Core types, 03 as the ReleaseFence contract owner and 02b for worker protocol/settings. Keep RT out of decode settings and use 08 for signed identities. 07 should import shared types, map UTF-8 spans through S0 and use 02b for persistence and override evidence.
-- 09 should link to the canonical DDL and leases in 02b after the verbatim handoff. Use conflict-safe result insert and acknowledge existing committed units. On source purge remove its derived run and managed exports. 04 and 09 should use background QoS for normal Labs and link to the inherited pipe, leased range and sample transfer contract in 02b. 10 should own the trace endpoints and budgets including the late store and separately reported `aned` data.
-- 12 should exercise the 03/06 exact fence, route, TCC, Spool fault and long-take fixtures, and link the completed S-UI spike. V1 examples use Studio or the 08 xtask list.
-
-## R2 changes
-
-- Steno removed: no `DropFence`/`StenoOutcome` in core, no steno intervals in the Take lifecycle.
-- Rune draws Studio, the HUD (prewarmed overlay) and the floating editor; the agent's main thread is the Rune/winit loop and hosts objc2 main-thread work. `NSStatusItem` stays native on macOS.
-- New crates: `parliq-platform` (traits), `parliq-ui` (shared Rune), `parliq-ort` (daily engine on Windows/Linux, Labs-only on macOS); M7/M8 add `parliq-windows`/`parliq-linux`.
-- AUHAL moved from `parliq-audio` into `parliq-macos`; `parliq-deliver` is a portable state machine over platform traits.
-- Portability rule and `xtask check-portable` crate list.
-- Ready-cue path: `AudioNotice::Ready` at the first valid sample flips HUD arming → listening; `OnsetReport` (warm/cold, cue latency, clip suspected) added to core types.
-
-## R2b changes
-
-- `OnsetReport` gains `StartCoverage`, `start_uncovered_us`, `sample_ready_us` and nullable presented-frame `ready_cue_us`, all i64 µs. `CaptureStart` is declared once, here. A short gesture after `listening` shows `too short · discarded`.
-- Windowless Rune app with HUD and editor overlays registered before `try_run`. AX runs only on the AX worker. Clipboard snapshot reads run on a separate snapshot worker with a hard deadline, falling back to Draft. Native inference objects are confined to the engine thread behind `EngineHandle`.
-- `parliq-ipc` is codec-only, and transport plus peer authentication move behind `IpcTransport`. `MicDriver::open` takes a `RawBlockSink`. `check-portable` excludes `parliq-ui` until M7. Lint uses direct dependencies plus a named allow-list.
-
-## R2c changes
-
-- `OnsetEvidence` is declared in `parliq-core` and `RawBlockSink`/`RawBlockSinkHandle` in `parliq-platform`, removing the reverse dependencies on `parliq-audio`. `CoverageCause` gains `Unknown` for recovery.
-- The portable mel is pure Rust in `parliq-audio`; a `vDSP` kernel sits behind `MelKernel` in `parliq-coreml`.

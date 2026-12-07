@@ -8,4 +8,3 @@
 .DS_Store
 /.claude/settings.local.json
 /fixtures/s2c/wav/
-/docs/plan/site/*.html

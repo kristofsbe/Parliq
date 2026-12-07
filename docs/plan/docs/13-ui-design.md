@@ -1,21 +1,19 @@
 # 13 · UI, flows and design system
 
-Author: design sub-agent (Claude Opus 5.5), round E (fix round), 25 November 2026. Review responses for this doc are in [01-product.md](01-product.md) "Review responses".
-
 This is the build spec for every pixel Parliq draws:
-- the **HUD bubble**, **held-back popover** and **floating editor**, drawn with **Rune** in the resident `parliq` agent, plus the **menu bar item** (`NSStatusItem` via objc2 on macOS, Rune `Tray` on Windows/Linux);
+- the **HUD bubble**, **held-back popover** and **floating editor** in the resident `parliq` agent (the editor in **Rune**; on macOS the HUD and popover are Core Animation panels, ADR-040), plus the **menu bar item** (`NSStatusItem` via objc2 on macOS, Rune `Tray` on Windows/Linux);
 - **Parliq Studio** (History, Vocabulary, Labs, Settings, onboarding, About), built with **Rune** in the on-demand `parliq-studio` process;
 - the **design tokens** shared by both and by the HTML docs. This doc owns them (`parliq-core::design` + `cargo xtask tokens`).
 
-**Related docs:** [01-product.md](01-product.md) (features and acceptance criteria) · [02-architecture.md](02-architecture.md) (processes, threads) · [02b-data-ipc.md](02b-data-ipc.md) (store tables, settings model, `IpcRequest`/`IpcEvent`) · [03-audio.md](03-audio.md) (release fence, mic state) · [05-streaming.md](05-streaming.md) §6.2 (realtime stable/tentative preview) · [06-delivery.md](06-delivery.md) (hotkey state machine and global shortcuts, delivery outcomes and their wording) · [07-cleanup-guards.md](07-cleanup-guards.md) (patches, held-back edits, explicit lists) · [08-platform-build.md](08-platform-build.md) (bundles, fonts, permissions repair) · [09-labs.md](09-labs.md) (bench metrics) · [10-performance.md](10-performance.md) (owns every budget) · [UI spike](../_reviews/S-ui-spike.md) (measured toolkit evidence).
+**Related docs:** [01-product.md](01-product.md) (features and acceptance criteria) · [02-architecture.md](02-architecture.md) (processes, threads) · [02b-data-ipc.md](02b-data-ipc.md) (store tables, settings model, `IpcRequest`/`IpcEvent`) · [03-audio.md](03-audio.md) (release fence, mic state) · [05-streaming.md](05-streaming.md) §6.2 (realtime stable/tentative preview) · [06-delivery.md](06-delivery.md) (hotkey state machine and global shortcuts, delivery outcomes and their wording) · [07-cleanup-guards.md](07-cleanup-guards.md) (patches, held-back edits, explicit lists) · [08-platform-build.md](08-platform-build.md) (bundles, fonts, permissions repair) · [09-labs.md](09-labs.md) (bench metrics) · [10-performance.md](10-performance.md) (owns every budget) · [UI spike](../../../bench/spikes/s-ui-spike.md) (measured toolkit evidence).
 
 Timings marked **initial** are defaults to tune. Budgets are owned by [10-performance.md](10-performance.md); this doc cites them and gives the design constants (rates, sizes) that serve them.
 
-**Toolkit decision (D3, revised in R2; ADR-026).** Rune draws every Parliq surface, so the same UI code ports to Windows and Linux (M7/M8). Evidence from the [UI spike](../_reviews/S-ui-spike.md) on the M1 Pro:
-- **Studio: Rune**, per the user's directive. The fixture's median window order was 233 ms (GPUI 232 ms). At 30 s idle it held 36.5 MiB and < 0.01 % CPU (GPUI 40.0 MiB, 0.76 % CPU, ~120 wakeups/s). Costs: a 24 MiB binary with default features, a 612 ms first trial, and six git patches pinned as a unit (Hex's pin `9d4b4636…`). Studio stays a separate process that quits on close.
-- **HUD: a prewarmed Rune overlay** behind the `HudSurface` trait. Fixture: 18.6 ms reveal, 14.8 MiB hidden, 18.5 MiB and 5.7 % CPU while presenting continuously at 30 Hz. Parliq presents only when the meter changes, at ≤ 20 Hz, to reach ≤ 2 % CPU `[unverified, spike S-UI2]`. The user accepts the memory ("a couple of tens of MB is fine"). **Fallback (macOS only):** the AppKit/CALayer HUD measured in the spike (14.3 ms reveal, +0.20 MiB, 0.60 % CPU), behind the same trait, if S-UI2 misses ≤ 3 % CPU or ≤ 24 ms reveal. **S-UI2 tripped it on the M1 Pro (6.6% metering CPU), so the macOS HUD is the Core Animation panel (ADR-040);** Windows and Linux keep the Rune overlay.
+**Toolkit decision (D3; ADR-026, ADR-040).** Rune draws Studio and the floating editor, and the HUD on Windows and Linux, so the same UI code ports to Windows and Linux (M7/M8). On macOS the HUD is a Core Animation panel. Evidence from the [UI spike](../../../bench/spikes/s-ui-spike.md) on the M1 Pro:
+- **Studio: Rune**, per the owner's directive. The fixture's median window order was 233 ms (GPUI 232 ms). At 30 s idle it held 36.5 MiB and < 0.01 % CPU (GPUI 40.0 MiB, 0.76 % CPU, ~120 wakeups/s). Costs: a 24 MiB binary with default features, a 612 ms first trial, and six git patches pinned as a unit (rev `9d4b4636…`). Studio stays a separate process that quits on close.
+- **HUD: a prewarmed Rune overlay** behind the `HudSurface` trait. Fixture: 18.6 ms reveal, 14.8 MiB hidden, 18.5 MiB and 5.7 % CPU while presenting continuously at 30 Hz. Parliq presents only when the meter changes, at ≤ 20 Hz, to reach ≤ 2 % CPU `[unverified, spike S-UI2]`. The owner accepts the memory ("a couple of tens of MB is fine"). **Fallback (macOS only):** the AppKit/CALayer HUD measured in the spike (14.3 ms reveal, +0.20 MiB, 0.60 % CPU), behind the same trait, if S-UI2 misses ≤ 3 % CPU or ≤ 24 ms reveal. **S-UI2 tripped it on the M1 Pro (6.6% metering CPU), so the macOS HUD is the Core Animation panel (ADR-040);** Windows and Linux keep the Rune overlay.
 - **Floating editor: a Rune overlay with `rune-kit` `TextArea`** in the agent, registered at launch with `prewarm: false`, `release_gpu_when_hidden()` and `KeyPolicy::OnDemand` (all overlay options), so its GPU resources exist only while it's shown. Works with Studio closed. Built in M6b (ADR-032); live IME and VoiceOver passes happen on the M6b build.
-- **The agent is a windowless Rune app**, as Hex's is: the HUD, popover and editor overlay specs are registered with `App::overlay` before `try_run`, and other threads feed them owned messages through their overlay handles ([02-architecture.md](02-architecture.md)).
+- **The agent is a windowless Rune app**: the editor overlay spec (and on Windows/Linux the HUD and popover specs) is registered with `App::overlay` before `try_run`, and other threads feed overlays owned messages through their handles. The macOS HUD panels live on main and are fed through the main dispatch queue ([02-architecture.md](02-architecture.md)).
 - **Menu bar:** `NSStatusItem` via objc2 in `parliq-macos`, because Rune's `Tray` doesn't support macOS yet. Windows and Linux use Rune `Tray`.
 - **Rule:** the agent links Rune and no optional inference runtime on macOS. The HUD presents nothing while hidden. GPUI is the documented fallback for every Rune surface ([08-platform-build.md](08-platform-build.md) `xtask lint`).
 - There is no Swift anywhere. Native calls are Rust through objc2 in `parliq-macos`.
@@ -59,7 +57,7 @@ Studio never captures audio, never posts events and never writes SQLite directly
 
 | | Rune (chosen) | GPUI (fallback) |
 |---|---|---|
-| Who | Anomaly, the authors of Hex; Hex uses the same pin on all three OSes | Zed Industries, built for the Zed editor |
+| Who | Anomaly (anomalyco); used in production on all three OSes | Zed Industries, built for the Zed editor |
 | Distribution | Pre-release, pinned git rev plus six workspace patches; doesn't take PRs | Published crate (0.2.2), no git patches |
 | Renderer | Own renderer: native Metal on macOS, wgpu elsewhere; own text (parley), layout (taffy) and springs | Own renderer: Metal on macOS, plus Windows and Linux backends |
 | Accessibility | AccessKit on macOS, Windows and Linux | No accessibility tree in the tested crate |
@@ -141,9 +139,9 @@ Edge states shown in the HUD:
 4. In editor mode there is no window: the editor *is* the dump.
 5. After `Unconfirmed` (`sent`), `Draft` or `Failed`, there is no append context and no `+ append` chip. A wrong join is worse than a missing space.
 
-### 2.4 (removed in R2)
+### 2.4 (removed)
 
-The steno-tap drop was removed by the user in R2. The section number stays reserved so links remain stable.
+The steno-tap drop was removed. The section number stays reserved so links remain stable.
 
 ### 2.5 Cancel
 
@@ -362,7 +360,7 @@ too short after listening (600 ms)        cancelled (2 s)
 
 The change from `arming` to `listening` is bubble-level (dashed and empty → solid with shadow, ember border flash, dot and bars appear), so it reads in peripheral vision without reading text. It costs one state change and one 300 ms border reset, not extra presents. Nothing turns ember before real samples arrive.
 
-**Marker priority (R2c).** The outcome line shows at most one `◆` item: `start may be cut` › `◆ N kept as said`. The ash `✂?` coverage glyph is a separate fixed slot at the right edge and appears whenever coverage is partial, so the actionable `◆ N kept as said` is never hidden by a routine cold start. The displaced item stays in History (`✂?`, `◆N`) and in the held-back popover. When the `◆ N kept as said` badge is displaced, `⌃⌥H` still opens the popover. Lists appear in the HUD only as part of the delivered text (realtime preview shows plain words); there's no list-specific HUD state.
+**Marker priority.** The outcome line shows at most one `◆` item: `start may be cut` › `◆ N kept as said`. The ash `✂?` coverage glyph is a separate fixed slot at the right edge and appears whenever coverage is partial, so the actionable `◆ N kept as said` is never hidden by a routine cold start. The displaced item stays in History (`✂?`, `◆N`) and in the held-back popover. When the `◆ N kept as said` badge is displaced, `⌃⌥H` still opens the popover. Lists appear in the HUD only as part of the delivered text (realtime preview shows plain words); there's no list-specific HUD state.
 
 State priority, when two want the bubble: a newer take beats anything; then `error` > `draft` > `done_held` > `sent` > `done`.
 
@@ -484,7 +482,7 @@ Shortcuts: `⌘↩` insert, `⌘⇧C` copy all, `⌘⌫` discard (5 s undo toast
 - **Selection** in the rail is inverse (fg background, bg text). Hover is fg at 8 %.
 - **Launch.** Menu › History… `⌘1`, Vocabulary… `⌘2`, Labs… `⌘3`, Settings… `⌘,` start Studio with `--tab <name>`. If Studio is already running, it receives the tab switch over IPC and comes to the front. Reopening `Parliq.app` from Finder or Spotlight while the agent runs (`applicationShouldHandleReopen`) opens Studio on History.
 - **Close.** Closing the window quits the Studio process: Rune's (or GPUI's) last-window-closed handler exits the event loop, and the process must be gone within the bound in [10-performance.md](10-performance.md) `studio-open-close`. State to restore (tab, selection, scroll, column widths) is sent to the agent over IPC on close ([02b-data-ipc.md](02b-data-ipc.md)).
-- *Rune:* one window, retained keyed element tree, no continuous redraw. Text uses Rune's text stack, with Space Grotesk and Departure Mono passed to `AppSpec` from Studio's own bundle ([08-platform-build.md](08-platform-build.md)). Text fields use `TextEdit` / `rune-kit::TextArea` (IME preedit, candidates, undo). Accessibility comes through the AccessKit bridge; custom controls (rail, bars, sprite) set role, label and focus order explicitly. Dither scenes and sprites are image nodes, pre-scaled to integer multiples and pixel-aligned; 1-device-pixel borders are snapped. Verify nearest-neighbour texture sampling and border snapping on Retina in the first build. Request redraw only on input, IPC events and sprite ticks. Pin Rune and its six patches as a unit at Hex's commit.
+- *Rune:* one window, retained keyed element tree, no continuous redraw. Text uses Rune's text stack, with Space Grotesk and Departure Mono passed to `AppSpec` from Studio's own bundle ([08-platform-build.md](08-platform-build.md)). Text fields use `TextEdit` / `rune-kit::TextArea` (IME preedit, candidates, undo). Accessibility comes through the AccessKit bridge; custom controls (rail, bars, sprite) set role, label and focus order explicitly. Dither scenes and sprites are image nodes, pre-scaled to integer multiples and pixel-aligned; 1-device-pixel borders are snapped. Verify nearest-neighbour texture sampling and border snapping on Retina in the first build. Request redraw only on input, IPC events and sprite ticks. Pin Rune and its six patches as a unit at one commit.
 - *GPUI (fallback):* `WindowKind::Normal`, Tailwind-style divs for the rail and tables, `uniform_list` for History. Fonts via `TextSystem::add_fonts`. Its sprite shader samples linearly, so supply pre-scaled integer assets. GPUI 0.2.2 has no accessibility tree, so choosing it needs an explicit accessibility plan before ship; it also idled at ~120 wakeups/s in the spike, which must be fixed or accepted for Studio-open only.
 
 #### 3.3.2 History
@@ -493,7 +491,7 @@ Shortcuts: `⌘↩` insert, `⌘⇧C` copy all, `⌘⌫` discard (5 s undo toast
 ── history ─────────────────────────────────────────── [⌘F search________] ──
 TODAY
  14:02  Ghostty   so the plan for the bench is…        86w  0:41  ◆1 ✎
- 13:47  Slack     Thanks Nora, the inset pipeline…       31w  0:12
+ 13:47  Slack     thanks, the deploy pipeline is…       31w  0:12
  13:40  T3 Code   dont use rune for the bubble…        212w  1:58  ⌁
 YESTERDAY
  22:13  Mail      cancelled                              —   0:04  ×
@@ -546,15 +544,15 @@ Every action here (re-run, teach, pin, delete, apply) is an IPC request to the a
 ── vocabulary ──────────────────────────── 37 terms · [⌘N new] [import csv] ──
  TERM             TYPED      SOUNDS LIKE                         USED
  Omarchy          omarchy    oh marky · o marchy                  41
- Glaido           glaido     glido · glade o                      12
+ PipeWire         pipewire   pipe wire · pipe ware                12
  T3 Code          t3code     t three code · tea three code        55
  Rune             rune       ruin ⚠ risky                          9
- Sol 6.2 high     —          sole six point two high               7
+ Rust 2024        —          rust twenty twenty four               7
  ── rules ────────────────────────────────────────────────────────────────
  FROM             TO
  for              4          ◆ held 3× · "would add a number"
 ── suggestions (2) ──────────────────────────────────────────────────────────
- "gemini neo" → Gemini Neon high      seen 3×         [⏎ accept] [⌫ reject]
+ "core ml" → coremltools              seen 3×         [⏎ accept] [⌫ reject]
 ── test ─────────────────────────────────────────────────────────────────────
  [type or dictate a sentence to see what cleanup does_____________________]
   → So the bench should replay ⟦Omarchy⟧ takes.
@@ -569,12 +567,12 @@ Every action here (re-run, teach, pin, delete, apply) is an IPC request to the a
 
 ```
 ┌ teach ──────────────────────────────────────────────┐
-│ heard     glido                                     │
-│ should be [Glaido              ]  typed: [glaido  ] │
+│ heard     hyperland                                 │
+│ should be [Hyprland            ]  typed: [hyprland] │
 │ ☐ keep exact case                                   │
 │ ──────────────────────────────────────────────────  │
 │ would change 6 earlier takes        [preview]       │
-│ "glido" is not a common word: safe                  │
+│ "hyperland" is not a common word: safe              │
 │                              [cancel]  [teach ⏎]    │
 └─────────────────────────────────────────────────────┘
 ```
@@ -594,7 +592,7 @@ Plain forms. Sections are separated by mono rule headers (`── talk key ─�
 | Model | Catalogue (§2.11); active model; unload after idle: 1 / **3** / 5 / 10 / 30 min / keep hot (default 3 min; memory pressure parks earlier; spike S5 may move the default) |
 | Output | Paste vs editor default; realtime default (off); **sounds: off** (default) / stop sound and cancel click, which play only after capture has closed; **per-app style table** (below) |
 | Cleanup | Default style; per-stage toggles S2–S8; **lists** (`cleanup.lists`): off / labels / labels+commands, defaulting by style (Light → labels+commands, As I type → labels, Verbatim → off; rules in [07-cleanup-guards.md](07-cleanup-guards.md) §S5L); "show held-back badge" (on); Labs toggles mirrored read-only |
-| Retention | Text: keep forever (default; 30/90/180/365 d/forever). Audio: 30 d (default; 7/30/90 d/forever). Bench-pinned takes: text and audio forever. Cancelled takes: 24 h (fixed). Disk used; `[clean up now]`. Defaults confirmed by the user in R2. Purge coverage (versions, search index, drafts, Labs copies) is defined in [02b-data-ipc.md](02b-data-ipc.md). |
+| Retention | Text: keep forever (default; 30/90/180/365 d/forever). Audio: 30 d (default; 7/30/90 d/forever). Bench-pinned takes: text and audio forever. Cancelled takes: 24 h (fixed). Disk used; `[clean up now]`. Defaults confirmed by the owner. Purge coverage (versions, search index, drafts, Labs copies) is defined in [02b-data-ipc.md](02b-data-ipc.md). |
 | Permissions | Live status per service, `[open settings]`, `[fix stale grant]` |
 | Advanced | Log location, diagnostics export, QoS self-check result, IPC socket path |
 
@@ -666,7 +664,7 @@ The numbers above are illustrative, not measurements. `HELD%` is 09's `held_take
 
 #### 3.3.7 About
 
-- The dithered Piq-on-perch scene, the version and git SHA, licences (Parliq MIT; fonts OFL; Hex MIT and Inlay MIT credits), and a link to the README budgets.
+- The dithered Piq-on-perch scene, the version and git SHA, licences (Parliq MIT; fonts OFL; the third-party notices in [THIRD-PARTY.md](../../../THIRD-PARTY.md)), and a link to the README budgets.
 - Clicking Piq 7 times is the Credits easter egg (§7), deferred (ADR-032).
 
 ### 3.4 Menu bar item
@@ -787,7 +785,7 @@ Four colours. Tints are opacity only. Dark mode swaps the roles of ink and paper
 
 ### 5.2 CSS custom properties (for the HTML docs and any web surface)
 
-The orchestrator styles the HTML docs with this block verbatim. It's generated from the Rust tokens (§5.3) by `cargo xtask tokens`, so app and docs can't drift.
+HTML docs use this block verbatim. It's generated from the Rust tokens (§5.3) by `cargo xtask tokens`, so app and docs can't drift.
 
 ```css
 :root {
@@ -1129,7 +1127,7 @@ B  # # . . . . . . . . . .
 | `lab` | Labs header | 4 | 2 | yes, while a bench runs | on a stool, goggles (ash), swirling a beaker (ember liquid) |
 | `nightcap` (deferred, ADR-032) | Studio, 00:00–05:00 local | overlay | — | — | a 3-px cap in ash on top of any Studio state |
 
-The HUD atlas contains `listening`, `thinking`, `done`, `held` and `error`: 14 frames (`steno` removed in R2, `arming` with ADR-038). The reference frame now has one row of headroom and its beak joins the body (the ink outline vanishes on the HUD's ink, so a beak beyond it floated); the grids are first-pass art, free to refine (ADR-075).
+The HUD atlas contains `listening`, `thinking`, `done`, `held` and `error`: 14 frames (`steno` removed, `arming` with ADR-038). The reference frame now has one row of headroom and its beak joins the body (the ink outline vanishes on the HUD's ink, so a beak beyond it floated); the grids are first-pass art, free to refine (ADR-075).
 
 ### 6.4 Scenes (dithered, Studio only)
 
@@ -1181,18 +1179,18 @@ The recording dot (bottom right) is part of the template, not coloured. macOS ti
      ```
 
    - The stats are computed locally from History by a single SQL query, and never leave the machine. The numbers don't scramble; they're shown settled. Any key or click dismisses it.
-2. **"Squawk back"** is **deferred to later**. It needed a pitch-shifted playback graph for one joke; Polly alone meets the brief's "at least one hidden easter egg", at no extra plumbing.
+2. **"Squawk back"** is **deferred to later**. It needed a pitch-shifted playback graph for one joke; Polly alone meets the goal of "at least one hidden easter egg", at no extra plumbing.
 3. **Credits** (deferred, ADR-032).
    - **Trigger:** click Piq in About 7 times.
-   - **Payoff:** the egg cracks into a slow credits scroll (2 fps line steps) thanking Hex (anomalyco) and Inlay, with their MIT licences linked to the bundled files, plus the font authors.
+   - **Payoff:** the egg cracks into a slow credits scroll (2 fps line steps) showing the third-party notices from [THIRD-PARTY.md](../../../THIRD-PARTY.md) and the font licences, linked to the bundled files.
 4. **Night owl** (deferred, ADR-032; ambient, not hidden). Between 00:00 and 05:00 Piq wears a nightcap in Studio.
-5. **Docs egg** (deferred for the app's own docs, ADR-032; the planning site already has it). Typing `piq` anywhere on a docs page makes Piq hop once across the page header. Typing `polly` shows a Squawk Report of the docs themselves (word count, number of decisions, number of `[unverified]` tags). It's off under `prefers-reduced-motion`.
+5. **Docs egg** (deferred, ADR-032). Typing `piq` anywhere on a docs page makes Piq hop once across the page header. Typing `polly` shows a Squawk Report of the docs themselves (word count, number of decisions, number of `[unverified]` tags). It's off under `prefers-reduced-motion`.
 
 ---
 
 ## 8. UI performance constraints
 
-[10-performance.md](10-performance.md) owns every budget and how it's measured; this table names the 10 row each surface must meet and the design choices that meet it. The [UI spike](../_reviews/S-ui-spike.md) column is evidence from bare fixtures on the M1 Pro, not a substitute for the 10 gates.
+[10-performance.md](10-performance.md) owns every budget and how it's measured; this table names the 10 row each surface must meet and the design choices that meet it. The [UI spike](../../../bench/spikes/s-ui-spike.md) column is evidence from bare fixtures on the M1 Pro, not a substitute for the 10 gates.
 
 | Mode | Budget (10 row) | How it's achieved | Spike evidence |
 |---|---|---|---|
@@ -1210,12 +1208,12 @@ The recording dot (bottom right) is part of the template, not coloured. macOS ti
 
 **Rules the code must keep:**
 1. Nothing in the agent animates while the HUD is hidden.
-2. The audio thread never touches UI; it publishes one atomic. AX work stays on the AX worker. The input tap runs on its own `CFRunLoop` thread and only sends intents and HUD-show requests to main ([02-architecture.md](02-architecture.md), D-resolutions item 2). The main thread never blocks on the audio, engine, tap or store threads.
+2. The audio thread never touches UI; it publishes one atomic. AX work stays on the AX worker. The input tap runs on its own `CFRunLoop` thread and only sends intents and HUD-show requests to main ([02-architecture.md](02-architecture.md)). The main thread never blocks on the audio, engine, tap or store threads.
 3. No UI work in the agent allocates per frame.
 4. The agent links Rune (through `parliq-ui`) and, on macOS, no optional inference runtime, enforced by the `cargo tree` check in `xtask lint` ([08-platform-build.md](08-platform-build.md)). The HUD presents nothing while hidden; the editor releases its GPU surface when hidden.
 5. The `listening` cue never shows before real samples are flowing, and every partial-coverage take carries a marker (01 F1a).
 
-## 9. HTML docs styling guide (for the orchestrator)
+## 9. HTML docs styling guide
 
 The final HTML docs use the same design language. They must be self-contained: no network fonts, scripts or images.
 
@@ -1234,19 +1232,6 @@ The final HTML docs use the same design language. They must be self-contained: n
 - **Hero:** each page may have one dithered banner (≤ 760 × 120), made with the `.pq-dither-*` masks over a few rectangles, or a static canvas dither of a gradient drawn once on load. Piq is drawn from the §6.2 grid as inline SVG `<rect>`s (12 × 12, `shape-rendering: crispEdges`).
 - **Motion:** h2 titles scramble once when scrolled into view (IntersectionObserver, 300 ms, charset from §5.8). Never on body text, code or numbers. Disabled under `prefers-reduced-motion`.
 - **Easter egg:** optional, §7 item 5.
-
-## R2 changes
-
-- HUD, popover and floating editor are Rune (prewarmed overlay behind `HudSurface`; `rune-kit` `TextArea`); menu bar is `NSStatusItem` via objc2 on macOS and Rune `Tray` on Windows/Linux; AppKit HUD is the macOS-only fallback (§1.1, §3.1, §3.2, §8).
-- Truthful ready cue: `arming` (hollow ash dot, flat ash bars, `…`) → `listening` (ember dot, live bars) on the first valid sample; warm mic goes straight to `listening` (§2.1, §3.1.2).
-- `◆ start may be cut` outcome suffix and `✂?` History badge for `onset_clip_suspected`; warm-mic choice in onboarding and Settings › Microphone (`audio.warm_window`).
-- Steno removed: notation, §2.4 (reserved), wireframe, chip, shortcut, badge, Settings key, `steno` sprite.
-- New §1.3 Rune vs GPUI and feature trimming; new §1.4 Windows/Linux surfaces (layer-shell overlay, Rune `Tray`, Right Ctrl default).
-- Bars present only on change at ≤ 20 Hz (§3.1.3, §5.8); retention defaults confirmed.
-- R2b (Astra/Fable): bubble-level cue (outline arming with hidden bars → filled listening with a 300 ms ember border; `mic starting…`), ember `start may be cut` shown during the take, ash `◆ cold start` for partial coverage, one-`◆` marker priority, `too short · discarded`, Bluetooth skips the warm window, nudges by state, talk-key conflict test in onboarding, optional warm menu glyph.
-- R2b: windowless Rune app with overlays registered before `try_run`; editor overlay options; AX stays on the AX worker; Linux chips via Rune hit regions; `cleanup.lists` in Settings; editor and realtime in M6b; inbox, experiment cards, re-run versions, credits, night owl, lab scene, text size and docs egg deferred (ADR-032).
-
-- R2c: `◆ cold start` replaced by the ash `✂?` glyph in its own slot; one `◆` item (`start may be cut` › `◆ N kept as said`); the nudge counts only flagged takes, never on Bluetooth or with `always`.
 
 ## M0 changes
 

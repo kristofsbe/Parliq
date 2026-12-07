@@ -2,11 +2,11 @@
 
 **Scope:** Authoritative performance budgets (memory, end-to-end speed, CPU, wakeups, energy) for M1 Pro on macOS 27, compile-verified macOS measurement recipes (`proc_pid_rusage` v6, `footprint`/`vmmap`, NUL-separated `powermetrics`, `os_signpost`), the `cargo xtask perf` harness, and local regression gating.
 
-**Related docs:** [01-product.md](01-product.md) · [02-architecture.md](02-architecture.md) · [03-audio.md](03-audio.md) · [04-models-runtime.md](04-models-runtime.md) · [05-streaming.md](05-streaming.md) · [06-delivery.md](06-delivery.md) · [08-platform-build.md](08-platform-build.md) · [09-labs.md](09-labs.md) · [12-spikes.md](12-spikes.md) · [13-ui-design.md](13-ui-design.md) · [S-ui-spike.md](../_reviews/S-ui-spike.md)
+**Related docs:** [01-product.md](01-product.md) · [02-architecture.md](02-architecture.md) · [03-audio.md](03-audio.md) · [04-models-runtime.md](04-models-runtime.md) · [05-streaming.md](05-streaming.md) · [06-delivery.md](06-delivery.md) · [08-platform-build.md](08-platform-build.md) · [09-labs.md](09-labs.md) · [12-spikes.md](12-spikes.md) · [13-ui-design.md](13-ui-design.md) · [UI spike](../../../bench/spikes/s-ui-spike.md)
 
-> **Baseline Hardware:** MacBook Pro 14" **Apple M1 Pro** (10-core: 8P + 2E, 16-core 1st-gen ANE, 32 GB unified memory), **macOS 27.2.1**. Numbers measured in [S-ui-spike.md](../_reviews/S-ui-spike.md) are marked `[measured]`; ASR/pipeline targets not yet measured on this machine are tagged `[unverified on M1 Pro]` and updated as Spikes S1–S9 and S-UI2 complete.
+> **Baseline Hardware:** MacBook Pro 14" **Apple M1 Pro** (10-core: 8P + 2E, 16-core 1st-gen ANE, 32 GB unified memory), **macOS 27.2.1**. Numbers measured in the [UI spike](../../../bench/spikes/s-ui-spike.md) are marked `[measured]`; ASR/pipeline targets not yet measured on this machine are tagged `[unverified on M1 Pro]` and updated as Spikes S1–S9 and S-UI2 complete.
 
-> **Platforms (R2):** these macOS budgets are authoritative. Windows and Linux budgets are set at M7/M8 from measurements on desk-1 (Windows on its dual-boot drive, never the VM; Linux on Omarchy); they will be heavier and slower without the ANE. A port never relaxes a macOS budget, and no macOS decision waits for port parity ([08](08-platform-build.md#windows-and-linux-m7m8)).
+> **Platforms:** these macOS budgets are authoritative. Windows and Linux budgets are set at M7/M8 from measurements on desk-1 (Windows on its dual-boot drive, never the VM; Linux on Omarchy); they will be heavier and slower without the ANE. A port never relaxes a macOS budget, and no macOS decision waits for port parity ([08](08-platform-build.md#windows-and-linux-m7m8)).
 
 ---
 
@@ -26,7 +26,7 @@ Every performance claim in Parliq's README must sit next to a reproducible numbe
 | **`parliq-studio` open** (Rune, quits on close; GPUI fallback) | **≤ 90 MiB** (**0 MiB** after close) | **36.5 MiB** idle `[measured, S-UI]` | Reclaimed on exit (1.3M gfx / 9.6M IOSurface) | Exits on window close; 0 residual in `parliq` |
 | **`parliq-worker` (optional GGUF Metal Q8 Labs)** | **≤ 350 MiB** dirty (**0 MiB** after exit) | ≤ 260 MiB | ~117 MiB Metal (freed on worker exit) | Fresh PID per candidate; `aned` tracked separately |
 
-> **Rune share (R2):** the agent now links Rune (ADR-026). The `Parked`, `Warm` and `Active` rows above add about 20–25 MiB to the earlier AppKit-HUD budgets: the measured fixture share plus headroom. S-UI2 re-measures the share inside the agent and may tighten these rows; it may not loosen them without an ADR. "App Metal" now means *inference* Metal: Core ML must still allocate none; the HUD's own small surface is reported separately.
+> **Rune share:** the agent now links Rune (ADR-026). The `Parked`, `Warm` and `Active` rows above add about 20–25 MiB to the earlier AppKit-HUD budgets: the measured fixture share plus headroom. S-UI2 re-measures the share inside the agent and may tighten these rows; it may not loosen them without an ADR. "App Metal" now means *inference* Metal: Core ML must still allocate none; the HUD's own small surface is reported separately.
 
 > **System-level ANE accounting:** Core ML ANE programs and weights can be charged partially to the system **`aned`** daemon or kernel wired/compressed pages rather than `parliq`'s `ri_phys_footprint`. Every `Warm`, `Active`, and `Warm → Parked` reclaim gate reports **(1) `parliq` `phys_footprint`**, **(2) `ri_neural_footprint`**, **(3) `aned` `phys_footprint` delta**, and **(4) `vm_stat` wired/compressed delta** separately. App-owned Metal allocations (`IOAccelerator` / `MTL`) are tracked distinctly from WindowServer/IOSurface compositor mappings.
 
@@ -55,7 +55,7 @@ Every performance claim in Parliq's README must sit next to a reproducible numbe
 **Named trace intervals (every real trace stamps all points on one monotonic Mach clock):**
 - **`I0` (`physical key-up → fence_ready`):** `CGEventGetTimestamp` → `ReleaseFence` ready (`0 ms` on proven quiet release; `120–200 ms` on active mid-speech release; callback + resampler lookahead wait tracked as a separate sub-field).
 - **`I1` (`fence_ready → final ASR`):** `ReleaseFence` → final `Transcript`.
-- **`I2` (`final ASR → paste dispatched`):** `parliq-clean` + coordinator queueing + prepared target/clipboard check + `CGEventPost`. **Hard invariant (D-res #7):** zero blocking disk `fsync` between `fence_ready` and `deliver.paste` (SQLite runs WAL + `synchronous=NORMAL`; spool sealing and history commit run asynchronously after dispatch).
+- **`I2` (`final ASR → paste dispatched`):** `parliq-clean` + coordinator queueing + prepared target/clipboard check + `CGEventPost`. **Hard invariant:** zero blocking disk `fsync` between `fence_ready` and `deliver.paste` (SQLite runs WAL + `synchronous=NORMAL`; spool sealing and history commit run asynchronously after dispatch).
 - **`I3` (`paste dispatched → exact text observed`):** target app receipt + instrumented/AX observation. Asynchronous clipboard restoration and background spool seal completion are stamped separately after `deliver.paste`.
 
 **Explicitly reported cohorts (never hidden in averages):** Report the measured quiet vs. mid-speech ratio from the actual corpus (never an assumed 70/30 split), plus separate cohort summaries for **wake from `Parked`**, **cold start**, **fallback replays**, **back-to-back pastes**, **slow store** (verifying zero paste-path impact), **15-min latched long takes (`> 120 s` up to `15 min`, `01` AC-2.5)**, and **failed/deferred/AX-opaque targets** (with verification coverage % and failure counts).
@@ -89,7 +89,7 @@ Every performance claim in Parliq's README must sit next to a reproducible numbe
 
 > **Warm-mic wakeups (ADR-036):** the warm-mic row counts rusage package-idle + interrupt wakeups (§2.1). The HAL IO thread is woken by IPC from `coreaudiod` and doesn't appear there (~94 callbacks/s at 512 frames, 48 kHz); S8 reports those thread wakeups separately. Preliminary mini-m4 (BlackHole): 0.18% CPU and ~15 rusage wakeups/s with timer-drained ingress, 0.26% and ~0/s with per-block wakes; the M1 Pro session sets the numbers.
 
-### 1.4 First-Word Gates (hard rule, R2-3, R2b)
+### 1.4 First-Word Gates (hard rule)
 
 Parliq never silently loses the start of speech. These gates are pass/fail, not budgets: any miss fails `--full`, and the gate subset fails `--gate`. **Corpus:** the live rapid-start presses of S8/S2a (≥ 50 cold and ≥ 50 warm on the built-in mic, weak onsets, a missing whole word followed by silence, plus 20 waited-for controls), each with a **synchronized continuous reference recording** as ground truth. A replay of Parliq's own PCM can't show what the mic missed, so replays never stand in for these gates ([12 §S8](12-spikes.md)).
 
@@ -242,7 +242,7 @@ vmmap --summary "$(pgrep -x parliq)" | grep -E "IOAccelerator|IOSurface|Metal|Ne
 vm_stat
 ```
 
-- **Inference-Metal rule in `parliq` (R2):** `parliq` now links `Metal.framework` through Rune's renderer, so the old "no Metal link" check is gone. Instead, `vmmap --summary` and Instruments must attribute **0 B** of app Metal to inference (Core ML stays on CPU+ANE), the hidden HUD must show no presents, and the HUD's resident graphics/IOSurface pages are reported as their own line against the Rune HUD share budget.
+- **Inference-Metal rule in `parliq`:** `parliq` now links `Metal.framework` through Rune's renderer, so the old "no Metal link" check is gone. Instead, `vmmap --summary` and Instruments must attribute **0 B** of app Metal to inference (Core ML stays on CPU+ANE), the hidden HUD must show no presents, and the HUD's resident graphics/IOSurface pages are reported as their own line against the Rune HUD share budget.
 - **`MLComputePlan` caveat:** `MLComputePlan` reports **preferred** device placement, not proof of actual ANE execution; always pair it with real prediction traces and Instruments Neural Engine profiling.
 
 ### 2.3 SoC Energy Ground Truth (`powermetrics`)
@@ -493,40 +493,10 @@ An eligible row passes or fails; any other row says `within (preliminary)` or `o
 
 **Output.** `results/perf/<unix>-suite/summary.{json,md}` (`schema: parliq.perf-suite.v1`): machine label, commit, host stamp, every step with its status and report path, and every row with budget, measured p50/p95 or value, source report, `budget_eligible` and verdict. `--record` also writes `bench/perf/<host>/<date>-suite.{json,md}` and copies each step's report to `bench/perf/<host>/<date>-suite/<step>.{json,md}`; the recorded summary's sources point at those copies.
 
-**README publication.** `cargo xtask readme` rewrites the block between `<!-- perf:begin … -->` and `<!-- perf:end -->` in README.md from the latest recorded suite summary of each machine (the M1 Pro first) and the latest `compare-hex` report (§5). It re-derives every row from the scenario reports the summary names, refuses a source file that is missing or not committed, and refuses a summary that disagrees with its sources. Every row carries its machine label, verdict and a link to its source. `xtask lint` runs `readme --check`, so a hand-edited or stale block fails lint.
+**README publication.** `cargo xtask readme` rewrites the block between `<!-- perf:begin … -->` and `<!-- perf:end -->` in README.md from the latest recorded suite summary of each machine (the M1 Pro first). It re-derives every row from the scenario reports the summary names, refuses a source file that is missing or not committed, and refuses a summary that disagrees with its sources. Every row carries its machine label, verdict and a link to its source. `xtask lint` runs `readme --check`, so a hand-edited or stale block fails lint.
 
-**On the owner's MacBook Pro.** The same `cargo xtask perf suite --record` there gives the budget run: footprint, CPU, `I1`, reload and cleanup rows are eligible from the harness, and the key-edge rows become eligible from the physical-take log of the owner's daily use. Without BlackHole the harness steps are skipped and only the bench, Studio and physical rows are measured. `bench/mbp-session-m6a.md` is the sheet. A scheduled run (for example a nightly launchd job) is deliberately not installed: it would run while the owner works, and the owner chooses when the Mac is quiet. Anyone who wants one can wrap the command themselves.
+**On the owner's MacBook Pro.** The same `cargo xtask perf suite --record` there gives the budget run: footprint, CPU, `I1`, reload and cleanup rows are eligible from the harness, and the key-edge rows become eligible from the physical-take log of the owner's daily use. Without BlackHole the harness steps are skipped and only the bench, Studio and physical rows are measured. A scheduled run (for example a nightly launchd job) is deliberately not installed: it would run while the owner works, and the owner chooses when the Mac is quiet. Anyone who wants one can wrap the command themselves.
 
 `cargo xtask perf suite --rejudge <summary.json>` judges a recorded summary again from its committed sources after a rule or budget changes, without measuring.
 
 **Not built yet:** paired quiet/loaded GPU-contention blocks, relative regression against `bench/baseline.json` (> +10 % on `I0–I3`, > +15 % on `phys_footprint`), `powermetrics` energy rows (`sudo`), the `hud-active`, `first-word` and paced `asr-stream-*` scenarios. Their rows stay "not measured" until a step feeds them.
-
-## 5. Same-Mac Comparison with Hex (`cargo xtask perf compare-hex`)
-
-Parliq's pitch is speed and lightness, so it is measured against [Hex](https://github.com/anomalyco/hex/tree/4c07a743dabbf999fad02ff882b428378067753e) at the pinned rev, on the same Mac, by the same harness.
-
-- **Hex build:** `HEX_TEST_BUILD=1 scripts/build-app.sh` in `~/Code/t/hex` (Hex's own script; `Hex Test.app`, ad-hoc signed, updates compiled out), never installed. Data in `~/Code/t/hex/data` (`HEX_APPLICATION_SUPPORT_DIR`): Hex's settings as shipped, except the hotkey (F19, so it can't collide with Parliq's Right Option), sounds off and onboarding marked done. Its default English model, Parakeet Unified 0.6B Q8_0 on Metal, plus its Silero VAD, fetched from Hex's own pinned URLs with their SHA-256 checked.
-- **Driving:** Parliq through its harness socket, Hex through its local API (`POST /control`, `dictation start`/`stop`, exactly what `hex dictation start|stop` sends; `stop` pastes). Both hear `fixtures/e2e/hello.wav` played into BlackHole 2ch (both use the default input), with the instrumented target app frontmost.
-- **Release → text observed:** xtask stamps the Mach host clock just before it sends the release command, and the target stamps the change that inserted the take's words on the same clock. Both apps get the same command-to-text path, and neither app's own timing is used. The release follows the fixture by 300 ms of silence, as in `held_take`.
-- **Footprint:** `proc_pid_rusage` `phys_footprint`, CPU and wakeups of each app's one process (Hex runs inference in-process, as Parliq's agent does): idle 10 s after launch, the take loop (peak = lifetime max of that fresh process), and idle 12 s after the last take (past Parliq's ANE-share eviction, ADR-047). Both apps' engine memory (Parliq's ANE share, Hex's Metal weights) is billed to their `phys_footprint`, because both are launched through LaunchServices.
-- **Blocks:** Parliq, Hex, Parliq, Hex (`--blocks 2`), one app running at a time, each block a fresh launch with one unmeasured warm-up take and `--takes` (default 10) measured takes.
-- **Claims:** a row says "Parliq lighter/faster" only if every Parliq block beats every Hex block and the medians differ by at least 5 %; the same the other way round; otherwise "no clear difference". The README shows the table as generated.
-- **Defaults differ, on purpose:** each app runs as shipped. Hex keeps its microphone open while idle; Parliq opens it on a press and keeps it warm for 120 s after a take. That difference is part of what is compared and is named in the table's notes.
-- **Grants:** Hex accepts a dictation only when `Hex Test.app` has Accessibility and Microphone (its listener waits for both). `cargo xtask perf compare-hex --setup` opens Hex's setup window so the owner grants them once on each Mac (a rebuild of the ad-hoc bundle needs them again); `--check-hex` confirms. Until then compare-hex stops before measuring.
-- **Labels:** on mini-m4 the table is preliminary. On the M1 Pro it is the published comparison; both apps are driven by commands, not keys, so it compares the apps' own release-to-text paths, not the physical key path (§1.2's headline row stays with `perf physical`).
-
-## R2 changes
-
-- HUD budgets moved to the prewarmed Rune overlay: reveal ≤ 20/24 ms, metering CPU ≤ 2% target with a 3% AppKit-fallback trip, 0 presents while hidden.
-- Agent `Parked`/`Warm`/`Active` footprint budgets raised by the Rune share (≈ 20–25 MiB) until S-UI2 re-measures it in the agent; "0 B app Metal" became "0 B inference Metal".
-- New budgets: key-down → listening cue (warm same frame, cold p95 ≤ 150 ms) and the warm-mic window's idle CPU, wakeups and energy.
-- New §1.4 first-word gates (warm recall 100%, cold zero silent losses, zero cleanup first-word deletions, encoder lead-in).
-- New scenarios 3a–3c, new signposts `hud.first_frame` and `capture.ready_cue`; `--gate` adds `hud-active`, `first-word` and `check-portable`.
-- Windows and Linux budgets deferred to M7/M8; macOS budgets stay authoritative.
-- R2b: cue budgets use the renderer-presented `ready_cue_us` (new `capture.sample_ready` signpost for ingress); §1.4 rebuilt on live rapid-start presses with a synchronized reference, a coverage-marking gate, a >10% decision rule and deterministic lead-in parity.
-- R2b: scenario 5 samples the agent PID at 475 MiB / 0 B inference Metal; 3a counts only warm-idle PCM writes; HUD CPU branch ≤ 2% / 2–3% ADR / > 3% fallback; cleanup suites generated from 07 (no hard-coded counts).
-
-## R2c changes
-
-- HUD CPU 2–3% passes only with an accepted ADR, in scenario 3 and the regression gate.
-- First-word gates: the ash `✂?` glyph replaces `◆ cold start`; new detector recall floor ≥ 90%.

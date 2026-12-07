@@ -1,11 +1,6 @@
 # 15 · Decision log
 
-Each record gives the decision, why it was made, the alternatives considered and who pushed for what. Sources:
-- [the brief](../_brief/00-project-brief.md);
-- the round-D reviews ([Sol](../_reviews/R-sol.md), [Gemini](../_reviews/R-gemini.md), [Opus](../_reviews/R-opus.md));
-- [the resolutions](../_reviews/D-resolutions.md);
-- [the UI spike](../_reviews/S-ui-spike.md);
-- the final sign-offs (`_reviews/F-*.md`).
+Each record gives the decision, why it was made and the alternatives considered. Measured UI evidence is in [the UI spike](../../../bench/spikes/s-ui-spike.md).
 
 Status values:
 - **Accepted:** decided.
@@ -43,8 +38,8 @@ When a spike settles something during the build, add a new record instead of rew
   - `parliq-studio` is the main window. It starts on demand and quits on close.
   - `parliq-worker` is a separate signed binary for Labs bench jobs and the optional runtimes.
 - **Packaging:** one `Parliq.app` with Studio embedded as a helper app ([02](02-architecture.md), [08](08-platform-build.md)).
-- **Why:** it keeps the resident footprint small and keeps third-party inference runtimes out of the always-on process on macOS. (Since R2 the agent links Rune for the HUD and editor, see ADR-026. Studio stays separate so closing it returns its window memory.)
-- **Positions:** all three agents agreed on two-plus processes. Sol pushed for the separate worker executable over `parliq --worker`.
+- **Why:** it keeps the resident footprint small and keeps third-party inference runtimes out of the always-on process on macOS. (The agent links Rune for the editor, see ADR-026; the macOS HUD is Core Animation, ADR-040. Studio stays separate so closing it returns its window memory.)
+- **Rejected:** a `parliq --worker` mode of the agent binary, in favour of a separate worker executable.
 
 ### ADR-006 · Threads with fixed roles, no async runtime (Accepted)
 - **Decision:** threads communicate over bounded queues and atomics. No Tokio in v1. There's no allocation on the HAL thread, and the tap never blocks ([02](02-architecture.md)).
@@ -52,17 +47,15 @@ When a spike settles something during the build, add a new record instead of rew
 ### ADR-007 · Cargo workspace of small crates (Accepted)
 - **Decision:** a workspace instead of one package. Use a crate only where it enforces a real boundary: platform-free core and cleanup, optional backends, the Studio-only UI toolkit ([02](02-architecture.md#workspace-and-public-api)).
 - **Why:** dependency isolation (Rune only in Studio, backends only in the worker), a readable layout, and fast tests for pure crates.
-- **Positions:** A1 (Sol) first suggested a single package. All three agreed on a workspace in round C.
 
 ### ADR-008 · Pragmatic dependencies, our own core pipeline (User)
 - **Decision:** use good crates where they save time: the objc2 family, rusqlite, serde, aho-corasick, Unicode crates, Rune.
 - **What we write ourselves:** the hotkey reducer, audio timeline and release fence, spool, mel front end, tokenizer, TDT decoder, streaming orchestration, cleanup and guards, delivery transaction, history model and Labs scoring.
-- **Why:** the user chose "pragmatic like Hex" over near-zero dependencies. The core pipeline is where Parliq's identity lives.
+- **Why:** the owner chose pragmatic dependencies over near-zero dependencies. The core pipeline is where Parliq's identity lives.
 
 ### ADR-009 · Event tap on its own CFRunLoop thread (Accepted)
 - **Decision:** a dedicated user-interactive thread. The callback only does constant-time bookkeeping. Pasteboard, TIS and UI stay on main ([06](06-delivery.md)).
-- **Why:** if main stalls during pasteboard reads, the tap risks being disabled by timeout. Hex does the same (`src/suppression.rs`).
-- **Positions:** raised by Gemini (B5) and Opus. Sol adopted it.
+- **Why:** if main stalls during pasteboard reads, the tap risks being disabled by timeout.
 
 ### ADR-010 · No disk sync on the paste path (Accepted)
 - **Decision:**
@@ -71,7 +64,6 @@ When a spike settles something during the build, add a new record instead of rew
   - Audio is checkpointed during speech.
   - An in-memory one-shot slot prevents double pastes.
   - After a crash nothing is pasted automatically ([02](02-architecture.md), [02b](02b-data-ipc.md)).
-- **Positions:** Gemini raised it (B1). Sol redesigned recovery around it.
 
 ## Audio and models
 
@@ -84,7 +76,7 @@ When a spike settles something during the build, add a new record instead of rew
   - The tail extends only for a speech run already active in the last 80 ms before key-up.
   - Resampler group delay is not added to the stored coordinate.
   - No tones during capture ([03](03-audio.md)).
-- **Positions:** Gemini's first draft used a 400 ms cap and added group delay. All three reviewers converged on 03's definition.
+- **Rejected:** an earlier draft's 400 ms cap and added group delay.
 
 ### ADR-013 · Core ML (CPU+ANE) in the agent for daily use; optional runtimes in the worker (Accepted)
 - **Decision:** Core ML is driven from Rust via `objc2-core-ml`. `transcribe-cpp`, `whisper.cpp` and ONNX Runtime sit behind cargo features and link only into `parliq-worker` ([04](04-models-runtime.md)).
@@ -100,14 +92,14 @@ When a spike settles something during the build, add a new record instead of rew
 - **Decision:** chunks are 80, 160, 560 or 1120 ms. Terminal buckets are {1, 2, 7, 14} encoder frames plus `valid_len`.
 - **Spike-gated:** mid-take cadence switching and cross-function `MLState`.
 - **Fallback ladder:** ping-pong caches → one function with enumerated shapes → fixed 560 ms + DTX ([05](05-streaming.md)).
-- **Positions:** Opus (B1) found that the chunk size is a trained attention setting.
+- **Why:** the chunk size is a trained attention setting, so only trained operating points are safe.
 
 ### ADR-016 · The realtime toggle is display-only (Accepted)
 - **Decision:** same session, same cadence, byte-identical delivered text ([05](05-streaming.md), [13](13-ui-design.md)).
 
 ### ADR-017 · Model residency: 3-minute dwell, memory pressure overrides (Accepted, tuned by S5)
 - **Decision:** unload after 3 minutes without a take. This is a setting. Report `aned` memory separately in footprint gates ([04](04-models-runtime.md)).
-- **Positions:** Sol proposed 60 s, Gemini 3 min, Opus 10 min. The orchestrator picked the middle until S5 measures reload cost.
+- **Why 3 min:** candidates ranged from 60 s to 10 min; 3 min is the middle until S5 measures reload cost.
 
 ## Text, delivery and data
 
@@ -118,9 +110,9 @@ When a spike settles something during the build, add a new record instead of rew
 - **Decision:** a paste that might have landed stays in History with its evidence, and the HUD says "sent". Drafts are only for editor output or when no paste was posted: a secure field, a target that's gone, or a focus change before dispatch ([06](06-delivery.md)).
 - **Why:** this avoids the same text ending up twice.
 
-### ADR-020 · Retention: text forever, audio 30 days, bench-pinned audio forever (User, confirmed in R2)
+### ADR-020 · Retention: text forever, audio 30 days, bench-pinned audio forever (User, confirmed)
 - **Decision:** all three values are configurable. Deleting a take's text also purges the derived Labs results and exports ([02b](02b-data-ipc.md)).
-- **Positions:** Sol wanted 180 days with a "keep forever" option. Opus and Gemini wanted forever. The user confirmed forever for text and 30 days for audio (R2).
+- **Rejected:** 180 days for text with a "keep forever" option. The owner confirmed forever for text and 30 days for audio.
 
 ### ADR-021 · Spool format: `audio.pcm` + `blocks.idx` (Accepted)
 - **Decision:** indexed, checksummed 16 kHz mono s16 blocks. A FLAC archive is optional, later ([03](03-audio.md)).
@@ -141,7 +133,7 @@ Other documents link to the owner instead of restating the contract.
 ## UI
 
 ### ADR-023 · Studio in Rune; HUD, editor and menu bar in AppKit (Superseded by ADR-026; the measurements stay valid)
-- **Decision:** Rune for `parliq-studio`, pinned like Hex (rev `9d4b4636…`), with GPUI as fallback. AppKit via objc2 for the HUD (CALayer), the floating editor (lazy NSPanel + NSTextView) and the NSStatusItem.
+- **Decision:** Rune for `parliq-studio`, pinned (rev `9d4b4636…`), with GPUI as fallback. AppKit via objc2 for the HUD (CALayer), the floating editor (lazy NSPanel + NSTextView) and the NSStatusItem.
 - **Why (UI spike on the M1 Pro):**
 
 | Measurement | Rune | GPUI | AppKit HUD |
@@ -153,7 +145,7 @@ Other documents link to the owner instead of restating the contract.
 
 - **User directive:** prefer Rune, then GPUI; native only where it's a real benefit. For the resident HUD and editor it is.
 
-### ADR-024 · Design language and Piq (User + Opus)
+### ADR-024 · Design language and Piq (User)
 - **Decision:**
   - Lo-fi retro-computing.
   - Tokens: ink, paper, ash and ember.
@@ -163,8 +155,8 @@ Other documents link to the owner instead of restating the contract.
   - Piq, a 12×12 parakeet, is the creature.
   - Easter eggs live only in Studio and the docs ([13](13-ui-design.md)).
 
-## Revision R2 (user decisions, 2026-11-25)
-Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../_reviews/R2-astra.md), BLOCK) and Claude Fable 5.2 ([review](../_reviews/R2-fable.md), sign-off with conditions) reviewed it. Every finding was accepted and applied in R2b ([resolutions](../_reviews/R2b-resolutions.md)), which refine ADR-027 and ADR-028 below.
+## Owner decisions (2026-11-25)
+A second round of owner decisions. The refinements of ADR-027 and ADR-028 below came from reviewing it.
 
 ### ADR-025 · Steno-tap drop removed (User)
 - **Decision:** no Right ⇧ tap and no "drop the last phrase" during a take. F4, 13 §2.4 and cleanup stage S1 are reserved, so IDs stay stable. `DropFence`, `StenoOutcome` and the steno columns are gone.
@@ -173,15 +165,16 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 ### ADR-026 · Rune for every surface; AppKit only where Rune has no API (Accepted; S-UI2 can trigger the HUD fallback)
 - **Decision:** Studio, the HUD (a prewarmed Rune overlay) and the floating editor (`rune-kit` `TextArea`, lazy) are all Rune. The macOS menu bar stays an objc2 `NSStatusItem`, because Rune's `Tray` doesn't support macOS yet. There's no Swift anywhere.
 - **Why:**
-  - The user accepts tens of MB.
-  - One toolkit is what makes the Windows and Linux ports cheap. Hex ships the same Rune HUD on all three OSes, using layer-shell on Wayland.
+  - The owner accepts tens of MB.
+  - One toolkit is what makes the Windows and Linux ports cheap. Rune overlays run on all three OSes, using layer-shell on Wayland.
   - The S-UI numbers still hold: a Rune HUD reveals in 18.6 ms and takes about 15 MiB when hidden. It used 5.7% CPU at 30 Hz with continuous presents, and the target is ≤ 2% by presenting only when the meter changes ([12 §S-UI2](12-spikes.md)).
 - **Fallback:** the AppKit/CALayer HUD behind the same `HudSurface` trait, on macOS only, if Rune misses ≤ 3% CPU or a 24 ms reveal. GPUI is the fallback for every Rune surface if the pin becomes unmaintainable.
+- **Later:** S-UI2 tripped the HUD fallback on the M1 Pro, so the macOS HUD is a Core Animation panel (ADR-040).
 - **Rune vs GPUI:**
 
 | | Rune | GPUI 0.2.2 |
 |---|---|---|
-| Who and how | Anomaly (Hex's authors). Pre-release, pinned by git rev plus 6 patches, no PRs | Zed. Published crate, no patches, shaped by Zed's editor |
+| Who and how | Anomaly. Pre-release, pinned by git rev plus 6 patches, no PRs | Zed. Published crate, no patches, shaped by Zed's editor |
 | Platforms | macOS (native Metal), Windows and Linux (wgpu), web | macOS, Windows, Linux |
 | Overlays and tray | Overlays on all three, including Wayland layer-shell; tray on Windows and Linux | Popups; overlay and layer-shell support `[unverified]` |
 | Accessibility | AccessKit on all three | None found |
@@ -204,15 +197,15 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 
 ### ADR-028 · Lists only on an explicit signal (User)
 - **Decision:** S5L formats bullets or numbers only after a spoken list command ("bullet points", "numbered list") or at least 2 in-order labels ("number one … number two …").
-- **Everything else stays a sentence:** "use sol gemini and opus as subagents", "first … then …" and "number one priority" are all left as said. Commas come from the model. The list is applied whole or held whole, and G5 proves the item words are unchanged ([07 §S5L](07-cleanup-guards.md), C90–C136).
+- **Everything else stays a sentence:** "use rho nova and atlas as subagents", "first … then …" and "number one priority" are all left as said. Commas come from the model. The list is applied whole or held whole, and G5 proves the item words are unchanged ([07 §S5L](07-cleanup-guards.md), C90–C136).
 - **Labs only:** a pause-comma rule is a Labs A/B candidate, not v1 cleanup.
 
-### ADR-029 · Portable from M0; macOS first; Windows and Linux ports after M6 (Orchestrator recommendation; user may reorder)
+### ADR-029 · Portable from M0; macOS first; Windows and Linux ports after M6 (Accepted; the owner may reorder)
 - **Decision:**
   - **Platform boundary:** `parliq-platform` traits, with `parliq-macos` now and `parliq-windows`/`parliq-linux` at M7/M8.
   - **Portability rule:** no `cfg(target_os)` or native bindings outside the platform and engine-backend crates. `xtask check-portable` checks the portable crates against the Windows and Linux targets from M0.
   - **Order:** v2 comes after the ports.
-- **Why:** it's cheap if done from day one and expensive to retrofit. Hex proves the shape. macOS budgets are never blocked on port parity.
+- **Why:** it's cheap if done from day one and expensive to retrofit. macOS budgets are never blocked on port parity.
 
 ### ADR-030 · Engines per OS (Accepted; P1/P2 decide the details)
 - **macOS:** Core ML on the ANE is the daily engine. ORT, whisper.cpp and transcribe.cpp stay worker-only.
@@ -222,16 +215,16 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **macOS:** hold Right ⌥, double-tap to latch, Esc to cancel, ⌃⌥V to paste last.
 - **Windows and Linux:** Right Ctrl, because Right Alt is AltGr on Belgian AZERTY and left Alt opens menus. On Linux the route is the GlobalShortcuts portal, or Hyprland `bind`/`bindr` running `parliq ctl down|up` ([06](06-delivery.md)).
 
-### ADR-027 refinement (R2b) · Coverage is recorded, and evidence is shown live
-- **Coverage:** every take stores `start_coverage` and `start_uncovered_us`, from the physical press to the first trustworthy sample. Partial coverage covers a cold start, a warm ring gap, a stale epoch or a delayed Arm, and it always shows the ash `✂?` glyph (R2c; a separate slot, so it never hides `◆ N kept as said`). A partially covered take is never unmarked.
+### ADR-027 refinement · Coverage is recorded, and evidence is shown live
+- **Coverage:** every take stores `start_coverage` and `start_uncovered_us`, from the physical press to the first trustworthy sample. Partial coverage covers a cold start, a warm ring gap, a stale epoch or a delayed Arm, and it always shows the ash `✂?` glyph (a separate slot, so it never hides `◆ N kept as said`). A partially covered take is never unmarked.
 - **Acoustic evidence:** two early frames against a noise-relative threshold, or a first decoded word within 160 ms. It shows `start may be cut` **during** the take, so Esc-and-redo is cheap.
 - **Cue timing:** two timestamps, ingress `sample_ready_us` and renderer `ready_cue_us`. The budgets use the presented frame.
 - **The cue itself:** a bubble-level change (outline-only while arming, filled while listening). `mic starting…` appears after 400 ms.
 - **Lead-in:** deterministic zeros of manifest length on every path (live, batch, recovery, worker), so replays match live.
 - **Warm window:** treated as off for Bluetooth input. An abandoned press never starts it.
-- **Proof:** live presses (≥ 50 cold and ≥ 50 warm on the built-in mic, plus controls) against a synchronized reference recording. If more than 10% of cold rapid-start presses lose or flag the first word, the warm default goes back to the user with that number.
+- **Proof:** live presses (≥ 50 cold and ≥ 50 warm on the built-in mic, plus controls) against a synchronized reference recording. If more than 10% of cold rapid-start presses lose or flag the first word, the warm default goes back to the owner with that number.
 
-### ADR-028 refinement (R2b) · List triggers narrowed for agent prompts
+### ADR-028 refinement · List triggers narrowed for agent prompts
 - **Commands:** only noun commands ("bullet points", "numbered list"…), at a clause start and followed by `:` or a sentence end. Imperatives such as "make a list" and "as bullets" no longer trigger, because prompts ask *the agent* for lists in those words.
 - **Labels:** every label sits at a clause start, with a stop-word check so "number one priority is…" stays prose.
 - **List shape:** one split mode per list (comma or sentence), a `ListEnd` patch, and a lead-in `.` is kept.
@@ -239,8 +232,8 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **`cleanup.lists`:** `off | labels | labels+commands`. As I type (agent targets) defaults to `labels`, and Light to `labels+commands`.
 - **Punctuation:** the daily model must punctuate (`punctuation: full`) and meet spoken-list floors, because commas come from the model.
 
-### ADR-032 · Proof before extras; deferrals (Accepted, Fable F8)
-- **M6a, proof:** README numbers, perf CI, a same-Mac comparison with Hex, the Piq HUD atlas and the Polly egg.
+### ADR-032 · Proof before extras; deferrals (Accepted)
+- **M6a, proof:** README numbers, perf CI, the Piq HUD atlas and the Polly egg.
 - **M6b, after it:** the floating editor and realtime text. The M1 draft sink and ⌃⌥V already prevent text loss.
 - **Deferred until after M6b:**
   - nl-BE model selection;
@@ -248,10 +241,10 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
   - the suggestions inbox, correction watch and experiment cards;
   - re-run versions;
   - the docs egg, nightcap, lab scene, credits scroll and text-size scaling.
-- **Also:** "tiny" is replaced by "light, with measured numbers" until the comparison exists.
+- **Also:** "tiny" is replaced by "light, with measured numbers" until the numbers exist.
 - **Why:** the top-3 priorities are proven by M0–M3 plus published numbers, so the optional UI must not delay them.
 
-### ADR-033 · Portability gate and platform contracts (Accepted, Astra A2/A6/A9/A10)
+### ADR-033 · Portability gate and platform contracts (Accepted)
 - **IPC:** `parliq-ipc` is a codec only. Transport and peer authentication sit behind `IpcTransport`.
 - **Mic:** `MicDriver::open` takes a `RawBlockSink`, defined in `parliq-platform`.
 - **`check-portable`:** covers 8 crates. `parliq-ui` is excluded until M7 and checked natively on the target machines.
@@ -325,7 +318,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 
 ### ADR-041 · Build M1 now; the remaining M0 human gates run alongside (Accepted, owner decision 2026-11-26)
 - **Decision:** the owner chose to start the product (M1) without waiting for the rest of the human-run M0 gates. The architecture they test is already fixed by accepted ADRs (034 TCC, 035/039 Core ML, 036 AUHAL, 040 HUD), and M1 builds on it as-is.
-- **Still open, to run when the MBP suits the owner:** the S-UI2 metering re-run with the Core Animation HUD (`bench/mbp-session.md` steps 0, 2, 4); S8 session A2 (AirPods HFP avoidance), session B (energy, `sudo`) and the live rapid-start presses (now session C, which needs M1's hotkey and capture anyway); S2a corpus recording (needs a recorder tool, built during M1). S2b decoder parity is M1 work and runs on mini-m4.
+- **Still open, to run when the MBP suits the owner:** the S-UI2 metering re-run with the Core Animation HUD; S8 session A2 (AirPods HFP avoidance), session B (energy, `sudo`) and the live rapid-start presses (now session C, which needs M1's hotkey and capture anyway); S2a corpus recording (needs a recorder tool, built during M1). S2b decoder parity is M1 work and runs on mini-m4.
 - **Risk accepted:** if a deferred gate fails, the fix lands behind the trait it already sits behind (`HudSurface`, `MicDriver`, the engine adapter), so M1 code above those seams stays. 14's "spikes before code" rule is relaxed for these gates only; M1 exit still needs them, because its first-word and HUD criteria are the same measurements.
 
 ### ADR-042 · M1 store: the whole v1 DDL, a never-blocking writer, conservative recovery (Accepted)
@@ -470,7 +463,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
   - The last partial chunk was padded with log-mel **0** (power 1, loud), not silence, and a take ending exactly on a chunk boundary got no final encoder call at all.
 - **Decision:**
   1. `parliq_audio::mel::StatefulMel` (portable, `f64` inside) computes NeMo's preprocessor over the whole stream (lead-in, take, trailing silence) on every Nemotron path. It matches a direct-DFT `f64` reference to < 1e-4 and librosa's Slaney filterbank exactly. One Core ML dispatch per chunk goes away, and the preprocessor isn't loaded.
-  2. No `vDSP` `MelKernel` for now: the Rust kernel costs 0.21–0.43 ms per chunk inside the engine on a loaded mini-m4 (~0.25 ms standalone on desk-1). Build the kernel only if the M1 Pro misses 05's 0.4 ms (`bench/mbp-session-m2.md` step 1).
+  2. No `vDSP` `MelKernel` for now: the Rust kernel costs 0.21–0.43 ms per chunk inside the engine on a loaded mini-m4 (~0.25 ms standalone on desk-1). Build the kernel only if the M1 Pro misses 05's 0.4 ms.
   3. `finalize` appends at least `TRAILING_SILENCE_MS = 320` of digital silence through the same front end and pads with silence to the chunk boundary (the Day-1 export has only the 14-frame bucket; `mel_length` stays 121). That's one encoder call at release when `tail + 320 ms ≤ 1120 ms`, else two.
 - **Evidence (mini-m4, `bench/spikes/s4.json`):** the long-take tests show live = batch word for word for every push pattern. `finalize` takes ~13 ms with one tail chunk and ~26 ms with two. On 50 mid-speech cuts with no fence tail, 320 ms differs from a full extra chunk of silence in 2 endings, both the one word the cut went through; 640 ms gives the same 2 and needs the second chunk twice as often.
 - **Why:** the release path stays one (sometimes two) encoder calls, the agent loses a model, and the mel no longer depends on where the chunk edges fall.
@@ -493,7 +486,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - `cargo xtask perf long-take` holds interleaved 5, 30 and 120 s takes of fixed scripts spoken by `say` (Samantha, rate 150, 16 kHz; `fixtures/e2e/long/*.txt`, regenerated each run with the WAV's SHA-256 in the report) into the target app through BlackHole. It reports key-up → transcript, `I1` and key-up → text observed per length, and the load average.
 - **Pass:** the 120 s p50 is at most `max(25 ms, 25 %)` above the 5 s p50. The engine's own share is also checked in-process (`long_take.rs`, same bound).
 - `--gpu-load` runs `gpu_load` (the Nemotron encoder on `CPUAndGPU`, two threads) for S4 gate 4 and records the GPU's `Device Utilization %`.
-- mini-m4 numbers are preliminary; the M1 Pro run is in `bench/mbp-session-m2.md`.
+- mini-m4 numbers are preliminary; the M1 Pro run is an owner session.
 
 ### ADR-074 · Design tokens: Rust is the source, `xtask tokens` generates the CSS (Accepted, M6a; desk-1)
 - **Context.** 14 M6a asks for "design tokens via `xtask tokens`"; 13 §5.3 already names `parliq_core::design` the single source and §5.2 says the CSS block is generated from it.
@@ -522,7 +515,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 
 ### ADR-055 · Residency as built: launch Parked, load on the press, 3 min dwell kept, pressure parks (Provisional; S5 preliminary on mini-m4, M1 Pro run pending)
 - **Shape (04 §7.1–7.3):** a pure reducer, `parliq_engine::Residency::on_event` (events: lease, release, abandon, warm request, load finished, pressure, tick, model verified/removed; actions: load, unload, deferred), owned by the engine thread in `EngineHandle::spawn_resident`. The agent launches `Parked` with 0 ASR weights. A take's `begin` is its lease: from `Parked` it starts the load immediately on the engine thread while the take's pushes queue behind it (the queue already held a press made during start-up). So no separate "prewarm on press" command exists, and the coordinator didn't change its press path. Finalize or cancel of an accepted take ends the lease and restarts the dwell; the last release goes to `Warm`. The dwell is the engine thread's `recv_timeout`; on expiry the model handles are dropped (`Parked`).
-- **Abandoned presses (R2b):** the coordinator calls `EngineHandle::abandon` for any press that was never accepted (including Esc before acceptance), `cancel` otherwise. An abandon never starts or extends the dwell. A model loaded only for abandoned presses parks as soon as its load ends. That is the cooperative boundary, because Core ML's load can't be interrupted.
+- **Abandoned presses:** the coordinator calls `EngineHandle::abandon` for any press that was never accepted (including Esc before acceptance), `cancel` otherwise. An abandon never starts or extends the dwell. A model loaded only for abandoned presses parks as soon as its load ends. That is the cooperative boundary, because Core ML's load can't be interrupted.
 - **Pressure (04 §7.2, 08):** `parliq_macos::residency::DispatchPressure` (memory-pressure dispatch source, utility queue) posts `coordinator::Event::Pressure`. The coordinator calls `EngineHandle::memory_pressure`: an atomic store plus a non-blocking nudge, so nothing blocks the dispatch handler. Warn and Critical park a Warm model, even with Keep hot, and park an Active one after its last release. Normal only clears that flag and never loads. Critical refuses a load from `Parked` (`EngineError::Unavailable`, audio kept in the spool); the Pending/retry recovery of such a take comes with recovery (M4).
 - **QoS (04 §7.3):** the engine thread runs at user-interactive QoS (`thread_init`). The agent clears an inherited `PRIO_DARWIN_BG` at start. An App Nap activity is held from `Loading`/`Active` until 3 s after the model goes idle, which covers delivery.
 - **Observability:** `EngineHandle::residency()` is a lock-free read for the HUD's `warming` (owned by the HUD work). One residency observer feeds the App Nap bracket, the `engine.load` signpost (id = load count) and `Event::Engine`, which the e2e harness streams as `{"engine": …}`. Every take report carries `engine_at_press`.
@@ -537,7 +530,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
   - Self-check: under `taskpolicy -b`, `parliq --qos-check` reports `before: 1, after: 0`.
 - **Finding: a park leaves ~41 MiB in the process.** A park frees Core ML's ~36 MiB IOSurface, but Malloc Small and Malloc Large stay at +28/+13 MB. The same residue appears in a shell process that only loads, runs and drops the engine (`examples/residency --park-dwell-ms`: 1.7 MiB at start, 42.5 MiB after the park). `malloc_zone_pressure_relief` frees 0 B, so these are live allocations held after the `MLModel`s are released, not freed pages. A reload reuses them (+1–2 MiB over 7 cycles). S5 pass 2 (Parked ≤ 45 MiB after unload, ≥ 80% reclaim) therefore fails on mini-m4: 62 MiB, 46% of the Warm-idle model footprint (93% of the right-after-takes one).
 - **Decisions:**
-  1. **Dwell stays 3 min.** 04 §7.1's rule shortens it only if reload p95 ≤ 150 ms and raises it above 250 ms; mini-m4 gives 195 ms, so no change. Warm costs only ~36 MiB over Parked once the ANE share is evicted, so the dwell is cheap either way. The M1 Pro run (`bench/mbp-session-m2-residency.md`) confirms or moves it.
+  1. **Dwell stays 3 min.** 04 §7.1's rule shortens it only if reload p95 ≤ 150 ms and raises it above 250 ms; mini-m4 gives 195 ms, so no change. Warm costs only ~36 MiB over Parked once the ANE share is evicted, so the dwell is cheap either way. The M1 Pro run confirms or moves it.
   2. **Core ML stays in-process for now.** The owner accepted the memory budget as is for M2. The residue is the S5 fallback's trigger (45–120 MiB after unload → test the daily worker). It goes to the owner with the M1 Pro number instead of building the worker now.
 - **Not verified here:** the real dispatch source under `sudo memory_pressure -S` (`bench/spikes/s5-pressure-mini.sh`, human-run; the reducer path is proven by the harness-injected `pressure-park` e2e), reload with a cold page cache (`sudo purge`), and every M1 Pro number.
 
@@ -775,23 +768,13 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Not built:** paired GPU-contention blocks, relative regression against a baseline, `powermetrics` energy, and the `hud-active`, `first-word` and paced-replay scenarios. Their rows say "not measured".
 
 ### ADR-083 · README numbers are generated from committed reports and re-derived on every run (Accepted, M6a)
-- **Decision:** `cargo xtask readme` rewrites only the block between `<!-- perf:begin … -->` and `<!-- perf:end -->` in README.md. It reads the latest recorded `perf suite` summary of each machine (the M1 Pro first) and the latest `compare-hex` report.
+- **Decision:** `cargo xtask readme` rewrites only the block between `<!-- perf:begin … -->` and `<!-- perf:end -->` in README.md. It reads the latest recorded `perf suite` summary of each machine (the M1 Pro first).
 - **Why re-derive:** a summary is itself a file someone could edit. The generator re-runs the suite's judging over the scenario reports the summary names and refuses the summary if any row's measured value, verdict, source or eligibility differs. A source must exist and, in a git checkout, be committed. So a number is shown only next to the committed file it came from, and the README links that file on every row.
 - **Enforced by lint:** `xtask lint` runs `readme --check`, so a stale or hand-edited block fails lint on desk-1 and mini-m4.
 - **Labels:** each machine gets its own table with its host and chip, the commit and the summary link. Numbers from any Mac other than the M1 Pro say `preliminary`, and rows that no step measured are listed as not measured rather than left out.
 
-### ADR-084 · Same-Mac comparison with Hex: test build, its local API, command-to-text on one clock (Accepted, M6a)
-- **Context:** M6a needs a reproducible Parliq vs Hex table (key-up → text, idle and active footprint). Hex at the pinned rev is a Rust/Rune app with one process, in-process transcribe.cpp on Metal, and a token-protected local API whose `dictation start|stop` is what its CLI sends. It builds on mini-m4 with its own script (`HEX_TEST_BUILD=1 scripts/build-app.sh`, ~3.5 min, `Hex Test.app` ad-hoc signed, updates compiled out).
-- **Decision (10 §5):**
-  - Drive both apps by command: Parliq through the harness socket, Hex through `POST /control`. Synthetic key events were rejected: posting them needs Accessibility for the posting process (sshd here) and would test a different path in each app.
-  - Measure release command → text observed. xtask stamps the Mach host clock before it sends the release, and the instrumented target stamps the insertion on the same clock. Same path for both, and neither app's own timing is trusted.
-  - Footprint from `proc_pid_rusage` of each app's single process, in idle-after-launch, take-loop (peak) and idle-after-takes windows.
-  - Alternating fresh-launch blocks (Parliq, Hex, Parliq, Hex), one app at a time, one warm-up take per block.
-  - Each app as shipped, except Hex's hotkey (F19, so Right Option stays Parliq's), its sounds (off), and its onboarding (marked done). Hex's default model, Parakeet Unified English 0.6B Q8_0, is the closest to Parliq's 0.6B int8 English streaming model, and is fetched from Hex's pinned URL with its SHA-256 checked. The audio-path differences are part of what is compared: Hex keeps its mic open while idle, Parliq's warm window lasts 120 s.
-  - Claim rule: "lighter"/"faster" only if every block of one app beats every block of the other and the medians differ by ≥ 5 %.
-- **Grants (human step):** Hex's dictation listener won't start without Accessibility and Microphone. Its local API answers `status` with what's missing, and `HEX_AUDIO_FIXTURE` can stand in for the mic, but nothing stands in for Accessibility. So `Hex Test.app` needs both grants once per Mac, given by the owner in Hex's setup window (`perf compare-hex --setup`). compare-hex stops before measuring until `--check-hex` shows them. The ad-hoc bundle is built once from the pinned rev and not rebuilt, so the grants last. Hex verifies the hand-placed model itself: `model-use` checks it against Hex's pin and writes its receipt, the same as its Enable button. `--parliq-only` runs the Parliq blocks alone to check the harness, and never records.
-- **Rejected:** Hex's zero-grant modes (`hex transcribe`, `hex service` + `/transcriptions`) measure only its engine, not the release-to-paste path or the resident app.
-- **Labels:** preliminary on mini-m4. On the M1 Pro this is the published comparison, of the apps' own release-to-text paths. The physical key path stays with `perf physical`.
+### ADR-084 · Same-Mac comparison with Hex: test build, its local API, command-to-text on one clock (Superseded by ADR-113)
+- **Was:** M6a would publish a same-Mac table of Parliq against another dictation app (command-driven release → text observed, idle and active footprint, alternating fresh-launch blocks). ADR-113 dropped it, and the harness and its results are removed.
 
 ### ADR-085 · M6b floating editor as built: one editor draft, unposted text lands there, Send is the only activation (Accepted, M6b; desk-1 tests + `e2e editor-draft`/`editor-recover` on mini-m4)
 - **Surface.** `parliq_ui::editor::RuneEditor`: a Rune overlay with `rune-kit`'s `TextArea` (`rune-kit` with `default-features = false`, so no syntax highlighter in the agent), registered before `try_run` with `prewarm: false`, `KeyPolicy::OnDemand`, `OverlayInput::All` and `macos_level(3)` (floating, below the HUD's status level). Nothing native exists until the first show. After that the window is kept (next ADR), not released on every hide. Other threads talk to it through the portable `parliq_platform::EditorSurface` (owned messages, `OverlayHandle::update`); it answers with `EditorEvent`s posted to the coordinator. The document model (`editor::doc::Doc`, a `TextEdit` with revision and context helpers) is pure and tested on desk-1.
@@ -862,7 +845,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Problem.** On the M1 Pro with physical keys (2026-11-27), 5 of 9 long takes, including all three 120 s takes, were kept as drafts with `clipboard_changed`. The snapshot was taken once, at key-down, and release refused to paste if `changeCount` had moved since. Universal Clipboard wrote the board during the holds: the mini's paste tests synced over Handoff. Users hit the same thing when they copy during a hold, when an iPhone copy syncs, or when a clipboard manager touches the board, and the longer the hold, the likelier it is. The pastes that did go through verified fine. ADR-092 Core ML freeze's "Not clean" draft on mini-m4 had the same cause.
 - **Decision.** The baseline is the newest safe snapshot, not the key-down one (06 §Clipboard transaction; step 4 already said "clipboard change (refresh snapshot)").
   - **During the hold:** the press starts the first read, as before. A `changeCount` poll every 250 ms (`BASELINE_POLL`, a utility-QoS dispatch timer that lives only as long as the take's `Prepared`) starts a new read whenever the board moved since the newest snapshot. Reads use the same reader threads, 150 ms deadline and stall gate as before.
-  - **At release:** delivery stops the poll and waits for any read still running (bounded by its deadline, as the press read always was). If the board moved since the newest snapshot, it starts one catch-up read with a 10 ms deadline (`RELEASE_READ_DEADLINE`). This replaces 06's "no clipboard read after release" (R2c). That rule's reason was that a lazy provider can block a read without bound. The deadline and the gate still bound it, and only a lazy or promised board misses 10 ms.
+  - **At release:** delivery stops the poll and waits for any read still running (bounded by its deadline, as the press read always was). If the board moved since the newest snapshot, it starts one catch-up read with a 10 ms deadline (`RELEASE_READ_DEADLINE`). This replaces 06's earlier "no clipboard read after release". That rule's reason was that a lazy provider can block a read without bound. The deadline and the gate still bound it, and only a lazy or promised board misses 10 ms.
   - **What stays guarded.** Main still compares the baseline's generation with the board just before staging, so a change after the release check is still a Draft (`clipboard_changed`). Staging, the marker check and restore-only-if-`changeCount`-and-marker-match are unchanged, so a copy made after staging wins and the restore yields. A board that changed and could not be read is a Draft (`no_baseline`): unsnapshotable, read deadline missed, or 3 failed reads of the same generation (`READS_PER_GENERATION`, so a provider that always fails isn't retried at every poll). A stalled read still outstanding is a Draft (`baseline_saturated`). Never pasting twice and Unconfirmed never becoming a Draft are untouched (the outcome reducer didn't change).
 - **Cost (mini-m4, `cargo run --release -p parliq-macos --example clipboard_cost`, `results/clipfix/clipboard-cost-mini.json`).** `changeCount` 0.46 µs median (p95 0.5 µs). `snapshot()` medians (p95, max): 64 B text 0.17 ms (0.24, 2.1), 4 KiB text 0.17 ms, text + HTML + RTF at 20 KiB each 0.33 ms (0.41, 1.0), 1 MiB text 1.8 ms (1.9, 2.3), 8 MiB TIFF 0.8 ms (0.9, 1.9), 30 MiB TIFF 3.3 ms (3.5, 5.8). The 10 ms release deadline covers every eager board under the 32 MiB cap. The poll costs 4 wakeups/s, only while a key is held, and nothing when idle.
 - **Release path.** Unchanged when the board didn't move during the last poll interval: one extra `changeCount` read (~0.5 µs) before main's final boundary. When the board moved in that interval, one read (~0.2 ms typical, ≤ 10 ms by deadline). `perf m1` on mini-m4 before (`31c8b7c`, `results/perf/1795795865-m1`) and after (`d5c46de`, `results/perf/1795796966-m1`), harness edges, 20 takes each: transcript → paste dispatched (`I2`) p50 3.0 → 2.8 ms, p95 6.4 → 3.9 ms; key-up → text observed (`I0`–`I3`) p50 107.3 → 107.0 ms, p95 111.1 → 110.3 ms. An extra old-code run between them (`results/perf/1795796532-m1`, built stale) gave 2.9 / 108.8 ms, so the differences are noise. Footprint is unchanged (idle 20.9 vs 21.2 MiB, takes 96.6 vs 96.7 MiB own). Takes-phase wakeups went from 66.7 to 71.9/s, which is the 4 Hz poll plus its reader threads while a key is held. Idle wakeups stay at 4.3 vs 4.5/s.
@@ -1035,7 +1018,7 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Update proof (mini-m4).** The mini copy was made a git checkout tracking a bare repo there; a new commit was pushed and `cargo xtask update` ran under the mini-app lock: fast-forward `e1bcfb0 → 84a8d99`, release build 48 s, `asked Parliq to quit` → the agent logged `quit when idle: idle now` → drain → terminate, swap, `designated requirement unchanged: permission grants carry over`, relaunch. After it, `audio.warm_window` (set to `always` at revision 2 before) and the login item (`enabled`) were unchanged and the model wasn't re-hashed. The mid-take wait is covered by `lifecycle_tests::quit_when_idle_waits_for_the_take` (the non-dev bundle has no harness edges).
 
 ### ADR-108 · The daily worker engine: every non-Core ML daily model runs in a resident `parliq-worker` (Accepted, owner direction "daily use first", 2026-11-27; desk-1 tests + mini-m4)
-- **Context.** The owner wants to dictate with the downloadable models Hex offers (Parakeet v2/v3/Ultra/Unified, Whisper, Cohere, Qwen3-ASR, SenseVoice, Granite, Nemotron 3.5, GigaAM, NB/KB-Whisper …), which Hex runs through one library, transcribe.cpp (ggml + Metal), one GGUF per model. AGENTS.md keeps optional runtimes out of the agent (`xtask lint`'s `cargo tree` check), and 04 §5's P1 order already put transcribe.cpp "in a daily worker process" when it is the daily engine. ADR-032 deferred the transcribe.cpp backend until after M6b; that deferral ends here.
+- **Context.** The owner wants to dictate with the common downloadable models (Parakeet v2/v3/Ultra/Unified, Whisper, Cohere, Qwen3-ASR, SenseVoice, Granite, Nemotron 3.5, GigaAM, NB/KB-Whisper …), which one library runs: transcribe.cpp (ggml + Metal), one GGUF per model. AGENTS.md keeps optional runtimes out of the agent (`xtask lint`'s `cargo tree` check), and 04 §5's P1 order already put transcribe.cpp "in a daily worker process" when it is the daily engine. ADR-032 deferred the transcribe.cpp backend until after M6b; that deferral ends here.
 - **Decision.**
   1. **`backend-transcribe-cpp`** in `parliq-backends` (worker feature, on by default; `transcribe-cpp` =0.4.1 from crates.io with `transcribe-cpp-sys` pinned to =0.4.1, Metal on macOS, CPU elsewhere): adapter `transcribe-cpp-gguf` (04 §6.2 "GGUF models", the manifest contract shared with the Settings/import work).
   2. **The daily worker** (04 §5.2): when the daily model's adapter isn't `coreml-nemotron-en-v2`, the residency loader builds a `parliq_labs::daily::DailyWorkerEngine`, which spawns `parliq-worker` in role `Daily` (02b protocol 1.1: `TakeBegin/TakeSamples/TakeEnd`, staged results, display-only previews) and loads the model in it. It is an ordinary `SpeechEngine` behind the agent's `EngineHandle`, so residency, the 05 §7 fenced replay, recovery and History re-run work unchanged: park drops the engine and the worker exits (its Metal memory goes with it), the next press respawns it. A worker crash mid-take fails the take into the one replay, on a respawned worker (`fallback_reason: backend_recovery`); the take's audio is in the spool either way.
@@ -1046,13 +1029,13 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Numbers.** In ADR-109 "pause segmentation" (release decode per model and length, worker footprint, load times). The agent-level `perf --model` runs are still to do (same ADR, "Not yet measured").
 - **Not done.**
   - Native transcribe.cpp streaming for Parakeet Unified / Nemotron 3.5 (`capabilities.streaming: "native"`): those run pause-segmented for now.
-  - Vocabulary for GGUF models (Whisper/Qwen prompts need prompt-echo guards; Parakeet rescoring needs Hex's patched transcribe.cpp branch). Fluid Speech Pro's pre-Conformer block also needs that patched branch: on crates.io 0.4.1 it loads without the block and transcribes worse.
+  - Vocabulary for GGUF models (Whisper/Qwen prompts need prompt-echo guards; Parakeet rescoring needs a patched transcribe.cpp branch). Fluid Speech Pro's pre-Conformer block also needs that patched branch: on crates.io 0.4.1 it loads without the block and transcribes worse.
   - `FirstWordTiming` from the worker (batch/segmented sessions have none; 03's detector uses the transcript).
   - The M1 Pro numbers (owner session).
 
 ### ADR-109 · Pause-segmented decode during the hold for batch models (Accepted; desk-1 tests + mini-m4)
-- **Context.** Batch-only models (every GGUF model but Parakeet Unified and Nemotron 3.5, and those too until native streaming is wired) would decode the whole take after key-up, so release → text grows with take length (Hex: ~450 ms).
-- **Decision.** 05 §9: `parliq_audio::segment::PauseSegmenter` cuts the take at real pauses on the 03 speech gate (≥ 3 s segments, 600 ms pauses, 300 ms after 8 s, forced at 24 s; after Hex's dictation segmenter), and `parliq_engine::SegmentedEngine` decodes each finished segment during the hold; key-up decodes only the tail. Each cut records the frame that decided it, and a take fenced at `F` uses exactly the cuts decided by `F`, so `transcribe_batch` over `[0, F)` (History re-run, recovery, the fenced replay, Labs) finds the same segments and returns the delivered text. Every segment gets the manifest's lead-in; segment texts are joined with one space; a silent tail isn't decoded. Realtime preview shows finished segments (display only).
+- **Context.** Batch-only models (every GGUF model but Parakeet Unified and Nemotron 3.5, and those too until native streaming is wired) would decode the whole take after key-up, so release → text grows with take length.
+- **Decision.** 05 §9: `parliq_audio::segment::PauseSegmenter` cuts the take at real pauses on the 03 speech gate (≥ 3 s segments, 600 ms pauses, 300 ms after 8 s, forced at 24 s), and `parliq_engine::SegmentedEngine` decodes each finished segment during the hold; key-up decodes only the tail. Each cut records the frame that decided it, and a take fenced at `F` uses exactly the cuts decided by `F`, so `transcribe_batch` over `[0, F)` (History re-run, recovery, the fenced replay, Labs) finds the same segments and returns the delivered text. Every segment gets the manifest's lead-in; segment texts are joined with one space; a silent tail isn't decoded. Realtime preview shows finished segments (display only).
 - **Trade-off.** Segments are decoded without the context of their neighbours: a cut at a mid-sentence pause can turn "screenshot, and the paragraph" into "screenshot. And the paragraph" (seen on the 30 s script with Parakeet v3). Words and meaning are kept, and cleanup sees the model's own text; the rule cuts only at real pauses, and the 3 s minimum keeps short takes whole. Speed outranks this (AGENTS.md priorities).
 - **Numbers (mini-m4, 2026-11-28, preliminary).** `gguf_take` example (`crates/parliq-backends/examples/gguf_take.rs`): the `say` scripts of `e2e long-take` played into a live session in 10 ms pushes at real time, finalized at the end; the baseline is the same paced take through `SegmentedEngine::whole_take` after the same idle time. Release decode = `finalize` (the engine's share of key-up → text; the worker's IPC adds < 5 ms). The host had a load average of 6–8 from other agents' runs, so these are functional numbers, not budgets.
 
@@ -1085,12 +1068,12 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Lighter options taken.** No separate "active model" IPC state: the settings revision is the record, and every client re-reads models on its invalidation.
 
 ### ADR-111 · Models from Hugging Face, and GGUF files from disk (Accepted; desk-1 tests + `e2e studio-model-hf` on mini-m4)
-- **Owner direction (2026-11-27).** Dictate with many downloadable models and add new ones when they're released. Hugging Face is the only remote source for now; anything else comes in as a GGUF file from disk (like Hex's "Add model file…").
+- **Owner direction (2026-11-27).** Dictate with many downloadable models and add new ones when they're released. Hugging Face is the only remote source for now; anything else comes in as a GGUF file from disk.
 - **Privacy rule change (AGENTS.md).** Network use is still only model downloads: now from the compiled-in pins **and** from pinned user-added Hugging Face URLs, plus the Hugging Face metadata calls made when the user adds one. Those are three requests per add, each only after the user pastes a link: the revision → commit lookup (`/api/models/<repo>/revision/<rev>`), the file listing with LFS SHA-256s (`tree` or `paths-info` at that commit), and one HTTP `Range` read of the first 1 MiB of the chosen file through its pinned `resolve` URL. No credentials, no other hosts (`https_only`, `huggingface.co`/`hf.co` links only), no telemetry. A non-Hugging Face link is refused with a message that points at "add from disk".
 - **Trust on first use.** The add pins the repository's commit and the file's LFS SHA-256 and size as Hugging Face reports them at that moment (the agent re-reads them itself; Studio never supplies a digest). The download then goes through the ordinary registry fetch: resumable, pausable, SHA-256 checked, atomically renamed. Re-adding (a new commit) is how a model is updated; the same file at another commit has the same id (`custom-<16 hex of its root digest>`), so its pins are replaced.
 - **Where it lives.** `models/user-catalog/<id>.json` holds a user-added manifest (the v1 schema, `source.export_repo` = the repository, `download.base_url` = `https://huggingface.co/<repo>/resolve/<commit>/`); the files install under `models/custom/<id>/`. Delete removes the files and the pins, so the row leaves the list. A file from disk is hashed, its header checked and copied (an APFS clone) into `custom/`, with `source.export_repo = "local-file"` and no download URL. Studio sends the path the user typed; the agent only reads it (an absolute path to a regular `.gguf` with a GGUF header). This narrows 02b's "no arbitrary path through Studio IPC" to that one read-only case; the agent-owned native picker stays the target once Rune or the agent has one.
-- **The GGUF contract** (04 §6.2, shared with the transcribe.cpp branch): `adapter_id: "transcribe-cpp-gguf"`, `backend: "transcribe-cpp"`, `family` = `general.architecture`, one `gguf` artifact, `decoder_config.gguf = { architecture, variant }` (`variant` = the quantization), and `capabilities.streaming` (`none`|`native`), `languages`, `auto_language_detect`, `accepts_language_hint`. Only architectures in `parliq_store::models::gguf::SUPPORTED_ARCHITECTURES` (transcribe-cpp 0.4.1, Hex's six plus `granite_speech5_ctc`) are accepted; anything else is "this model's architecture isn't supported yet (needs an adapter)". The header reader is bounded (keys, strings, arrays) and works on a prefix. A user-added file's `streaming` is `none` until an adapter qualifies it; every GGUF model, catalogue or user-added, has `lead_in_ms` 160 (`GGUF_LEAD_IN_MS`, the transcribe.cpp engine's value).
-- **The catalog** gains Hex's general-purpose GGUF list at anomalyco/hex@4c07a74, pinned to the same commits, files, sizes and SHA-256s (checked against the Hugging Face API on 2026-11-27): Parakeet Unified English, Parakeet v2, v3, Ultra, Orukeet, Fluid Speech Pro, Underdog Bark 3.0 Pro and Clean, Nemotron 3.5 ASR, Whisper large-v3-turbo, Cohere Transcribe, Qwen3-ASR 0.6B, SenseVoice Small, Granite Speech 5.0, GigaAM v3, NB-Whisper Medium, KB-Whisper Medium, ivrit.ai Whisper large-v3-turbo and QwenCleo-ASR 1.7B. Each manifest's new `card` (display only) records the card's license and the published error rate and speed with their source (Hex's `definitions.rs`/`model_benchmarks.rs`, transcribe.cpp's records, the model card); none is a Parliq measurement. `nemotron-en-v2-1120ms` stays the default.
+- **The GGUF contract** (04 §6.2, shared with the transcribe.cpp branch): `adapter_id: "transcribe-cpp-gguf"`, `backend: "transcribe-cpp"`, `family` = `general.architecture`, one `gguf` artifact, `decoder_config.gguf = { architecture, variant }` (`variant` = the quantization), and `capabilities.streaming` (`none`|`native`), `languages`, `auto_language_detect`, `accepts_language_hint`. Only architectures in `parliq_store::models::gguf::SUPPORTED_ARCHITECTURES` (transcribe-cpp 0.4.1: six architectures plus `granite_speech5_ctc`) are accepted; anything else is "this model's architecture isn't supported yet (needs an adapter)". The header reader is bounded (keys, strings, arrays) and works on a prefix. A user-added file's `streaming` is `none` until an adapter qualifies it; every GGUF model, catalogue or user-added, has `lead_in_ms` 160 (`GGUF_LEAD_IN_MS`, the transcribe.cpp engine's value).
+- **The catalog** gains 19 general-purpose GGUF models, each pinned to its commit, files, sizes and SHA-256s (checked against the Hugging Face API on 2026-11-27): Parakeet Unified English, Parakeet v2, v3, Ultra, Orukeet, Fluid Speech Pro, Underdog Bark 3.0 Pro and Clean, Nemotron 3.5 ASR, Whisper large-v3-turbo, Cohere Transcribe, Qwen3-ASR 0.6B, SenseVoice Small, Granite Speech 5.0, GigaAM v3, NB-Whisper Medium, KB-Whisper Medium, ivrit.ai Whisper large-v3-turbo and QwenCleo-ASR 1.7B. Each manifest's new `card` (display only) records the card's license and the published error rate and speed with their source (published benchmark tables, transcribe.cpp's records, the model card); none is a Parliq measurement. `nemotron-en-v2-1120ms` stays the default.
 - **Settings › Model** shows, per model, size, family, languages, streams or batch (batch models carry "transcribes after you release; long takes take longer"), license and the first published figure; opening a row shows every figure with its source and the card's pinned page.
 
 ### ADR-112 · Polish after the model merges: models by name, the caret preview's separator, replays keep the take's language (Accepted; desk-1 tests + `e2e studio-model-hf`, `studio-model-switch`, `editor-preview` on mini-m4)
@@ -1099,3 +1082,11 @@ Source: [the R2 brief](../_brief/02-revision-r2.md). GPT Astra 6.2 ([review](../
 - **Replays keep the take's language.** ADR-110 left recovery and re-runs on the model's default language. Now the take freezes `engine.language` in its `ResolvedTakeSettings` (`language`, null = default; the coordinator applies settings only between takes, so the accept-time settings are the press-time ones), and every replay of a stored take uses it: startup recovery (from the take's row, else its sidecar), the Esc-cancelled take's editor recovery, a daily re-run (`TakeBegin.language` through the daily worker) and a re-run with another model (the bench worker's new `WorkerConfig.language`, additive in 02b; the worker puts it in each unit's `BiasContext`). The take's own value wins over the current setting; takes stored before the field fall back to the current setting (`live_settings::take_language`). Lead-in and pause segmentation were already the same on every path (`SegmentedEngine` in the worker, manifest `lead_in_ms`), and stay so. Labs bench passes keep each model's default (they compare models on the same takes).
 - **Lighter options taken.** No language column or schema change: the resolved-settings JSON already travels with the take and each version. No new IPC: the preview lead is computed where the preview is drawn.
 - **Proof (mini-m4, 2026-11-28, dev bundle, `PARLIQ_MINI_DIR=Code/t/polish`).** `e2e editor-preview` pass (`results/e2e/1795832539-editor-preview`): `preview_separator_matches_insert` (preview lead `" "`, inserted lead `" "`); the still shows `…tomorrow. Thanks.▏ Please send the final draft to the whole team before▌` at the caret. `e2e studio-model-hf` pass (`results/e2e/1795833024-studio-model-hf`): the add is named `Whisper Tiny (English, Q8_0)` in its pins, the `MODELS` row and `IN USE` (id in ash); a take dictated with `language en`, re-run from History with the GGUF after the switch back reset the setting, logged `language=en` and stored `Hello World` as the live take did; the `RE-RUN WITH` chip and `META` line name the model. `e2e studio-model-switch` pass (`results/e2e/1795832923-studio-model-switch`): the row reads `Nemotron EN, second copy (e2e) · in use`, the line under it starts with `custom-34bff8d1ed923f98`. These scenarios now take each still after the step before a `wait ms` hold (a step logs when it ends, so keying on the hold shot the state after the next step).
+
+### ADR-113 · Drop the Hex comparison (Accepted; supersedes ADR-084)
+- **Decision:** Parliq no longer measures or publishes a head-to-head comparison with another dictation app. `cargo xtask perf compare-hex`, its results and the README table it fed are removed; M6a's proof is Parliq's own budgets and measured numbers ([10](10-performance.md), [14](14-milestones.md)).
+- **Why:**
+  - The project stands on its own numbers: every claim is checked against a budget in 10 and regenerated by `xtask perf`.
+  - The comparison harness cloned, built and drove another app (its own build script, its local API, its grants), which is fragile and outside this project's scope.
+  - The owner chose not to publish head-to-head numbers.
+- **Supersedes:** ADR-084.
