@@ -72,9 +72,6 @@ usage: cargo xtask <command>
   perf suite [--gate] [--record] [--no-bundle] | --rejudge <summary.json>
                                  perf CI (10 §4): every scenario with a 10 budget in a fixed order, one
                                  summary (results/perf/<run>-suite/summary.{json,md}; bench/perf/<host>/ with --record)
-  perf compare-hex [--takes N] [--blocks N] [--idle-secs S] [--record] [--setup] [--check-hex]
-                                 same-Mac comparison with Hex at its pinned rev (10 §5): release → text,
-                                 idle and active footprint, alternating blocks
   perf ort-stream [--arms cpu-int8,cuda-fp32|all] [--passes N] [--idle-secs S] [--no-bundle] [--record]
                                  desk-1 (Linux): the M7/M8 ORT pipeline headless on fixtures, CPU EP vs
                                  CUDA EP in fresh alternating processes; PARLIQ_CUDA_LIBS adds CUDA 13 / cuDNN 9 dirs

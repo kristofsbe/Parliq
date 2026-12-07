@@ -56,7 +56,7 @@ toml = "1"
 png = "0.18"
 read-fonts = { version = "0.41", default-features = false, features = ["std"] }
 
-# UI: Rune at Hex's tested pin. Bump together with every [patch.crates-io] entry below.
+# UI: Rune at a pinned rev. Bump together with every [patch.crates-io] entry below.
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false, features = ["accessibility"] }
 # The floating editor's `TextArea` (13 §3.2). No syntax highlighter: the agent stays light.
 rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false }
@@ -89,8 +89,8 @@ transcribe-cpp = { version = "=0.4.1", default-features = false }
 # build-time C compiler driver for the os_signpost shim (parliq-macos only)
 cc = "1.2"
 
-# Rune's workspace patches don't reach dependents, so the same six (Hex Cargo.toml
-# lines 63-68) live here, all at the Rune rev above. Bump them together, as one change.
+# Rune's workspace patches don't reach dependents, so its six patched crates are
+# repeated here, all at the Rune rev above. Bump them together, as one change.
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
 sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }

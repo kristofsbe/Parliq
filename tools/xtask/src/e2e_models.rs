@@ -217,7 +217,7 @@ pub(super) fn studio_model_switch(
 }
 
 /// The small real GGUF `studio-model-hf` adds: handy-computer's whisper-tiny.en Q8_0
-/// (45.9 MB, Apache-2.0), also in Hex's download list family.
+/// (45.9 MB, Apache-2.0).
 const HF_REPO: &str = "handy-computer/whisper-tiny.en-gguf";
 const HF_FILE: &str = "whisper-tiny.en-Q8_0.gguf";
 const HF_SHA: &str = "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa";

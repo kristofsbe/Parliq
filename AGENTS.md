@@ -24,7 +24,7 @@ Project terms:
 3. **Accuracy.** Cleanup with guards must never change meaning.
 
 ## The spec
-The whole planning folder is copied to `docs/plan/`, so relative links keep working; the spec docs are in `docs/plan/docs/`, and history (briefs, reviews, research) is in `docs/plan/_brief/`, `_reviews/`, `_research/`. Read the owner doc before touching a subsystem:
+The spec docs are in `docs/plan/docs/`. Read the owner doc before touching a subsystem:
 
 | Area | Doc |
 |---|---|
@@ -99,7 +99,7 @@ apps/    parliq (agent: HUD + Rune editor)  parliq-studio (Rune)  parliq-worker 
 tools/   xtask  target-app (instrumented perf/e2e target)  convert/ (dev-time Python, coremltools)
 assets/  fonts, piq sprite grids, dither scenes
 fixtures/ audio fixtures, personal corpus (gitignored), cleanup cases
-docs/plan/ this whole planning folder (spec in docs/plan/docs/)
+docs/plan/ the spec (docs/plan/docs/)
 ```
 
 ## Commands
@@ -140,7 +140,7 @@ The owner approved cross-provider delegation (2026-11-27). The thread's own mode
 | Task | Model |
 |---|---|
 | Watching mini-m4 runs: `xtask mini lint/e2e/perf`, lock waits, ssh-255 retries, reading `verdict.json`/`report.json`, reporting pass/fail with paths | Codex `gpt-6.2-sol`, `reasoningEffort: high` |
-| Computer and browser use: clicking through app windows on mini-m4 (Hex Test, Studio exploratory QA, Parliq Dev), web pages | Codex `gpt-6.2-sol`, high |
+| Computer and browser use: clicking through app windows on mini-m4 (Studio exploratory QA, Parliq Dev), web pages | Codex `gpt-6.2-sol`, high |
 | Video and frame analysis of e2e MP4s (bubble states, pasted text, Piq placement, `◆`/`✂?` markers) | Antigravity `gemini-4-neon`, `thought_level: high` (fallback: Codex `gpt-6.2-sol` high) |
 | Second-opinion review of a branch before merging (give it the diff, not your conclusion) | Codex `gpt-6.2-sol` high or `gemini-4-neon` high |
 
@@ -159,13 +159,11 @@ A coding agent can't do these; stop and ask the developer:
 - anything that needs `sudo`, such as `sudo powermetrics` for energy runs (S6);
 - trusting a new signing identity (the one macOS password dialog). On mini-m4, `Parliq Local Signing` already exists in its own keychain (08 §Local signing); the MBP gets one the same way when hands-on testing starts.
 
-## References (pinned)
-Cite these, never a local `/tmp` checkout:
-- Hex: `https://github.com/anomalyco/hex/tree/4c07a743dabbf999fad02ff882b428378067753e`
-- Inlay: `https://github.com/davis7dotsh/inlay/tree/738312067838b723ae89dfcceca4528ba7406e76`
+## Rune (pinned)
 - Rune: `https://github.com/anomalyco/rune/tree/9d4b4636f1f7e6d172053a0b6469a334c0bfc227`. Read Rune's own `AGENTS.md` and `crates/rune/README.md` before writing UI.
+- Third-party code adapted into Parliq is credited once, in `THIRD-PARTY.md`; keep its notices when touching those files, and don't add comparisons with other products to docs, tests or comments.
 
-Rune's workspace patches don't reach dependents, so the root `Cargo.toml` needs the same six patches Hex carries (Hex `Cargo.toml` lines 63–68), all at the Rune rev above:
+Rune's workspace patches don't reach dependents, so the root `Cargo.toml` repeats its six patched crates, all at the Rune rev above:
 ```toml
 [patch.crates-io]
 winit             = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }

@@ -2,12 +2,11 @@
 //!
 //! Rewrites the block between `<!-- perf:begin -->` and `<!-- perf:end -->` in README.md
 //! from the latest committed `perf suite` summary of each machine
-//! (`bench/perf/<host>/<date>-suite.json`) and the latest `perf compare-hex` table. Every
+//! (`bench/perf/<host>/<date>-suite.json`). Every
 //! number is re-derived from the scenario report the summary names, which must exist (and,
 //! in a git checkout, be tracked); a summary that disagrees with its sources is refused.
 //! `--check` (run by `xtask lint`) fails when the block isn't what this would write.
 
-use crate::perf::hex;
 use crate::perf::suite::{self, Reports};
 use crate::sh::{cmd, output_any};
 use anyhow::{Context, Result, bail, ensure};
@@ -125,10 +124,6 @@ fn generate(root: &Path) -> Result<String> {
     }
     for (p, summary) in &summaries {
         s.push_str(&machine_block(root, p, summary)?);
-    }
-    for p in latest(root, "compare-hex")? {
-        let table: Value = source(root, &rel(root, &p))?;
-        s.push_str(&hex::readme_block(&rel(root, &p), &table));
     }
     Ok(s)
 }

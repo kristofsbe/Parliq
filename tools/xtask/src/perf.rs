@@ -41,7 +41,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod during_bench;
 mod editor;
-pub(crate) mod hex;
 mod idle_ui;
 mod ort_stream;
 mod residency;
@@ -76,17 +75,8 @@ pub struct PerfOpts {
     pub powermetrics: bool,
     /// `suite`: the smoke subset (10 §4 `--gate`).
     pub gate: bool,
-    /// `compare-hex`: blocks per app, Hex's checkout, `--setup` / `--check-hex`.
-    pub blocks: usize,
-    pub hex_dir: Option<PathBuf>,
-    pub setup: bool,
-    pub check_hex: bool,
-    /// `--takes` was given (scenarios with their own default).
-    pub takes_given: bool,
     /// `suite --rejudge <summary.json>`.
     pub rejudge: Option<PathBuf>,
-    /// `compare-hex --parliq-only`: the Parliq blocks alone, a harness check (never recorded).
-    pub parliq_only: bool,
     /// `ort-stream --arms a,b` (or `all`).
     pub arms: Option<String>,
     /// `ort-stream --passes N`: fresh processes per arm, alternating.
@@ -122,8 +112,6 @@ impl PerfOpts {
                 "--cycles",
                 "--gap-ms",
                 "--bench-model",
-                "--blocks",
-                "--hex-dir",
                 "--rejudge",
                 "--arms",
                 "--passes",
@@ -170,13 +158,7 @@ impl PerfOpts {
             physical: rest.iter().any(|a| a == "--physical"),
             powermetrics: rest.iter().any(|a| a == "--powermetrics"),
             gate: rest.iter().any(|a| a == "--gate"),
-            blocks: num("--blocks", 2)? as usize,
-            hex_dir: val("--hex-dir").map(PathBuf::from),
-            setup: rest.iter().any(|a| a == "--setup"),
-            check_hex: rest.iter().any(|a| a == "--check-hex"),
-            takes_given: rest.iter().any(|a| a == "--takes"),
             rejudge: val("--rejudge").map(PathBuf::from),
-            parliq_only: rest.iter().any(|a| a == "--parliq-only"),
             arms: val("--arms"),
             passes: num("--passes", 3)? as usize,
             no_clock_boost: rest.iter().any(|a| a == "--no-clock-boost"),
@@ -1134,9 +1116,6 @@ impl Done {
 pub fn perf(o: &PerfOpts) -> Result<()> {
     if o.scenario == "suite" {
         return suite::suite(o);
-    }
-    if o.scenario == "compare-hex" {
-        return hex::compare(o);
     }
     // The suite's in-process cleanup bench on its own: no app, keys or mic, so it runs on
     // any host (only the M1 Pro's number is a budget; the report says which host it is).
