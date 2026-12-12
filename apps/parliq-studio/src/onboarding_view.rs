@@ -245,7 +245,7 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                 actions = actions.child(crate::settings_view::meter(&p.meter, ink));
             }
             let line = match r {
-                Row::Microphone => "parliq hears you only while you hold the key",
+                Row::Microphone => "lets parliq transcribe speech on this mac",
                 Row::Accessibility => "lets parliq paste and read the caret context",
                 _ => "lets parliq hear the talk key in every app",
             };
@@ -362,14 +362,14 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
                     }
                 },
             ));
-            help.push(mono(
-                "keeps the mic open after you dictate, so your first word is never cut.",
-                ink.muted,
-            ));
-            help.push(mono(
-                "macOS shows the orange mic dot while it's open. nothing is recorded or saved until you hold the key. skipped while a bluetooth mic is the input.",
-                ink.muted,
-            ).wrap());
+            help.push(
+                mono(
+                    "keep the mic open for a quicker start. skipped for bluetooth mics.",
+                    ink.muted,
+                )
+                .wrap(),
+            );
+            help.push(mono(crate::settings_view::WARM_MIC_NOTE, ink.muted).wrap());
             if o.warm_ok { "chosen" } else { "choose" }.to_owned()
         }
         Row::Model => {
@@ -413,15 +413,16 @@ fn detail(s: &Studio, o: &Onboarding, p: &SettingsPane, r: Row, ink: Ink) -> (St
         Row::TryIt => {
             let key = key_name(p.shown().input.talk_key.key);
             help.push(mono(
-                format!("hold {key}, wait for the bubble to fill, and say:"),
+                format!("click the field below. hold {key}, wait for the bars, then say"),
                 ink.muted,
             ));
             help.push(
-                text("“omarchy runs on the mbp-m1, not the mini”")
+                text("“I use Omarchy on my laptop.”")
                     .font(BODY)
                     .color(ink.fg)
                     .wrap(),
             );
+            help.push(mono("release the key to paste here.", ink.muted));
             help.push(
                 text_input(&o.try_field, BODY)
                     .key("onb-try")

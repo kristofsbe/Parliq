@@ -210,9 +210,9 @@ On first launch the agent opens Studio straight into onboarding (§3.3.6).
 1. **Microphone.** Studio sends `RequestPermission(Microphone)` over IPC, the agent calls `AVCaptureDevice.requestAccess`, and the status comes back live. A level meter for the chosen device appears. If AirPods are connected, Studio recommends the built-in mic ("keeps AirPods out of call mode").
 2. **Accessibility.** Same IPC path, `AXIsProcessTrustedWithOptions(prompt)`, plus a deep link to the pane.
 3. **Input Monitoring.** `CGRequestListenEventAccess` plus a live tap probe. If the tap works without it, the row reads "not needed on this macOS".
-4. **Warm mic.** One choice, explained plainly: "keep the mic open for 2 minutes after you dictate, so your first word is never cut. macOS shows the orange mic dot while it's open. nothing is recorded or saved until you hold the key." Options: `2 min after dictating` (default) / `always` / `off`. It sets `audio.warm_window` ([02b-data-ipc.md](02b-data-ipc.md)). A note says the warm window is skipped while a Bluetooth mic is the input. Before this row, a **talk-key conflict test** asks the user to type a few characters that need Right ⌥ on their layout; if they use it for typing, it offers another talk key.
+4. **Warm mic.** Explain that keeping the mic open helps the next take start quickly. Mention the orange macOS mic indicator, the in-memory buffer and the inclusion of up to 300 ms before the press in the next take. Options: `2 min after dictating` (default) / `always` / `off`. It sets `audio.warm_window` ([02b-data-ipc.md](02b-data-ipc.md)). A note says the warm window is skipped while a Bluetooth mic is the input. Before this row, a **talk-key conflict test** asks the user to type a few characters that need Right ⌥ on their layout; if they use it for typing, it offers another talk key.
 5. **Model.** Download, verify and compile, showing Piq pecking an egg that cracks at 33/66/100 %.
-6. **Try it.** "hold right ⌥, wait for the bubble to fill, and say: *omarchy runs on the mbp-m1, not the mini*". Studio shows raw and final text side by side, with patch markers. If "omarchy" came out wrong, `[teach this]` opens the teach sheet. This is the first contact with vocabulary.
+6. **Try it.** Click the test field, hold the configured key, wait for the bars and say “I use Omarchy on my laptop.” Release to paste. Studio shows raw and final text side by side. If "omarchy" came out wrong, `[teach this]` opens the teach sheet. This is the first contact with vocabulary.
 
 **Five independent statuses.** The checklist shows the three grants, but the agent tests five capabilities separately, as [08-platform-build.md](08-platform-build.md) specifies: microphone read, listen-only tap, active tap, AX read and event posting. A row turns ✓ only when its own probe passes; one working tap doesn't imply the others.
 
@@ -588,7 +588,7 @@ Plain forms. Sections are separated by mono rule headers (`── talk key ─�
 |---|---|
 | General | **Open at login**: off (default) / on (ADR-106). The agent registers its own bundle with the OS (`SMAppService.mainAppService`); the line under it reads the OS's state (`off`, `on: parliq opens when you log in`, `waiting for you: allow parliq in system settings › general › login items`, or `macos can't find this parliq…`), so a change made in System Settings shows here too. |
 | Talk key | Key recorder (default Right ⌥); hold threshold (300 ms); "tap to start / tap to stop" default; latch double-tap window (350 ms) |
-| Microphone | Device picker by UID; live meter; "prefer built-in mic when AirPods are connected" (on); **warm mic** after dictating: off / **2 min** / always (`audio.warm_window`, default 120 s), with the line "macOS shows the orange mic dot while it's warm. nothing is saved until you hold the key." While a Bluetooth mic is the input, the control shows "skipped: bluetooth mic". |
+| Microphone | Device picker by UID; live meter; "prefer built-in mic when AirPods are connected" (on); **warm mic** after dictating: off / **2 min** / always (`audio.warm_window`, default 120 s), with the same buffer and orange dot explanation as in §2.10. While a Bluetooth mic is the input, the control shows "skipped: bluetooth mic". |
 | Model | Catalogue (§2.11); active model; unload after idle: 1 / **3** / 5 / 10 / 30 min / keep hot (default 3 min; memory pressure parks earlier; spike S5 may move the default) |
 | Output | Paste vs editor default; realtime default (off); **sounds: off** (default) / stop sound and cancel click, which play only after capture has closed; **per-app style table** (below) |
 | Cleanup | Default style; per-stage toggles S2–S8; **lists** (`cleanup.lists`): off / labels / labels+commands, defaulting by style (Light → labels+commands, As I type → labels, Verbatim → off; rules in [07-cleanup-guards.md](07-cleanup-guards.md) §S5L); "show held-back badge" (on); Labs toggles mirrored read-only |
@@ -647,10 +647,10 @@ The numbers above are illustrative, not measurements. `HELD%` is 09's `held_take
 │          lets parliq hear the talk key in every app      │
 │  [ ] 04  talk key          type { [ | — use right ⌥?     │
 │  [ ] 05  warm mic          (•) 2 min  ( ) always  ( ) off│
-│          first word never cut · orange dot while warm    │
+│          up to 300 ms before the press · orange dot      │
 │  [ ] 06  model             nemotron-0.6b 564 MB [get]    │
-│  [ ] 07  try it            hold right ⌥, wait for fill:  │
-│          "omarchy runs on the mbp-m1, not the mini"      │
+│  [ ] 07  try it            hold right ⌥, wait for bars   │
+│          "I use Omarchy on my laptop."                   │
 │  [ ] 08  open at login     ( ) yes, open at login ( ) not now │
 │                                                          │
 │  something stuck? → [fix stale permissions]              │

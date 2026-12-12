@@ -105,6 +105,8 @@ fn line(name: &str, content: El, ink: Ink) -> El {
         .child(content.grow(1.0).min_w(0.0))
 }
 
+pub(crate) const WARM_MIC_NOTE: &str = "a warm mic buffers audio in memory. macOS shows an orange dot. your next take can include up to 300 ms before you press the key.";
+
 fn note(s: impl Into<String>, ink: Ink) -> El {
     mono(s, ink.muted).wrap().pl(LABEL_W + 8.0)
 }
@@ -299,7 +301,7 @@ pub fn settings(s: &Studio, ink: Ink) -> El {
     let warm_note = if p.device().is_some_and(|d| d.bluetooth) {
         "skipped: bluetooth mic"
     } else {
-        "macOS shows the orange mic dot while it's warm. nothing is saved until you hold the key."
+        WARM_MIC_NOTE
     };
     c = c.child(note(warm_note, ink).key("warm-note"));
 
