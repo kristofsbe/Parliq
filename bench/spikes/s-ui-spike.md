@@ -63,9 +63,9 @@ The prewarmed Rune HUD keeps its NSPanel and Metal surface. The lazy Rune HUD us
 - The process snapshots use `proc_pid_rusage(RUSAGE_INFO_V0)`. `ri_phys_footprint` gives the charged physical footprint, and `ri_resident_size` gives RSS. The first memory snapshot follows window detection and the Studio ready marker. Idle Studio counters use seconds 25–30 after the two markers. HUD counters use seconds 7–12 before show, seconds 3–8 of animation, and seconds 5–10 after hide. CPU is the delta of user plus system time, converted from Mach ticks with `mach_timebase_info` (125/3 ns per tick here), as a percentage of one logical core. The two wakeup rates are package-idle and interrupt counter deltas. `powermetrics --samplers tasks -i 100 -n 1` requires root. `top` supplies an independent CPU sample and context-switch count, which is different from wakeups.
 - `vmmap -summary`, `footprint --noCategories --format bytes` and `ps` are recorded alongside snapshots. `IOAccelerator`, `IOAccelerator (graphics)` and `IOSurface` are evidence of graphics or compositor mappings. Mapped region size and resident bytes differ. These totals do not measure Metal utilization, WindowServer work or total system energy.
 
-### Reproduce
+### Original setup
 
-The three manifests, lockfiles, fixture code, probes and raw outputs are under `/tmp/parliq-ui-spike`. Use that directory in a logged-in desktop session. Fetch commands are for a fresh Cargo package cache. GPUI's build script required the separately downloadable Metal component on this Xcode installation.
+These commands document the original desktop session. The temporary directory `/tmp/parliq-ui-spike` contained the manifests, fixture code, probes and raw output. Those files were local to the experiment. Fetch commands are for a fresh Cargo package cache. GPUI's build script required the separately downloadable Metal component on this Xcode installation.
 
 ```sh
 cd /tmp/parliq-ui-spike
@@ -133,5 +133,3 @@ otool -L bin/spike-appkit bin/spike-gpui bin/spike-rune
 - The GPUI HUD uses a new popup for each show while native and retained Rune reuse a panel. Rune's lazy comparison controls for this choice. Window ordering can precede the first rendered contents, especially for a newly created GPU window. HUD timing is an ordering proxy for the spec's first-frame budget.
 - Absolute resident footprint includes each standalone prototype's platform setup. Agent integration can share AppKit with the menu bar and other native utilities. The 0.20 MiB figure measures the native process's animation delta. It does not establish the UI share of a running Parliq agent.
 - The scroll tests use equivalent content with different layout and rendering systems. They omit production images, fonts, audio playbacks, charts, data loading and keyboard navigation. The API assessment covers the intended features separately. The HUD sample has the bars and one status line, without the production 12×12 sprite.
-
-[Build runner](/tmp/parliq-ui-spike/build.py) · [Runtime runner](/tmp/parliq-ui-spike/measure.py) · [Raw runtime samples](/tmp/parliq-ui-spike/results/runtime-summary-corrected.json) · [Editor check](/tmp/parliq-ui-spike/editor-check.m)
