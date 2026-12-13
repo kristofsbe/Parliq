@@ -522,6 +522,7 @@ Outcomes, checked **in this order** (first match wins):
 2. **Filtering.** Keep only candidates that:
    - start and end on **word boundaries**: the char before and the char after aren't a letter, number, `_` or ZWJ;
    - don't overlap a patch from S2–S4. This is what stops S5 from bridging across a deleted filler: "oh, um, marky" stays "oh, marky";
+   - for English with fillers enabled, skip sounds-like spellings that start on the second word of `uh oh` or `uh huh` (C153, ADR-114). Punctuation between those words breaks the pair.
    - aren't inside a `Quote` span and don't *partially* overlap a `Code` token. A match that fully contains a `Code` token is fine (`MBP M1`), and so is a `Term` span, since S5 owns it.
 3. **Selection.** Greedily take the leftmost candidate, then the longest, without overlaps. Compile-time conflict checks guarantee there are no other ties.
 4. **Possessives.** The boundary check makes `'s` carry over naturally: `glido's` → `Gladeo's`. A plural `s` doesn't match in v1.
@@ -1315,6 +1316,8 @@ Inputs follow the user's own style: lowercase or lightly punctuated brain dumps.
 | C151 | L | `Ship it not Tuesday, sorry, Wednesday.` | — | *unchanged* + `◆1` | S4 negation before X: held `[repair.typed, Refusal]` |
 | C152 | L | `The meeting is not on Tuesday, sorry, Wednesday.` | — | `The meeting is not on Wednesday.` | `repair.typed`; the negation isn't directly before X (control for C151) |
 | C153 | L | `Uh oh, the build is red and he said uh huh.` | — | *unchanged* | S3(a) meant fillers |
+| C153-spelling | L | `uh oh marky.` | — | `Uh oh marky.` | preserve the interjection across cleanup passes |
+| C153-pause | L | `uh, oh marky.` | — | `Omarchy.` | `filler.uh`, `dict.sounds_like` |
 | C154 | L | `Type the word um here.` | — | *unchanged* | S3(a) mentioned filler |
 | C155 | L | `Meet at 10 a.m., then lunch with the U.S. team at 2 p.m. on Friday.` | — | *unchanged* | S0 abbreviations `a.m. p.m. u.s.` |
 | C156 | L | `We can, uh, ship today from the, um, third floor.` | — | `We can ship today from the third floor.` | S3(a) comma pair after a glue word |

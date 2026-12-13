@@ -1090,3 +1090,7 @@ A second round of owner decisions. The refinements of ADR-027 and ADR-028 below 
   - The comparison harness cloned, built and drove another app (its own build script, its local API, its grants), which is fragile and outside this project's scope.
   - The owner chose not to publish head-to-head numbers.
 - **Supersedes:** ADR-084.
+
+### ADR-114 · Keep interjections intact when matching vocabulary (Accepted)
+
+With English filler removal enabled, S3 treats “uh oh” and “uh huh” as meaningful pairs. An S5 sounds-like match starting at “oh” or “huh” could leave “uh” alone, and a second cleanup pass would then delete it. Skip that match. This favours preserving an ambiguous interjection over guessing a name. A comma in “uh, oh marky” still allows the usual filler removal and spelling correction. Explicit replacement rules are unchanged. See [C153 and its variants](07-cleanup-guards.md).

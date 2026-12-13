@@ -895,6 +895,15 @@ pub(crate) fn outcome_effects(
 const DRAFT_SNAPSHOTS: i64 = 5;
 
 pub(crate) fn draft_saved(tx: &Transaction<'_>, d: &NewDraftRevision) -> Result<i64, StoreError> {
+    // Text expiry keeps the take row, so a foreign key alone would let a late autosave
+    // recreate the purged draft. Check every source before writing any mixed-source text.
+    let mut live_source =
+        tx.prepare_cached("SELECT 1 FROM takes WHERE id = ?1 AND text_purged_at_ms IS NULL")?;
+    for take in &d.sources {
+        if !live_source.exists([take.to_string()])? {
+            return Err(StoreError::Gone("draft source"));
+        }
+    }
     let draft = d.draft.to_string();
     let head: Option<i64> = tx
         .query_row(

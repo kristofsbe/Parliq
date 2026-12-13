@@ -1290,7 +1290,7 @@ fn text_retention_purges_aged_unpinned_takes() {
         pinned: true,
         at_ms: w.now,
     });
-    w.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+    let draft = NewDraftRevision {
         draft: DraftId::new(),
         at_ms: w.now,
         reason: "editor".into(),
@@ -1298,8 +1298,9 @@ fn text_retention_purges_aged_unpinned_takes() {
         target: TargetApp::default(),
         text: "linked to aged".into(),
         selection_utf16: None,
-        sources: vec![aged.take],
-    })));
+        sources: vec![fresh.take, aged.take],
+    };
+    w.post(StoreCmd::DraftSaved(Box::new(draft.clone())));
     w.flush();
     let db = w.db();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
@@ -1362,6 +1363,17 @@ fn text_retention_purges_aged_unpinned_takes() {
     assert!(aged_row.text_purged && aged_row.final_text.is_empty());
     assert_eq!(w.texts(pinned.take), ["hello world"], "pinned text kept");
     assert_eq!(w.texts(fresh.take), ["hello world"], "fresh text kept");
+    // 02b rule 4: a late editor autosave must not put expired text back in Paste Last,
+    // even when the first source of the draft is still live.
+    let reader = w.store().reader().unwrap();
+    let before = reader.paste_last().unwrap().unwrap();
+    w.post(StoreCmd::DraftSaved(Box::new(NewDraftRevision {
+        at_ms: w.now + 1,
+        ..draft
+    })));
+    w.flush();
+    assert_eq!(reader.paste_last().unwrap(), Some(before));
+    assert!(reader.recent_drafts(1).unwrap().is_empty());
     // A second pass is a no-op.
     assert!(w.pass().is_empty());
 }

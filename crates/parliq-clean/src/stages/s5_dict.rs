@@ -42,6 +42,17 @@ pub(super) fn run(cx: &Ctx, c: &mut Content) {
         if span.start < last_end {
             continue;
         }
+        // A spelling starting on the second word of "uh oh" or "uh huh" would
+        // leave a lone "uh" that disappears on the next cleanup (C153).
+        if cx.en
+            && cx.cfg.stages.fillers
+            && matches!(cx.rules.entries[*e].kind, EntryKind::Spelling { .. })
+            && let Some(i) = doc.tok_starting_at(span.start)
+            && i >= 2
+            && super::s3_filler::interjection_at(doc, i - 2)
+        {
+            continue;
+        }
         taken.push((*e, span.clone()));
         last_end = span.end;
     }

@@ -1,135 +1,93 @@
 # Parliq
 
-Fast local voice dictation for macOS, written in Rust. Hold a key, wait for the bubble to say **listening**, speak, let go: your exact words land in the focused app, cleaned of fillers, never reworded.
+Dictate a message, note or coding prompt right where you type. Hold **Right Option**, wait for the bars, speak and release to paste. Speech recognition and cleanup run on your Mac.
 
-![The Parliq bubble while listening](docs/images/hud-listening.png)
-*The bubble while listening: Piq, the live level meter and the take timer.*
+**Apple silicon · macOS 26 or later · English by default · [Build from source](#try-it)**
 
-## What it does
+![Parliq walkthrough showing the listening bubble, a verified paste and the edits in History](docs/images/dictation.gif)
 
-1. Hold **Right Option** (configurable; double-tap to latch hands-free, `Esc` to cancel).
-2. Wait for the bubble to fill and show **listening** (instant when the mic is warm).
-3. Speak, then release. Moments later your text is pasted into the focused app.
+[15-second walkthrough (MP4)](docs/images/dictation.mp4) · [Listening](docs/images/hud-listening.png) · [Paste result](docs/images/hud-pasted.png) · [History](docs/images/studio-history.png)
 
-- **Local models only.** Speech recognition runs on-device: streaming Core ML on the Apple Neural Engine by default (`Nemotron Speech Streaming EN 0.6B`), with optional GGUF models (`transcribe.cpp`) and ONNX Runtime models in a separate worker process, plus Hugging Face links and local GGUF files you add yourself.
-- **No cloud, no telemetry, no LLM rewriting.** The only network calls are explicit model downloads from pinned URLs verified by SHA-256 (plus Hugging Face metadata reads when adding a model link). Nothing is sent off the machine and nothing is rephrased.
-- **Careful clipboard and honest delivery.** Parliq snapshots all clipboard flavours during speech, writes once with transient and auto-generated markers, pastes with layout-aware `⌘V`, and restores the clipboard only if `changeCount` still matches. Outcomes never claim more than the evidence proves: `pasted` when verified, `sent` when posted without verification, and `kept as draft` when nothing was posted (secure field, vanished target, or focus moved before dispatch). It never pastes twice and never auto-pastes after a crash.
-- **Custom vocabulary and three styles.** Switch between `Light`, `As I type` (the default for terminals and AI chat apps), and `Verbatim` per focused app. Define domain terms with sounds-like spellings, or teach misheard words directly from History with a live preview of how many earlier takes would change.
+*Timed for reading, using macOS screenshots from a TextEdit test. Some labels have since changed.*
 
-## What makes it different
+> **Spoken** “Um, so I think we should uh ship it on Friday.”
+>
+> **Pasted** “So I think we should ship it on Friday.”
 
-- **Never silently loses the first word.** The bubble only says **listening** once real samples from your mic are flowing and the pre-roll ring covers them. Between takes a warm-mic window (120 s by default, off for Bluetooth) feeds only an in-memory ring, so the next press is listening on its first frame with up to 300 ms of audio from before the press. Every take records how much of its start was covered; a take that may be cut is marked, never padded, and cleanup may never delete the first content word.
-- **Guarded cleanup with typed patches ("kept as said").** `parliq-clean` is a deterministic, pure-Rust pipeline checked by meaning guards. Every edit (filler removal, spoken formatting, numbers, your vocabulary) is a typed patch with a span, stage, rule id and reason. If a guard sees a patch that could change a negation, number, name or pronoun, only that patch is held back and the bubble shows `◆ kept as said`; you can apply it from History in one click.
-- **Speed measured key-up → text.** The headline metric is physical key-up to text observed in the target app (budget: p50 ≤ 150 ms, p95 ≤ 300 ms for warm takes). Audio is decoded on the Neural Engine while you speak, the audio and hotkey callbacks never allocate, lock or log, and nothing is written to disk between key-up and the paste.
-- **A light resident agent.** The menu-bar agent draws nothing while hidden, uses a native Core Animation panel for the bubble, parks the model after 3 idle minutes or under memory pressure, and links no optional inference runtime. Studio is a separate process that quits when closed, and benches and optional backends run in `parliq-worker`. `cargo xtask lint` enforces these boundaries.
+The **Light** style removed two fillers. **◆ 1 kept as said** means Parliq blocked one edit. Here, a test vocabulary rule would have changed “Friday” to “5”.
 
-## Screenshots
+## Try it
 
-![Parliq HUD bubble after pasting with the kept-as-said marker](docs/images/hud-pasted.png)
-*After the paste: `✓` verified, 9 words, and `◆ 1 kept as said` for a cleanup edit the guards held back. The ash `✂?` marks a take whose start may be cut (here, a test fixture played into a virtual mic).*
-
-![Parliq macOS menu bar menu open](docs/images/menu-bar.png)
-*The menu-bar menu: editor and realtime toggles, style, paste last, recover a cancelled take, Studio tabs and the model picker.*
-
-![Parliq Studio History tab](docs/images/studio-history.png)
-*Studio's History: the removed fillers struck through in RAW → CLEAN, a held edit under KEPT AS SAID, the start-coverage line, and re-run with another installed model.*
-
-![Parliq Studio Settings tab](docs/images/studio-settings.png)
-*Studio's Settings: talk key, microphone with the warm-mic window, and the model list with Hugging Face and from-disk imports.*
-
-![Parliq Studio Labs bench](docs/images/studio-labs.png)
-*Labs: three pinned takes replayed through five local models (Core ML on the Neural Engine, ONNX Runtime and transcribe.cpp), with accuracy, latency, memory, CPU and energy per audio minute.*
-
-## Status and platforms
-
-Parliq is MIT-licensed source you build yourself: no prebuilt releases and no notarised binaries. Contributions and pull requests aren't accepted; fork it freely.
-
-- **Built (macOS, Apple silicon):** Milestones M0–M5 and M6b are implemented—hold-to-talk and latched dictation, Core ML streaming on the Neural Engine, resident `parliq-worker` support for GGUF models (`transcribe.cpp`) with pause-segmented decoding, model switching and Hugging Face/disk imports, guarded cleanup (`parliq-clean`) with custom vocabulary and teach-from-history, Studio (`History`, `Vocabulary`, `Labs`, `Settings`, onboarding, stale-grant repair), the Labs model bench and Cleanup A/B, the floating editor (`⌃⌥E`), optional display-only realtime preview (`⌃⌥R`), open-at-login (`SMAppService`), and idle-safe local install/update (`cargo xtask update`).
-- **Still open (M6a proof and owner checks):** The full baseline speed, footprint, and energy (`powermetrics`) gates still need to be run and recorded on a MacBook Pro M1 Pro (the performance baseline); the Numbers table below currently comes from a Mac mini M4 build host and is marked preliminary. Manual IME, VoiceOver, login-item, and update checks remain on the checklist, and post-v1 items (Belgian Dutch cleanup and model selection, `whisper.cpp` worker backend, suggestions inbox, re-run version history) are deferred.
-- **Platforms:** macOS on Apple silicon (deployment target macOS 26.0) is the only runnable desktop build today. Windows (M7) and Linux (M8) ports are paused until the macOS app is in daily use. Portable crates are kept free of OS bindings behind `parliq-platform` traits and checked for Windows and Linux targets from M0 (`cargo xtask check-portable`); headless ONNX Runtime (`parliq-ort`) streaming groundwork already runs on a Linux desktop (CPU and CUDA execution providers).
-
-## Build from source
-
-**Requirements (macOS):** Apple silicon Mac, macOS 26.0+ SDK via Xcode, stable Rust (`rustup`, Rust 2024 edition; `rust-toolchain.toml` selects `stable` with `rustfmt` and `clippy`), and `cmake` (for `parliq-worker`'s `transcribe.cpp` backend, e.g. `brew install cmake`). For cross-target portability checks, add the targets with `rustup target add x86_64-pc-windows-msvc x86_64-unknown-linux-gnu`.
-
-Create a local self-signed code-signing identity once per Mac so TCC permissions (Microphone, Accessibility, Input Monitoring) persist across rebuilds:
+You'll need Xcode with the macOS 26 SDK or newer, stable Rust via [rustup](https://rustup.rs/) and CMake (`brew install cmake`). There are no prebuilt releases or notarised binaries.
 
 ```sh
+git clone https://github.com/kristofsbe/Parliq.git
+cd Parliq
 tools/signing/create-identity.sh
+cargo xtask bundle --install
 ```
 
-Then check the environment and build/install `~/Applications/Parliq.app`:
+The [signing script](tools/signing/create-identity.sh) creates a local identity in a dedicated keychain. Reuse it for rebuilds to preserve permissions. The last command builds, signs and launches `~/Applications/Parliq.app`.
 
-```sh
-cargo xtask doctor                   # verify toolchain, SDK, cmake, signing identity
-cargo xtask bundle --install         # build release Parliq.app (Studio + worker embedded), sign, install
-cargo xtask update                   # pull --ff-only and reinstall once idle (keeps data and TCC grants)
-```
+1. Follow Studio’s **Microphone**, **Accessibility** and **Input Monitoring** prompts. Check for talk key conflicts and choose a warm mic setting.
+2. Select **Get** to download and verify the English Nemotron model (about 609 MB).
+3. Click in the **Try it** field or a blank TextEdit document. Hold the talk key, wait for the bars, speak and release. Keep the field focused until the result appears.
 
-On first launch, Studio opens an onboarding checklist for permissions, talk-key conflict testing, warm-mic preference, and downloading the default model (you can also pre-fetch models with `cargo xtask model fetch`).
+Open [Settings](docs/images/studio-settings.png) from the [menu bar](docs/images/menu-bar.png). Check **Microphone** if the meter stays flat, or **Talk key** and **Permissions** if the bubble never appears.
 
-Useful development and verification commands:
+## Everyday use
 
-```sh
-cargo xtask bundle --dev --install   # separate Parliq Dev.app with its own data dir and TCC grants
-cargo xtask lint                     # fmt, clippy (-D warnings), dependency-boundary and glyph checks
-cargo xtask check-portable           # check portable crates for Windows and Linux targets
-cargo test -p parliq-clean           # run the cleanup and meaning-guard fixture and property tests
-```
+| To… | Use |
+|---|---|
+| Dictate hands-free | Double-tap the talk key, then tap once to finish. |
+| Cancel a take | Press Esc. When offered, press ⌃⌥Z within 60 seconds to recover it in the editor. |
+| Review before pasting | Toggle editor mode with ⌃⌥E. Press ⌘Return to send the draft to its destination. |
+| See a live preview | Toggle ⌃⌥R. The final words can change. |
+| Fix a recurring mistake | Select the take in History and press T to teach a spelling. |
 
-See [`docs/plan/docs/08-platform-build.md`](docs/plan/docs/08-platform-build.md) for local signing details, bundle structure, and the full `cargo xtask` command reference.
+### Did it paste?
+
+- **✓ pasted** means Parliq verified the insertion. **→ sent** means it couldn’t verify it. Check the destination before pasting again.
+- **Kept as draft** means nothing was posted. Focus a safe field and use **Paste Last** (⌃⌥V) for the latest eligible text. Crash recovery never pastes automatically.
+- **✂?** means the start may be cut. Check the first word. Recognition can still miss a name or number even with a complete recording.
+
+## What stays on your Mac
+
+- **Network.** No telemetry or remote transcription. Parliq uses the network for model downloads you request and Hugging Face metadata when you add a link. Downloads are hash-checked.
+- **Microphone.** Warm mic keeps a rolling memory buffer for two minutes after dictation by default, except on Bluetooth. Your next take can include up to 300 ms before the press. Turn it off in **Settings → Microphone**. The orange macOS dot also appears during level checks.
+- **History.** Parliq saves audio during dictation for recovery. Defaults are 30 days for audio, 24 hours for unrecovered cancellations and indefinite storage for text and pinned audio. Change **Settings → Retention** or delete takes in History. Data lives in `~/Library/Application Support/Parliq`.
+- **Clipboard.** Other apps with clipboard access may see pasted text. Parliq restores the previous contents only while it still owns the clipboard.
 
 ## How it works
 
-Parliq splits work across three executables inside one signed `Parliq.app` bundle, written in Rust with `objc2` for native macOS calls (no Swift):
-
 ```text
-            ┌──────────────────────── parliq (resident agent, owns TCC) ─────────────────────────┐
- Right ⌥ ──►│ input tap ─► coordinator ◄─ engine (Core ML, ANE, streaming) ◄─ audio ingress ◄─ mic │
-            │                 │  cleanup + guards (parliq-clean)            spool (audio.pcm)       │
-            │                 └─► delivery (clipboard txn, ⌘V, AX verify) ─► target app            │
-            │ Core Animation HUD (macOS) · Rune floating editor (lazy) · objc2 menu bar · SQLite    │
-            └───────────────┬───────────────────────────────────────────────┬────────────────────┘
-                     IPC socket                                     inherited pipes
-            parliq-studio (Rune, on demand)                  parliq-worker (Labs, optional runtimes)
+Talk key + mic → Menu bar agent → Local speech recognition → Guarded cleanup
+                       ↕                                        ↓
+               Studio on demand                       Focused app or editor
+          History · Vocabulary · Labs
 ```
 
-- **`parliq`** (`apps/parliq`): resident accessory agent (`LSUIElement=true`). Owns TCC prompts, the dedicated `CFRunLoop` hotkey tap, AUHAL mic capture and pre-roll ring, crash-safe PCM spool, Core ML engine thread, cleanup, clipboard/paste delivery, SQLite writer, the macOS Core Animation HUD, and the lazy Rune floating editor.
-- **`parliq-studio`** (`apps/parliq-studio`): embedded helper (`Parliq Studio.app`) built with Rune. Reads History/settings and sends mutations over an owner-only Unix socket (`getpeereid`); exits on window close so its memory returns to the OS.
-- **`parliq-worker`** (`apps/parliq-worker`): embedded helper talking over inherited pipes. Runs Labs benchmarks (with cooperative pause and freeze/hard-stop so live dictation never waits) and optional inference backends (`transcribe.cpp`, ONNX Runtime) outside the macOS agent.
+The Rust agent streams speech through Core ML while you talk. Rule-based cleanup can remove fillers and apply vocabulary without an LLM. The agent checks the destination before sending ⌘V. A separate worker runs optional models and [Labs comparisons](docs/images/studio-labs.png). Studio quits when you close it.
 
-### Crate layout
+[Architecture](docs/plan/docs/02-architecture.md) · [Audio and recovery](docs/plan/docs/03-audio.md) · [Delivery](docs/plan/docs/06-delivery.md) · [Cleanup rules](docs/plan/docs/07-cleanup-guards.md) · [Full design](docs/plan/docs/00-overview.md)
 
-| Group | Crates | Role |
-|---|---|---|
-| Portable core & pipeline | `parliq-core`, `parliq-platform`, `parliq-audio`, `parliq-engine`, `parliq-decode`, `parliq-clean`, `parliq-deliver`, `parliq-ipc` | Shared types, native trait boundaries, mel/ring/fence/spool, streaming orchestration, tokenizer/decoder, guarded cleanup, delivery state machine, IPC codec. Checked for Windows and Linux targets by `xtask check-portable`. |
-| Storage, Labs & UI | `parliq-store`, `parliq-labs`, `parliq-ui` | Bundled SQLite store and SHA-256 model registry, benchmark runner/scorer, shared Rune design tokens, widgets, and Piq sprite assets. |
-| Platform & backends | `parliq-macos`, `parliq-coreml`, `parliq-ort`, `parliq-backends` | The only crates allowed `cfg(target_os)` or native bindings: `objc2` macOS integration, Core ML ANE engine, ONNX Runtime engine, and `transcribe.cpp` GGUF backend. |
+## Development
 
-### Architecture and spec docs
+On a clean checkout, `cargo xtask update` fast-forwards the branch and reinstalls when idle. For a separate app with its own data and permissions, use `cargo xtask bundle --dev --install`. Windows and Linux have portable components only.
 
-The full specification lives in [`docs/plan/docs/`](docs/plan/docs/00-overview.md) and stays in sync with the code:
+```sh
+cargo test --locked -p parliq -p parliq-studio -p parliq-store -p parliq-clean -p parliq-deliver -p parliq-audio
+rustup target add x86_64-pc-windows-msvc x86_64-unknown-linux-gnu
+cargo xtask check-portable
+cargo xtask lint
+```
 
-| Area | Doc |
-|---|---|
-| Product and acceptance criteria | [`01-product.md`](docs/plan/docs/01-product.md) |
-| Processes, threads, core types, crates | [`02-architecture.md`](docs/plan/docs/02-architecture.md) |
-| SQLite schema, settings, IPC, worker protocol | [`02b-data-ipc.md`](docs/plan/docs/02b-data-ipc.md) |
-| Capture, pre-roll, release fence, spool | [`03-audio.md`](docs/plan/docs/03-audio.md) |
-| Engines, Core ML, decoder, registry, residency | [`04-models-runtime.md`](docs/plan/docs/04-models-runtime.md) |
-| Incremental decoding, cadence, DTX | [`05-streaming.md`](docs/plan/docs/05-streaming.md) |
-| Hotkey, delivery, clipboard, outcomes | [`06-delivery.md`](docs/plan/docs/06-delivery.md) |
-| Cleanup pipeline, guards, fixtures | [`07-cleanup-guards.md`](docs/plan/docs/07-cleanup-guards.md) |
-| Signing, TCC, bundles, `xtask`, ports | [`08-platform-build.md`](docs/plan/docs/08-platform-build.md) |
-| Labs bench | [`09-labs.md`](docs/plan/docs/09-labs.md) |
-| Performance budgets and measurement | [`10-performance.md`](docs/plan/docs/10-performance.md) |
-| Surfaces, flows, design tokens, Piq | [`13-ui-design.md`](docs/plan/docs/13-ui-design.md) |
-| Build order and milestones | [`14-milestones.md`](docs/plan/docs/14-milestones.md) |
-| Architectural decisions (ADRs) | [`15-decisions.md`](docs/plan/docs/15-decisions.md) |
+`cargo xtask doctor` also checks those cross-compilation targets. See the [build and test guide](docs/plan/docs/08-platform-build.md) for signing, permission checks and macOS end-to-end scenarios.
 
-## Numbers
+<details>
+<summary>Performance measurements and open checks</summary>
 
-Every performance claim in this repository is regenerated by `cargo xtask readme` from committed `cargo xtask perf` runs and never typed by hand.
+The [physical key](bench/perf/mbp-m1/2026-11-27-physical.md) and [long dictation](bench/perf/mbp-m1/2026-11-27-long-take-physical.md) reports cover part of the M1 Pro baseline. The full baseline, including energy, is still open. The generated suite below is preliminary.
 
 <!-- perf:begin (generated by `cargo xtask readme` from bench/perf; do not edit) -->
 Generated by `cargo xtask readme` from committed `cargo xtask perf suite` runs; nothing here is typed by hand. The budgets are owned by [`10-performance.md`](docs/plan/docs/10-performance.md). Only the MacBook Pro M1 Pro, with physical key presses for key-timed rows, can pass or fail them; every other number is labelled preliminary.
@@ -167,6 +125,8 @@ Not measured in this run: Cold launch (Parked) → active hotkey tap (no scenari
 
 <!-- perf:end -->
 
+</details>
+
 ## Licence
 
-[MIT](LICENSE). Parliq is built on [Rune](https://github.com/anomalyco/rune) for its UI and adapts a few pieces from other MIT projects; their notices, the word list's and the fonts' licences are in [THIRD-PARTY.md](THIRD-PARTY.md).
+[MIT](LICENSE) · [Third-party notices](THIRD-PARTY.md). Fork freely. This personal project doesn't accept outside contributions or pull requests.

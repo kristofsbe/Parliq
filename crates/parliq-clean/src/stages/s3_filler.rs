@@ -45,11 +45,16 @@ fn next_word(doc: &Doc, i: usize) -> Option<usize> {
         .then_some(k + 1)
 }
 
+/// Two words separated by spaces only. S5 must not split the pair S3 preserved.
+pub(super) fn interjection_at(doc: &Doc, f: usize) -> bool {
+    doc.low(f) == "uh" && next_word(doc, f).is_some_and(|w| matches!(doc.low(w), "oh" | "huh"))
+}
+
 /// A filler-form word that is meant, not a hesitation (07 §S3(a)): `uh oh`, `uh huh`, the
 /// word after `word` / `spell` / `literal` ("the word um"), and a sentence-final filler after
 /// `say` / `type` ("people pause and say uh.").
 pub(crate) fn filler_meant(doc: &Doc, f: usize) -> bool {
-    if doc.low(f) == "uh" && next_word(doc, f).is_some_and(|w| matches!(doc.low(w), "oh" | "huh")) {
+    if interjection_at(doc, f) {
         return true;
     }
     let Some(p) = doc.prev_content(f) else {
