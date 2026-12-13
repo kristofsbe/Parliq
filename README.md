@@ -10,11 +10,7 @@ Dictate a message, note or coding prompt right where you type. Hold **Right Opti
 
 *Timed for reading, using macOS screenshots from a TextEdit test. Some labels have since changed.*
 
-> **Spoken** “Um, so I think we should uh ship it on Friday.”
->
-> **Pasted** “So I think we should ship it on Friday.”
-
-The **Light** style removed two fillers. **◆ 1 kept as said** means Parliq blocked one edit. Here, a test vocabulary rule would have changed “Friday” to “5”.
+Parliq dropped “Um” and “uh” and kept “I think”. [See how the same sentence looks in TextEdit and Terminal.](#how-it-works)
 
 ## Try it
 
@@ -60,16 +56,25 @@ Open [Settings](docs/images/studio-settings.png) from the [menu bar](docs/images
 
 ## How it works
 
-```text
-Talk key + mic → Menu bar agent → Local speech recognition → Guarded cleanup
-                       ↕                                        ↓
-               Studio on demand                       Focused app or editor
-          History · Vocabulary · Labs
-```
+**When you press Right Option,** the menu bar agent remembers the focused app and selects its cleanup style. The walkthrough uses TextEdit’s default, **Light**.
 
-The Rust agent streams speech through Core ML while you talk. Rule-based cleanup can remove fillers and apply vocabulary without an LLM. The agent checks the destination before sending ⌘V. A separate worker runs optional models and [Labs comparisons](docs/images/studio-labs.png). Studio quits when you close it.
+**While you speak,** the default English model (Nemotron) transcribes audio in chunks on your Mac using Core ML. Saved vocabulary can help it recognise names. Live preview is off by default and only affects the display.
 
-[Architecture](docs/plan/docs/02-architecture.md) · [Audio and recovery](docs/plan/docs/03-audio.md) · [Delivery](docs/plan/docs/06-delivery.md) · [Cleanup rules](docs/plan/docs/07-cleanup-guards.md) · [Full design](docs/plan/docs/00-overview.md)
+**On release,** Parliq finishes the last chunk and applies cleanup rules to the transcript. No LLM rewrites your words. You can set a style per app in **Settings → Cleanup**.
+
+| Style | Text at the cursor |
+|---|---|
+| **Light** · default in TextEdit | So I think we should ship it on Friday. |
+| **As I type** · default in Terminal | so i think we should ship it on friday |
+| **Verbatim** · keeps the model’s words | Um, so I think we should uh ship it on Friday. |
+
+**◆ 1 kept as said** means Parliq blocked one edit. A test vocabulary rule would have replaced “Friday” with “5”, adding a number nobody said. [History](docs/images/studio-history.png) shows how Parliq kept “Friday” and still removed both fillers.
+
+**To paste,** Parliq rechecks the destination, puts the text on the clipboard and sends ⌘V once. If Parliq detects a focus change before sending, it keeps a draft. In editor mode, you review the text before sending it.
+
+The Rust agent handles dictation even when Studio is closed. A separate local worker runs optional models and [Labs comparisons](docs/images/studio-labs.png).
+
+[Architecture](docs/plan/docs/02-architecture.md) · [Audio and recovery](docs/plan/docs/03-audio.md) · [Streaming](docs/plan/docs/05-streaming.md) · [Cleanup rules](docs/plan/docs/07-cleanup-guards.md) · [Delivery](docs/plan/docs/06-delivery.md) · [Full design](docs/plan/docs/00-overview.md)
 
 ## Development
 
