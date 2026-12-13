@@ -1106,6 +1106,19 @@ input = "Uh oh, the build is red and he said uh huh."
 expect = "Uh oh, the build is red and he said uh huh."
 path = "identity"
 
+# C153: matching "oh marky" inside "uh oh" made a second cleanup delete "uh".
+[[case]]
+id = "C153-spelling"
+input = "uh oh marky."
+expect = "Uh oh marky."
+
+# A comma separates the hesitation from the vocabulary spelling.
+[[case]]
+id = "C153-pause"
+input = "uh, oh marky."
+expect = "Omarchy."
+applied = ["filler.uh", "dict.sounds_like"]
+
 [[case]]
 id = "C154"
 input = "Type the word um here."
